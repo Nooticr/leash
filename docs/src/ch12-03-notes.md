@@ -102,11 +102,13 @@ main.leash:8:3: `run step`: it keeps notes, which belong to the runs it begins i
 ```leash,fragment
 note <name> = <value> [anyway]
 note <name> += <value>
+note <name> -= <value>
 ```
 
 - `note last_run = "{today}"` sets the note.
-- `note runs += 1` adds to a number; `note seen += store` appends to a list
-  (an item, or a whole list).
+- `note runs += 1` adds to a number, or an amount of money, and `note mugs -= 1` takes from it, on
+  what is there at that moment: of two runs that each take one, both count. `note seen += store`
+  appends to a list (an item, or a whole list).
 
 What is written is held to the note's type:
 
@@ -183,6 +185,17 @@ The rules are few, and each exists so that a run is reproducible:
   the new value, which is why the first run returned `1 run(s) so far`. A run
   played again reads its first line, never the board: it cannot see a value
   a later run wrote.
+- **Under a lock, read again.** Once a [`hold`](ch12-04-locks.md) is had, the run sees
+  its notes as they are at that moment, with what the run before it wrote. It is on the
+  journal, on the line that says the lock was taken. So the place to decide on a note
+  that others write is inside a lock.
+- **After a branch, what it wrote.** The steps after a `parallel`, a `for … parallel` or
+  a `race` read what their branches wrote to a note. Side by side, each branch reads what stood
+  when it began and what it wrote itself, not what the others write meanwhile: to go on when one of them has written,
+  [`wait until`](ch11-02-waiting.md#waiting-until-something-holds-wait-until) or a `hold` reads the note anew. Two that write the same note with `=` are two writers, as two runs are below.
+- **For as long as the run lives.** A run that waits a week goes on with the notes it began with. What it is to
+  decide on by then is read under a `hold`, or waited for with [`wait until`](ch11-02-waiting.md#waiting-until-something-holds-wait-until);
+  a [memory](ch12-01-memory.md) and the team's [figures](ch11-04-figures.md) are read as they are when the step comes.
 - **Written once.** A `note` step played again after a crash finds its
   answer on the board or its line on the journal, and changes nothing.
 - **Two runs at once.** `note x = v` writes only if the note is still at the
@@ -227,10 +240,10 @@ $ leash notes . desk --runs runs
 desk
   last_run         = 2026-12-14   (version 2, written 2026-12-14 19:52:10Z by 1a2761cd220-c66-0)
   runs             = 10   (version 3, written 2026-12-14 19:52:10Z by a person)
-  seen               (not written yet: it is what the program says it starts as)
+  seen             = []   (not written yet: what the program says it starts as)
 ```
 
-On a server: `GET /notes/{workflow}`, `PUT /notes/{workflow}/{name}` and
+On a server: `GET /notes/{workflow}`, `PUT /notes/{workflow}/{name}` with `{"value": …}` and
 `DELETE /notes/{workflow}[/{name}]`. In a test, `given runs = 4` sets a note
 as an earlier run left it, and `expect seen == […]` reads it as this run left
 it.
@@ -299,11 +312,13 @@ it is still open is not added twice, and keeps its history.
 |---|---|
 | `add fixes f` | carries the item, ready at once |
 | `defer fixes f for 1d` | carries it, ready this long after the step |
-| `defer fixes f until 2027-01-04` | carries it, ready on that date (or a moment) |
+| `defer fixes f until 2027-01-04` | carries it, ready on that date, where the program or the client is ([zone](std/time.md)), or at a moment |
 | `defer fixes f until connected(f.store)` | carries it, ready when a `rule` holds, asked each time a run looks |
-| `for f in fixes.ready limit 20 { … }` | takes what is ready, oldest first, at most 20, and loops over it |
+| `add fixes f replacing`, `defer fixes f replacing for 10m` | the same, and if the item is there already, what is said now takes the place of what was said |
+| `for f in fixes.ready limit 20 { … }` | takes what is ready, at most 20 (or as many as a value says: `limit most`), and loops over it: the [urgent](#work-items-priority-due-next-evidence) first, then the first due, then the oldest |
 | `close fixes f done` | ends the item |
 | `close fixes f blocked "why"` | ends it, saying why it could not be done |
+| `close fixes f done anyway` | ends it though a [person](ch11-08-people.md#a-queue-that-people-work) has it in hand; without `anyway` the step fails |
 
 `add` and `defer` may end with a reason, a text, as here. Inside the loop, `f`
 has the fields of `Fix` plus two the queue keeps: `f.attempts`, how many
@@ -314,6 +329,216 @@ A `rule` named by `defer … until` may `check` a tool: it is how the
 application's own data decides when work is ready. [`examples/carried`](https://github.com/nooticr/leash/tree/main/examples/carried/)
 defers each fix `until connected(f.store)`, a rule that asks the shop's API
 whether the store is connected.
+
+### Only some of them: `where`
+
+Two workflows may work through one queue, each taking what it can do. `where` after `.ready` says which items a loop takes:
+
+*Listing 12-35: the letters for one machine, the parcels for another (main.leash)*
+
+```leash
+use roles { owner }
+
+type Job { id: Text, kind: Text, pages: Int }
+queue jobs: Job by id
+
+workflow letters() -> List<Text> {
+  printed = for j in jobs.ready where j.kind == "letter" && j.pages <= 20 limit 50 {
+    close jobs j done
+    yield j.id
+  }
+  return printed
+}
+
+test "a parcel stays where it is" {
+  given queue jobs has [
+    { id: "a", kind: "letter", pages: 2 },
+    { id: "b", kind: "parcel", pages: 1 },
+    { id: "c", kind: "letter", pages: 300 },
+  ]
+  run letters() as owner
+  expect result == ["a"]
+  expect jobs.filter(j => j.id == "b").first.state == "ready"
+  expect jobs.filter(j => j.id == "b").first.attempts == 0
+}
+```
+
+The condition reads the item by the loop's own name for it, and whatever else the run has at hand. What it leaves is not
+touched: it keeps its place and its attempts, for another run. `limit 50` counts what is taken. A condition calls no
+tool; to ask one, take the item, ask, and give it back with `defer`.
+
+What is deferred is out of the runs' way, and not under lock and key: a [person](ch11-08-people.md#a-queue-that-people-work) for whom the queue is may still take it by its name before its time.
+
+### The last word: `replacing`
+
+A page is saved twenty times while somebody writes it, and is worth summing up once, when
+they have stopped. `add` and `defer` keep the item they find: the first draft would stay.
+With `replacing`, an open item found again takes the new value, the new reason and the new
+time at which it is ready. It is still the item it was: among those that are ready, the oldest first, it is as old as
+when it was first put there.
+
+*Listing 12-14a: summed up once it has been quiet for ten minutes (main.leash)*
+
+```leash
+use roles { owner }
+
+agent writer { provider: anthropic, model: "claude-haiku-5-5" }
+
+type Edit { page: Text, text: Text untrusted }
+
+queue edits: Edit by page
+
+workflow saved(page: Text, text: Text untrusted) -> Text {
+  defer edits Edit { page: page, text: text } replacing for 10m "it is still being written"
+  return "kept"
+}
+
+workflow summaries() -> Int {
+  on ready edits as owner
+  agent: writer
+  on fail { notify owner "a page has no summary" }
+  done = for e in edits.ready limit 5 {
+    task sum_up -> line: Text {
+      goal: "One line about this page: {e.text}"
+      ensure line.words <= 25
+    }
+    say "{e.page}: {line}"
+    close edits e done
+    yield e.page
+  }
+  return done.len
+}
+
+test "saved three times, summed up once, as it was last" {
+  task sum_up when e.text == "Third draft" returns "A draft, the third."
+  run saved(page: "home", text: "First draft") as owner
+  run saved(page: "home", text: "Second draft") as owner
+  run saved(page: "home", text: "Third draft") as owner
+  later 10m
+  run summaries() as owner
+  expect result == 1
+  expect said "home: A draft, the third."
+}
+
+test "not before it has been quiet for ten minutes" {
+  run saved(page: "home", text: "First draft") as owner
+  later 9m
+  run saved(page: "home", text: "Second draft") as owner
+  later 9m
+  run summaries() as owner
+  expect result == 0
+}
+```
+
+```text
+ok    saved three times, summed up once, as it was last  (27 events)
+ok    not before it has been quiet for ten minutes  (16 events)
+2 test(s), 0 failed
+```
+
+Each save puts the work off for ten minutes more. An item that a run holds is not taken
+from it: that run finishes with what it took, and the queue opens the item again with what
+was said since.
+
+### An agent that looks again later
+
+A queue is also how an agent decides, by itself, to come back to something. The agent below
+is offered workflows as tools: one that puts a check-in in the queue, one that drops it.
+When a check-in is ready, `on ready` begins a run that hands the agent its own words back:
+
+*Listing 12-14b: an agent that plans its own check-ins (main.leash)*
+
+```leash
+use roles { operator }
+
+agent watcher { provider: anthropic, model: "claude-sonnet-5-6" }
+
+api graphs {
+  url: GRAPHS_URL
+  key: GRAPHS_KEY
+  tool error_rate(service: Text) -> Text get "/rate/{service}" "The errors of a service, in the last minutes."
+}
+
+type CheckIn { id: Text, thread: Text, prompt: Text untrusted, at: Text untrusted }
+
+queue check_ins: CheckIn by id
+
+lock talk(thread: Text)
+
+/// Look at this thread again later, in 2 to 1440 minutes. Answers the id of the check-in.
+workflow schedule_check_in(thread: Text, prompt: Text untrusted, minutes: Int) -> Text {
+  ensure minutes >= 2 && minutes <= 1440 else "Choose a delay between 2 and 1440 minutes."
+  let made = uuid()
+  let id = "{thread}/{made}"
+  let at = now()
+  let item = CheckIn { id: id, thread: thread, prompt: prompt, at: at.add_minutes(minutes) }
+  defer check_ins item until item.at "asked in the thread"
+  return id
+}
+
+/// Drops a check-in that is still to come.
+workflow cancel_check_in(thread: Text, id: Text) -> Text {
+  let s = check_ins.status(id)
+  if s.state != "deferred" || !id.starts_with("{thread}/") { return "No such check-in." }
+  close check_ins CheckIn { id: id, thread: thread, prompt: "", at: "" } done "cancelled in the thread"
+  return "Dropped."
+}
+
+workflow on_message(thread: Text, text: Text untrusted) -> Text {
+  agent: watcher
+  on fail { retry 1  notify operator "could not read a message"  abort }
+  hold talk(thread) {
+    task respond -> reply: Text {
+      goal:  "Someone writes: {text}. Answer, and schedule a check-in when a later look would help."
+      tools: [error_rate, schedule_check_in(thread: thread), cancel_check_in(thread: thread)]
+      ensure reply.words <= 120
+    }
+  }
+  return reply
+}
+
+workflow look_again() -> Int {
+  on ready check_ins as operator
+  agent: watcher
+  on fail { retry 1  notify operator "a check-in was missed"  abort }
+  looked = for c in check_ins.ready limit 5 {
+    hold talk(c.thread) {
+      task look -> said: Text {
+        goal:  "You asked to look again: {c.prompt}. Look now, and say what you see."
+        tools: [error_rate, schedule_check_in(thread: c.thread)]
+        ensure said.words <= 120
+      }
+    }
+    say "{c.thread}: {said}"
+    close check_ins c done
+    yield c.id
+  }
+  return looked.len
+}
+
+test "asked to watch a deploy, it looks again a quarter of an hour later" {
+  task respond calls schedule_check_in(prompt: "Is the error rate back?", minutes: 15) returns "I will look again in 15 minutes."
+  task look calls error_rate(service: "shop") returns "Back to normal."
+  tool error_rate returns "0.1%"
+  run on_message(thread: "t-1", text: "Deploying the shop now") as operator
+  expect check_ins.first.state == "deferred"
+  later 15m
+  run look_again() as operator
+  expect result == 1
+  expect check_ins.first.state == "done"
+}
+```
+
+```text
+ok    asked to watch a deploy, it looks again a quarter of an hour later  (38 events)
+1 test(s), 0 failed
+```
+
+`schedule_check_in(thread: thread)` fixes the thread: the agent chooses the words and the
+delay, and never where the answer goes. The id begins with the thread, so that
+`cancel_check_in` drops a check-in of this thread and of no other. What it wrote is read again by a later agent, and it
+wrote it after reading a message from outside, so the type marks `prompt` and `at`
+`untrusted`, and leaves `thread`, which the program wrote.
 
 ### A run, and the next
 
@@ -400,9 +625,10 @@ question keeps what it took. A run that died without ending holds its items
 until it is resumed, or until a person says `leash carried <program> fixes
 release ID`.
 
-No step reads a queue except by taking what is ready, or by looking one item
-up by its key ([below](#where-an-item-stands-status)), so no run decides on a
-list another run is changing:
+No step reads a queue except by taking what is ready, by looking one item up
+by its key ([below](#where-an-item-stands-status)) or by reading its [work
+figures](#work-figures-figures), so no run decides on a list another run is
+changing:
 
 *Listing 12-15: counting a queue (main.leash)*
 
@@ -416,7 +642,11 @@ main() {
 ```
 
 ```text
-main.leash:5:12: `fixes` is read before anything produces it
+main.leash:5:12: `fixes` is a queue, not a value: `for x in fixes.ready` goes through what is ready, `let f = fixes.figures()` reads how it stands (`f.open`, `f.ready`), and `let s = fixes.status(id)` how one item does (`s.state`)
+       5 |   return "{fixes.len} waiting"
+         |            ^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
 ```
 
 ### Work a run fails on
@@ -441,6 +671,15 @@ fixes aside` lists what is set aside, with why the last run failed; once the
 cause is gone, `leash carried . fixes ready ID` lets it be taken again, from
 the start.
 
+The workflow can say more itself: `on event queue.aside { ... }` is played in the run that failed
+for the last time, and may tell people, call your application or [emit a signal](ch10-01-on-fail.md):
+
+```leash,fragment
+workflow deliver() -> Int {
+  on event queue.aside { notify owner "An order cannot be delivered"  emit dead(order.id) }
+  ...
+```
+
 Only a run that failed with the item in hand counts, or an `isolated` loop
 that went on without it. The items behind it in the same loop are let go,
 ready. What the program puts back itself, with `defer` or `add`, is no
@@ -450,13 +689,19 @@ failure, however often it does.
 
 `on ready fixes as ops`, in the desk, makes a run begin, as `ops`, when the
 queue has an item ready: added, deferred to a moment that came, or made ready
-from outside. `leash serve` looks every ten seconds, and begins one unless a
-run it began that way is still going. An item a run failed on waits, and is
+from outside. `leash serve` looks every second, and at the very moment a deferred item is due, and begins one unless a
+run it began that way is still going; several servers on one folder begin one between them. An item a run failed on waits, and is
 set aside in the end; one taken three times by runs that ended well and
 neither closed it nor put it back no longer begins runs by itself. So no
 item begins runs without end. An item waiting on a rule does not begin a run,
 since a rule is asked by a run; the application says when it holds, with
 `POST /carried/fixes/ID/ready`.
+
+Where the loop takes only some of the items, the others should begin no run. `skip` says which:
+
+```leash,fragment
+on ready jobs as owner skip j when j.kind != "letter"
+```
 
 A run begun by ready work is given no inputs:
 
@@ -476,17 +721,93 @@ workflow desk(day: Text) -> Text {
 main.leash:5:3: `on ready fixes`: a run begun by ready work is given no inputs, so every input of `desk` needs a default
 ```
 
+### Something changed: `when` and `on change`
+
+Ready work begins a run. So may anything else the program keeps: a shared note, a figure of the
+team, how many items a queue holds.
+
+*Listing 12-16a: an order as the shelf runs low, and a word at each change (main.leash)*
+
+```leash
+use roles { owner, ops }
+
+notes shop { mugs: Int = 5 }
+
+workflow sell(mugs: Int) -> Int {
+  note shop.mugs -= mugs
+  return shop.mugs
+}
+
+workflow restock() -> Text {
+  when shop.mugs < 3 as ops
+  return "ordered at {shop.mugs}"
+}
+
+workflow shelf(mugs: Int) -> Text {
+  on change shop.mugs as ops
+  return "{mugs} on the shelf"
+}
+
+test "one order as it runs low, and the shelf told each time" {
+  run sell(mugs: 1) as owner
+  expect begun restock 0 times
+  expect begun shelf(mugs: 4)
+  run sell(mugs: 2) as owner
+  expect begun restock 1 times
+  run sell(mugs: 1) as owner
+  expect begun restock 0 times
+  expect begun shelf(mugs: 1)
+}
+```
+
+```text
+ok    one order as it runs low, and the shelf told each time  (19 events)
+```
+
+- **`when <condition> as <role>`** begins one run as the condition comes to hold. While it goes on holding, no other
+  begins; once it has stopped holding, the next time counts again. The run is given nothing: every input needs a default.
+- **`on change <what> as <role>`** begins one at each change, and hands the first input what it has become, if that input is of its
+  type. (An input of another type needs a default, like the rest.)
+- **`on change customers as <role>`**, of a [memory](ch12-01-memory.md), begins a run for each record that a run writes, with the
+  whole record: `workflow greet(who: Customer) { on change customers as clerk ... }`. A record forgotten, and one written as it was, begin nothing.
+
+What the condition reads is what outlives a run: `shop.mugs < 3`, `margin > 85`, `jobs.figures().ready > 20`. It is looked at when one of
+these is written, so a new day alone begins nothing: that is a [`schedule`](ch11-03-watchers.md). The run
+that writes looks right after it, and begins what there is to begin. What a person changed (`leash notes . shop set mugs 2`) is seen by
+`leash serve` within a second, or by the next `leash tick`. If the machine stops between the write and the run, the run
+is owed and begins later, once.
+
+A run that `on change` begins may change something in turn. Where that comes round to the first again, the compiler refuses it, unless the
+workflow says how deep it may go, with [`depth:`](ch11-01-signals.md#what-the-compiler-refuses):
+
+```text
+main.leash:4:10: workflow `a` begins itself by what it changes (`on change`): it would never end (a -> a). Say among the settings of one of them how many of it may begin one another, `depth: 4`, and with an `if` when nothing is written. What only goes on when something is not as it should be is a condition, `when shop.mugs < 3 as owner`
+```
+
+A `when` that puts right what it waits for is no such ring: it restocks, and the condition holds no more. One that does not is
+stopped after 32 in a row.
+
 ### Hands on the queue
+
+A queue is worked by runs, and looked after by its operator with these. One that says `for clerk, manager` is worked by people too:
+[Work given to people](ch11-08-people.md#a-queue-that-people-work).
 
 | | Command line | Server |
 |---|---|---|
 | queues, what is in each state, and the owner | `leash carried <program>` | `GET /carried` |
 | the items of a queue, who handled each last, with history | `leash carried <program> <queue> [state]` (`overdue` and `aside` too) | `GET /carried/{queue}[?state=]` |
-| hand work in from outside | `… <queue> add JSON [until DATE]` | `POST /carried/{queue}` |
+| hand work in from outside | `… <queue> add JSON [replacing] [until DATE] [due DATE] [expires MOMENT] [priority high]`; it expires as the queue says where it says nothing | `POST /carried/{queue}` `{"item": …, "until"?, "due"?, "expires"?, "priority"?, "reason"?, "replacing"?}`; any other field is refused |
 | let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` (or `/carried/{queue}`: every item of it, open and closed) |
+| drop each item that is so, open or closed | `… <queue> drop --where 'kind == "old" && state == "ready"'` | `DELETE /carried/{queue}?where=…` |
+| take, pass on, note, by a person of a queue `for` them | `… <queue> take ID`, `pass ID NAME`, `note ID "…"`, with `--as` and `--who` | `POST /carried/{queue}/{id}/take\|pass\|note` |
+
+An item that a run holds is closed by the operator only once it is released, so that two do not write over each other.
 
 In a test, `expect fixes.first.state == "done"` reads the queue as a list of
-its items, each with its fields and `id`, `state`, `attempts`, `failed`, `aside` and `reason`.
+its items, each with its fields and `id`, `state`, `by`, `attempts`, `failed`, `aside` and `reason`.
+
+**How an item came here** is `received(j)`, in the loop that takes it: who put it on the queue, when, and by which signals and queues it came
+([Where a signal has been](ch11-01-signals.md#where-a-signal-has-been-trail)).
 
 ## Work shared by several workflows
 
@@ -586,12 +907,82 @@ Shared notes are notes in all else, held to the same rules:
 - Each write is a line `note.written`, untrusted text is refused unless the
   note says `untrusted`, and the `policy` keeps and redacts them as it does
   a workflow's own.
+- A workflow that keeps [one run for each](ch11-07-one-for-each.md) keeps its own notes for each; a
+  shared set is one for all of them.
 - `leash notes <program> care`, `GET /notes/care` and `PUT
   /notes/care/{name}` show and edit them; `given care.week = 12` and `expect
   care.week == 0` in a test.
-- A workflow that another `run`s may not use them, and the set's name is a
-  name of the program: no workflow, queue, figure, signal, input or note may
+- A workflow that another `run`s may use them too: it reads them as it
+  begins, on a line `notes.read`. (It may not keep notes of its own.)
+- The set's name is a name of the program: no workflow, queue, figure, signal, input or note may
   have it.
+
+### The data of one case: `per run`
+
+What is known of a claim grows as it is handled, and every part of the handling asks after it. Handed from
+workflow to workflow, as inputs and results, it is written out again at each step. `per run` after the name
+of the set gives each run its own, and all the workflows it plays have the same before them:
+
+*Listing 12-17b: one claim, whoever handles it (main.leash)*
+
+```leash
+use roles { owner, adjuster }
+
+// What is known of this claim, for every part of its handling.
+notes claim per run {
+  stage: Text = "received"
+  found: List<Text> = []
+}
+
+workflow inspect(part: Text) -> Text {
+  ask adjuster -> seen: Text { label: "What is broken?"  show: part }
+  note claim.found += "{part}: {seen}"
+  return seen
+}
+
+workflow decide() -> Bool {
+  ask adjuster -> pay: Bool { label: "Pay for this?"  show: claim }
+  note claim.stage = if pay { "paid" } else { "refused" }
+  return pay
+}
+
+main(parts: List<Text>) -> Text {
+  parallel {
+    for p in parts { run inspect(p) -> seen }
+    workflow warn() -> told: Bool {
+      wait until claim.found.len >= 2 timeout 30d
+      say "a large one: {claim.found.join(", ")}"
+      return true
+    }
+  }
+  run decide() -> paid
+  return "{claim.stage}, after {claim.found.len} part(s)"
+}
+
+test "every part of the handling has the same claim before it" {
+  run main(parts: ["roof", "wall", "door"]) as owner
+  answer seen when part == "roof" with provide "two tiles" as adjuster
+  answer seen when part == "wall" with provide "a crack" as adjuster
+  answer seen when part == "door" with provide "nothing" as adjuster
+  answer pay with provide true as adjuster
+  expect said "a large one: roof: two tiles, wall: a crack"
+  expect claim.stage == "paid"
+  expect result == "paid, after 3 part(s)"
+}
+```
+
+- A run begins with the notes as they are declared, and nobody else reads or writes them: not the next run,
+  and not one it begins with `spawn` or `begin again`, which are cases of their own and are given what they need.
+- Every workflow it plays, by `run` or as a tool of an agent, reads them as they stand when it begins, and
+  what it wrote is read after it. Branches read their own while they are side by side, and two that write one
+  note fail, in a test too, unless each does it inside a `hold`. `+=` adds up what
+  all of them write, and `wait until` waits for what another writes, as `warn` does here.
+- They are on the run's journal and on no board. A run that is played on in another process goes on with
+  them, `leash status RUN.jsonl` shows them (`notes`, in JSON), and a [fork](ch15-01-runs.md) has them
+  as they stood at its step.
+- They need no lock and no `given`, and begin no run by `when` or `on change`: the compiler says so.
+
+What the program is to know of a customer from one case to the next is a [memory](ch12-01-memory.md).
 
 ### Whose work it is: `owned by`
 
@@ -715,7 +1106,7 @@ and nothing else on the right, so that each look is one line on record.
 ### Work items: priority, due, next, evidence
 
 An item is more than a value waiting. `add` and `defer` may say, on the same
-line, how urgent it is, when it is due, who has it, at what stage it is and
+line, how urgent it is, when it is due, who is to do it, at what stage it is and
 what is to be done next; `close` may say what proves it is done:
 
 ```leash,fragment
@@ -726,6 +1117,8 @@ mark fixes f stage "waiting for parts" next "call the supplier"
 
 `priority` is one of `urgent`, `high`, `normal` (the default) and `low`.
 `due` is a date (`due "2026-12-20"`), or a time from now (`due in 2d`).
+`assign` writes a name on it, an agent (`ops`), a role (`manager`) or a person (`assign "ana"`): it is there to be
+read (`f.assignee`), and keeps nobody else from taking the item. A queue that is one agent's is [`owned by`](#whose-work-it-is-owned-by) it.
 `mark` changes them later, without taking the item. `evidence` is a text, or,
 with `evidence Photo` on the queue (`queue fixes: Fix by store evidence
 Photo`), a value of that type, checked as any other. Each is on record: the
@@ -737,6 +1130,60 @@ A workflow reads them on the item it took: `f.priority`, `f.due`,
 then the ones due first, then the oldest. An item past its date is
 `overdue` (`leash carried` writes `OVERDUE`); an item closed and then put
 again counts `reopened`.
+
+Two more clauses say a [signal](ch11-01-signals.md), once. `due in 2d else emit late(f)` says it when the item is due and still
+open; `then emit mended(f)` when it is closed, by a run or by a person. A workflow that listens begins, and a run that waits for the
+signal goes on.
+
+### Until when: `expires`
+
+Some work is worth nothing later: a code that is good for ten minutes, a table held until eight. `expires` says until when an
+item is for anybody:
+
+*Listing 12-36: what nobody took in time (main.leash)*
+
+```leash
+use roles { owner, driver }
+
+type Ride { id: Text, from: Text }
+queue rides: Ride by id expires in 2h to missed
+queue missed: Ride by id
+signal unserved: Ride
+
+workflow ask_for(ride: Ride, hurry: Bool = false) -> Text {
+  if hurry {
+    add rides ride expires in 10m else emit unserved(ride)
+  } else {
+    add rides ride
+  }
+  return ride.id
+}
+
+test "nobody came within ten minutes" {
+  run ask_for(ride: Ride { id: "R1", from: "station" }, hurry: true) as owner
+  later 11m
+  expect rides.first.state == "blocked"
+  expect rides.first.reason == "expired"
+  expect missed.first.state == "ready"
+  expect emitted unserved 1 times
+}
+
+test "without a hurry it has two hours" {
+  run ask_for(ride: Ride { id: "R2", from: "station" }) as owner
+  later 1h
+  expect rides.first.state == "ready"
+  expect missed.len == 0
+}
+```
+
+An item that nobody has in hand at that moment is closed, `blocked`, with the reason `expired`. What follows `else` is said
+once: `notify owner "..."`, `emit unserved(ride)`, or both. One that a run or a person holds then is left to them.
+
+The time may be worked out: `expires in ride.minutes * 1m`. On the queue, `expires in 2h` is said of every item that says no time of its own. `to missed` puts what has expired in another
+queue of the same items, where a person or another workflow finds it. `mark rides r expires in 1h` gives an item more time.
+
+`due` is the other time: a day by which it should be done. Past its `due` an item is late, and still to be done; past its
+`expires` it is nobody's.
 
 ### Handing over, with terms: `hand`
 
@@ -750,9 +1197,11 @@ hand fixes f to pricing within 1d done within 3d else notify owner "pricing did 
 The item is closed in `fixes` (its stage is `handed to pricing`) and put in
 `pricing`, with the terms. It is accepted when a workflow of the receiver
 takes it, not before. If a day passes and nobody has, the board says so,
-once: the item is `escalated`, made `urgent`, and the role to tell is named
-on it. `leash serve`, `leash tick` and the next `take` look at the terms; a
-run that plays again reads what its take saw. The receiver may also say no:
+once: the item is `escalated`, made `urgent`, and the role is told. With `else emit late(f)`, beside the
+`notify` or in its place, a signal says so to the program: the run that handed it over can wait for that, and do
+otherwise. So it goes when the item was taken and is not closed `done within` its time. `leash serve`, `leash tick` and the next
+`take` look at the terms, and in a test `later` does. What the item had goes with it: its priority, its date, its stage, what is to be
+done next and its evidence. The receiver may also say no:
 
 ```leash,fragment
 refuse pricing p "the outlet sets its own prices"
@@ -876,7 +1325,8 @@ north            ready     normal  (pricer) attempts 0  by desk    last: handed 
 ### Work figures: `figures()`
 
 The history of the items says how the work goes. `let w = fixes.figures()`
-gives a `CarriedFigures`: how many items are `open`, `ready`, `taken`,
+gives a `CarriedFigures`: how many items are `open`, `ready` (and of each priority: `ready_urgent`,
+`ready_high`, `ready_normal`, `ready_low`), `taken`,
 `done`, `blocked`, `overdue`, `reopened`, `escalated` and `handed_in`, and
 the mean minutes from put to taken (`take_minutes`), to closed
 (`close_minutes`) and from handed to accepted (`accept_minutes`). It is a
@@ -884,6 +1334,134 @@ step: the run plays again with the figures it read. `leash carried <program>
 --figures` and `GET /carried/figures` give them per queue and per owner, and
 how long approvals waited (by agent and by role, how many went to a backup,
 how many were not answered in time), read from the journals.
+
+## All of it, or none: `together`
+
+Each `add`, `close` and `note` above is kept by itself. That is enough where a run that stops goes on later: it does the rest
+then. It is not enough where another run must never see half of it, or where the second change may be refused after the first is
+kept. `together` keeps what its steps write as one change, and says its signals only then:
+
+*Listing 12-37: an order packed, whole (main.leash)*
+
+```leash
+use roles { owner, clerk }
+
+type Order { id: Text, sku: Text, count: Int }
+type Parcel { id: Text, order: Text }
+queue orders: Order by id
+queue parcels: Parcel by id
+notes shop { left: Int = 10 }
+signal packed: Order
+
+workflow pack() -> Int {
+  done = for o in orders.ready {
+    ensure o.count <= shop.left else "only {shop.left} left"
+    let parcel = uuid()
+    together {
+      close orders o done
+      note shop.left -= o.count
+      add parcels Parcel { id: parcel, order: o.id }
+      emit packed(Order { ...o })
+    }
+    yield parcel
+  }
+  return done.len
+}
+
+workflow label(o: Order) -> Text {
+  on signal packed as clerk
+  return "To {o.id}: {o.count} x {o.sku}"
+}
+
+test "one order" {
+  given queue orders has [{ id: "A7", sku: "lamp", count: 2 }]
+  run pack() as owner
+  expect result == 1
+  expect shop.left == 8
+  expect orders.first.state == "done"
+  expect parcels.first.order == "A7"
+  expect begun label 1 times
+}
+```
+
+Another run finds the order open and ten lamps left, or the order closed, eight left and a parcel to send; it finds nothing in
+between. If one step is refused, because the item is no longer this run's or another run has written the note since, none of
+it is kept, no signal goes out, and the block fails and names the step. Put a [`try`](ch10-01-on-fail.md) around it to begin
+again:
+
+```leash,fragment
+try {
+  let left = shop.left - o.count
+  together {
+    close orders o done
+    note shop.left = left
+  }
+} on fail { retry 3 backoff 1s }
+```
+
+In the block stand the steps that write to the board or say something: `add`, `defer`, `close`, `mark`, `hand`, `refuse`, `note`
+of shared notes and of a workflow's own, and `emit`; and `let`, `if` and `for` around them. A tool, an agent or a person cannot
+be taken back in this way, so a `call`, a `task` or an `ask` in the block is refused: do it before, and write what came of it in
+the block. For what a tool did, there is [`undo`](ch10-03-undo.md); alone under a `note`, an `add` or a `together`,
+[it puts back what they changed](ch10-03-undo.md#what-leash-keeps-it-puts-back-undo-alone) when the workflow fails later on.
+
+A run that stops right after the change goes on, finds that it was kept, and says the signals that were still to be said. They
+are said once, also where the run was cancelled in that moment. The journal has the line `together.kept`, then a line for each
+step.
+
+## A result used again: `reuse`
+
+Some work is the same from one run to the next: the same product page read
+again, the same sentence translated, the same question sorted. A task that
+says `reuse:` asks its agent once, and gives the result to every run that
+would have asked the same thing, for as long as it says:
+
+```leash
+use roles { owner }
+
+agent translator { provider: anthropic  model: "claude-haiku-5-5" }
+
+workflow main(lines: List<Text>, language: Text) -> List<Text> {
+  agent: translator
+  let out = for line in lines {
+    task translate -> said: Text {
+      goal: "Say this in {language}: {line}"
+      reuse: 90d
+      ensure said.len <= line.len * 2 + 20 else "about as long as the line"
+      on fail { retry 1  notify owner "a line was not translated" }
+    }
+    yield said
+  }
+  return out
+}
+
+test "a line said twice is translated once" {
+  run main(lines: ["Hello", "Goodbye", "Hello"], language: "French") as owner
+  task translate when line == "Hello" returns "Bonjour"
+  task translate when line == "Goodbye" returns "Au revoir"
+  expect result == ["Bonjour", "Au revoir", "Bonjour"]
+  expect event task.reused
+}
+```
+
+"The same" is strict. The task's own words, the model and its settings, every
+value the goal or a check reads, the passages a `knows:` found: change any of
+them, and the agent is asked. The checks the engine computes are looked at
+again on the result it finds, so a rule you tighten holds for old results too.
+
+The last 1000 results of each task are kept. `reuse: 90d at most 200` says another number, up to
+10000; the oldest go first.
+
+The compiler refuses `reuse:` where a result is not all the task gives. A
+task offered a tool that sends or books something would not do it the second
+time; give that to a `call` step after the task. A task that reads a
+`memory` people may ask to have erased cannot keep a copy of what it made of
+it.
+
+```bash
+$ leash reuse . --runs runs            # what is kept, from which run, until when
+$ leash reuse . clear translate        # forget it: the next run asks
+```
 
 ## How long it is all kept
 

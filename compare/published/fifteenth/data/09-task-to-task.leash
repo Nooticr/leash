@@ -1,0 +1,32 @@
+// Patterns 9, 27, 28: Determine Fuel Consumption needs the coordinates that Identify Shortest Route gives.
+// Each task is declared on its own, with names of its own; the workflow says what goes from one to the other.
+use roles { owner }
+
+agent navigator { provider: http  url: "http://agent.invalid" }
+
+type Point { x: Int, y: Int }
+
+task identify_shortest_route(places: List<Text>) -> coordinates: List<Point> {
+  goal: "The shortest route through {places.join(", ")}"
+  ensure coordinates.len >= places.len
+}
+task determine_fuel_consumption(track: List<Point>, per_leg: Int) -> litres: Int {
+  goal: "Litres for {track.len} points, {per_leg} a leg: {track.map(p => "{p.x}/{p.y}").join(" ")}"
+  ensure litres == (track.len - 1) * per_leg
+}
+
+workflow voyage(places: List<Text>) -> Int {
+  agent: navigator
+  on fail { retry 1  notify owner "no voyage"  abort }
+  run identify_shortest_route(places) -> route                       // given and handed out by value
+  run determine_fuel_consumption(track: route, per_leg: 7) -> fuel   // under another name in the receiver
+  return fuel
+}
+
+test "the coordinates reach the second task" {
+  run voyage(places: ["A", "B", "C"]) as owner
+  task identify_shortest_route returns [Point { x: 1, y: 1 }, Point { x: 2, y: 5 }, Point { x: 9, y: 9 }]
+  task determine_fuel_consumption when track.len == 3 returns 14
+  expect told determine_fuel_consumption "2/5"
+  expect result == 14
+}

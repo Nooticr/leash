@@ -1,0 +1,75 @@
+// M7: what each agent is given (all, a compaction, nothing), the size of what has gathered watched and cut, and the state kept on disk:
+// a run that is killed goes on, a person comes back days later, and only what is needed is kept.
+use roles { owner, analyst }
+
+agent base { provider: http  url: MODEL_URL  context: 16000
+  on fail { retry 1  notify owner "The study stopped"  abort } }
+agent reader    from base { system: "You read files and say what they hold." }
+agent condenser from base { model: "small"  system: "You shorten without losing a figure." }
+agent checker   from base { system: "You check how a finding was come by." }
+agent writer    from base { system: "You write." }
+agent namer     from base { system: "You find titles." }
+
+api files { url: SHOP_URL
+  tool open_file(name: Text) -> Text get "/files/{name}" "The text of a file."
+}
+policy {
+  keep journals 30d
+  redact emails after 7d
+}
+
+type Followup { study: Text, asks: Text }
+signal followup: Followup
+
+// What the study knows across its interactions: findings, not files.
+type Study { id: Text, findings: List<Text>, report: Text }
+memory studies: Study by id { keep 90d  erase on request }
+
+notes study per run { findings: List<Text> = []  sent: Int = 0 }
+
+main(id: Text, names: List<Text>, room: Int = 60) -> Text {
+  for name in names {
+    task read -> finding: Text { by: reader  goal: "What does `{name}` say of our question?"  tools: [open_file(name: name)]  requires: [open_file]
+      ensure finding.words <= 200 }
+    // all of it: how the finding was come by, call by call
+    task verify -> sound: Bool { by: checker  goal: "Is this finding borne out by what was read?\n{finding}\n\nHow it was come by:\n{work(read).log}"  unchecked: ok }
+    if sound { note study.findings += "{name}: {finding}" }
+    note study.sent += work(read).tokens_in + work(verify).tokens_in
+    // the size of what gathers is watched, and compacted
+    if study.findings.join(" ").words > room {
+      task condense -> short: List<Text> { by: condenser  goal: "Shorten these findings to half."  reads: [study]
+        ensure short.join(" ").words <= room / 2 else "at most half the room" }
+      note study.findings = short
+    }
+  }
+  // a compaction: the findings, not the files nor the talk
+  task write -> report: Text { by: writer  goal: "Write the report."  reads: [study]  ensure report.words >= 1 }
+  // nothing but its instruction
+  task name_it -> title: Text { by: namer  prompt: "A title of at most six words for: {report.first_words(12)}"  ensure title.words <= 6 }
+  remember studies(id) { findings: study.findings, report: report }
+  wait for signal followup where f.study == id timeout 10d -> f
+  if f == none { return "{title}\n{report}" }
+  task go_on -> more: Text { by: writer  goal: "{f.asks}"  reads: [report, study]  ensure more.words >= 1 }
+  return "{title}\n{more}"
+}
+
+test "each is given what it needs and no more; what gathers is cut when it grows" {
+  run main(id: "s-1", names: ["a", "b"], room: 12) as analyst
+  tool open_file returns "RAW FILE with a thousand figures"
+  task read calls open_file() then returns "sales went up nine percent in the north this year"
+  task verify returns true
+  task condense returns ["north +9%"]
+  task write returns "Sales are up in the north."
+  task name_it returns "Up north"
+  later 3d
+  signal followup(Followup { study: "s-1", asks: "And in the south?" })
+  task go_on returns "Not in the files."
+  expect told verify "RAW FILE"
+  expect !told write "RAW FILE"
+  expect told write "north +9%"
+  expect !told name_it "north +9%"
+  expect asked condenser 1 times
+  expect told go_on "Sales are up in the north."
+  expect result == "Up north\nNot in the files."
+  expect studies.first.findings == ["north +9%"]
+}

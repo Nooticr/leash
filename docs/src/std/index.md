@@ -22,12 +22,15 @@ checked by `leash check` and played by `leash test`.
 | Page | What it covers |
 |---|---|
 | [Text](text.md) | texts: size, case, searching, cutting, reading numbers, amounts and dates out of them, languages, IBANs, large texts; `Url`, `Audio`, `Image` and the other file types share its methods |
-| [Int](numbers.md) | whole numbers, why there is no `Float`, and how money is computed without one |
+| [Int](numbers.md) | whole numbers, why there is no `Float`, and how amounts are computed without one |
+| [Number](number.md) | numbers that need not be whole, a score or a rate, worked out in decimal |
+| [Money](money.md) | amounts with their currency, `18.50 EUR`: adding, converting, sharing them out, and limits on what is spent |
 | [Bool](bool.md) | `true` and `false`, `!`, `&&`, `\|\|` |
 | [List](list.md) | lists and every method on them: `map`, `filter`, `sort_by`, `group_by` and the rest |
 | [Map](map.md) | `Map<Text, T>`: values under texts, `get`, `with`, `to_map` and the rest; and when a record is better |
+| [Json](json.md) | any JSON value: read by its path, built, and sent to a tool as it is |
 | [Optional values](optional.md) | `T?`, `none`, `??`, `?.` and how the compiler keeps them apart |
-| [Time and durations](time.md) | dates as `YYYY-MM-DD` texts, `today`, and durations such as `3d` |
+| [Time and durations](time.md) | dates as `YYYY-MM-DD` texts, `today`, and the durations, `Duration`: `3d`, `1h30m` |
 | [Approval and other built-in types](builtin-types.md) | `Approval`, `Agent`, `Url`, `Audio`, `Image`, `Video`, `Document`, `Model3D`, `File` and tuples |
 | [Built-in functions](functions.md) | `range`, `json_at`, `Type.from_csv`, `read`… and the engine's tools (`calc`, `word_count`…) |
 
@@ -192,6 +195,31 @@ test "to_json quotes a text" {
   expect [1].to_json == "[\n  1\n]"
 }
 ```
+
+### `to_xml(self, root: Text) -> Text`
+
+The value written as XML, inside an element called `root`: each field of a record, and each key of a
+map, as an element of its name, a list as its element once for each item, `none` left out. A key that begins with `@` is an
+attribute, and `#text` the words of the element itself. A name that XML cannot have stops the run, and so does a list with no field around it.
+
+```leash
+type Line { sku: Text, qty: Int }
+type Order { id: Text, line: List<Line>, note: Text? }
+
+main(id: Text) -> Text {
+  return Order { id: id, line: [Line { sku: "a & b", qty: 2 }], note: none }.to_xml("order")
+}
+
+test "to_xml writes the fields as elements" {
+  run main(id: "A-7")
+  expect result == "<order><id>A-7</id><line><sku>a &amp; b</sku><qty>2</qty></line></order>"
+  expect Map { "@id": "7", "#text": "open" }.to_xml("state") == "<state id=\"7\">open</state>"
+  expect Order.from_xml(result).line.at(1)?.qty == 2
+}
+```
+
+A tool of a service [sends its inputs so](../ch08-01-declaring.md#a-service-that-speaks-xml-as-xml) by itself.
+[`Type.from_xml(text)`](functions.md#typefrom_xmltext-text---type) reads one.
 
 ### `vouch(self, why: Text) -> T`
 

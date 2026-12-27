@@ -1,0 +1,34 @@
+use roles { owner }
+/// A container, through the machine's own docker: every option is an argument of it.
+tools box { allow: [docker]  paths: any  timeout: 2m }
+workflow hello(name: Text = "one") -> Text {
+  call docker(args: ["run", "--rm", "--name", name, "--pull", "missing", "-p", "8080:80", "-v", "/data:/data", "-e", "FOO=BAR", "alpine", "echo", "Hello"]) -> out: Text
+  return out.trim
+}
+/// lifetime `eventually, after 5m`: taken away later, by the program
+workflow kept(name: Text = "two") -> Text {
+  call docker(args: ["run", "--name", name, "alpine", "echo", "Hello"]) -> out: Text
+  parallel { say out.trim } and {
+    wait 5m
+    call docker(args: ["rm", "-f", name])
+  }
+  return out.trim
+}
+test "a container is run with its options" {
+  run hello() as owner
+  tool docker returns "Hello\n"
+  expect called docker(args: ["run", "--rm", "--name", "one", "--pull", "missing", "-p", "8080:80", "-v", "/data:/data", "-e", "FOO=BAR", "alpine", "echo", "Hello"])
+  expect result == "Hello"
+}
+test "taken away after five minutes, not before" {
+  run kept() as owner
+  tool docker returns "Hello\n"
+  later 4m
+  expect waiting
+}
+test "taken away after five minutes" {
+  run kept() as owner
+  tool docker returns "Hello\n"
+  later 5m
+  expect called docker(args: ["rm", "-f", "two"])
+}

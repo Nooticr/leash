@@ -16,8 +16,8 @@ that seems to change a text gives a new one and leaves the old one as it was.
 A text is written between double quotes. Inside it, `{...}` holds any
 expression, and its value is written in. A text between three quotes spans
 several lines; the margin its lines share is not part of it. `+` puts two
-texts end to end, and a text and any other value too (`"n=" + 3` is
-`"n=3"`).
+texts end to end; any other value is written into the text that holds it
+(`"n={3}"`, not `"n=" + 3`, which the compiler refuses).
 
 ```leash
 main(name: Text = "Ana", count: Int = 3) {
@@ -35,13 +35,13 @@ test "texts are made by quotes, braces and +" {
   run main()
   expect "Hello, {"Ana"}!" == "Hello, Ana!"
   expect "Dear " + "Ana" + "," == "Dear Ana,"
-  expect "n=" + 3 == "n=3"
+  expect "n={3}" == "n=3"
 }
 ```
 
-The escapes a text knows are `\n` (a new line), `\"` (a quote), `\\` (a
-backslash), and `\{` and `\}` (braces that hold no value). Any other
-backslash, `\t` included, is refused by the compiler.
+The escapes a text knows are `\n` (a new line), `\t` (a tab), `\r` (a carriage return, which the lines of a mail or of some CSV files end with, before `\n`), `\"` (a
+quote), `\\` (a backslash), and `\{` and `\}` (braces that hold no value).
+Any other backslash is refused by the compiler.
 
 Two texts are compared with `==` and `!=`, letter for letter, capitals
 included. They cannot be ordered: `<`, `>`, `<=` and `>=` take whole numbers
@@ -709,9 +709,10 @@ test "repeat" {
 
 ## Reading numbers and amounts
 
-Leash has no decimal numbers (see [Int](numbers.md)). An amount is held as a
-whole number of its smallest unit, cents for a euro. These methods read a
-number out of a text however a person or a model wrote it.
+These methods read a number out of a text, some as a machine writes it, some
+however a person or a model wrote it. An amount in a single currency may be
+held as a whole number of its smallest unit, cents for a euro; one that keeps
+its currency is a [`Money`](money.md).
 
 ### `to_int(self) -> Int?`
 
@@ -823,6 +824,30 @@ test "is_decimal" {
   expect "18".is_decimal(0)
   expect !"18.505".is_decimal(2)
   expect !"-1.5".is_decimal(2)
+}
+```
+
+### `to_number(self) -> Number?`
+
+The [`Number`](number.md) the text spells, as a program or a machine writes
+it: digits, perhaps a point and more digits, perhaps a sign in front and an
+exponent. `none` for anything else, spaces around it aside. A number written
+for people, with a comma or a currency, is read by
+[`to_scaled`](#to_scaledself-places-int---int) or by
+[`money_in`](money.md#reading-an-amount).
+
+```leash
+main(answer: Text = "0.87") {
+  say "{(answer.to_number ?? 0) > 0.8}"
+}
+
+test "to_number" {
+  run main()
+  expect "0.87".to_number == 0.87
+  expect "-3".to_number == -3
+  expect "1e-4".to_number == 0.0001
+  expect "1,340".to_number == none
+  expect "high".to_number == none
 }
 ```
 
@@ -1203,6 +1228,170 @@ test "iban_printed" {
 
 ---
 
+## Finding with a pattern
+
+A pattern is a regular expression, best written as a raw text, `r"..."`, where a backslash
+and a brace stand for themselves (`r"\d{4}"`). `(?i)` in front leaves capitals aside. A
+pattern written out is read by the compiler, which refuses one that cannot be read.
+
+| Method | What it gives |
+|---|---|
+| `matches(self, pattern: Text) -> Bool` | whether the pattern is found in it; `^` and `$` ask for the whole text |
+| `find_all(self, pattern: Text) -> List<Text>` | every piece it finds, in order; the first group `( )` of each, when the pattern has one |
+| `capture(self, pattern: Text) -> Text?` | what the first group holds where it is first found; the whole piece when it has no group |
+| `captures(self, pattern: Text) -> List<Text>` | every group where it is first found, or `[]` |
+| `replace_all(self, pattern: Text, with: Text) -> Text` | every piece put in place by `with`, where `$1`, `$2` are the groups |
+| `split_by(self, pattern: Text) -> List<Text>` | cut wherever the pattern is found |
+
+```leash
+main(mail: Text = "Orders PO-3101 and PO-77, due 2027-03-08.") {
+  say "orders {mail.find_all(r"PO-(\d+)").join(", ")}"
+  say mail.replace_all(r"(\d+)-(\d+)-(\d+)", "$3/$2/$1")
+}
+
+test "patterns" {
+  run main()
+  expect "PO-3101".matches(r"^PO-\d{4}$")
+  expect "PO-3101, PO-77".find_all(r"PO-(\d+)") == ["3101", "77"]
+  expect "due 2027-03-08".capture(r"(\d{4})-") == "2027"
+  expect "none here".capture(r"\d+") == none
+  expect "2027-03-08".captures(r"(\d+)-(\d+)") == ["2027", "03"]
+  expect "2027-03-08".replace_all(r"(\d+)-(\d+)-(\d+)", "$3/$2/$1") == "08/03/2027"
+  expect "a, b;c".split_by(r"[,;] *") == ["a", "b", "c"]
+}
+```
+
+---
+
+## Pieces, widths and encodings
+
+Counted in characters, not bytes. A place past the end is no error: what is there is given.
+
+| Method | What it gives |
+|---|---|
+| `slice(self, from: Int, n: Int) -> Text` | `n` characters from a place, counted from 1 |
+| `first_chars(self, n: Int) -> Text` | its first `n` characters, all of it when it is shorter |
+| `last_chars(self, n: Int) -> Text` | its last `n` characters |
+| `shortened(self, n: Int) -> Text` | at most `n` characters, ending in `…` when it was cut |
+| `pad_start(self, width: Int, with: Text) -> Text` | one character put in front, up to a width |
+| `pad_end(self, width: Int, with: Text) -> Text` | the same, behind |
+| `capitalized(self) -> Text` | its first letter a capital |
+| `line_count(self) -> Int` | how many lines it has; 0 for no text |
+| `sha256(self) -> Text`, `sha384(self) -> Text`, `sha512(self) -> Text` | its hash, in hexadecimal, of its UTF-8 bytes |
+| `sha1(self) -> Text`, `md5(self) -> Text` | the same with two old ones, for a service that asks for them. They do not tell whether a text was changed: another text with the same hash can be made |
+| `to_base64(self) -> Text`, `from_base64(self) -> Text?` | in base64, and back; `none` when it is not base64 of a text |
+| `url_encoded(self) -> Text`, `url_decoded(self) -> Text?` | written to go in a web address, and back |
+
+```leash
+main(title: Text = "quarterly report") {
+  say title.capitalized
+  say title.shortened(10)
+}
+
+test "pieces, widths and encodings" {
+  run main()
+  expect "Leash".slice(2, 3) == "eas"
+  expect "Leash".first_chars(2) == "Le"
+  expect "Leash".last_chars(2) == "sh"
+  expect "Hi".first_chars(10) == "Hi"
+  expect "quarterly report".shortened(10) == "quarterly…"
+  expect "7".pad_start(3, "0") == "007"
+  expect "ab".pad_end(4, ".") == "ab.."
+  expect "leash".capitalized == "Leash"
+  expect "one\ntwo".line_count == 2
+  expect "Leash".to_base64 == "TGVhc2g="
+  expect "TGVhc2g=".from_base64 == "Leash"
+  expect "a b&c".url_encoded == "a%20b%26c"
+  expect "a%20b".url_decoded == "a b"
+}
+```
+
+Dates and moments are texts too: `add_months`, `formatted`, `next_at` and the others are in
+[Dates and time](time.md).
+
+---
+
+## Written as HTML
+
+For a text that goes into a page ([routes](../ch15-02-serving.md#pages-and-calls-of-your-own-route)), or into a mail
+that is HTML. Whoever wrote the text, no tag of it is used by the page: it is shown.
+
+| Method | What it gives |
+|---|---|
+| `from_html(self) -> Text` | the other way: the words of a page, headings as `#`, lists, a table as Markdown writes one (`\| 9 \| 5 \|`, a row a line), a link as `text (address)`, no script and no style |
+| `escape_html(self) -> Text` | the text as it is, `& < > " '` written so that they are shown |
+| `to_html(self) -> Text` | read as Markdown: headings, lists, quotes, tables, code, bold, italic, links |
+
+```leash
+main(answer: Text = "# Hello") {
+  say "<main>{answer.to_html}</main>"
+}
+
+test "written as HTML" {
+  run main()
+  expect "a < b & c".escape_html == "a &lt; b &amp; c"
+  expect "**Three** nights".to_html == "<p><strong>Three</strong> nights</p>"
+  expect "<b>x</b>".to_html == "<p>&lt;b&gt;x&lt;/b&gt;</p>"
+  expect "<h1>Hours</h1><p>9 to 5 &amp; <i>late</i></p>".from_html.contains("9 to 5 & ")
+}
+```
+
+In `to_html` a link goes to an `http`, `https` or `mailto` address or to a place of the same site; any other is
+written without its address. A picture is written as a link to it, so that opening the page tells nobody.
+
+---
+
+## XML and feeds
+
+What a feed (RSS, Atom), a site map or an older service answers. An element is asked for by its name, as the document
+writes it (`dc:creator`, `pubDate`), however deep it stands.
+
+| Method | What it gives |
+|---|---|
+| `elements(self, name: Text) -> List<Text>` | each element of that name, written as it was: the same can be asked of it again. One inside another of its name is a part of that one |
+| `element(self, name: Text) -> Text?` | the words of the first, entities read (`&amp;`), `CDATA` opened, no spaces around; `none` when there is none |
+| `attribute(self, name: Text, key: Text) -> Text?` | what an attribute says, in the first element of that name that has it |
+
+```leash
+type Story { title: Text, link: Text, day: Text? }
+
+fn stories(feed: Text) -> List<Story> {
+  feed.elements("item").map(i => Story {
+    title: i.element("title") ?? "",
+    link:  i.element("link") ?? "",
+    day:   (i.element("pubDate") ?? "").to_date,
+  })
+}
+
+main(feed: Text) -> List<Story> {
+  return stories(feed)
+}
+
+test "two stories, the newest first" {
+  run main(feed: """
+    <rss><channel>
+      <title>Harbour news</title>
+      <item><title>Ferries &amp; trams</title><link>https://news.example/2</link>
+        <pubDate>Mon, 21 Dec 2026 10:00:00 GMT</pubDate></item>
+      <item><title><![CDATA[Quay 3 <b>closed</b>]]></title><link>https://news.example/1</link></item>
+    </channel></rss>
+  """)
+  expect result.len == 2
+  expect result.at(1)?.title == "Ferries & trams"
+  expect result.at(1)?.day == "2026-12-21"
+  expect result.at(2)?.title == "Quay 3 <b>closed</b>"
+  expect "<entry><link href='https://b.example/1'/></entry>".attribute("link", "href") == "https://b.example/1"
+}
+```
+
+A document whose form you know is read whole, as a value of a type, with [`Type.from_xml(text)`](functions.md#typefrom_xmltext-text---type).
+
+Nothing a document names is fetched, and an entity it declares for itself stands as it is written. What is not well
+formed is read as far as it goes. Words of HTML in an element are read with
+[`from_html`](#written-as-html). What came from outside stays `untrusted`, element by element.
+
+---
+
 ## Large texts
 
 A long text to read is read in pieces; a long text to write is held by its
@@ -1224,6 +1413,26 @@ test "paragraphs" {
   run main()
   expect "a\n\n\nb\nc".paragraphs == ["a", "b\nc"]
   expect "".paragraphs == []
+}
+```
+
+### `sentences(self) -> List<Text>`
+
+The sentences of the text, in order, each with the mark it ends with. The
+end of a line ends a sentence too. A point that ends none does not cut:
+`Dr. Smith`, `3.5`, `e.g. this`. Right after a task, `for s in
+reply.sentences as it comes` goes through them [while the model
+writes](../ch03-05-control-flow.md#an-answer-as-it-is-written).
+
+```leash
+main(reply: Text = "It is late. Dr. Lee left at 6.30! Call tomorrow") {
+  for s in reply.sentences { say s }
+}
+
+test "sentences" {
+  run main()
+  expect "It is late. Dr. Lee left at 6.30! Call tomorrow".sentences == ["It is late.", "Dr. Lee left at 6.30!", "Call tomorrow"]
+  expect "".sentences == []
 }
 ```
 
@@ -1263,11 +1472,15 @@ test "section reads under a heading" {
 }
 ```
 
-### `pieces(self, n: Int) -> List<Text>`
+### `pieces(self, n: Int, again: Int = 0) -> List<Text>`
 
 The text cut into pieces of at most `n` words. Paragraphs are kept whole and
 put together while they fit; one too long alone is cut between its lines, and
 a line too long alone between its words. `n` below 1 stops the run.
+
+With a second number, each piece begins with the last so many words of the one
+before it, those counted in its `n`: what is said across a cut then stands whole in
+one of them, which is what a search by meaning wants of what it is given.
 
 ```leash
 main(doc: Text = "a b c\n\nd e\n\nf") {
@@ -1278,6 +1491,7 @@ test "pieces keeps paragraphs whole where it can" {
   run main()
   expect "a b c\n\nd e\n\nf".pieces(3) == ["a b c", "d e\n\nf"]
   expect "a b c d e".pieces(2) == ["a b", "c d", "e"]
+  expect "a b c d e f g".pieces(4, 1) == ["a b c", "c d e f", "f g"]
 }
 ```
 

@@ -5,7 +5,9 @@
 //! start and end of a month or a week, the week's number, a date written
 //! another way, and a moment moved, measured and read in a time zone.
 
-use chrono::{DateTime, Datelike, Duration, NaiveDate, SecondsFormat, Utc, Weekday};
+use chrono::{
+    DateTime, Datelike, Duration, NaiveDate, NaiveTime, SecondsFormat, TimeZone, Utc, Weekday,
+};
 use serde_json::Value;
 
 /// The methods this module answers, on a text.
@@ -24,11 +26,23 @@ pub const NAMES: &[&str] = &[
     "iso_week",
     "formatted",
     "is_moment",
+    "add_ms",
+    "add_seconds",
     "add_minutes",
     "add_hours",
     "minutes_until",
+    "seconds_until",
+    "ms_until",
+    "time_until",
+    "later_by",
+    "to_duration",
+    "is_before",
     "day_in",
     "time_in",
+    "moment_at",
+    "next_at",
+    "is_cron",
+    "next_cron",
 ];
 
 const MONTHS: [&str; 12] = [
@@ -63,8 +77,13 @@ fn iso(d: NaiveDate) -> Value {
     Value::String(d.format("%Y-%m-%d").to_string())
 }
 
+/// To the second, or to the millisecond where it does not fall on one.
 fn stamp(d: DateTime<Utc>) -> Value {
-    Value::String(d.to_rfc3339_opts(SecondsFormat::Secs, true))
+    let to = match d.timestamp_subsec_millis() {
+        0 => SecondsFormat::Secs,
+        _ => SecondsFormat::Millis,
+    };
+    Value::String(d.to_rfc3339_opts(to, true))
 }
 
 fn weekend(d: NaiveDate) -> bool {
@@ -94,6 +113,26 @@ fn zone(z: &str, name: &str) -> Result<chrono_tz::Tz, String> {
     z.parse::<chrono_tz::Tz>().map_err(|_| {
         format!("`.{name}`: `{z}` is not a time zone of the IANA database (\"Europe/Paris\")")
     })
+}
+
+/// An hour written `HH:MM`.
+fn hour(t: &str, name: &str) -> Result<NaiveTime, String> {
+    NaiveTime::parse_from_str(t.trim(), "%H:%M")
+        .map_err(|_| format!("`.{name}` takes an hour written HH:MM (\"09:30\"), not \"{t}\""))
+}
+
+/// The moment a day's clock says that hour in a zone: the first of two where
+/// the clock goes back over it, and where it jumps over it, the moment it does.
+fn moment_of(day: NaiveDate, at: NaiveTime, z: chrono_tz::Tz) -> Option<DateTime<Utc>> {
+    let mut local = day.and_time(at);
+    // No clock jumps by more than a day (Samoa left one out of its calendar).
+    for _ in 0..=24 * 60 {
+        if let Some(m) = z.from_local_datetime(&local).earliest() {
+            return Some(m.with_timezone(&Utc));
+        }
+        local = local.checked_add_signed(Duration::minutes(1))?;
+    }
+    None
 }
 
 /// A date written another way: `YYYY`, `YY`, `MMMM` (the month's name, in
@@ -220,6 +259,14 @@ pub fn call(name: &str, t: &str, args: &[Value]) -> Result<Value, String> {
         "iso_week" => Value::from(date(t, name)?.iso_week().week()),
         "formatted" => Value::String(formatted(date(t, name)?, text(0)?)),
         "is_moment" => Value::Bool(DateTime::parse_from_rfc3339(t.trim()).is_ok()),
+        "add_ms" | "add_seconds" => {
+            let n = int(0)?;
+            let by = match name {
+                "add_ms" => Duration::milliseconds(bounded(n, 300_000_000_000_000)?),
+                _ => Duration::seconds(bounded(n, 300_000_000_000)?),
+            };
+            stamp(moment(t, name)?.checked_add_signed(by).ok_or_else(far)?)
+        }
         "add_minutes" => {
             let n = bounded(int(0)?, 5_000_000_000)?;
             stamp(
@@ -241,6 +288,62 @@ pub fn call(name: &str, t: &str, args: &[Value]) -> Result<Value, String> {
             let b = moment(text(0)?, name)?;
             Value::from((b - a).num_minutes())
         }
+        "seconds_until" => {
+            let a = moment(t, name)?;
+            let b = moment(text(0)?, name)?;
+            Value::from((b - a).num_seconds())
+        }
+        "ms_until" => {
+            let a = moment(t, name)?;
+            let b = moment(text(0)?, name)?;
+            Value::from((b - a).num_milliseconds())
+        }
+        "time_until" => {
+            let other = text(0)?;
+            let ms = match (date(t, name), date(other, name)) {
+                (Ok(a), Ok(b)) => (b - a).num_milliseconds(),
+                _ => (moment(other, name)? - moment(t, name)?).num_milliseconds(),
+            };
+            Value::from(crate::span::shown(ms))
+        }
+        "later_by" => {
+            let by = crate::span::ms(&args[0])?;
+            match date(t, name) {
+                Ok(day) if by % 86_400_000 == 0 => {
+                    let days = Duration::days(by / 86_400_000);
+                    iso(day.checked_add_signed(days).ok_or_else(far)?)
+                }
+                Ok(_) => {
+                    return Err(format!(
+                        "`.later_by` moves a day by whole days, not by {}: a moment of it is `\"{t}\".moment_at(\"09:00\", \"Europe/Paris\")`",
+                        crate::span::shown(by)
+                    ))
+                }
+                Err(_) => {
+                    let by = Duration::milliseconds(bounded(by, 300_000_000_000_000)?);
+                    stamp(moment(t, name)?.checked_add_signed(by).ok_or_else(far)?)
+                }
+            }
+        }
+        "to_duration" => match crate::span::read(t) {
+            Some(_) => Value::from(t.trim()),
+            None => Value::Null,
+        },
+        // Two days, or two moments.
+        "is_before" => {
+            let other = text(0)?;
+            Value::Bool(match (date(t, name), date(other, name)) {
+                (Ok(a), Ok(b)) => a < b,
+                (Ok(_), Err(why)) if moment(other, name).is_err() => return Err(why),
+                (Err(why), Ok(_)) if moment(t, name).is_err() => return Err(why),
+                (Err(_), Err(_)) => moment(t, name)? < moment(other, name)?,
+                _ => {
+                    return Err(format!(
+                        "`.is_before` compares two days or two moments, not one of each: \"{t}\" and \"{other}\""
+                    ))
+                }
+            })
+        }
         "day_in" => {
             let z = zone(text(0)?, name)?;
             iso(moment(t, name)?.with_timezone(&z).date_naive())
@@ -253,6 +356,38 @@ pub fn call(name: &str, t: &str, args: &[Value]) -> Result<Value, String> {
                     .format("%H:%M")
                     .to_string(),
             )
+        }
+        "moment_at" => {
+            let day = date(t, name)?;
+            let z = zone(text(1)?, name)?;
+            stamp(moment_of(day, hour(text(0)?, name)?, z).ok_or_else(far)?)
+        }
+        "next_at" => {
+            let now = moment(t, name)?;
+            let at = hour(text(0)?, name)?;
+            let z = zone(text(1)?, name)?;
+            let mut day = now.with_timezone(&z).date_naive();
+            loop {
+                let m = moment_of(day, at, z).ok_or_else(far)?;
+                if m > now {
+                    break stamp(m);
+                }
+                day = day.succ_opt().ok_or_else(far)?;
+            }
+        }
+        // One that no day ever fits (`0 0 31 2 *`) is a cron of nothing.
+        "is_cron" => Value::Bool(
+            crate::schedule::cron(t)
+                .is_ok_and(|c| crate::schedule::next_of(&c, chrono_tz::Tz::UTC, 0).is_some()),
+        ),
+        "next_cron" => {
+            let now = moment(t, name)?;
+            let when = text(0)?;
+            let c = crate::schedule::cron(when).map_err(|m| format!("`.next_cron`: {m}"))?;
+            let z = zone(text(1)?, name)?;
+            let at = crate::schedule::next_of(&c, z, now.timestamp_millis())
+                .ok_or_else(|| format!("`.next_cron`: no day fits `{when}`"))?;
+            stamp(Utc.timestamp_millis_opt(at).single().ok_or_else(far)?)
         }
         _ => return Err(format!("a text has no `.{name}`")),
     })
@@ -338,6 +473,87 @@ mod tests {
             ),
             json!("Monday 8 March 2027, 08/03/27")
         );
+    }
+
+    #[test]
+    fn the_next_time_a_clock_says_an_hour() {
+        let paris = json!("Europe/Paris");
+        let next = |m: &str, at: &str| ask("next_at", m, &[json!(at), paris.clone()]);
+        // 02:00 in Paris is 01:00 in UTC in winter, midnight in summer.
+        assert_eq!(
+            next("2027-01-01T23:30:00Z", "02:00"),
+            "2027-01-02T01:00:00Z"
+        );
+        assert_eq!(
+            next("2027-07-01T23:30:00Z", "02:00"),
+            "2027-07-02T00:00:00Z"
+        );
+        // At that very moment, it is the next day's.
+        assert_eq!(
+            next("2027-01-02T01:00:00Z", "02:00"),
+            "2027-01-03T01:00:00Z"
+        );
+        // On 28 March 2027 the clocks of Paris go from 02:00 to 03:00.
+        assert_eq!(
+            next("2027-03-27T23:00:00Z", "02:30"),
+            "2027-03-28T01:00:00Z"
+        );
+        // On 31 October they say 02:30 twice: the first, and once a day.
+        assert_eq!(
+            next("2027-10-30T23:00:00Z", "02:30"),
+            "2027-10-31T00:30:00Z"
+        );
+        assert_eq!(
+            next("2027-10-31T00:30:00Z", "02:30"),
+            "2027-11-01T01:30:00Z"
+        );
+        let at = |d: &str, h: &str| ask("moment_at", d, &[json!(h), paris.clone()]);
+        assert_eq!(at("2027-01-04", "09:00"), "2027-01-04T08:00:00Z");
+        for (h, z) in [
+            ("9h", "Europe/Paris"),
+            ("25:00", "Europe/Paris"),
+            ("09:00", "Paris"),
+        ] {
+            assert!(call("next_at", "2027-01-01T00:00:00Z", &[json!(h), json!(z)]).is_err());
+        }
+    }
+
+    #[test]
+    fn the_next_moment_of_a_cron_somebody_wrote() {
+        let next = |m: &str, c: &str, z: &str| ask("next_cron", m, &[json!(c), json!(z)]);
+        let m = "2027-01-01T23:30:00Z";
+        assert_eq!(next(m, "0 */2 * * *", "UTC"), "2027-01-02T00:00:00Z");
+        // The first of the month, at nine in Paris.
+        assert_eq!(next(m, "0 9 1 * *", "Europe/Paris"), "2027-02-01T08:00:00Z");
+        // Strictly after: the moment itself is not its own next.
+        let at = "2027-02-01T08:00:00Z";
+        assert_eq!(
+            next(at, "0 9 1 * *", "Europe/Paris"),
+            "2027-03-01T08:00:00Z"
+        );
+        // The hour the clocks skip in Paris is not there that night.
+        let march = "2027-03-27T12:00:00Z";
+        assert_eq!(
+            next(march, "30 2 * * *", "Europe/Paris"),
+            "2027-03-29T00:30:00Z"
+        );
+        for (c, yes) in [
+            ("*/15 9-17 * * mon-fri", true),
+            ("0 0 29 2 *", true),
+            ("0 0 31 2 *", false),
+            ("every day", false),
+            ("61 * * * *", false),
+            ("", false),
+        ] {
+            assert_eq!(ask("is_cron", c, &[]), json!(yes), "{c}");
+        }
+        for (c, z) in [
+            ("0 9 * *", "UTC"),
+            ("0 0 31 2 *", "UTC"),
+            ("0 9 * * *", "Paris"),
+        ] {
+            assert!(call("next_cron", m, &[json!(c), json!(z)]).is_err(), "{c}");
+        }
     }
 
     #[test]

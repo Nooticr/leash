@@ -1,0 +1,52 @@
+use roles { owner }
+agent m { provider: openai  url: MODEL_URL  model: "m"  key: MODEL_KEY  tries: 1 }
+
+failures again {
+  on fail unavailable, capability, transient { retry 3 backoff 300ms by 2 up to 2s jitter }
+  on fail { notify owner "{failed_tool} [{failure}] {failure_status} {failure_code}: {failure_reason}"  abort }
+}
+
+// one tool: a signature of the program's own, that the server is held to
+tools one {
+  url: ONE_URL
+  tool search(query: Text, limit: Int) -> Text reads "My own words: looks a thing up."
+}
+// some: by name (described by the server), and one with words of the program's own
+tools some {
+  url: SOME_URL
+  use: [weather]
+  reads: [weather]
+  tool stock(item: Text) -> Text reads "My own words: how many are left."
+}
+// all of them, whatever they are today, each after a yes
+tools every { url: EVERY_URL  use: all }
+
+policy { approve tool_call every.* by owner, refused skip "no"  approve tool_call some.stock by owner, refused skip "no" }
+
+workflow w_one(q: Text) -> Text {
+  call search(query: q, limit: 3) -> r: Text { on fail as again }
+  return r
+}
+workflow w_some(q: Text) -> Text {
+  agent: m
+  task t -> r: Text { goal: "{q}"  tools: [some.*]  ensure r.words <= 200  on fail as again }
+  return r
+}
+workflow w_all(q: Text) -> Text {
+  agent: m
+  task t -> r: Text { goal: "{q}"  tools: [every.*]  ensure r.words <= 200  on fail as again }
+  return r
+}
+test "gone for a moment, asked again" {
+  run w_one(q: "tea") as owner
+  tool search fails "404 no tool search" then fails "not connected" then returns "found"
+  later 1m
+  expect result == "found"
+}
+test "the whole box asks before each" {
+  run w_all(q: "x") as owner
+  task t calls anything(a: 1) then returns "ok"
+  tool anything returns "did"
+  answer t with approve
+  expect result == "ok"
+}

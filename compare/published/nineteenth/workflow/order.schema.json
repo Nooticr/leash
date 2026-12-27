@@ -1,0 +1,1 @@
+{"$defs":{"Order":{"type":"object","required":["id"],"properties":{"id":{"type":"string","pattern":"^A-[0-9]+$"},"n":{"type":"integer","minimum":1}},"additionalProperties":false}}}

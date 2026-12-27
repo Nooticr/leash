@@ -1,0 +1,252 @@
+// One run for each user account, for as long as the account lives.
+//
+//   account          the entity: one run per user, which hears commands one after the other
+//   update_profile,
+//   change_email,
+//   suspend,
+//   reactivate       an "update": says the command and waits for the account's answer
+//   delete           a "signal": says it, waits for nothing
+//   get_state        a "query"
+//   notify_user      the child workflow that writes to the user
+
+use roles { owner, app }
+
+type Profile { name: Text, bio: Text }
+
+type Status = "ACTIVE" | "SUSPENDED" | "DELETED"
+
+type State {
+  status: Status
+  profile: Profile?
+  pending_email: Text?
+  created_at: Text
+  updated_at: Text?
+  deleted_at: Text?
+}
+
+enum Order {
+  UpdateProfile(profile: Profile)
+  ChangeEmail(email: Text)
+  Suspend
+  Reactivate
+  Delete
+}
+
+type Command { id: Text, user: Text, order: Order }
+type Answer { id: Text, user: Text, error: Text? }
+type Validity { valid: Bool, why: Text? }
+type Handled { state: State, error: Text? }
+
+signal command: Command
+signal answered: Answer
+
+api users {
+  url: USERS_URL
+  timeout: 30s
+  tool validate_profile(name: Text, bio: Text) -> Validity reads post "/profiles/validate" "Says whether a profile is well made."
+  tool update_database(user: Text, name: Text, bio: Text) -> Text once put "/users/{user}/profile" "Keeps the profile of a user."
+  tool send_verification_email(user: Text, email: Text) -> Text once post "/users/{user}/verify" "Sends the mail that proves an address."
+  tool send_email(user: Text, template: Text) -> Text once post "/users/{user}/mail" "Sends a mail to a user."
+}
+
+workflow account(user: Text, state: State? = none, rounds: Int = 500) -> State {
+  one per user
+  shows State
+  access { run: [app, owner]  decide: [owner] }
+
+  let born = now()
+  let begun = state ?? State { status: "ACTIVE", created_at: born }
+  show begun
+
+  last = repeat until current.status == "DELETED" || round >= rounds {
+    let before = previous(current) ?? begun
+    wait for signal command where c.user == user timeout 90d -> c
+    let at = now()
+    handled = match c?.order {
+      none => { yield Handled { state: before } }
+      UpdateProfile(profile) => {
+        call validate_profile(name: profile.name, bio: profile.bio) -> checked: Validity? {
+          on fail transient { retry 2 backoff 1s }
+          on fail { notify owner "The profile of {user} was not checked: {failure_reason}"  skip }
+        }
+        done = if checked?.valid ?? false {
+          call update_database(user: user, name: profile.name, bio: profile.bio) -> saved: Text? {
+            on fail transient { retry 2 backoff 1s }
+            on fail { notify owner "The profile of {user} was not saved: {failure_reason}"  skip }
+          }
+          yield if saved == none { "The profile could not be saved" } else { "" }
+        } else {
+          yield checked?.why ?? "The profile could not be checked"
+        }
+        yield if done == "" {
+          Handled { state: State { ...before, profile: profile, updated_at: at } }
+        } else {
+          Handled { state: before, error: done }
+        }
+      }
+      ChangeEmail(email) => {
+        call send_verification_email(user: user, email: email) -> sent: Text? {
+          on fail transient { retry 2 backoff 1s }
+          on fail { notify owner "No verification mail for {user}: {failure_reason}"  skip }
+        }
+        yield if sent == none {
+          Handled { state: before, error: "The verification mail could not be sent" }
+        } else {
+          Handled { state: State { ...before, pending_email: email, updated_at: at } }
+        }
+      }
+      Suspend => {
+        if before.status == "ACTIVE" {
+          spawn notify_user(user, "suspended") -> child
+        }
+        yield Handled { state: if before.status == "ACTIVE" { State { ...before, status: "SUSPENDED", updated_at: at } } else { before } }
+      }
+      Reactivate => {
+        yield Handled { state: if before.status == "SUSPENDED" { State { ...before, status: "ACTIVE", updated_at: at } } else { before } }
+      }
+      Delete => {
+        yield Handled { state: State { ...before, status: "DELETED", deleted_at: at } }
+      }
+    }
+    let current = handled.state
+    show current
+    if c != none {
+      say "{user}: {c.order.is} -> {current.status} {handled.error ?? "ok"}"
+      emit answered(Answer { id: c.id, user: user, error: handled.error })
+    }
+    yield current
+  }
+
+  if last.status != "DELETED" { begin again(state: last) }
+
+  // Whoever spoke while the account was being deleted is told so, and not left waiting.
+  repeat until late == none {
+    wait for signal command where late.user == user timeout 1s -> late
+    if late != none {
+      emit answered(Answer { id: late.id, user: user, error: "User account is deleted" })
+    }
+  }
+  return last
+}
+
+workflow notify_user(user: Text, template: Text) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  call send_email(user: user, template: template) -> sent: Text {
+    on fail transient { retry 5 backoff 2s }
+    on fail { notify owner "{user} was not told: {failure_reason}"  abort }
+  }
+  return sent
+}
+
+workflow command_account(user: Text, order: Order) -> Text {
+  expose "/commands" as app { key: APP_KEY  wait: 30s }
+  access { run: [app, owner]  decide: [owner] }
+  let before = account.status(user)
+  if before.state == "none" { fail "There is no account {user}" }
+  if !before.alive { fail "User account is deleted" }
+  let id = uuid()
+  emit command(Command { id: id, user: user, order: order })
+  wait for signal answered where a.id == id timeout 5m -> a
+  if a == none {
+    let after = account.status(user)
+    if !after.alive { fail "User account is deleted" }
+    fail "The account {user} did not answer in time"
+  }
+  if a.error != none { fail "{a.error}" }
+  return "ok"
+}
+
+workflow get_state(user: Text) -> State? {
+  access { run: [app, owner]  decide: [owner] }
+  let a = account.status(user)
+  return a.shown
+}
+
+// ---- tests ----------------------------------------------------------------
+
+test "a life: profile, suspension, reactivation, deletion" {
+  run account(user: "u1") as app
+  clock "2027-01-10T08:00:00Z"
+  tool validate_profile returns { valid: true }
+  tool update_database returns "saved"
+  tool send_verification_email returns "sent"
+  signal command(Command { id: "a", user: "u1", order: UpdateProfile(Profile { name: "Ana", bio: "hi" }) })
+  signal command(Command { id: "b", user: "u1", order: ChangeEmail("ana@nord.example") })
+  signal command(Command { id: "c", user: "u1", order: Suspend })
+  signal command(Command { id: "d", user: "u1", order: Suspend })
+  signal command(Command { id: "e", user: "u1", order: Reactivate })
+  signal command(Command { id: "f", user: "u1", order: Delete })
+  signal command(Command { id: "g", user: "u1", order: Suspend })
+  later 1s
+  expect done
+  expect result.status == "DELETED"
+  expect result.profile?.name == "Ana"
+  expect result.pending_email == "ana@nord.example"
+  expect begun notify_user(user: "u1", template: "suspended")
+  expect begun notify_user 1 times
+  expect emitted answered 7 times
+}
+
+test "a profile that is refused fails that update, and the account lives on" {
+  run account(user: "u1") as app
+  tool validate_profile when name == "" returns { valid: false, why: "a name is needed" }
+  tool validate_profile when name != "" returns { valid: true }
+  tool update_database returns "saved"
+  signal command(Command { id: "a", user: "u1", order: UpdateProfile(Profile { name: "", bio: "" }) })
+  signal command(Command { id: "b", user: "u1", order: UpdateProfile(Profile { name: "Bo", bio: "" }) })
+  expect waiting
+  expect said "u1: UpdateProfile -> ACTIVE a name is needed"
+  expect called update_database 1 times
+}
+
+test "a long life begins again, and carries its state" {
+  run account(user: "u1", rounds: 2) as app
+  clock "2027-01-10T08:00:00Z"
+  tool validate_profile returns { valid: true }
+  tool update_database returns "saved"
+  signal command(Command { id: "a", user: "u1", order: UpdateProfile(Profile { name: "Ana", bio: "" }) })
+  signal command(Command { id: "b", user: "u1", order: Suspend })
+  expect done
+  expect begun account(user: "u1", rounds: 2, state: State {
+      status: "SUSPENDED", profile: Profile { name: "Ana", bio: "" }, created_at: "2027-01-10T08:00:00Z", updated_at: "2027-01-10T08:00:00Z" })
+}
+
+test "an update waits for the account's word" {
+  run command_account(user: "u1", order: Suspend) as app
+  given account("u1") running shows State { status: "ACTIVE", created_at: "2027-01-10T08:00:00Z" }
+  signal answered(Answer { id: "?", user: "u1" })
+  later 5m
+  expect failed "did not answer in time"
+}
+
+test "an update of a deleted account is refused" {
+  run command_account(user: "u1", order: Suspend) as app
+  given account("u1") done returns State { status: "DELETED", created_at: "2027-01-10T08:00:00Z" }
+  expect failed "User account is deleted"
+}
+
+test "the state is read without touching the account" {
+  run get_state(user: "u1") as app
+  given account("u1") running shows State { status: "SUSPENDED", created_at: "2027-01-10T08:00:00Z" }
+  expect result?.status == "SUSPENDED"
+}
+
+test "an update that is accepted" {
+  run command_account(user: "u1", order: Suspend) as app
+  given account("u1") running shows State { status: "ACTIVE", created_at: "2027-01-10T08:00:00Z" }
+  signal answered(Answer { id: "00000000-0000-7384-aa7b-6fc84012b3d6", user: "u1" })
+  expect result == "ok"
+}
+
+test "a service that is down fails that update only, and the owner is told" {
+  run account(user: "u1") as app
+  tool validate_profile fails "503 busy"
+  tool send_verification_email returns "sent"
+  signal command(Command { id: "a", user: "u1", order: UpdateProfile(Profile { name: "Ana", bio: "" }) })
+  signal command(Command { id: "b", user: "u1", order: ChangeEmail("a@b.example") })
+  expect waiting
+  expect said "u1: UpdateProfile -> ACTIVE The profile could not be checked"
+  expect said "u1: ChangeEmail -> ACTIVE ok"
+  expect notified owner "was not checked"
+  expect !called update_database
+}

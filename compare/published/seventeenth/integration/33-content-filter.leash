@@ -1,0 +1,40 @@
+// E33 Content Filter: only what matters is left, and a tree of repeating groups becomes a simple list.
+type Contact { name: Text, phone: Text }
+type Item    { sku: Text, count: Int, cents: Int }
+type Parcel  { tracking: Text, items: List<Item> }
+type Drop    { to: Text, parcels: List<Parcel> }
+type Order   { id: Text, customer: Contact, audit: Json, drops: List<Drop> }
+
+type Small { order: Text, customer: Text, total: Int }
+type Row   { order: Text, to: Text, sku: Text, count: Int }
+
+fn small(o: Order) -> Small = Small { order: o.id, customer: o.customer.name, total: items(o).sum_by(i => i.count * i.cents) }
+fn items(o: Order) -> List<Item> = o.drops.flat_map(d => d.parcels).flat_map(p => p.items)
+fn flat(o: Order) -> List<Row> =
+  o.drops.flat_map(d => d.parcels.flat_map(p => p.items.map(i => Row { order: o.id, to: d.to, sku: i.sku, count: i.count })))
+
+workflow filter(o: Order) -> Small { return small(o) }
+workflow flatten(o: Order) -> List<Row> { return flat(o) }
+
+// a message with no type: what does not matter is taken out by name, or what matters is kept
+workflow strip(m: Json) -> Json { return m.without("audit").without("customer.phone") }
+
+fn sample() -> Order = Order {
+  id: "o1", customer: Contact { name: "Ana", phone: "555" }, audit: { by: "x", trail: [1, 2] },
+  drops: [
+    Drop { to: "Rome", parcels: [Parcel { tracking: "T1", items: [Item { sku: "a", count: 2, cents: 100 }, Item { sku: "b", count: 1, cents: 50 }] }] },
+    Drop { to: "Oslo", parcels: [Parcel { tracking: "T2", items: [] }, Parcel { tracking: "T3", items: [Item { sku: "c", count: 3, cents: 10 }] }] }]
+}
+
+test "only the important items" {
+  run filter(o: sample())
+  expect result == Small { order: "o1", customer: "Ana", total: 280 }
+}
+test "the tree, flat" {
+  run flatten(o: sample())
+  expect result == [Row { order: "o1", to: "Rome", sku: "a", count: 2 }, Row { order: "o1", to: "Rome", sku: "b", count: 1 }, Row { order: "o1", to: "Oslo", sku: "c", count: 3 }]
+}
+test "the rest is left as it was" {
+  run strip(m: { id: "o1", customer: { name: "Ana", phone: "555" }, audit: { by: "x" }, total: 280 })
+  expect result == { id: "o1", customer: { name: "Ana" }, total: 280 }
+}

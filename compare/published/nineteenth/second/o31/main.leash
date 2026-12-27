@@ -1,0 +1,13 @@
+use roles { owner }
+type Cfg { pause: Duration }
+workflow inline() -> Text { let a = now()  wait 1d2h3m4s500ms  let b = now()  return "{(b.to_text)}" }
+workflow worked(cfg: Cfg, n: Int) -> Text { wait cfg.pause * n  return "done" }
+workflow text(p: Text) -> Text { wait p.to_duration ?? 0s  return "done" }
+workflow month(day: Text) -> Text { wait until day.add_months(1)  return today }
+workflow two() -> Text { say "one"  wait 6s  say "two"  return "end" }
+test "a day and a bit" { run worked(cfg: { pause: "PT12H" }, n: 2) as owner  later 23h  expect waiting }
+test "a day and a bit, over" { run worked(cfg: { pause: "PT12H" }, n: 2) as owner  later 24h  expect result == "done" }
+test "ISO 8601 in a text" { run text(p: "P1DT2H") as owner  later 25h  expect waiting }
+test "ISO 8601 in a text, over" { run text(p: "P1DT2H") as owner  later 26h  expect result == "done" }
+test "a month" { clock "2027-01-31T09:00:00Z"  run month(day: "2027-01-31") as owner  later 27d expect waiting }
+test "a month, over" { clock "2027-01-31T09:00:00Z"  run month(day: "2027-01-31") as owner  later 28d expect done }

@@ -1,0 +1,56 @@
+use roles { owner }
+
+type Made { title: Text, words: Int, note: Text? }
+
+workflow node_1(topic: Text) -> Made { return Made { title: "On {topic}", words: 120 } }
+workflow node_2(topic: Text) -> Made { return Made { title: "More on {topic}", words: 300, note: "long" } }
+/// Its inputs have other names than what they are given, and one has a value of its own.
+workflow print(heading: Text, size: Number, style: Text = "plain", remark: Text = "none") -> Text {
+  return "{heading}/{size}/{style}/{remark}"
+}
+
+// an output to an input of another name, an Int to a Number, a static value, a default
+workflow edges(topic: Text) -> Text {
+  run node_1(topic) -> m
+  run print(heading: m.title, size: m.words, style: "bold") -> p
+  return p
+}
+// two outputs into one input: whichever branch was played
+workflow either(topic: Text, long: Bool) -> Text {
+  made = if long { run node_2(topic) -> a  yield a } else { run node_1(topic) -> b  yield b }
+  run print(heading: made.title, size: made.words, remark: made.note ?? "nothing said") -> p
+  return p
+}
+// the last one that was executed wins, as a public variable: 1 is always played, 2 perhaps
+workflow last_wins(topic: Text, again: Bool) -> Text {
+  run node_1(topic) -> first
+  made = if again { run node_2(topic) -> second  yield second } else { yield first }
+  run print(heading: made.title, size: made.words) -> p
+  return p
+}
+// a loop back into an earlier input: the start gives it first, then each round
+workflow looped(start: Int) -> Int {
+  end = repeat up to 5 until n >= 100 {
+    let n = (previous(n) ?? start) * 3
+    yield n
+  }
+  return end
+}
+// the same with an arrow, and a default for the first time
+workflow arrows() -> Text {
+  r = stages {
+    make { run node_1("tea") -> m  go to show(title: m.title) }
+    show(title: Text, seen: Int = 0) {
+      if seen == 0 { run node_2("tea") -> m  go to show(title: m.title, seen: 1) }
+      yield "{title} {seen}"
+    }
+  }
+  return r
+}
+test "edges" { run edges(topic: "tea") as owner  expect result == "On tea/120/bold/none" }
+test "one branch" { run either(topic: "tea", long: true) as owner  expect result == "More on tea/300/plain/long" }
+test "the other" { run either(topic: "tea", long: false) as owner  expect result == "On tea/120/plain/nothing said" }
+test "the last wins" { run last_wins(topic: "tea", again: true) as owner  expect result == "More on tea/300/plain/none" }
+test "there was only the first" { run last_wins(topic: "tea", again: false) as owner  expect result == "On tea/120/plain/none" }
+test "loop" { run looped(start: 2) as owner  expect result == 162 }
+test "arrows" { run arrows() as owner  expect result == "More on tea 1" }

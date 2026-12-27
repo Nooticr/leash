@@ -37,7 +37,7 @@ kept in a repository of its own, under a name: `package support from
 written in `packages.lock`; every other command reads what was fetched and
 nothing else.
 
-This chapter has three sections:
+This chapter has four sections:
 
 - [Files and modules](ch13-01-files.md): splitting a program into files,
   `public` and `private`, the single-declaration shortcut, and `import` of
@@ -47,6 +47,9 @@ This chapter has three sections:
   and serving an organisation.
 - [Packages](ch13-03-packages.md): `package`, `leash fetch`, `packages.lock`,
   and what a package brings and keeps for itself.
+- [Documents kept at an address](ch13-04-documents.md): a schema, a service's
+  document, a prompt or a script that is kept on a server, fetched once and
+  held to what it was.
 
 The examples are
 [`examples/modules`](https://github.com/nooticr/leash/tree/main/examples/modules/),

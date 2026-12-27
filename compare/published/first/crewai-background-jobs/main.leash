@@ -1,0 +1,302 @@
+// Jobs behind a conversation:
+// https://docs.crewai.com/en/guides/flows/conversational-flows
+// ("Experimental jobs spanning conversational turns", "queued background replies")
+//
+// The person goes on talking while reports are written in runs of their own.
+// Each stage a job ends is kept, even when a later one fails. A finished
+// report is announced once, when nobody is speaking; not when the person has
+// had it already or wants it no more; and not after the conversation is over.
+
+use roles { person }
+
+agent host {
+  provider: openai
+  model:    "gpt-5.2"
+  key:      OPENAI_API_KEY
+  system:   "You talk with one person. Reports are written in the background; say where they stand only when asked."
+}
+
+agent worker from host { system: "You collect facts and write short reports." }
+
+type Kind = "started" | "stage_completed" | "completed" | "failed"
+type Status = "queued" | "running" | "completed" | "failed"
+type Settled = "pending" | "completed" | "interrupted" | "skipped" | "failed"
+
+type Update { chat: Text, job: Text, seq: Int, kind: Kind, stage: Text, notes: List<Text>, answer: Text, error: Text }
+type Job { id: Text, topic: Text, turn: Int, seq: Int, status: Status, stage: Text, notes: List<Text>, answer: Text, error: Text }
+type Delivery { job: Text, status: Settled, why: Text }
+type Line { by: Text, text: Text }
+type Floor { recording: Bool, playback: Bool, muted: Bool, seq: Int }
+type Session { jobs: List<Job>, deliveries: List<Delivery>, lines: List<Line>, floor: Floor, unwanted: List<Text>, over: Bool }
+
+type Activity { chat: Text, seq: Int, recording: Bool, playback: Bool, muted: Bool }
+type Receipt { chat: Text, job: Text, status: Settled }
+type Closed { chat: Text }
+
+signal job_update: Update
+signal activity: Activity     // what the client says of the microphone and the speaker
+signal receipt: Receipt       // the client has played an announcement, or was cut short
+signal chat_closed: Closed
+
+enum Happened {
+  Typed(text: Text?)
+  Worked(update: Update?)
+  Moved(what: Activity?)
+}
+
+enum Route {
+  Report(topic: Text)     /// the person wants a report written
+  Summary(job: Text)      /// the person asks for the answer of a finished report
+  Forget(job: Text)       /// the person wants that report no more
+  Talk                    /// anything else, where jobs stand included
+}
+
+// An update that is foreign, stale, sent twice or past the end changes nothing.
+fn applied(jobs: List<Job>, u: Update) -> List<Job> = jobs.map(j =>
+  if j.id != u.job || u.seq <= j.seq || j.status == "completed" || j.status == "failed" { j }
+  else {
+    Job {
+      ...j
+      seq: u.seq
+      status: if u.kind == "completed" { "completed" } else if u.kind == "failed" { "failed" } else { "running" }
+      stage: u.stage
+      notes: if u.kind == "stage_completed" { u.notes } else { j.notes }
+      answer: if u.kind == "completed" { u.answer } else { j.answer }
+      error: u.error
+    }
+})
+
+fn settled(ds: List<Delivery>, job: Text, status: Settled, why: Text) -> List<Delivery> =
+  ds.map(d => if d.job == job && d.status == "pending" { Delivery { job: job, status: status, why: why } } else { d })
+
+fn free(f: Floor) -> Bool = !f.recording && !f.playback && !f.muted
+
+/// Writes a report and says how far it is.
+workflow report(chat: Text, job: Text, topic: Text) -> Text {
+  agent: worker
+  access { run: [person] }
+  outcome = race {
+    written = for t in [topic] isolated as lost {
+      emit job_update(Update { chat: chat, job: job, seq: 1, kind: "started", stage: "collect", notes: [], answer: "", error: "" })
+      task collect -> notes: List<Text> {
+        goal: "Three facts on {t}"
+        ensure notes.len >= 1
+      }
+      emit job_update(Update { chat: chat, job: job, seq: 2, kind: "stage_completed", stage: "collect", notes: notes, answer: "", error: "" })
+      task compose -> answer: Text {
+        goal: "A report of two sentences on {t}, from these notes: {notes}"
+        ensure answer.words >= 5
+      }
+      emit job_update(Update { chat: chat, job: job, seq: 3, kind: "completed", stage: "compose", notes: notes, answer: answer, error: "" })
+      yield answer
+    }
+    if !lost.is_empty {
+      emit job_update(Update { chat: chat, job: job, seq: 4, kind: "failed", stage: "", notes: [], answer: "", error: "{lost}" })
+    }
+    yield written.first ?? "failed"
+  } or {
+    wait for signal chat_closed where c.chat == chat timeout 1h -> c
+    yield "closed"
+  }
+  return outcome
+}
+
+main(chat: Text = "c1") -> Session {
+  agent: host
+  access { run: [person]  decide: [person] }
+
+  turns = for n in range(1, 500) {
+    let s = previous(after) ?? Session { jobs: [], deliveries: [], lines: [], floor: Floor { recording: false, playback: false, muted: false, seq: 0 }, unwanted: [], over: false }
+
+    happened = race {
+      ask person -> typed: Text? { label: "You" }
+      yield Typed(typed)
+    } or {
+      wait for signal job_update where u.chat == chat timeout 1h -> u
+      yield Worked(u)
+    } or {
+      wait for signal activity where a.chat == chat && a.seq > s.floor.seq timeout 1h -> a
+      yield Moved(a)
+    }
+
+    heard = match happened {
+      Moved(what) => {
+        yield match what {
+          none => s
+          a => Session { ...s, floor: Floor { recording: a.recording, playback: a.playback, muted: a.muted, seq: a.seq } }
+        }
+      }
+      Worked(update) => {
+        yield match update {
+          none => s
+          u => Session {
+            ...s
+            jobs: applied(s.jobs, u)
+            // one announcement for each job that ended well
+            deliveries: if applied(s.jobs, u).any(j => j.id == u.job && j.status == "completed") && !s.deliveries.any(d => d.job == u.job) {
+              s.deliveries + [Delivery { job: u.job, status: "pending", why: "" }]
+            } else { s.deliveries }
+          }
+        }
+      }
+      Typed(text) => {
+        answered = if text == none { yield Session { ...s, over: true } } else {
+          let lines = s.lines + [Line { by: "person", text: text }]
+          let jobs = s.jobs
+          task route -> way: Route {
+            goal: "What does the person want? The conversation: {lines}\nThe reports: {jobs}"
+            ensure match way { Summary(job) => jobs.any(j => j.id == job && j.status == "completed"), Forget(job) => jobs.any(j => j.id == job), Report(t) => !t.is_blank, Talk => true } else "a report that is there"
+          }
+          turn = match way {
+            Report(topic) => {
+              let id = "{chat}-{n}"   // not uuid(): a test could not name it
+              spawn report(chat, id, topic) -> run_id
+              say "I am on it: {topic}"
+              yield Session { ...s, jobs: jobs + [Job { id: id, topic: topic, turn: n, seq: 0, status: "queued", stage: "", notes: [], answer: "", error: "" }], lines: lines + [Line { by: "host", text: "I am on it: {topic}" }] }
+            }
+            Summary(job) => {
+              let found = jobs.filter(j => j.id == job).map(j => j.answer).join("\n")
+              say found
+              yield Session { ...s, deliveries: settled(s.deliveries, job, "skipped", "covered"), lines: lines + [Line { by: "host", text: found }] }
+            }
+            Forget(job) => {
+              say "Forgotten."
+              yield Session { ...s, unwanted: s.unwanted + [job], deliveries: settled(s.deliveries, job, "skipped", "not wanted"), lines: lines + [Line { by: "host", text: "Forgotten." }] }
+            }
+            Talk => {
+              task chat_reply -> said: Text {
+                goal: "Answer the person. The conversation: {lines}\nThe reports: {jobs}"
+                ensure !said.is_blank
+              }
+              say said
+              yield Session { ...s, lines: lines + [Line { by: "host", text: said }] }
+            }
+          }
+          yield turn
+        }
+        yield answered
+      }
+    }
+
+    // The floor: one announcement, when nobody is speaking.
+    let next = heard.deliveries.find(d => d.status == "pending" && !heard.unwanted.contains(d.job))
+    after = match next {
+      none => { yield heard }
+      d => {
+        delivered = if heard.over || !free(heard.floor) { yield heard } else {
+          let text = heard.jobs.filter(j => j.id == d.job).map(j => "Your report on {j.topic} is ready: {j.answer}").join("")
+          say text
+          wait for signal receipt where r.chat == chat && r.job == d.job timeout 30s -> r
+          let how: Settled = match r { none => "failed", x => x.status }
+          yield Session { ...heard, deliveries: settled(heard.deliveries, d.job, how, "announced"), lines: heard.lines + [Line { by: "host", text: text }] }
+        }
+        yield delivered
+      }
+    }
+    yield after
+    if after.over { break }
+  }
+
+  // Closing: what was not announced never will be; the workers stop.
+  emit chat_closed(Closed { chat: chat })
+  let end = turns.last ?? Session { jobs: [], deliveries: [], lines: [], floor: Floor { recording: false, playback: false, muted: false, seq: 0 }, unwanted: [], over: true }
+  return Session { ...end, deliveries: end.deliveries.map(d => if d.status == "pending" { Delivery { job: d.job, status: "skipped", why: "closed" } } else { d }) }
+}
+
+fn news(seq: Int, kind: Kind) -> Update = Update { chat: "c1", job: "c1-1", seq: seq, kind: kind, stage: "collect", notes: if kind == "stage_completed" { ["Bees dance"] } else { [] }, answer: if kind == "completed" { "Bees dance to say where the flowers are." } else { "" }, error: if kind == "failed" { "the model did not answer" } else { "" } }
+
+test "the talk goes on while the report is written, then it is announced once" {
+  run main() as person
+  answer typed when n == 1 with provide "Write me a report on bees"
+  task route when n == 1 returns Report("bees")
+  signal job_update(news(1, "started"))
+  signal job_update(news(2, "stage_completed"))
+  answer typed when n == 4 with provide "What time is it?"
+  later 1s
+  task route when n == 4 returns Talk
+  task chat_reply returns "Tea time."
+  signal job_update(news(3, "completed"))
+  signal receipt(Receipt { chat: "c1", job: "c1-1", status: "completed" })
+  signal job_update(news(3, "completed"))
+  answer typed when n == 7 with provide none
+  expect done
+  expect begun report
+  expect result.jobs.first.status == "completed"
+  expect result.jobs.first.notes == ["Bees dance"]
+  expect result.deliveries.len == 1
+  expect result.deliveries.first.status == "completed"
+  expect emitted chat_closed
+}
+
+test "a later stage fails: the notes are kept, nothing is announced" {
+  run main() as person
+  answer typed when n == 1 with provide "Write me a report on bees"
+  task route returns Report("bees")
+  signal job_update(news(2, "stage_completed"))
+  signal job_update(news(4, "failed"))
+  signal job_update(news(5, "completed"))
+  answer typed when n == 5 with provide none
+  expect done
+  expect result.jobs.first.status == "failed"
+  expect result.jobs.first.notes == ["Bees dance"]
+  expect result.deliveries.is_empty
+}
+
+test "the microphone is on: the announcement waits for it, and is cut short" {
+  run main() as person
+  answer typed when n == 1 with provide "Write me a report on bees"
+  task route returns Report("bees")
+  signal activity(Activity { chat: "c1", seq: 1, recording: true, playback: false, muted: false })
+  later 1s
+  signal job_update(news(3, "completed"))
+  later 1s
+  signal activity(Activity { chat: "c1", seq: 2, recording: false, playback: false, muted: false })
+  signal receipt(Receipt { chat: "c1", job: "c1-1", status: "interrupted" })
+  answer typed when n == 5 with provide none
+  expect done
+  expect result.deliveries.first.status == "interrupted"
+}
+
+test "the person asks for the answer first: it is not announced after" {
+  run main() as person
+  answer typed when n == 1 with provide "Write me a report on bees"
+  task route when n == 1 returns Report("bees")
+  signal activity(Activity { chat: "c1", seq: 1, recording: false, playback: false, muted: true })
+  later 1s
+  signal job_update(news(3, "completed"))
+  answer typed when n == 4 with provide "So, the bees?"
+  later 1s
+  task route when n == 4 returns Summary("c1-1")
+  signal activity(Activity { chat: "c1", seq: 2, recording: false, playback: false, muted: false })
+  answer typed when n == 6 with provide none
+  expect done
+  expect result.deliveries.first.why == "covered"
+}
+
+test "the talk ends while an announcement waits: it is never made" {
+  run main() as person
+  answer typed when n == 1 with provide "Write me a report on bees"
+  task route returns Report("bees")
+  signal activity(Activity { chat: "c1", seq: 1, recording: false, playback: true, muted: false })
+  later 1s
+  signal job_update(news(3, "completed"))
+  answer typed when n == 4 with provide none
+  expect done
+  expect result.deliveries.first.why == "closed"
+}
+
+test "the report itself: its last stage fails, and it says so" {
+  run report(chat: "c1", job: "c1-1", topic: "bees") as person
+  task collect returns ["Bees dance"]
+  task compose fails "500 internal error"
+  expect done
+  expect emitted job_update
+  expect result == "failed"
+}
+
+test "the report stops when the talk is over" {
+  run report(chat: "c1", job: "c1-1", topic: "bees") as person
+  task collect takes 60s returns ["Bees dance"]
+  signal chat_closed(Closed { chat: "c1" })
+  expect result == "closed"
+}

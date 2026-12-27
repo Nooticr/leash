@@ -23,10 +23,11 @@
 
 use crate::ast::{ApiTool, Endpoint, File, Type};
 use crate::egress::Rules;
+use crate::wire::Wire;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::io::Read;
-use std::net::{SocketAddr, ToSocketAddrs};
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 /// The engine's tools that reach the web.
@@ -43,7 +44,7 @@ const FILE_TIME: Duration = Duration::from_secs(120);
 /// How many characters of a page an agent is given.
 const MOST_TEXT: usize = 100_000;
 /// How many redirects are followed.
-const MOST_HOPS: usize = 5;
+pub(crate) const MOST_HOPS: usize = 5;
 /// How many results a search answers.
 const RESULTS: usize = 8;
 
@@ -93,8 +94,8 @@ thread_local! {
 
 /// Kept by the fence of a call, for a redirect to be held to the rules the
 /// first address was.
-pub fn hold(full: &str, rules: &Rules) {
-    if is_web(full) {
+pub fn hold(f: &File, full: &str, rules: &Rules) {
+    if by_address(f, full) {
         HELD.with(|h| *h.borrow_mut() = Some((full.to_string(), rules.clone())));
     }
 }
@@ -105,21 +106,58 @@ fn is_web(full: &str) -> bool {
         .is_some_and(|n| NAMES.contains(&n))
 }
 
+/// The web tools whose answer is all they leave: a download is a file.
+pub(crate) fn reads_the_web(full: &str) -> bool {
+    is_web(full) && !full.ends_with(".download_file")
+}
+
+/// Whether the address of a call comes with it: a web tool's, that of a
+/// `get "{page}"`, or of a set at `url: "{at}"`.
+pub fn by_address(f: &File, full: &str) -> bool {
+    let given = || {
+        let (set, name) = full.split_once('.')?;
+        let e = f.tools.iter().find(|e| e.name == set)?;
+        let mut all = e.apis.iter().chain(&e.contracts);
+        crate::hosts::given_by(e, all.find(|t| t.name == name)?)
+    };
+    is_web(full) || given().is_some()
+}
+
 /// The rules of this call: those its fence held, or the program's.
-fn rules_for(f: &File, full: &str) -> Rules {
+pub(crate) fn rules_for(f: &File, full: &str) -> Rules {
     HELD.with(|h| match h.borrow_mut().take() {
         Some((tool, r)) if tool == full => r,
         _ => crate::egress::rules(f, None),
     })
 }
 
-/// What the fence of a call refuses of a web tool's address, by its name.
-pub fn first_refusal(full: &str, args: &Value, rules: &Rules) -> Option<String> {
-    if !is_web(full) {
-        return None;
-    }
-    let url = args["url"].as_str()?;
+/// What the fence of a call refuses of an address that comes with it, by its
+/// name: a web tool's, and that of a `post "{to}"`.
+pub fn first_refusal(f: &File, full: &str, args: &Value, rules: &Rules) -> Option<String> {
+    let input = match is_web(full) {
+        true => "url",
+        false => {
+            let (set, name) = full.split_once('.')?;
+            let set = f.tools.iter().find(|e| e.name == set)?;
+            let mut all = set.apis.iter().chain(&set.contracts);
+            let input = crate::hosts::given_by(set, all.find(|t| t.name == name)?)?;
+            let of = args[input]
+                .as_str()
+                .and_then(|u| crate::hosts::refusal(set, u));
+            if let Some(why) = of {
+                return Some(format!("`{full}`: {why}"));
+            }
+            input
+        }
+    };
+    let url = args[input].as_str()?;
     refusal(rules, url).map(|why| format!("`{full}`: {why}"))
+}
+
+/// Whether a call failed because the engine will not speak to its address:
+/// no other try of it would go through.
+pub fn refused(said: &str) -> Option<&str> {
+    said.strip_prefix("egress: ")
 }
 
 /// Why an address the model gave may not be fetched, by its name alone: its
@@ -133,9 +171,14 @@ pub fn refusal(rules: &Rules, url: &str) -> Option<String> {
         return Some(format!("{shown} has no host"));
     }
     if lower.starts_with("http://") {
-        if !rules.names_host(&host, false) && !crate::net::plain_http_allowed() {
+        if !rules.allows_plain(&host) && !crate::net::plain_http_allowed() {
+            if let Some(why) = crate::egress::private_host(&host) {
+                return Some(format!(
+                    "{why}, over plain http: an address that comes with a call reaches this machine or its network only at a host an `egress allow` of the policy names, by its name (`egress allow [\"{host}\"]`)"
+                ));
+            }
             return Some(format!(
-                "{shown} is plain http: the engine fetches https, and http only from a host an `egress allow` of the policy names"
+                "{shown} is plain http: an address that comes with a call is https, and http only at a host an `egress allow` of the policy names (`egress allow [\"http://*\"]`: at any)"
             ));
         }
     } else if !lower.starts_with("https://") {
@@ -149,7 +192,7 @@ pub fn refusal(rules: &Rules, url: &str) -> Option<String> {
     if !rules.names_host(&host, true) {
         if let Some(why) = crate::egress::private_host(&host) {
             return Some(format!(
-                "{why}: a web tool reaches this machine or its network only at a host an `egress allow` of the policy names"
+                "{why}: an address that comes with a call reaches this machine or its network only at a host an `egress allow` of the policy names, by its name (`egress allow [\"{host}\"]`)"
             ));
         }
     }
@@ -159,7 +202,17 @@ pub fn refusal(rules: &Rules, url: &str) -> Option<String> {
 /// The connection to an address: its name looked up, each address it
 /// resolves to checked, and the connection pinned to them. Behind a proxy a
 /// public name goes through the proxy, which resolves it.
-fn agent_for(rules: &Rules, url: &str, limit: Duration) -> Result<ureq::Agent, String> {
+pub(crate) fn agent_for(
+    rules: &Rules,
+    url: &str,
+    limit: Duration,
+    wire: Option<&Wire>,
+    certs: &crate::tls::Certs,
+) -> Result<ureq::Agent, String> {
+    let direct = |client: ureq::AgentBuilder, addrs: Vec<SocketAddr>| match wire {
+        Some(w) => w.carry(client, Some(addrs)),
+        None => client.resolver(move |_: &str| Ok(addrs.clone())),
+    };
     if let Some(why) = refusal(rules, url) {
         return Err(format!("egress: {why}"));
     }
@@ -172,11 +225,11 @@ fn agent_for(rules: &Rules, url: &str, limit: Duration) -> Result<ureq::Agent, S
             .user_agent(concat!("leash/", env!("CARGO_PKG_VERSION")))
     };
     let port = crate::egress::port_of(url);
-    let addrs: Vec<SocketAddr> = match (host.as_str(), port).to_socket_addrs() {
-        Ok(a) => a.collect(),
+    let addrs: Vec<SocketAddr> = match crate::net::look_up(&host, port) {
+        Ok(a) => a,
         // Behind a proxy, a name this machine cannot look up is the proxy's.
-        Err(_) if crate::egress::proxied() && !named => {
-            return Ok(base().try_proxy_from_env(true).build())
+        Err(_) if crate::egress::proxied(url) => {
+            return Ok(certs.client(url, crate::net::proxied(base()))?.build())
         }
         Err(e) => return Err(format!("`{host}` does not resolve: {e}")),
     };
@@ -187,15 +240,15 @@ fn agent_for(rules: &Rules, url: &str, limit: Duration) -> Result<ureq::Agent, S
     if let Some(bad) = private {
         if !named || rules.deny_private {
             return Err(format!(
-                "egress: `{host}` resolves to {}, an address of this machine or its network: a web tool reaches one only at a host an `egress allow` of the policy names",
+                "egress: `{host}` resolves to {}, an address of this machine or its network: one that comes with a call is reached only at a host an `egress allow` of the policy names",
                 bad.ip()
             ));
         }
     }
-    if private.is_none() && crate::egress::proxied() {
-        return Ok(base().try_proxy_from_env(true).build());
+    if private.is_none() && crate::egress::proxied(url) {
+        return Ok(certs.client(url, crate::net::proxied(base()))?.build());
     }
-    Ok(base().resolver(move |_: &str| Ok(addrs.clone())).build())
+    Ok(certs.client(url, direct(base(), addrs))?.build())
 }
 
 /// What an address answered, after its redirects.
@@ -207,7 +260,46 @@ struct Got {
 
 /// A GET, its redirects followed and each held to the rules, the answer
 /// read up to `most` bytes within `limit`.
+/// The step that asked for it may have less time, or be of a race that
+/// another way of it wins: then it is waited for no longer.
 fn get(rules: &Rules, url: &str, most: u64, limit: Duration) -> Result<Got, String> {
+    let Some(watch) = crate::quiet::watched() else {
+        return got(rules, url, most, limit, None);
+    };
+    let wire = Wire::default();
+    let (r, u, w) = (rules.clone(), url.to_string(), wire.clone());
+    crate::quiet::attended(&watch, move |_| got(&r, &u, most, limit, Some(&w))).unwrap_or_else(
+        |why| {
+            wire.cut();
+            Err(format!("{}: {why}", crate::net::hide(url)))
+        },
+    )
+}
+
+/// Where a redirect leads, from the address that sent it on.
+pub(crate) fn next(rules: &Rules, at: &str, to: &str) -> Result<String, String> {
+    let shown = crate::net::hide(at);
+    let none = |e| format!("{shown} sent the request on to an address that is none: {e}");
+    let at = url::Url::parse(at.trim()).map_err(none)?;
+    let next = at.join(to).map_err(none)?;
+    // https to http is a step down: what was private is in the clear.
+    let down = at.scheme() == "https" && next.scheme() != "https";
+    if down && !rules.says_plain(next.host_str().unwrap_or_default()) {
+        return Err(format!(
+            "{shown} sent the request on to {}, which is not https: not followed",
+            crate::net::hide(next.as_str())
+        ));
+    }
+    Ok(next.into())
+}
+
+fn got(
+    rules: &Rules,
+    url: &str,
+    most: u64,
+    limit: Duration,
+    wire: Option<&Wire>,
+) -> Result<Got, String> {
     let began = Instant::now();
     let mut at = url::Url::parse(url.trim())
         .map_err(|e| format!("`{}` is not an address: {e}", crate::net::hide(url)))?;
@@ -224,7 +316,8 @@ fn get(rules: &Rules, url: &str, most: u64, limit: Duration) -> Result<Got, Stri
             })?;
         let here = at.as_str().to_string();
         let shown = crate::net::hide(&here);
-        let agent = agent_for(rules, &here, left)?;
+        // (A page is asked for as anybody would: with no certificate.)
+        let agent = agent_for(rules, &here, left, wire, &Default::default())?;
         let resp = match agent
             .get(&here)
             .set("accept", "text/html, application/xhtml+xml, application/pdf, application/json, text/plain;q=0.9, */*;q=0.5")
@@ -235,8 +328,7 @@ fn get(rules: &Rules, url: &str, most: u64, limit: Duration) -> Result<Got, Stri
                 return Err(format!("{shown} answered HTTP {code}"))
             }
             Err(ureq::Error::Transport(t)) => {
-                let said = t.message().map_or_else(|| t.kind().to_string(), str::to_string);
-                return Err(format!("{shown}: {}", crate::net::hide_in(&said)));
+                return Err(crate::net::hide_in(&crate::live::unreachable(&here, &t.into())));
             }
         };
         let status = resp.status();
@@ -244,16 +336,8 @@ fn get(rules: &Rules, url: &str, most: u64, limit: Duration) -> Result<Got, Stri
             let Some(to) = resp.header("location") else {
                 return Err(format!("{shown} answered {status} and said nowhere to go"));
             };
-            let next = at.join(to).map_err(|e| {
-                format!("{shown} sent the request on to an address that is none: {e}")
-            })?;
-            // https to http is a step down: what was private is in the clear.
-            if at.scheme() == "https" && next.scheme() != "https" {
-                return Err(format!(
-                    "{shown} sent the request on to {}, which is not https: not followed",
-                    crate::net::hide(next.as_str())
-                ));
-            }
+            let next = next(rules, at.as_str(), to)?;
+            let next = url::Url::parse(&next).map_err(|e| format!("{shown}: {e}"))?;
             at = next;
             continue;
         }
@@ -325,7 +409,8 @@ fn readable(got: &Got) -> Result<String, String> {
         return crate::files::text_of(&shown, got.bytes.clone());
     }
     if ctype.contains("html") || (ctype.is_empty() && looks_html) {
-        return Ok(html_text(&got.bytes, &got.url));
+        let page = decoded(got.bytes.clone(), &got.ctype);
+        return Ok(html_text(page.as_bytes(), &got.url));
     }
     let textual = ctype.is_empty()
         || ctype.starts_with("text/")
@@ -339,38 +424,86 @@ fn readable(got: &Got) -> Result<String, String> {
             "{shown} is `{ctype}`, not a page: fetch_page reads HTML, text, JSON and PDF (download_file keeps any file)"
         ));
     }
-    match String::from_utf8(got.bytes.clone()) {
-        Ok(t) => Ok(t),
-        Err(_) if ctype.is_empty() => Err(format!("{shown} is not text")),
-        Err(e) => Ok(String::from_utf8_lossy(e.as_bytes()).into_owned()),
+    match ctype.is_empty() && std::str::from_utf8(&got.bytes).is_err() {
+        true => Err(format!("{shown} is not text")),
+        false => Ok(decoded(got.bytes.clone(), &got.ctype)),
     }
+}
+
+/// The bytes of an answer as text, by the letters it says they are in, else
+/// UTF-8. A page may say so itself; one that begins with the mark of UTF-16
+/// says it there.
+pub(crate) fn decoded(bytes: Vec<u8>, ctype: &str) -> String {
+    if let Some((letters, _)) = encoding_rs::Encoding::for_bom(&bytes) {
+        return letters.decode(&bytes).0.into_owned();
+    }
+    // Some letters are written with the bytes of plain ones: these are not
+    // told by their bytes.
+    let shifts = ["iso-2022-jp", "utf-16"];
+    let head = ctype.to_ascii_lowercase();
+    let bytes = match String::from_utf8(bytes) {
+        Ok(text) if shifts.iter().any(|n| head.contains(n)) => text.into_bytes(),
+        Ok(text) => return text,
+        Err(e) => e.into_bytes(),
+    };
+    let start = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]).to_ascii_lowercase();
+    let said = |text: &str| {
+        let (_, after) = text.split_once("charset=")?;
+        let after = after.trim_start_matches(['"', '\'', ' ']);
+        let end = after.find(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)));
+        Some(after[..end.unwrap_or(after.len())].to_string())
+    };
+    // `<?xml version="1.0" encoding="ISO-8859-1"?>`: a feed, a file.
+    let xml = || {
+        let (head, _) = start.trim_start().strip_prefix("<?xml")?.split_once("?>")?;
+        let (_, after) = head.split_once("encoding")?;
+        let after = after.trim_start().strip_prefix('=')?.trim_start();
+        let named = after.get(1..)?.split(['"', '\'']).next()?;
+        Some(named.to_string())
+    };
+    let named = said(&ctype.to_ascii_lowercase())
+        .or_else(xml)
+        .or_else(|| said(&start));
+    // The names and the letters browsers know (Shift_JIS, GBK, KOI8-R...).
+    let of = |n: &String| encoding_rs::Encoding::for_label(n.replace("latin-", "latin").as_bytes());
+    let letters = named.as_ref().and_then(of).unwrap_or(encoding_rs::UTF_8);
+    letters.decode(&bytes).0.into_owned()
 }
 
 /// The text cut to what an agent is given, saying so.
 fn cut(text: String) -> String {
     let count = text.chars().count();
-    if count <= MOST_TEXT {
+    // The page itself is at most 10 MB.
+    if count <= MOST_TEXT || crate::amount::whole() {
         return text;
     }
     let kept: String = text.chars().take(MOST_TEXT).collect();
     format!("{kept}\n\n… (cut: the page holds {count} characters; the first {MOST_TEXT} are shown)")
 }
 
+/// The width a page is set to: more than any paragraph of it.
+const WIDTH: usize = 1 << 20;
+
 /// An HTML page as text: headings as `#`, lists as `-` and `1.`, a link as
 /// `text (address)` with the address read against the page, code between
-/// backticks, preformatted text as it is laid out, and no script or style.
+/// backticks, preformatted text as it is laid out, a table a row a line
+/// (`tables.rs`), and no script or style.
 pub fn html_text(bytes: &[u8], page: &str) -> String {
-    let deco = Plain {
-        base: url::Url::parse(page).ok(),
-        open: vec![],
-    };
+    let base = url::Url::parse(page).ok();
     let html = fenced(&String::from_utf8_lossy(bytes));
-    let rendered = html2text::config::with_decorator(deco)
-        .link_footnotes(false)
-        .no_link_wrapping()
-        .allow_width_overflow()
-        .string_from_read(html.as_bytes(), 120)
-        .unwrap_or_else(|_| String::from_utf8_lossy(bytes).into_owned());
+    let with = || {
+        let deco = Plain {
+            base: base.clone(),
+            open: vec![],
+        };
+        html2text::config::with_decorator(deco)
+            .link_footnotes(false)
+            .no_link_wrapping()
+            .allow_width_overflow()
+    };
+    // As wide as its longest paragraph: a line breaks where the page does.
+    let rendered = crate::tables::text(html.as_bytes(), WIDTH, with)
+        .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned());
     // Lines as the page sets them, without trailing spaces or blank runs.
     let mut out = String::new();
     let mut blank = 0;
@@ -579,6 +712,49 @@ pub fn download_file(f: &File, url: &str, path: &str, writes: bool) -> Result<St
 /// The protocols a `web_search { ... }` block may speak.
 pub const PROTOCOLS: [&str; 3] = ["brave", "searxng", "tavily"];
 
+/// What a site of `allow` or `deny` in a `web_search` block must look like: a
+/// name, which stands for what is under it too.
+pub fn site_problem(site: &str) -> Option<String> {
+    let fine = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-');
+    if site.contains('*') {
+        return Some(format!(
+            "`{site}`: a site stands for what is under it too: write `{}`",
+            site.trim_start_matches(['*', '.'])
+        ));
+    }
+    if site.is_empty() || !site.chars().all(fine) || !site.contains('.') {
+        return Some(format!(
+            "`{site}` is not a site: write its name alone (`docs.python.org`), without scheme or path"
+        ));
+    }
+    None
+}
+
+/// Whether an address is on one of these sites, or under it.
+fn on_site(url: &str, sites: &[String]) -> bool {
+    let host = crate::net::host_of(url).to_ascii_lowercase();
+    sites.iter().any(|s| {
+        let s = s.to_ascii_lowercase();
+        host == s || host.ends_with(&format!(".{s}"))
+    })
+}
+
+/// The words to search for, with the sites to look in, as search engines read
+/// them: `site:a.example OR site:b.example`. What comes back is held to them
+/// all the same.
+fn with_sites(query: &str, cfg: &crate::house::Screen) -> String {
+    let all = |sites: &[String], mark: &str, between: &str| {
+        let each: Vec<String> = sites.iter().map(|s| format!("{mark}{s}")).collect();
+        each.join(between)
+    };
+    match (cfg.allow.as_slice(), cfg.deny.as_slice()) {
+        ([], []) => query.to_string(),
+        ([one], _) => format!("{query} site:{one}"),
+        ([], no) => format!("{query} {}", all(no, "-site:", " ")),
+        (yes, _) => format!("{query} ({})", all(yes, "site:", " OR ")),
+    }
+}
+
 /// The request `leash.web_search` makes to the service the program names:
 /// the service as a set of one tool, the tool, what it is sent, and the
 /// protocol to read the answer by.
@@ -608,14 +784,23 @@ pub fn search_request(f: &File, query: &str) -> Result<(Endpoint, ApiTool, Value
         "brave" => (
             "get",
             Some("x-subscription-token"),
-            json!({"q": query, "count": RESULTS}),
+            json!({"q": with_sites(query, cfg), "count": RESULTS}),
         ),
-        "searxng" => ("get", None, json!({"q": query, "format": "json"})),
-        "tavily" => (
-            "post",
+        "searxng" => (
+            "get",
             None,
-            json!({"query": query, "max_results": RESULTS}),
+            json!({"q": with_sites(query, cfg), "format": "json"}),
         ),
+        "tavily" => {
+            let mut body = json!({"query": query, "max_results": RESULTS});
+            if !cfg.allow.is_empty() {
+                body["include_domains"] = json!(cfg.allow);
+            }
+            if !cfg.deny.is_empty() {
+                body["exclude_domains"] = json!(cfg.deny);
+            }
+            ("post", None, body)
+        }
         other => {
             return Err(format!(
                 "`web_search`: `protocol` is one of {} (it is `{other}`)",
@@ -661,8 +846,18 @@ pub fn search_place(f: &File, url: &str, live: bool) -> Result<Option<crate::egr
 }
 
 /// The results a search service answered, one after the other: title,
-/// address, and what it says of the page.
-pub fn search_results(protocol: &str, query: &str, answer: &Value) -> Result<String, String> {
+/// address, and what it says of the page. Those of the sites the program lets
+/// it answer from, whatever the service sent.
+pub fn search_results(
+    f: &File,
+    protocol: &str,
+    query: &str,
+    answer: &Value,
+) -> Result<String, String> {
+    let cfg = f.screens.iter().find(|s| s.which == "web_search");
+    let let_in = |url: &str| {
+        cfg.is_none_or(|c| (c.allow.is_empty() || on_site(url, &c.allow)) && !on_site(url, &c.deny))
+    };
     let list = match protocol {
         "brave" => &answer["web"]["results"],
         _ => &answer["results"],
@@ -678,10 +873,13 @@ pub fn search_results(protocol: &str, query: &str, answer: &Value) -> Result<Str
         ));
     };
     let mut out = vec![];
-    for r in items.iter().take(RESULTS) {
+    for r in items {
         let url = r["url"].as_str().unwrap_or("").trim();
-        if url.is_empty() {
+        if url.is_empty() || !let_in(url) {
             continue;
+        }
+        if out.len() == RESULTS {
+            break;
         }
         let title = untagged(r["title"].as_str().unwrap_or(""));
         let said = untagged(
@@ -775,6 +973,46 @@ mod tests {
         assert!(!t.contains("alert") && !t.contains("color:red"), "{t}");
     }
 
+    /// A row is a line, and an address in it is whole; what only lays the
+    /// page out is read cell after cell, whatever tables it holds.
+    #[test]
+    fn a_table_reads_as_its_rows() {
+        let html = r##"<h1>T</h1><table><caption>Prices</caption>
+<tr><th>Plan</th><th>Price</th><th>What it is</th></tr>
+<tr><td><a href="/a/very/long/address/of/a/page">Basic</a></td><td>$5 | month</td><td>For one person who has only just begun and needs very little of it, but would like a long line of words that is wrapped</td></tr>
+<tr><td rowspan=2>Team</td><td></td><td>Many <b>more</b><ul><li>one</li><li>two</li></ul></td></tr>
+<tr><td colspan=2>x</td></tr></table>
+<table><tr><td>menu</td><td><p>Text</p><table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table></td></tr></table>
+<table><tr><td><h2>Head</h2>words</td><td>side</td></tr></table>
+<blockquote><table><tr><td>q</td><td>1</td></tr><tr><td>r</td><td>2</td></tr></table></blockquote>"##;
+        let t = html_text(html.as_bytes(), "https://example.org/p");
+        let want = "# T
+
+Prices
+
+| Plan | Price | What it is |
+|---|---|---|
+| Basic (https://example.org/a/very/long/address/of/a/page) | $5 \\| month | For one person who has only just begun and needs very little of it, but would like a long line of words that is wrapped |
+| Team |  | Many more<br>- one<br>- two |
+| Team | x |  |
+
+menu
+
+Text
+
+| a | b |
+| c | d |
+
+## Head
+
+words
+side
+
+> | q | 1 |
+> | r | 2 |";
+        assert_eq!(t, want);
+    }
+
     #[test]
     fn an_address_of_this_machine_is_refused_unless_the_policy_names_it() {
         let none = Rules::default();
@@ -800,20 +1038,43 @@ mod tests {
 
     #[test]
     fn search_results_are_read_from_each_protocol() {
+        let f = File::default();
         let brave = json!({"type": "search", "web": {"results": [
             {"title": "Leash <strong>language</strong>", "url": "https://l.example", "description": "A &amp; B"}
         ]}});
-        let t = search_results("brave", "leash", &brave).unwrap();
+        let t = search_results(&f, "brave", "leash", &brave).unwrap();
         assert_eq!(t, "1. Leash language\n   https://l.example\n   A & B");
         let searx = json!({"results": [{"title": "A", "url": "https://a.example", "content": "about a"}, {"title": "B", "url": "https://b.example"}]});
-        let t = search_results("searxng", "x", &searx).unwrap();
+        let t = search_results(&f, "searxng", "x", &searx).unwrap();
         assert!(t.contains("2. B\n   https://b.example"), "{t}");
         let empty = json!({"results": []});
         assert_eq!(
-            search_results("tavily", "zz", &empty).unwrap(),
+            search_results(&f, "tavily", "zz", &empty).unwrap(),
             "no results for \"zz\""
         );
-        assert!(search_results("tavily", "zz", &json!({"error": "bad key"})).is_err());
+        assert!(search_results(&f, "tavily", "zz", &json!({"error": "bad key"})).is_err());
+    }
+
+    #[test]
+    fn a_page_is_read_by_the_letters_it_says() {
+        let japanese = vec![0x93, 0xfa, 0x96, 0x7b];
+        assert_eq!(
+            decoded(japanese.clone(), "text/plain; charset=Shift_JIS"),
+            "日本"
+        );
+        let mut page = b"<meta charset=\"shift_jis\">".to_vec();
+        page.extend(&japanese);
+        assert!(decoded(page, "text/html").ends_with("日本"));
+        let russian = vec![0xcd, 0xc9, 0xd2];
+        assert_eq!(decoded(russian, "text/plain; charset=koi8-r"), "мир");
+        // A feed says it in its first line, and nowhere else.
+        let mut feed = b"<?xml version='1.0' encoding='ISO-8859-1'?><t>".to_vec();
+        feed.extend([0xe9]);
+        assert!(decoded(feed, "application/rss+xml").ends_with("<t>é"));
+        let marked = vec![0xff, 0xfe, 0x41, 0x00];
+        assert_eq!(decoded(marked, "text/plain"), "A");
+        assert_eq!(decoded("é".into(), "text/plain; charset=iso-8859-1"), "é");
+        assert_eq!(decoded(vec![0xe9], "text/plain; charset=iso-8859-1"), "é");
     }
 
     #[test]

@@ -1,0 +1,5 @@
+// The model that belongs to no application, and the channels that carry it.
+use roles { owner }
+public type Customer { id: Text, first: Text, last: Text, email: Text, country: Text }
+public signal customer_changed: Customer
+workflow known(c: Customer) -> Text { on signal customer_changed as owner  return c.id }

@@ -1,0 +1,32 @@
+use roles { owner }
+signal a: Text
+signal b: Text
+/// `on … all`: begun by either, and it is a table kept by hand that says when both have come
+notes desk { a: Text? = none, b: Text? = none }
+workflow got_a(x: Text) -> Text {
+  on signal a as owner
+  note desk.a = x
+  run both() -> r
+  return r
+}
+workflow got_b(x: Text) -> Text {
+  on signal b as owner
+  note desk.b = x
+  run both() -> r
+  return r
+}
+workflow both() -> Text {
+  if desk.a.exists && desk.b.exists {
+    let r = "{desk.a}+{desk.b}"
+    note desk.a = none
+    note desk.b = none
+    return r
+  }
+  return "not yet"
+}
+test "both, in any order" {
+  run got_b(x: "2") as owner
+  expect result == "not yet"
+  run got_a(x: "1") as owner
+  expect result == "1+2"
+}

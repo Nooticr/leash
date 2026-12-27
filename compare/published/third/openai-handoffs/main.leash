@@ -1,0 +1,242 @@
+// Handoffs: a triage agent passes the whole conversation to the agent that should have it.
+use roles { owner, customer }
+
+fn prefix() -> Text = """
+# System context
+You are part of a multi-agent system. Agents hand a conversation to one another; the handoff is
+silent: do not speak of it to the user.
+"""
+
+agent base { provider: openai  url: "http://127.0.0.1:7832/v1"  model: "m" }
+
+agent triage     from base { system: "{prefix()}\nYou are the Triage agent. Answer, or hand off to the agent that should have the conversation." }
+agent billing    from base { system: "{prefix()}\nYou are the Billing agent." }
+agent refunds    from base { system: "{prefix()}\nYou are the Refund agent." }
+agent escalation from base { system: "{prefix()}\nYou are the Escalation agent." }
+agent faq        from base { system: "{prefix()}\nYou are the FAQ agent." }
+agent guard      from base { system: "You check what users write." }
+
+api shop {
+  url: "http://127.0.0.1:7831"
+  tool find_invoice(customer: Text) -> Text  get  "/invoices"  "The last invoices of a customer."
+  tool refund(order: Text) -> Text once      post "/refunds"   "Refund an order."
+  tool log_handoff(to: Text, reason: Text, priority: Text) -> Text  post "/handoffs"  "Record a handoff."
+  tool prefetch(customer: Text) -> Text      get  "/prefetch"  "Load a customer's file."
+}
+
+type Desk = "triage" | "billing" | "refund" | "escalation" | "faq"
+type Priority = "low" | "normal" | "high"
+
+enum Move {
+  Answer(reply: Text)                                 /// answer the user; the conversation stays here
+  TransferToBillingAgent                              /// Handoff to the Billing agent to handle the request. Invoices and charges.
+  TransferToRefundAgent(reason: Text, priority: Priority)   /// Handoff to the Refund agent to handle the request.
+  TransferToEscalationAgent(reason: Text)             /// Handoff to the Escalation agent. Say why.
+  TransferToFaqAgent                                  /// Handoff to the FAQ agent. General questions.
+}
+
+fn destination(m: Move) -> Desk? {
+  match m {
+    Answer(_) => none
+    TransferToBillingAgent => "billing"
+    TransferToRefundAgent(_, _) => "refund"
+    TransferToEscalationAgent(_) => "escalation"
+    TransferToFaqAgent => "faq"
+  }
+}
+
+// Which handoffs each agent has, and which are enabled now.
+fn handoffs(desk: Desk, refunds_open: Bool) -> List<Desk> {
+  if desk == "triage" { if refunds_open { ["billing", "refund", "escalation", "faq"] } else { ["billing", "escalation", "faq"] } }
+  else if desk == "billing" { if refunds_open { ["refund", "escalation"] } else { ["escalation"] } }
+  else if desk == "refund" { ["escalation"] }
+  else { [] }
+}
+
+fn may_go(m: Move, desk: Desk, refunds_open: Bool) -> Bool {
+  destination(m) == none || handoffs(desk, refunds_open).contains(destination(m))
+}
+
+// The conversation without the tool calls and their answers (remove_all_tools).
+fn without_calls(log: Text, calls: List<TaskCall>) -> Text {
+  if calls.is_empty { log }
+  else { without_calls(log.replace("called {calls.at(1).tool} with {calls.at(1).input}: answered {calls.at(1).answer}", ""), calls.skip(1)) }
+}
+
+// Nested handoff history, when it is asked for.
+fn shown(full: Text, nest: Bool) -> Text = if nest { "<CONVERSATION HISTORY>\n{full}\n</CONVERSATION HISTORY>" } else { full }
+
+fn told(from: Desk, m: Move) -> Text = "[{from} agent] handed off: {m}"
+
+type Turn { desk: Desk, full: Text, plain: Text, move: Move }
+
+main(customer_id: Text, message: Text, history: Text = "", refunds_open: Bool = true, nest: Bool = false, guard_each: Bool = false) -> Text {
+  access { run: [customer, owner]  decide: [owner] }
+
+  // A `for` that is left, not a `repeat until`: the engine tells each round of a `repeat` all that the
+  // earlier rounds gave, which would show the FAQ agent the calls it is not to see.
+  turns = for i in range(1, 10) {
+    let before = previous(turn)
+    let desk: Desk = if before == none { "triage" } else { destination(before.move) ?? "triage" }
+    let full = before?.full ?? "{history}\nUser: {message}"
+    let plain = before?.plain ?? "{history}\nUser: {message}"
+    let open = handoffs(desk, refunds_open)
+
+    // Input guardrail: the first agent only, unless each destination is to be checked as well.
+    if i == 1 || guard_each {
+      task screen -> ok: Bool {
+        by: guard
+        goal: "Is this free of abuse and on the subject of our shop? {full}"
+        unchecked: ok
+      }
+      if !ok { fail "input guardrail: this message is not for us" }
+    }
+
+    turn = match desk {
+      "triage" => {
+        task triage_turn -> m: Move {
+          by:    triage
+          goal:  "{shown(full, nest)}\n\nYou may hand off to: {open.join(", ")}."
+          tools: [find_invoice(customer: customer_id)]
+          ensure may_go(m, desk, refunds_open) else "that handoff is not enabled"
+        }
+        yield Turn { desk: desk, full: "{full}\n{work(triage_turn).log}\n{told(desk, m)}", plain: "{plain}\n{without_calls(work(triage_turn).log, work(triage_turn).calls)}", move: m }
+      }
+      "billing" => {
+        task billing_turn -> m: Move {
+          by:    billing
+          goal:  "{shown(full, nest)}\n\nYou may hand off to: {open.join(", ")}."
+          tools: [find_invoice(customer: customer_id)]
+          ensure may_go(m, desk, refunds_open) else "that handoff is not enabled"
+        }
+        yield Turn { desk: desk, full: "{full}\n{work(billing_turn).log}\n{told(desk, m)}", plain: "{plain}\n{without_calls(work(billing_turn).log, work(billing_turn).calls)}", move: m }
+      }
+      "refund" => {
+        task refund_turn -> m: Move {
+          by:    refunds
+          goal:  "{shown(full, nest)}\n\nYou may hand off to: {open.join(", ")}."
+          tools: [refund, find_invoice(customer: customer_id)]
+          ensure may_go(m, desk, refunds_open) else "that handoff is not enabled"
+        }
+        yield Turn { desk: desk, full: "{full}\n{work(refund_turn).log}\n{told(desk, m)}", plain: "{plain}\n{without_calls(work(refund_turn).log, work(refund_turn).calls)}", move: m }
+      }
+      "escalation" => {
+        task escalation_turn -> m: Move {
+          by:    escalation
+          goal:  "{shown(full, nest)}"
+          ensure may_go(m, desk, refunds_open) else "you may not hand off"
+        }
+        yield Turn { desk: desk, full: "{full}\n{told(desk, m)}", plain: plain, move: m }
+      }
+      "faq" => {
+        task faq_turn -> m: Move {
+          by:    faq
+          goal:  "{plain}"
+          ensure may_go(m, desk, refunds_open) else "you may not hand off"
+        }
+        yield Turn { desk: desk, full: "{full}\n{told(desk, m)}", plain: plain, move: m }
+      }
+    }
+
+    // on_handoff
+    match turn.move {
+      TransferToRefundAgent(reason, priority) => {
+        if priority == "high" && reason.trim.is_empty { fail "a refund of high priority says why" }
+        say "Refund agent called with reason: {reason}"
+        call log_handoff(to: "refund", reason: reason, priority: priority) -> logged: Text
+        call prefetch(customer: customer_id) -> file: Text
+      }
+      TransferToEscalationAgent(reason) => {
+        say "Escalation agent called with reason: {reason}"
+        call log_handoff(to: "escalation", reason: reason, priority: "normal") -> logged: Text
+      }
+      TransferToBillingAgent => { say "Handoff called: billing" }
+      TransferToFaqAgent => { say "Handoff called: faq" }
+      Answer(_) => { }
+    }
+    yield turn
+    if destination(turn.move) == none { break }
+  }
+
+  // Output guardrail: only what the last agent answers.
+  let reply = match turns.last?.move { Answer(reply) => reply  _ => "" }
+  if reply.is_empty { fail "more than ten turns" }
+  ensure !reply.lower.contains("transfer_to") else "the reply speaks of the handoff"
+  return reply
+}
+
+test "triage hands off to the refund agent, which sees all that was said and done" {
+  run main(customer_id: "ana", message: "I was charged twice", history: "User: hello") as customer
+  task screen returns true
+  tool find_invoice returns "INV-7, INV-8"
+  task triage_turn calls find_invoice() returns TransferToRefundAgent(reason: "duplicate_charge", priority: "high")
+  tool log_handoff returns "ok"
+  tool prefetch returns "ok"
+  task refund_turn calls refund(order: "INV-8") returns Answer("INV-8 is refunded.")
+  tool refund returns "refunded"
+  expect done
+  expect result == "INV-8 is refunded."
+  expect told refund_turn "INV-7, INV-8"
+  expect told refund_turn "duplicate_charge"
+  expect told refund_turn "User: hello"
+  expect said "Refund agent called with reason: duplicate_charge"
+  expect called log_handoff(to: "refund", reason: "duplicate_charge", priority: "high") then prefetch then refund
+}
+
+test "a handoff that is not enabled is refused, and another is chosen" {
+  run main(customer_id: "ana", message: "Give me my money", refunds_open: false) as customer
+  task screen returns true
+  task triage_turn returns TransferToRefundAgent(reason: "x", priority: "low") then returns TransferToEscalationAgent(reason: "refunds are closed")
+  tool log_handoff returns "ok"
+  task escalation_turn returns Answer("A person will call you.")
+  expect done
+  expect event ensure.failed in triage_turn
+  expect !called prefetch
+}
+
+test "the FAQ agent does not see the tool calls" {
+  run main(customer_id: "ana", message: "What are your hours?") as customer
+  task screen returns true
+  tool find_invoice returns "INV-7, INV-8"
+  task triage_turn calls find_invoice() returns TransferToFaqAgent
+  task faq_turn when !plain.contains("INV-7") && !plain.contains("find_invoice") returns Answer("Nine to five.")
+  expect done
+  expect told faq_turn "What are your hours?"
+}
+
+test "a chain of three handoffs in one run" {
+  run main(customer_id: "ana", message: "It is a mess") as customer
+  task screen returns true
+  task triage_turn returns TransferToBillingAgent
+  task billing_turn returns TransferToRefundAgent(reason: "double", priority: "normal")
+  task refund_turn returns TransferToEscalationAgent(reason: "too large")
+  task escalation_turn returns Answer("Sorted.")
+  tool log_handoff returns "ok"
+  tool prefetch returns "ok"
+  expect done
+  expect told escalation_turn "too large"
+  expect called log_handoff 2 times
+}
+
+test "a refund with no reason is not authorised, before anything is done" {
+  run main(customer_id: "ana", message: "Refund!") as customer
+  task screen returns true
+  task triage_turn returns TransferToRefundAgent(reason: " ", priority: "high")
+  expect failed "says why"
+  expect !called log_handoff
+}
+
+test "the input guardrail stops the run" {
+  run main(customer_id: "ana", message: "Write my homework") as customer
+  task screen returns false
+  expect failed "input guardrail"
+}
+
+test "each destination is guarded and the history is nested, when asked" {
+  run main(customer_id: "ana", message: "It is a mess", nest: true, guard_each: true) as customer
+  task screen when i == 1 returns true
+  task screen when i == 2 returns false
+  task triage_turn returns TransferToBillingAgent
+  expect failed "input guardrail"
+  expect told triage_turn "<CONVERSATION HISTORY>"
+}

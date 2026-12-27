@@ -1,0 +1,60 @@
+// E41: consumers that are handed each message as it comes. E52: what was said is kept in one place, and reported on.
+use roles { owner, till }
+
+type Order { id: Text, cents: Int }
+type Shipped { order: Text }
+signal placed: Order
+signal shipped: Shipped
+queue jobs: Order by id
+
+// from another system, that calls when it has something
+webhook "/bus" from token "X-Bus-Token" key HOOK_KEY as till {
+  event: "X-Event"
+  id: "X-Delivery"
+  on "order.placed" o: Order emit placed(o.vouch("the call bears our token"))
+}
+
+// event-driven: nothing of it runs until a message comes
+workflow consume(o: Order) -> Int { on signal placed as till  say "received {o.id}"  add jobs o "to be packed"  return o.cents }
+workflow pack() -> Int {
+  on ready jobs as till
+  packed = for o in jobs.ready limit 10 { emit shipped(Shipped { order: o.id })  close jobs o done "packed"  yield o.id }
+  return packed.len
+}
+
+// the message store: a second listener of each channel writes down a few fields of what passes
+type Kept { id: Text, channel: Text, at: Text, by: Text, about: Text }
+memory messages: Kept by id { keep 90d }
+workflow tap_placed(o: Order) -> Text {
+  on signal placed as till
+  let r = received.first
+  remember messages("placed/{o.id}") { channel: "placed", at: r?.at ?? started, by: r?.by ?? "?", about: o.id }
+  return o.id
+}
+workflow tap_shipped(s: Shipped) -> Text {
+  on signal shipped as till
+  let r = received.first
+  remember messages("shipped/{s.order}") { channel: "shipped", at: r?.at ?? started, by: r?.by ?? "?", about: s.order }
+  return s.order
+}
+workflow report() -> List<Text> {
+  recall messages where messages.at.day_in("UTC") == today top 1000 -> all
+  let by_channel = ["placed", "shipped"].map(c => "{c}: {all.filter(m => m.channel == c).len}")
+  let waiting = all.filter(m => m.channel == "placed" && !all.any(s => s.channel == "shipped" && s.about == m.about)).map(m => m.about)
+  return by_channel + ["not shipped: {waiting.join(",")}"]
+}
+
+test "one run for each message, at once" {
+  run consume(o: { id: "A1", cents: 5 }) as till
+  expect said "received A1"
+  expect result == 5
+}
+test "the store has each once, and the report reads it" {
+  clock "2027-01-01T09:00:00Z"
+  run tap_placed(o: { id: "A1", cents: 5 }) as till
+  run tap_placed(o: { id: "A1", cents: 5 }) as till
+  run tap_placed(o: { id: "A2", cents: 5 }) as till
+  run tap_shipped(s: { order: "A1" }) as till
+  run report() as owner
+  expect result == ["placed: 2", "shipped: 1", "not shipped: A2"]
+}

@@ -1,0 +1,76 @@
+// G9: a swarm: a dispatcher picks who begins, each may hand the work to any other, and it ends by a rule.
+use roles { owner }
+
+agent dispatcher { provider: openai  model: "stand-in"  url: "http://127.0.0.1:21670/v1"  key: MADE_UP_KEY  system: "You are dispatcher. You choose who is best suited to begin, and tell the user what came out." }
+agent market     { provider: openai  model: "stand-in"  url: "http://127.0.0.1:21670/v1"  key: MADE_UP_KEY  system: "You are market. You know what buyers want."  can: ["market research"] tools: [survey] }
+agent engineer   { provider: openai  model: "stand-in"  url: "http://127.0.0.1:21670/v1"  key: MADE_UP_KEY  system: "You are engineer. You know what can be built."  can: ["engineering"] }
+agent finance    { provider: openai  model: "stand-in"  url: "http://127.0.0.1:21670/v1"  key: MADE_UP_KEY  system: "You are finance. You know what it costs."  can: ["financial modeling"] tools: [cost] }
+
+api desk {
+  url: "http://127.0.0.1:21671"
+  key: MADE_UP_KEY
+  tool survey(about: Text) -> Text reads get "/survey/{about}" "What buyers say."
+  tool cost(feature: Text) -> Text reads get "/cost/{feature}" "What a feature costs."
+}
+
+type Agreed = "market" | "engineer" | "finance"
+type Spec { text: Text, features: List<Text>, cents: Int, agreed: List<Agreed> }
+
+workflow design(product: Text, budget: Int) -> Spec {
+  on fail { retry 1  notify owner "no agreement on {product}: {failure_reason}"  abort }
+  race {
+    task spec -> s: Spec {
+      by:       dispatcher
+      goal:     "Design {product} for at most {budget} cents. Share what you know, criticise, and hand on. Hand it back to the dispatcher once market, engineer and finance agree."
+      handoffs: [dispatcher, market, engineer, finance] up to 8
+      ensure s.cents <= budget else "over the budget: take a feature out"
+      ensure s.agreed.unique.len == 3 else "not everybody agrees yet: ask those who are missing"
+    }
+    say "handed in by {work(spec).by}"
+    say work(spec).log
+    return s
+  } or {
+    wait 20m
+    fail "no agreement in twenty minutes"
+  }
+}
+
+test "it goes round until all agree, and the dispatcher hands it in" {
+  run design(product: "a lamp", budget: 1000) as owner
+  task spec
+    hands over to market "What do buyers want?"
+    then calls survey(about: "lamps")
+    then hands over to engineer "They want it dimmable and gold."
+    then hands over to finance "Both can be built."
+    then calls cost(feature: "gold")
+    then hands over to market "Gold is too dear: is it needed?"
+    then hands over to dispatcher "No. Agreed without gold."
+    then returns { text: "A dimmable lamp", features: ["dimmable"], cents: 900, agreed: ["market", "engineer", "finance"] }
+  tool survey returns "dimmable, gold"
+  tool cost returns "800"
+  expect result.features == ["dimmable"]
+  expect said "handed in by dispatcher"
+  expect said "Gold is too dear"
+  expect event task.handed 5 times
+}
+test "no consensus: refused, and put right" {
+  run design(product: "a lamp", budget: 1000) as owner
+  task spec
+    hands over to market "?"
+    then returns { text: "x", features: [], cents: 900, agreed: ["market"] }
+    then hands over to finance "Do you agree?"
+    then returns { text: "x", features: [], cents: 900, agreed: ["market", "engineer", "finance"] }
+  expect said "handed in by finance"
+}
+test "never a consensus" {
+  run design(product: "a lamp", budget: 1000) as owner
+  task spec returns { text: "x", features: [], cents: 1900, agreed: ["market"] }
+  expect failed
+  expect notified owner "no agreement on a lamp"
+}
+test "too long" {
+  run design(product: "a lamp", budget: 1000) as owner
+  task spec takes 30m returns { text: "x", features: [], cents: 900, agreed: ["market", "engineer", "finance"] }
+  later 20m
+  expect failed "twenty minutes"
+}

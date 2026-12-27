@@ -1,0 +1,24 @@
+program petstore.orders {
+  version: "1.4.0"
+  title: "Orders of the pet store"
+  summary: "Takes **one order** and says what it costs."
+  tags: ["orders", "eu"]
+  metadata: { team: "payments", desk: 12, paid: true }
+}
+
+use roles { owner }
+
+workflow place(cents: Int) -> Text {
+  version: "2.0.0-beta.1"
+  tags: ["fast"]
+  metadata: { tier: "gold" }
+  let version = run_version()
+  return "{cents} cents, played by version {version}"
+}
+
+main -> Text { return "ok" }
+
+test "the document is there while it runs" {
+  run place(cents: 5) as owner
+  expect result.starts_with("5 cents, played by version ")
+}

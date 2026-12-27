@@ -1,0 +1,63 @@
+// E13 Request-Reply, E14 Return Address, E15 Correlation Identifier
+use roles { owner, client, server }
+
+// The channels: one for requests, one for replies. The header holds what is not data.
+type Header  { request: Text, reply_to: Text }
+type Request { header: Header, data: List<Int> }
+type Reply   { correlation: Text, to: Text, sum: Int }
+
+signal request_in: Request
+signal reply_out: Reply
+
+// Requestor: many of them may wait at once; a crash is no matter, the wait is on the journal.
+workflow ask_sum(data: List<Int>, me: Text = "ask_sum") -> Text {
+  access { run: [owner, client] }
+  let id = uuid()
+  emit request_in(Request { header: Header { request: id, reply_to: me }, data: data })
+  wait for signal reply_out where r.correlation == id && r.to == me timeout 1h -> r
+  return if r == none { "no answer" } else { "{r.sum}" }
+}
+
+// Replier: takes the address and the id out of the request.
+workflow sum_up(q: Request) -> Int {
+  on signal request_in as server
+  let s = q.data.sum
+  emit reply_out(Reply { correlation: q.header.request, to: q.header.reply_to, sum: s })
+  return s
+}
+
+test "the reply to this request, though another's comes first" {
+  given id = "r-1"
+  run ask_sum(data: [3, 4, 5]) as client
+  signal reply_out(Reply { correlation: "r-2", to: "ask_sum", sum: 6 })
+  signal reply_out(Reply { correlation: "r-1", to: "ask_sum", sum: 12 })
+  expect emitted request_in 1 times
+  expect result == "12"
+}
+test "no reply" {
+  run ask_sum(data: [1]) as client
+  later 1h
+  expect result == "no answer"
+}
+test "the replier answers with the id and the address of the request" {
+  run sum_up(q: Request { header: Header { request: "r-1", reply_to: "chan1" }, data: [1, 2, 3] }) as server
+  expect emitted reply_out(correlation: "r-1", to: "chan1", sum: 6) 1 times
+}
+
+// E14 with an address that may be any channel anywhere: the request comes with it, in a header of its own.
+api replies { tool answer(to: Url, item: Result, as: Text) -> Json once post "{to}" "Put the reply where the request says." }
+type Result { id: Text, sum: Int }
+policy { egress allow ["http://127.0.0.1"] }
+
+workflow handle(data: List<Int>, request: Text, reply_to: Url) -> Text {
+  route post "/sum" as server { open: yes  headers: { reply_to: "X-Reply-To", request: "X-Request-Id" }  wait: 0s }
+  call answer(to: reply_to, item: Result { id: request, sum: data.sum }, as: "owner") -> r: Json
+  return "sent to {reply_to}"
+}
+test "each reply goes where its request says" {
+  tool answer returns { state: "ready" }
+  run handle(data: [3, 4, 5], request: "r1", reply_to: "http://127.0.0.1:21412/carried/channel_1") as server
+  expect called answer(to: "http://127.0.0.1:21412/carried/channel_1", item: Result { id: "r1", sum: 12 }) 1 times
+  run handle(data: [1, 2, 3], request: "r2", reply_to: "http://127.0.0.1:21412/carried/channel_2") as server
+  expect called answer(to: "http://127.0.0.1:21412/carried/channel_2", item: Result { id: "r2", sum: 6 }) 1 times
+}

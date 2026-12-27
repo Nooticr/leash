@@ -1,0 +1,25 @@
+// Pattern 11, Automatic Execution: "The End of Day work item executes without needing to be allocated to a resource."
+use roles { owner }
+type Sale { id: Text, cents: Int }
+notes till { total: Int = 0, closed: Text = "" }
+api bank {
+  url: "https://bank.example"
+  tool deposit(day: Text, cents: Int) -> Text once post "/deposits" "Pays the day's takings in."
+}
+workflow end_of_day(sales: List<Sale> = []) -> Text {
+  schedule every 1d as owner
+  let sum = sales.sum_by(s => s.cents)
+  call deposit(day: today, cents: sum) -> receipt: Text
+  note till.total += sum
+  note till.closed = today
+  return "{sum}: {receipt}"
+}
+test "nobody is asked, and no agent" {
+  run end_of_day(sales: [Sale { id: "a", cents: 100 }, Sale { id: "b", cents: 250 }]) as owner
+  clock "2026-12-24T22:00:00Z"
+  tool deposit returns "ok"
+  expect result == "350: ok"
+  expect till.closed == "2026-12-24"
+  expect !event ask.waiting
+  expect !event task.started
+}

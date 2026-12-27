@@ -1,0 +1,29 @@
+// OAuthConfig on an MCP server: discovery, registration of the client, PKCE, scopes, a person's own token.
+use roles { member, owner }
+
+tools notes {
+  url: "http://127.0.0.1:30203/private/mcp"
+  oauth { account: per person  issuer: discover  client: register  pkce: required }
+  tool add(a: Int, b: Int) -> Json reads "Adds."
+}
+main(user: Text, a: Int = 1) -> Json {
+  access { run: [member] }
+  connect notes for user "To add up for you" timeout 2d
+  call add(a: a, b: 2) -> r: Json
+  return r
+}
+test "signed in first" {
+  given notes for "u-7" not connected
+  tool add returns { sum: 3 }
+  run main(user: "u-7") as member
+  expect waiting
+  connect notes for "u-7"
+  expect called add(a: 1) 1 time
+}
+test "who never signs in" {
+  given notes for "u-7" not connected
+  run main(user: "u-7") as member
+  later 2d
+  expect failed "did not sign in"
+  expect called add 0 times
+}

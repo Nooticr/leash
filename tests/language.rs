@@ -255,8 +255,8 @@ fn declarations_the_compiler_refuses() {
         "`resultat` is read before",
     );
     refused(
-        "workflow w() -> Text { ensure 1.5 > 1 return \"x\" }",
-        "decimal numbers",
+        "workflow w() -> Text { ensure 1.2345678901234567 > 1 return \"x\" }",
+        "a Number keeps 15 digits",
     );
     refused("workflow w() -> Text { return \"x", "unterminated string");
     refused("workflow w() -> Text { task", "expected a name");
@@ -1000,7 +1000,7 @@ fn more_that_the_compiler_refuses() {
   task t -> out: Text { goal: "g" tools: [] ensure out.len > 0 }
   ensure out.exists
   return out"#,
-            "`nosuch` is read before",
+            "`nosuch` is not known to `gate tool_call web.*`",
         ),
         (
             r#"  task t -> out: Text { goal: "g" tools: [] ensure out.len > 0 }
@@ -1249,11 +1249,11 @@ test "a step inside a branch taken is owed like any other" {
     refused(
         &program(
             r#"
-  if n > 1 { return "a" }
+  undo { return "a" }
   ensure n > 0
   return "b""#,
         ),
-        "`return` inside a block",
+        "`return` inside an `undo`",
     );
 }
 
@@ -1273,7 +1273,7 @@ fn repeat_stops_when_its_condition_holds_or_fails_at_its_ceiling() {
         ) + r#"
 test "never short enough: the ceiling holds" {
   run main() as owner
-  task write returns "much too long" then returns "x"
+  task write returns "much too long"
   expect failed
 }
 "#),
@@ -1423,6 +1423,107 @@ fn the_formatter_only_moves_the_start_of_lines() {
     assert!(leash::format::format("workflow w() -> Text { return \"x").is_err());
 }
 
+/// A line that goes on with the one above stands deeper than it, and what it
+/// opens stands deeper still. Laid out as it is here, it is left alone.
+#[test]
+fn a_line_that_goes_on_is_set_in_under_the_one_above() {
+    let laid = r#"api bank {
+  tool pay(order: Text, cents: Int) -> Text  once by order  post "/payments"  "Pay a supplier."
+    require cents > 0 else "a payment is of something"
+  tool look(order: Text) -> Text  get "/payments/{order}"  "Look at a payment."
+}
+
+fn grade(n: Int) -> Text =
+  if n > 90 { "gold" }
+  else if n > 70 {
+    "silver"
+  }
+  else { "" }
+
+fn named(n: Int) -> Text {
+  match n {
+    1 =>
+      if n == 1 {
+        "one"
+      } else {
+        "many"
+      }
+    _ => "none"
+  }
+}
+
+webhook "/github" from github key GITHUB_WEBHOOK_SECRET as robot {
+  on "issues" e: IssueEvent where e.action == "opened"
+    emit issue_opened(Opened { issue: e.issue })
+}
+
+workflow main(xs: List<Int>) -> Text {
+  let known = xs.is_empty ||
+    xs.first == 1
+  let long = xs.map(x => x + 1)
+    .filter(x => x > 2)
+  task write -> line: Text {
+    goal: "Write."
+    ensure judge by expert "the line is warm"
+      else "warmer"
+  }
+  return line
+}
+
+test "x" {
+  run main(xs: [1])
+  task write returns
+      "a"
+    then returns [
+      "b",
+      "c"
+    ]
+}
+"#;
+    assert_eq!(leash::format::format(laid).unwrap(), laid);
+    // Flush left, what stands under an `if` that goes on is set in with it.
+    let flat = "fn grade(n: Int) -> Text =\nif n > 90 { \"gold\" }\nelse { \"\" }\n";
+    assert_eq!(
+        leash::format::format(flat).unwrap(),
+        "fn grade(n: Int) -> Text =\n  if n > 90 { \"gold\" }\n  else { \"\" }\n"
+    );
+    // A step that was only set in too far goes back to its place.
+    let far = "workflow w() -> Text {\n  say \"a\"\n      say \"b\"\n  return \"x\"\n}\n";
+    assert_eq!(
+        leash::format::format(far).unwrap(),
+        "workflow w() -> Text {\n  say \"a\"\n  say \"b\"\n  return \"x\"\n}\n"
+    );
+    // How a tool is done stands under it, and its words under that.
+    let tool = "db shop {\n  tool sold(name: Text) -> Int?\n    sql \"select units from sales\"\n    \"How many.\"\n  tool all() -> Int\n    once sql \"insert\"\n}\n";
+    assert_eq!(leash::format::format(tool).unwrap(), tool);
+}
+
+/// The examples are laid out as `leash fmt` lays them out.
+#[test]
+fn the_examples_are_laid_out() {
+    fn walk(at: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(at).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "leash") {
+                out.push(p);
+            }
+        }
+    }
+    let mut files = vec![];
+    walk(std::path::Path::new("examples"), &mut files);
+    assert!(files.len() > 40);
+    for f in files {
+        let src = std::fs::read_to_string(&f).unwrap();
+        assert!(
+            leash::format::format(&src).unwrap() == src,
+            "{}: `leash fmt` would lay it out otherwise",
+            f.display()
+        );
+    }
+}
+
 fn three_steps(second_goal: &str, first_goal: &str) -> Program {
     accepted(&program(&format!(
         r#"
@@ -1490,7 +1591,7 @@ use roles { owner }
 workflow w() -> Text {
   agent: claude
   on fail { retry 0 then notify owner "x" then abort }
-  task t -> out: Text { goal: "g" tools: [] ensure out.exists }
+  task t -> out: Text { goal: "g" tools: [fetch] ensure out.exists }
   ensure out.exists
   return out
 }"#,
@@ -3607,7 +3708,8 @@ workflow main() -> Note {
         json!([{"task": "main/write", "texts": ["note.body"], "times": 1}])
     );
     // And a caller over the network is told with the result.
-    let told = leash::endpoint::caller_event(&end, "owner").unwrap();
+    let door = (&Default::default(), std::path::Path::new("runs"));
+    let told = leash::endpoint::caller_event(&p.file, "main", door, "r1", &end).unwrap();
     assert_eq!(told["type"], "done");
     assert_eq!(told["unchecked"][0]["texts"], json!(["note.body"]));
     let lines = leash::unchecked::said(&r.unchecked).join("\n");
@@ -4193,7 +4295,7 @@ test "all three, then what follows reads them all" {
   }
   return "x""#,
         ),
-        "stand on their own",
+        "so an `ensure` there follows nothing",
     );
     refused(
         &program(
@@ -4963,6 +5065,8 @@ workflow main() -> Text {{
     assert_eq!(
         *seen.lock().unwrap(),
         [
+            // Asked first whether it is of those that keep no session.
+            "unknown session",
             "hello 1",
             "call 1",
             "unknown session",
@@ -5007,6 +5111,9 @@ fn mcp_server_keeping_params() -> (String, std::sync::Arc<std::sync::Mutex<Vec<V
                     sink.lock().unwrap().push(req["params"].clone());
                     json!({"jsonrpc": "2.0", "id": req["id"], "result": {
                         "content": [{"type": "text", "text": "the page text"}], "isError": false}})
+                }
+                "tools/list" => {
+                    json!({"jsonrpc": "2.0", "id": req["id"], "result": {"tools": [{"name": "fetch_page"}]}})
                 }
                 _ => Value::Null,
             };
@@ -5233,11 +5340,24 @@ test "what was started is there after its await" {
   start sub("x") -> j1
   start sub("y") -> j2
   await j1 -> s1
+  say "one of them is back"
   await j2 -> s2
   ensure s1.exists
   return s1"#,
         ) + SUB_INT),
         "what is started last is awaited first",
+    );
+    // One after the other, they are in any order.
+    accepted(
+        &(program(
+            r#"
+  start sub("x") -> j1
+  start sub("y") -> j2
+  await j1 -> s1
+  await j2 -> s2
+  ensure s1.exists
+  return "{s1}""#,
+        ) + SUB_INT),
     );
 }
 
@@ -5396,6 +5516,12 @@ fn a_schedule_says_when_and_the_answer_is_the_same_for_everyone() {
         next_after(&s, at("2026-12-11T17:07:31Z")).unwrap(),
         at("2026-12-11T17:15:00Z")
     );
+    // In seconds too, from the round minute.
+    let s = first("schedule every 10s as owner");
+    assert_eq!(
+        next_after(&s, at("2026-12-11T17:07:31Z")).unwrap(),
+        at("2026-12-11T17:07:40Z")
+    );
     // `at` happens once.
     let s = first(r#"schedule at "2027-01-04T09:00" zone "Europe/Paris" as owner overlap allow"#);
     assert!(s.overlap);
@@ -5434,7 +5560,7 @@ fn a_schedule_says_when_and_the_answer_is_the_same_for_everyone() {
             r#"schedule cron "0 9 * * *""#,
             "says who the run is started as",
         ),
-        ("schedule every 10s as owner", "a minute at least"),
+        ("schedule every 500ms as owner", "a second at least"),
         (
             r#"schedule at "tomorrow" as owner"#,
             "is not a date and time",
@@ -5677,23 +5803,33 @@ fn no_call_the_policy_guards_goes_out_without_a_persons_yes() {
     // Only who the policy names may say yes.
     assert!(leash::answer(&j, &id, "approve", None, "member").is_err());
     leash::answer(&j, &id, "approve", None, "owner").unwrap();
+    let answered = std::fs::read_to_string(&j).unwrap();
     let done = play(&p, &j, &mut host);
     assert!(matches!(done, Outcome::Done(_)), "{done:?}");
     assert_eq!(host.sent, 1, "sent once, after the yes");
-    assert!(
-        host.told
-            .last()
-            .unwrap()
-            .contains("A person approved these calls. Make them exactly as written:\n- mail.send {\"to\":\"ana@example.org\"}"),
-        "{}",
-        host.told.last().unwrap()
-    );
+    // The turn that asked for it is read back: the model is asked only for
+    // what comes after the call, and was told nothing else at the start.
+    assert_eq!(host.turns, 2, "{:?}", host.told);
+    let approved = "A person approved these calls. Make them exactly as written:\n- mail.send {\"to\":\"ana@example.org\"}";
+    assert!(!host.told.iter().any(|t| t.contains(approved)));
     let a = p.audit(&j).unwrap();
     assert!(
         a.problems.is_empty() && a.remaining.is_empty(),
         "{:?}",
         a.problems
     );
+
+    // What its task reads has changed since (its first turn was asked
+    // otherwise): the model starts anew, and is told what was approved.
+    let j = scratch("policy-approve-anew.jsonl");
+    let print = answered.split("\"print\":\"").nth(1).unwrap();
+    let print = print.split('"').next().unwrap();
+    std::fs::write(&j, answered.replace(print, "another")).unwrap();
+    let mut host = mailer(&["ana@example.org"]);
+    let done = play(&p, &j, &mut host);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    assert_eq!((host.sent, host.turns), (1, 2));
+    assert!(host.told[0].contains(approved), "{}", host.told[0]);
 
     // A no ends the task there and then: nothing goes out, no model is called
     // to hear it, and nothing is tried again. Found with a real model, which
@@ -6155,7 +6291,7 @@ fn what_the_compiler_refuses_of_a_team() {
         (
             "metric posts: Int = 0",
             "metric posts: Int = \"none\"",
-            "which is not a Int",
+            "which is not an Int",
         ),
         (
             "metric posts: Int = 0",
@@ -6201,7 +6337,7 @@ fn what_the_compiler_refuses_of_a_team() {
             "task explain -> note: Text { goal: \"{what.errors} errors\" tools: [] ensure note.exists }",
             "task explain -> note: Text { goal: \"{what.errors} errors\" tools: [] ensure note.exists }\n  emit incident(what)",
         ),
-        "through a spawn or a signal",
+        "begins itself through a signal: it would never end",
     );
     // With listeners and nothing to begin them, the step fails and says so.
     let p = accepted(TEAM);
@@ -6635,7 +6771,7 @@ test "a spike begins the campaign, from where the team stands" {
         ),
         (
             "expect signups == 180",
-            "expected signups == 180, it is false",
+            "expected signups == 180: signups is 430",
         ),
     ] {
         test_fails(
@@ -6649,7 +6785,7 @@ test "a spike begins the campaign, from where the team stands" {
     refused(
         &(TEAM.to_string()
             + "\ntest \"t\" {\n  run watch() as owner\n  given visitors = 3\n  expect done\n}\n"),
-        "neither in `use context` nor one of the team's metrics",
+        "neither in `use context`, nor one of the team's metrics, nor something the program makes (`let visitors = uuid()`",
     );
     refused(
         &(TEAM.to_string() + "\ntest \"t\" {\n  run watch() as owner\n  expect begun nobody\n}\n"),
@@ -7038,7 +7174,7 @@ test "it can stop itself" {
 
     for (from, to, why) in [
         ("n / 2", "name / 2", "the left of `/`"),
-        ("wait 1h", "wait 91d", "up to 90 days"),
+        ("wait 1h", "wait 3651d", "up to 10 years"),
         ("evens.sum", "name.sum", "has no `.sum`"),
         ("x => x * 10", "x => x.len", "has no `.len`"),
         (
@@ -7513,7 +7649,7 @@ fn a_tool_can_be_a_plain_http_request() {
         (
             "input { id: Int, body: Text }",
             "input { id: Contact, body: Text }",
-            "so it is a Text or an Int",
+            "so it is a Text, an Int or one of a few words",
         ),
         ("  url: \"http://x.invalid/v2/\"\n", "", "has no `url`"),
         ("tool add_note {", "tool find_contact {", "declared twice"),
@@ -7820,7 +7956,7 @@ fn what_the_program_says_of_a_tool_must_be_whole() {
     accepted(CONTRACTED);
     refused(
         &CONTRACTED.replace(r#"describe: "Read a page of the company's site." "#, ""),
-        "has no `describe",
+        "does not say what it does",
     );
     refused(
         &CONTRACTED.replace("input { url: Text } ", ""),
@@ -7829,7 +7965,7 @@ fn what_the_program_says_of_a_tool_must_be_whole() {
     refused(&CONTRACTED.replace("output: Int", "output: Page"), "Page");
     refused(
         &CONTRACTED.replace("tool fetch {", "tool fetch { get \"/x\""),
-        "its request is the server's",
+        "is for a tool of an `api",
     );
     // A `call` is held to the contract of an MCP tool as it is to an api's.
     refused(
@@ -7964,7 +8100,7 @@ fn a_contracted_tool_is_described_called_and_answered_as_the_program_says() {
         host.told
     );
     // An answer that is not what the contract says is not shown to the agent.
-    assert!(host.told[2].contains("is not a Int"), "{:?}", host.told);
+    assert!(host.told[2].contains("is not an Int"), "{:?}", host.told);
     assert!(!host.told[2].contains("secret"), "{:?}", host.told);
     let k = kinds(&j);
     assert_eq!(k.iter().filter(|x| *x == "tool.denied").count(), 2);
@@ -9425,10 +9561,7 @@ fn the_same_program_in_the_words_a_person_would_use() {
         ),
         "written like a function",
     );
-    refused(
-        &READABLE.replace("ensure out.words <= 3 ", "ensure out.words <= 3.5 "),
-        "decimal numbers",
-    );
+    accepted(&READABLE.replace("ensure out.words <= 3 ", "ensure out.words <= 3.5 "));
     // The older spelling of each still reads, and means the same.
     accepted(
         &READABLE
@@ -9633,6 +9766,7 @@ fn a_request_refused_for_another_reason_does_not_cost_a_server_its_shape() {
         json!({"refuse": 400}),
         json!({"refuse": 400}),
         json!({"refuse": 400}),
+        json!({"refuse": 400}),
         said(r#"{"note": "a note"}"#),
         said(r#"{"note2": "a note"}"#),
     ]);
@@ -9665,6 +9799,7 @@ workflow main() -> Text {{
             "json_schema",
             "json_object",
             "json_object",
+            "",
             "json_schema",
             "json_schema"
         ]
@@ -9792,7 +9927,11 @@ workflow main() -> Text {
         "{}",
         host.prompt
     );
-    assert!(host.prompt.contains("call it first"), "{}", host.prompt);
+    assert!(
+        host.prompt.contains("call it before you hand in"),
+        "{}",
+        host.prompt
+    );
     // What a check says of the result that a shape can say is in the shape.
     let out = &host.shapes[0]["properties"]["out"];
     assert_eq!(out["minLength"], 1);
@@ -10156,7 +10295,7 @@ workflow main(free: Text = "bug") -> Text {{
     );
     refused(
         &src("  let k: Kind = free\n  call route(kind: k, all: [k] + [free]) -> r: Text"),
-        "is a text, where a Kind is expected",
+        "holds a text, where a Kind is expected",
     );
 }
 
@@ -10290,6 +10429,8 @@ fn a_required_write_cut_before_its_answer_is_asked_again_as_it_was() {
         // (The attempt that was cut is counted: this one is the second.)
         vec![
             ("submit", json!({"out": "unused"})),
+            // (The turn that made the call is on record, and is read back.)
+            ("submit", json!({"out": "unused"})),
             ("fetch", json!({"url": "another note altogether"})),
             ("submit", json!({"out": "good"})),
         ],
@@ -10301,6 +10442,7 @@ fn a_required_write_cut_before_its_answer_is_asked_again_as_it_was() {
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
     assert_eq!(host.keys, [first_key], "the same call, once, and no other");
+    assert_eq!(host.told[0], "written, id 41", "{:?}", host.told);
     assert!(
         host.told.iter().any(|t| t.contains("has done its work")),
         "{:?}",
@@ -10775,6 +10917,7 @@ workflow main(word: Text = "hello; ls /") -> Text {
             &json!({"args": args}),
             std::time::Duration::from_secs(3),
             "k",
+            &Default::default(),
         )
     };
     assert!(run("ls", json!(["/"])).unwrap_err().contains("outside"));
@@ -13192,7 +13335,9 @@ workflow main() -> Text {{
         .filter(|p| p.1 == "thinking")
         .map(|p| p.2.as_str())
         .collect();
-    assert_eq!(text, "{\"note\": \"Hello there\"}");
+    // The words of the answer, not the JSON it is handed in as.
+    assert_eq!(text, "Hello there");
+    assert!(pieces.iter().filter(|p| p.1 == "text").count() > 1);
     assert_eq!(thought, "The note is short.");
     assert!(pieces.iter().all(|p| p.0 == "t"));
     // The journal has the turn whole, with what it cost.
@@ -13215,7 +13360,8 @@ fn a_streamed_call_to_a_tool_is_put_back_together() {
             json!({"role": "assistant", "tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {"name": "submit", "arguments": ""}}]}),
         ),
         chunk(json!({"tool_calls": [{"index": 0, "function": {"arguments": "{\"note\": "}}]})),
-        chunk(json!({"tool_calls": [{"index": 0, "function": {"arguments": "\"in pieces\"}"}}]})),
+        chunk(json!({"tool_calls": [{"index": 0, "function": {"arguments": "\"in pi"}}]})),
+        chunk(json!({"tool_calls": [{"index": 0, "function": {"arguments": "eces\"}"}}]})),
         json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
         json!({"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 3}}),
     ]);
@@ -13236,9 +13382,7 @@ workflow main() -> Text {{
     let r = Engine::live(&p)
         .journal(&scratch("streamed-openai.jsonl"))
         .stream(std::sync::Arc::new(move |p: &leash::host::Piece| {
-            if p.kind == "tool" {
-                keep.lock().unwrap().push(p.text.clone());
-            }
+            keep.lock().unwrap().push((p.kind, p.text.clone()));
         }))
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
@@ -13247,7 +13391,65 @@ workflow main() -> Text {{
         "{:?}",
         r.outcome
     );
-    assert_eq!(*tools.lock().unwrap(), vec!["submit".to_string()]);
+    // What it hands in is a text: its words come as it writes them.
+    assert_eq!(
+        *tools.lock().unwrap(),
+        [("text", "in pi".to_string()), ("text", "eces".to_string())]
+    );
+}
+
+/// What a person answered is not rewritten by a fork: a no made a yes would
+/// let a call through. The run goes back to the question, and is answered.
+#[test]
+fn a_fork_changes_no_answer_and_goes_back_to_the_question() {
+    let p = accepted(
+        r#"
+use roles { owner }
+main() -> Text {
+  access { run: [owner]  decide: [owner] }
+  ask owner -> ok: Approval { label: "Pay?" }
+  return "paid"
+}"#,
+    );
+    let journal = scratch("fork-answer.jsonl");
+    let play = |j: &str| {
+        Engine::live(&p)
+            .journal(j)
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap()
+            .outcome
+    };
+    assert!(matches!(play(&journal), Outcome::Waiting));
+    leash::answer(&journal, "1.1", "reject", None, "owner").unwrap();
+    assert!(matches!(play(&journal), Outcome::Failed(_)));
+    let fork = |to: &str, before: Option<&str>, set: Vec<(String, Value)>| {
+        let before = before.map(String::from);
+        let back = leash::travel::Back {
+            at: None,
+            before,
+            failed: false,
+            set,
+            of: None,
+        };
+        leash::travel::fork(&p.file, &journal, to, &back, "owner")
+    };
+    let to = scratch("fork-answer-2.jsonl");
+    for step in ["ok", "1.1", "main/ok"] {
+        let e = fork(&to, None, vec![(step.into(), json!("approve"))]).unwrap_err();
+        assert!(
+            e.contains("is a question") && e.contains("`leash answer`"),
+            "{e}"
+        );
+        assert!(!std::path::Path::new(&to).exists());
+        // The point it names is the one where the question was open.
+        assert!(e.contains(&format!("`--before {step}`")), "{e}");
+        let _ = std::fs::remove_file(&to);
+        fork(&to, Some(step), vec![]).unwrap();
+        assert!(matches!(play(&to), Outcome::Waiting));
+        leash::answer(&to, "1.1", "approve", None, "owner").unwrap();
+        assert!(matches!(&play(&to), Outcome::Done(v) if v == "paid"));
+        std::fs::remove_file(&to).unwrap();
+    }
 }
 
 #[test]
@@ -13298,28 +13500,21 @@ workflow main() -> Text {{
 
     // A result of the wrong type is refused, and nothing is written.
     let forked = scratch("travel-fork.jsonl");
-    let bad = leash::travel::fork(
-        &p.file,
-        &journal,
-        &forked,
-        None,
-        Some((first.addr.as_str(), json!(3))),
-        "owner",
-    );
+    let set = |v: Value| leash::travel::Back {
+        set: vec![(first.addr.clone(), v)],
+        ..Default::default()
+    };
+    let at = |n| leash::travel::Back {
+        at: Some(n),
+        ..Default::default()
+    };
+    let bad = leash::travel::fork(&p.file, &journal, &forked, &set(json!(3)), "owner");
     assert!(bad.unwrap_err().contains("hands in a Text"));
     assert!(!std::path::Path::new(&forked).exists());
 
     // With `first` changed, the fork plays `second` again, and only it.
-    let f = leash::travel::fork(
-        &p.file,
-        &journal,
-        &forked,
-        None,
-        Some((first.addr.as_str(), json!("ALPHA"))),
-        "owner",
-    )
-    .unwrap();
-    assert_eq!(f.changed.as_ref().unwrap().1, json!("alpha"));
+    let f = leash::travel::fork(&p.file, &journal, &forked, &set(json!("ALPHA")), "owner").unwrap();
+    assert_eq!(f.changed[0].1, json!("alpha"));
     let r = Engine::live(&p)
         .journal(&forked)
         .run(None, &json!({}), &json!({}), "owner")
@@ -13336,7 +13531,7 @@ workflow main() -> Text {{
 
     // Gone back to the point after `first` ended, as it was: `second` is asked again.
     let again = scratch("travel-at.jsonl");
-    leash::travel::fork(&p.file, &journal, &again, Some(first.n), None, "owner").unwrap();
+    leash::travel::fork(&p.file, &journal, &again, &at(first.n), "owner").unwrap();
     let r = Engine::live(&p)
         .journal(&again)
         .run(None, &json!({}), &json!({}), "owner")
@@ -13350,7 +13545,7 @@ workflow main() -> Text {{
     // The run it came from is as it was, and a fork is never written over.
     assert_eq!(std::fs::read_to_string(&journal).unwrap(), before);
     assert!(
-        leash::travel::fork(&p.file, &journal, &again, Some(1), None, "owner")
+        leash::travel::fork(&p.file, &journal, &again, &at(1), "owner")
             .unwrap_err()
             .contains("already exists")
     );
@@ -13359,6 +13554,59 @@ workflow main() -> Text {{
         .unwrap()
         .iter()
         .any(|p| p.kind == "run.forked"));
+}
+
+/// What a fork sets in the place of a task's result is held to what the
+/// task's own is: the steps after it count on that.
+#[test]
+fn a_value_set_by_a_fork_is_held_to_the_checks_of_its_task() {
+    let submit = |v: &str| {
+        json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+            {"id": "s", "type": "function", "function": {"name": "submit", "arguments": json!({"topic": v, "b": v}).to_string()}}]}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+    };
+    let (url, seen) = model_server(vec![submit("socks"), submit("A joke."), submit("Another.")]);
+    let p = accepted(&format!(
+        r#"
+agent a {{ provider: openai url: "{url}" model: "tiny" }}
+use roles {{ owner }}
+workflow main(most: Int = 3) -> Text {{
+  agent: a
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task pick -> topic: Text {{ goal: "A topic" ensure topic.words <= most }}
+  task second -> b: Text {{ goal: "A joke about {{topic}}" ensure b.exists }}
+  return "{{topic}}: {{b}}"
+}}"#
+    ));
+    let play = |j: &str| {
+        let run = Engine::live(&p).journal(j);
+        let run = run.run(None, &json!({}), &json!({}), "owner");
+        run.unwrap().outcome
+    };
+    let journal = scratch("fork-held.jsonl");
+    assert!(matches!(play(&journal), Outcome::Done(v) if v == "socks: A joke."));
+    let fork = |to: &str, topic: &str| {
+        let back = leash::travel::Back {
+            set: vec![("pick".into(), json!(topic))],
+            ..Default::default()
+        };
+        let to = scratch(to);
+        leash::travel::fork(&p.file, &journal, &to, &back, "owner").unwrap();
+        to
+    };
+    let long = fork("fork-held-long.jsonl", "a topic of far too many words");
+    match play(&long) {
+        Outcome::Failed(why) => {
+            assert!(why.contains("main/pick: what the fork set"), "{why}");
+            assert!(why.contains("topic.words <= most"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // Nothing was asked of a model on its account.
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    let short = fork("fork-held-short.jsonl", "ducks");
+    assert!(matches!(play(&short), Outcome::Done(v) if v == "ducks: Another."));
+    assert!(p.audit(&short).unwrap().problems.is_empty());
 }
 
 // ---------------------------------------------------------------- members
@@ -13658,10 +13906,11 @@ workflow main() -> Text {
         "workflow main() -> Int {\n  let n = 3\n  return n ?? 0\n}",
         "never none",
     );
-    // A quoted name is still a name.
+    // A field may have any name in quotes, but none that is the engine's own.
+    accepted("workflow main() -> Text {\n  let w = { \"a b\": 1 }\n  return \"{w.\"a b\"}\"\n}");
     refused(
-        "workflow main() -> Text {\n  let w = { \"a b\": 1 }\n  return \"x\"\n}",
-        "a field's name is letters, digits and `_`",
+        "workflow main() -> Text {\n  let w = { \"json:at\": 1 }\n  return \"x\"\n}",
+        "a name that begins so is the engine's own",
     );
 }
 
@@ -13749,6 +13998,36 @@ test "loops inside loops, rounds that read the round before, a chain" {
         &one("  let round = 2\n  r = repeat up to 2 until out.exists {\n    task t -> out: Text { goal: \"g\" ensure out.exists }\n    yield out\n  }\n  return r"),
         "`round` is already a name here",
     );
+    // A name made further down, by a step that does not say its type, has
+    // one all the same: that of what the step makes.
+    let before = |made: &str, read: &str| {
+        format!(
+            "type L {{ goal: Text }}\nfn show(l: L) -> Text = l.goal\nworkflow one(n: Int) -> List<L> {{ return [L {{ goal: \"g{{n}}\" }}] }}\nmain() -> Text {{\n  rounds = for n in range(1, 2) {{\n    let was = {read}\n    {made}\n    yield \"{{was}}\"\n  }}\n  return rounds.join(\";\")\n}}\n"
+        )
+    };
+    let sum = "let sum = n * 10";
+    refused(&before(sum, "previous(sum).upper"), "is read of an Int?");
+    refused(
+        &before(sum, "(previous(sum) ?? 0).upper"),
+        "an Int has no `.upper`",
+    );
+    accepted(&before(sum, "(previous(sum) ?? 0) + 1"));
+    let found = "found = for q in [\"a\"] {\n      run one(n) -> l\n      yield l\n    }";
+    refused(
+        &before(found, "(previous(found) ?? []).map(l => show(l))"),
+        "a List<L>, where a L is expected",
+    );
+    accepted(&before(
+        found,
+        "(previous(found) ?? []).flatten.map(l => show(l))",
+    ));
+    // Through a loop in a loop, and through a name that reads its own.
+    let deep = "found = for q in [\"a\"] {\n      let more = (previous(more) ?? 0) + n\n      yield more\n    }";
+    refused(
+        &before(deep, "(previous(found) ?? []).map(l => show(l))"),
+        "an Int, where a L is expected",
+    );
+    accepted(&before(deep, "(previous(found) ?? []).map(l => l + 1)"));
 }
 
 /// An eval hands the workflow an agent by its name: the same cases, played
@@ -14256,4 +14535,62 @@ fn a_name_only_a_server_can_write_is_given_one_of_the_programs() {
         &format!("{HEAD}handlers app2 {{ url: \"https://app.example/hooks\" use: [\"x-y\" as x_y] }}\nworkflow main() -> Text {{\n  agent: a\n  on fail {{ retry 0 then notify owner \"x\" then abort }}\n{TASK}\n}}\n"),
         "a handler's name is the one the application is sent",
     );
+}
+
+/// What a caller sends is named by its own words, and `task` is the word an
+/// agent is most often asked by. A task is still told from it everywhere.
+#[test]
+fn a_value_may_be_called_task_agent_or_workflow() {
+    let src = r#"
+use roles { owner }
+agent helper { provider: local  model: "m" }
+type Job { task: Text, agent: Text? }
+api s { url: "https://x.example"  tool send(task: Text, agent: Text?) -> Text post "/{task}" "Sends." }
+fn long(task: Text) -> Text { task }
+fn both(task: Text, agent: Text) -> Text = task + agent
+fn pick(task: Text?) -> Text = match task { none => "no", _ => task ?? "x" }
+
+main(task: Text, agent: Text? = none, workflow: Int = 1) -> Text {
+  agent: helper
+  one per task
+  ensure task.starts_with("d")
+  let j = Job { task: task, agent: agent }
+  let task2 = task
+  task work -> answer: Text {
+    goal: "Do {task} as {agent ?? "you"}"
+    ensure answer != task
+  }
+  if task == "do" { say task }
+  for task in [task, long(task: task)] { say "{task} {workflow}" }
+  let all = [j].map(task => task.task)
+  let more = task "Again {all.at(1)}" { ensure more != task }
+  call send(task: task2, agent: agent) -> sent: Text
+  run sub(task) -> given
+  let other: Text = task
+  return "{answer} {more} {sent} {both(given, agent ?? "")} {pick(other)} {workflow}"
+}
+workflow sub(task: Text) -> Text { let task2 = task return task2 }
+test "each is told from the other" {
+  run main(task: "do") as owner
+  task work returns "w"
+  task more returns "g"
+  tool send returns "s"
+  expect result == "w g s do do 1"
+}
+"#;
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for r in p.test() {
+        assert!(r.failures.is_empty(), "{:?}", r.failures);
+    }
+    for one in [
+        "main(task: Text) { let x = task }",
+        "main(task: Text) { let x: Text = task }",
+        "main(task: Text) { let x = task\nsay x }",
+        "main(task: Text) { let x = task say x }",
+        "main(agent: Text) -> Text { return agent }",
+        // And a task may be named by a step's word.
+        "use roles { owner }\nagent a { provider: local model: \"m\" }\nmain() -> Text { agent: a\non fail { notify owner \"x\" abort }\nt: Text = task say { goal: \"g\" ensure t.exists }\nlet u: Text = task sort { goal: \"g\" ensure u.exists }\ntask run -> v: Text { goal: \"g\" ensure v.exists }\nreturn t + u + v }",
+    ] {
+        Program::parse(one).unwrap_or_else(|e| panic!("{one}: {}", e.join("\n")));
+    }
 }

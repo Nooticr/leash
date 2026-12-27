@@ -111,7 +111,8 @@ through all of it with real output.
 - **Tools come from MCP servers or HTTP APIs**, with contracts, a lock, and a rule
   that text from outside cannot reach a tool that acts.
 - **One binary.** `leash serve` runs a program as an HTTP server (REST and a
-  socket), `leash docker` writes the image.
+  socket), with a page to follow its runs and answer their questions if you ask
+  for it (`--view yes`); `leash docker` writes the image.
 
 What Leash does not promise: that the model is clever. A model that cannot meet a
 check fails the task, loudly, and a person is told. The guarantee is that this is
@@ -124,7 +125,7 @@ is listed in the documentation.
 |---|---|
 | [Documentation](https://nooticr.github.io/leash/docs/) | install, a first workflow, the language guide, agents and models, tools, people, teams, tests and evals, running and deploying, CLI reference |
 | [`SPEC.md`](SPEC.md) | the language reference |
-| [`examples/`](examples/) | programs from a hello (`examples/hello`) and a first agent (`examples/start`) to a team (`examples/company`) and an organization of programs in one workspace (`examples/org`) |
+| [`examples/`](examples/) | programs from a hello (`examples/hello`) and a first agent (`examples/start`) to a team (`examples/company`), an organization of programs in one workspace (`examples/org`) and agents that buy (`examples/shop-checkout`, `examples/cross-border`) |
 | [`compare/`](compare/README.md) | published agent workflows in Python, LangGraph and Leash, played for real and marked the same way |
 | [`stress/`](stress/README.md) | the test bench for real models, with fault injection, and its results |
 | [`python/`](python/README.md) | `leashlang`, to run Leash workflows from a Python application: start a run, read its result, answer its questions |

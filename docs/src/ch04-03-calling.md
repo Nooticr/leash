@@ -16,7 +16,7 @@ audit.
 Split the order desk in three: a workflow that totals, one that prices
 shipping, and `main`, which uses both.
 
-*Listing 4-13: main runs two other workflows (desk/main.leash)*
+*Listing 4-14: main runs two other workflows (desk/main.leash)*
 
 ```leash
 type Line { item: Text, cents: Int }
@@ -96,6 +96,7 @@ otherwise. With a discount of 9000 cents:
 #6    1             main             workflow.failed     ensure failed: sum >= discount: the discount is larger than the order
 #7    1             main             run.failed          ensure failed: sum >= discount: the discount is larger than the order
 -- failed: ensure failed: sum >= discount: the discount is larger than the order
+   at main.leash:5, in main/total/ensure
 ```
 
 ## A workflow inside another
@@ -103,7 +104,7 @@ otherwise. With a discount of 9000 cents:
 Sometimes a part of a workflow is worth a name, its own checks or its own
 settings, but is used in one place only. Write it where it is used:
 
-*Listing 4-14: a nested workflow (desk/main.leash)*
+*Listing 4-15: a nested workflow (desk/main.leash)*
 
 ```leash
 type Line { item: Text, cents: Int }
@@ -180,7 +181,7 @@ await <job> -> <name>
 `await` it. The result is bound to `<name>` at the `await`, and cannot be read
 before.
 
-*Listing 4-15: start, await and spawn (desk/main.leash)*
+*Listing 4-16: start, await and spawn (desk/main.leash)*
 
 ```leash
 type Line { item: Text, cents: Int }
@@ -228,7 +229,7 @@ of the plan, it is recorded, resumed and audited like any other step.
 The compiler holds you to the `await`. A `start` with no `await` in the same
 block is refused, so nothing begun is left behind:
 
-*Listing 4-16: a start that is never awaited*
+*Listing 4-17: a start that is never awaited*
 
 ```leash,fails
 workflow enrich(company: Text) -> Text {
@@ -245,11 +246,13 @@ main(company: Text = "Nord") {
 main.leash:6:3: `start enrich(...) -> job` is never awaited before the block hands something out: write `await job -> name` first
 ```
 
-With several jobs, what is started last is awaited first.
+With several jobs, write the awaits one after the other, in any order. Where
+something else is done between two awaits, what is started last is awaited
+first.
 
 ## `spawn`: a run of its own
 
-Listing 4-15 ends with `spawn archive(...) -> child`. A spawned workflow is
+Listing 4-16 ends with `spawn archive(...) -> child`. A spawned workflow is
 not part of this run at all. It is a **separate run**, with its own id, its
 own journal and its own audit, started as the same role, and this run does
 not wait for it. `child` is the new run's id, a `Text`.
@@ -291,17 +294,20 @@ the same each time that step of that run is played, so a run resumed from its
 journal begins no second child. Use `spawn` for work whose result this run
 does not need: archiving, a follow-up, a report to someone else. Stopping a
 run does not stop what it spawned unless asked (`leash cancel ... --spawned
-yes`).
+yes`). What this run was given from outside (`use context`) is given to the child too.
 
-A workflow cannot spawn itself, or run itself, directly or through others.
-The compiler refuses it, since the plan would never end:
+The id may be left unnamed where nobody reads it: `spawn archive(note)`. The same goes for the
+result of a `run`.
 
-*Listing 4-17: a workflow that runs itself*
+A workflow that spawns itself, directly or through others, says how many may begin one
+another: nothing else would say when the runs stop coming.
+
+*Listing 4-18: a workflow that spawns itself*
 
 ```leash,fails
 workflow again(n: Int) -> Text {
-  run again(n) -> r
-  return r
+  spawn again(n) -> id
+  return id
 }
 
 main {
@@ -311,10 +317,127 @@ main {
 ```
 
 ```text
-main.leash:1:10: workflow `again` runs itself, directly or through a spawn or a signal: it would never end
+main.leash:1:10: workflow `again` runs itself: it would never end (again -> again). Say among its settings how many of it may stand inside one another, or begin one another, `depth: 4`, and with an `if` that a part small enough is done without. A run that goes on for ever ends with `begin again(input: value)`
+       1 | workflow again(n: Int) -> Text {
+         |          ^^^^^
 ```
 
-A loop is the way to repeat work; see [Control flow](ch03-05-control-flow.md).
+`depth: 4` among its settings is the bound, and is [below](#a-tree-of-runs) with what it is for.
+A loop is the way to repeat work; see [Control flow](ch03-05-control-flow.md). For work
+that never ends, such as the account of a customer, a run ends with `begin again(...)`, and a
+fresh one goes on in its place: [A run that lives for years](ch11-06-long-lives.md).
+
+## A workflow that runs itself: `depth`
+
+Some work is cut in parts, and each part cut again the same way: a report too long to
+read at once, a question that raises others, a folder of folders. Such a workflow runs
+itself on the parts, and says how many of it may stand inside one another:
+
+*Listing 4-18b: a summary of a text of any length (main.leash)*
+
+```leash
+use roles { owner }
+
+agent reader { provider: anthropic  model: "claude-haiku-5-5" }
+
+workflow summed_up(text: Text) -> Text {
+  agent: reader
+  depth: 6
+  if text.words <= 2000 {
+    task read -> short: Text {
+      goal: "Sum this up in three sentences:\n\n{text}"
+      ensure short.words <= 90
+    }
+    return short
+  }
+  notes = for piece in text.pieces(1000) parallel 4 {
+    run summed_up(piece) -> note
+    yield note
+  }
+  run summed_up(notes.join("\n\n")) -> whole
+  return whole
+}
+
+main(report: Text) -> Text {
+  run summed_up(report) -> short
+  return short
+}
+
+test "four pieces, then their four notes" {
+  run main(report: "word ".repeat(4000)) as owner
+  task read when text.starts_with("word") returns "A piece."
+  task read when text.starts_with("A piece.") returns "The whole."
+  expect result == "The whole."
+}
+```
+
+- The `if` is where it ends: a text short enough is read by the agent, and nothing is
+  run again.
+- `depth: 6` is the bound, itself counted, from 2 to 32. One more is not played: that `run`
+  fails, and `summed_up` with it, unless it says what then
+  ([`{ on fail { skip } }`](ch10-01-on-fail.md#a-workflow-that-may-fail)).
+- Each time it goes down is a step like any other, with its address (`1.1.2[0].1`), so a run that
+  stops goes on where it was, however deep.
+- Where two workflows run each other, one of them says `depth`: it is that one that is counted.
+
+### A tree of runs
+
+`run` keeps all of it in one run: one journal, and a run that is stopped stops with all that is
+inside. Where the parts are thousands, or each is to be seen, stopped and played again by itself,
+the workflow begins itself with `spawn`, and what each part found comes back as a signal:
+
+*Listing 4-18c: a list cut in halves, each half a run of its own (main.leash)*
+
+```leash
+use roles { owner }
+
+type Part { root: Text, sizes: List<Int> }
+signal measured: Part
+
+workflow leaf(root: Text, notes: List<Text>) -> Int {
+  emit measured(Part { root: root, sizes: notes.map(n => n.words) })
+  return notes.len
+}
+
+workflow node(root: Text, notes: List<Text>) -> Int {
+  depth: 12
+  if notes.len <= 10 {
+    spawn leaf(root, notes)
+    return 1
+  }
+  let half = notes.len / 2
+  spawn node(root, notes.take(half))
+  spawn node(root, notes.skip(half))
+  return 2
+}
+
+main(notes: List<Text>) -> Int {
+  let me = run_id()
+  spawn node(me, notes)
+  sizes = repeat until sizes.len >= notes.len {
+    let before = previous(sizes) ?? []
+    wait for signal measured where p.root == me timeout 10m -> p
+    let sizes = before + (p?.sizes ?? [])
+    yield sizes
+  }
+  return sizes.sum
+}
+
+test "eleven notes are cut in two" {
+  run node(root: "r", notes: range(1, 11).map(n => "note {n}")) as owner
+  expect begun node
+  expect result == 2
+}
+```
+
+- `depth: 12` counts the runs that began one another, from the first `node` down. The `spawn` that
+  would be one more begins nothing and fails, and so does the run that asked for it.
+- It bounds how deep the tree goes and not how wide: `node` cuts in two, and one that cut in a hundred
+  would begin a hundred.
+- Each run is in `leash runs` and on the page of runs with a journal of its own. Stopping the first
+  leaves the others at work, unless asked (`leash cancel ... --spawned yes`).
+
+A workflow that runs itself says the type it gives (`-> Text`).
 
 ## A workflow an agent starts itself
 
@@ -354,27 +477,31 @@ test "the producer draws a banner itself" {
 }
 ```
 
-The agent sees a tool named `workflow_make_banner`, described by the `///`
+The agent sees a tool named `make_banner`, described by the `///`
 lines above the workflow and one sentence more, whose arguments are the
 workflow's inputs (`size` has a default, so it may be left out) and whose
 answer is its result:
 
 ```text
-workflow_make_banner: Draws one banner for a campaign, at the size given
+make_banner: Draws one banner for a campaign, at the size given
   ("1200x628"), and answers the path of the picture. Calling it starts a
   workflow of this program: it may take a while, and may wait for a
   person's approval.
   {"theme": string, "size"?: string}
 ```
 
-The `workflow_` before its name, and the last sentence, tell the model this
-is not a tool that answers at once. Only the model sees them: the program,
-the policy and the tests call it `make_banner`, and `leash explain` shows
+The last sentence tells the model this is not a tool that answers at once. It
+is left out for a workflow that does: one with no task, no question and no
+wait in it, and no call a person may have to approve. `leash explain` shows
 the tools as the model gets them. When it calls the
 tool, the engine plays the workflow inside the run, as `run` would, and hands
 its result back; a workflow that fails is a tool error the agent reads, and
 its attempt goes on. A workflow in a module is named by its path, as
-anywhere else: `tools: [workflows::design::make_banner]`.
+anywhere else: `tools: [workflows::design::make_banner]`. An input the program knows
+is given there, `tools: [make_banner(theme: collection)]`, and the agent
+[does not see it](ch08-01-declaring.md#what-the-program-gives-itself-refundcustomer-ordercustomer).
+What the workflow writes to [shared notes](ch12-03-notes.md#notes-several-workflows-keep)
+is there for the task and the steps that follow.
 
 It is a tool from end to end. The policy calls it `workflow.make_banner`, so
 `approve tool_call workflow.make_banner by owner` asks a person before each
@@ -383,8 +510,7 @@ is the run's. The journal holds `workflow.called` and `workflow.returned`
 under the task, and the workflow's own steps below it, so a run played again
 reads the result back instead of starting it twice. A person asked inside
 the workflow parks the task that started it until they answer. In a test the
-call is scripted like any (`task produce calls make_banner(...)`, or
-`workflow_make_banner(...)`), the workflow's own tasks are scripted as
+call is scripted like any (`task produce calls make_banner(...)`), the workflow's own tasks are scripted as
 usual, and `expect begun make_banner` says it ran. [Untrusted text and
 acting tools](ch08-02-untrusted.md) says which of these workflows *act*, and
 what that changes.
@@ -418,8 +544,54 @@ run                  when             workflow                       task       
 `--json yes` gives them to a script; a server answers the same at
 `GET /runs?called=make_banner`.
 
-A workflow cannot be offered to a task it starts itself, directly or through
-what it runs:
+A workflow may be offered to its own agent, which then hands parts of its work to others like
+it, each with a context of its own. It says how deep, as one that runs itself does. (`SEARCH_URL` holds the whole address of the
+search, `https://searx.example/search`.)
+
+*Listing 4-20b: an agent that hands questions to its like (main.leash)*
+
+```leash
+use roles { owner }
+
+use tools { web_search }
+
+web_search { url: SEARCH_URL  protocol: searxng }
+
+agent researcher { provider: anthropic  model: "claude-haiku-5-5" }
+
+/// Answers one question. Give it a question that can be answered on its own.
+workflow research(question: Text) -> Text {
+  agent: researcher
+  depth: 3
+  task look -> answer: Text {
+    goal: """
+      {question}
+
+      Where it holds several questions, hand each to `research` and put the answers together.
+      """
+    tools: [web_search, research]
+    ensure answer.words <= 300
+  }
+  return answer
+}
+
+main(question: Text) -> Text {
+  run research(question) -> answer
+  return answer
+}
+
+test "two questions, each answered apart" {
+  run main(question: "Compare the rents of Lyon and Nice") as owner
+  task look when question.starts_with("Compare")
+    calls research(question: "What is the rent in Lyon?") calls research(question: "What is the rent in Nice?")
+    returns "Nice is dearer."
+  task look returns "About 15 euros."
+  expect result == "Nice is dearer."
+}
+```
+
+The deepest of them is not offered `research`: it answers itself. A budget, a limit of money
+and a policy hold over them all, however many there are. Without `depth`, the compiler refuses it:
 
 ```leash,fails
 use roles { owner }
@@ -441,7 +613,7 @@ main { run make_banner("autumn") -> b  return b }
 ```
 
 ```text
-main.leash:6:10: workflow `make_banner` is offered as a tool to a task it starts itself (make_banner -> make_banner): it would never end
+main.leash:6:10: workflow `make_banner` runs itself: it would never end (make_banner -> make_banner)
 ```
 
 ## Tasks and workflows an agent makes
@@ -505,7 +677,7 @@ asks a model for a result; it is the subject of
 can be declared once, at the top of a file, and played with `run` as a
 workflow is.
 
-*Listing 4-18: a task declared once, run from main (desk/main.leash)*
+*Listing 4-19: a task declared once, run from main (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -583,7 +755,7 @@ ok    the note and the total  (14 events)
 1 test(s), 0 failed
 ```
 
-Listing 4-18 also puts this section's pieces together: `total` runs while the
+Listing 4-19 also puts this section's pieces together: `total` runs while the
 model writes the note, and `main` awaits it only when it needs the sum.
 
 ## Summary
@@ -592,7 +764,7 @@ A workflow is the part of a program you decide: typed inputs, a typed result,
 and steps in the order written. The compiler makes it a plan before anything
 runs, and the run writes a journal as it walks that plan, so that a run can
 wait, resume, be audited and finish on its own version. Workflows call each
-other with `run`, nest where a part is used once, go side by side with `start
+other with `run`, or themselves where they say how deep, nest where a part is used once, go side by side with `start
 … await`, begin separate runs with `spawn`, and are offered to agents as
 tools when the agent should choose, or written by an agent and compiled
 first; a task declared at the top of

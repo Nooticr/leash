@@ -1,0 +1,25 @@
+use roles { roster, pilot }
+
+type Staff { name: Text, role: Text }
+import "crew.json" as staff: List<Staff>
+people: staff
+
+// Pattern 18: Captain BA12 is before the pilots weeks before the flight; who takes it early has it when its turn comes
+workflow flight(number: Text, day: Text) -> Text {
+  access { run: [roster] }
+  ask roster -> plane: Text { label: "Which plane?"  show: number }
+  wait 14d
+  ask pilot -> flown: Text { label: "Captain this flight"  show: "{number} on {day}"  early: yes }
+  return "{plane} flown by {work(flown).who}: {flown}"
+}
+
+test "taken two weeks ahead, done when its turn comes" {
+  run flight(number: "BA12", day: "2027-01-08") as roster who ros
+  answer flown with claim as pilot who quy
+  answer plane with provide "A380" as roster who ros
+  answer flown with claim as pilot who pax refused "quy"
+  later 14d
+  answer flown with provide "x" as pilot who pax refused "quy"
+  answer flown with provide "landed" as pilot who quy
+  expect result == "A380 flown by quy: landed"
+}

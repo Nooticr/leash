@@ -1,0 +1,140 @@
+use roles { owner, support, customer }
+
+type Said { customer: Text, text: Text untrusted }
+signal message: Said
+
+type Turn { text: Text, by_person: Bool }
+
+enum Turned {
+  Answer(text: Text)
+  /// No agent here can settle it, and it matters: an employee takes over.
+  ToSupport(why: Text)
+}
+
+api billing { url: "http://127.0.0.1:21120"
+  tool account(customer: Text) -> Text reads get "/account/{customer}" "Invoices and payments of a customer."
+  tool credit(customer: Text, cents: Int) -> Text once post "/credit" "Credits an amount to a customer."
+}
+api network { url: "http://127.0.0.1:21120"
+  tool line(customer: Text) -> Text reads get "/line/{customer}" "State of a customer's line."
+}
+api portal { url: "http://127.0.0.1:21120"
+  tool post_reply(customer: Text, text: Text) -> Text post "/reply" "Shows an answer in the portal."
+}
+knowledge general { from: "kb/*.md" }
+
+policy { approve tool_call billing.credit by support timeout 1d }
+
+agent triage  { provider: http  url: "http://127.0.0.1:21120/turn"  system: "First line of a telecom company. Answer common problems yourself."  can: ["common questions"]  knows: [general top 2] }
+agent infra   { provider: http  url: "http://127.0.0.1:21120/turn"  system: "You find faults of the network."  can: ["network faults"]  tools: [line] }
+agent finance { provider: http  url: "http://127.0.0.1:21120/turn"  system: "You settle billing disputes."  can: ["bills, credits"]  tools: [account, credit] }
+agent access_ { provider: http  url: "http://127.0.0.1:21120/turn"  system: "You restore access to accounts."  can: ["passwords, sign-in"] }
+
+session talk by who { window 30 turns  calls }
+
+workflow care(customer: Text) -> Text {
+  one per customer
+  access { run: [customer, owner]  decide: [support, owner] }
+  on fail { retry 1  ask support "{customer} waits, and no agent has an answer" { retry | provide | abort } }
+
+  last = repeat up to 200 until text == "bye" {
+    let desk = previous(who) ?? triage
+    let taken_over = previous(turn)?.by_person ?? false
+    wait for signal message where m.customer == customer timeout 2h -> m
+    let text = m?.text ?? "bye"
+    turn = if text == "bye" { yield Turn { text: "Goodbye.", by_person: false } } else if taken_over {
+      ask support -> next: Text { label: "The customer writes to you"  show: text }
+      yield Turn { text: next, by_person: true }
+    } else {
+      task reply -> r: Turned {
+        by:        desk
+        reads:     [talk(customer)]
+        history:   talk
+        goal:      "The customer {customer} writes: {text}"
+        handoffs:  [triage, infra, finance, access_] up to 4
+        ensure match r { Answer(t) => t.words <= 120  ToSupport(w) => w.words >= 3 } else "short, or why an employee is needed"
+      }
+      handled = match r {
+        Answer(t) => { yield Turn { text: t, by_person: false } }
+        ToSupport(why) => {
+          ask support -> own: Text { label: "An agent hands you this customer"  show: { why: why, says: text, so_far: work(reply).log } }
+          yield Turn { text: own, by_person: true }
+        }
+      }
+      yield handled
+    }
+    remember talk(customer) { user: text, assistant: turn.text }
+    call post_reply(customer: customer, text: turn.text.vouch("shown to the customer who wrote, and to nobody else"))
+    let who = work(reply).by ?? desk
+    yield turn.text
+  }
+  return last
+}
+
+test "triage answers what it can" {
+  run care(customer: "ana") as customer
+  signal message({ customer: "ana", text: "My router blinks." })
+  signal message({ customer: "ana", text: "bye" })
+  task reply returns Answer("Unplug it for ten seconds.")
+  tool post_reply returns "ok"
+  expect asked triage
+  expect !event task.handed
+  expect called post_reply(text: "Unplug it for ten seconds.")
+}
+
+test "triage, infrastructure, finance, then the employee, who keeps the customer" {
+  run care(customer: "ana") as customer
+  signal message({ customer: "ana", text: "No line for a week, and I was charged twice." })
+  signal message({ customer: "ana", text: "When?" })
+  signal message({ customer: "ana", text: "bye" })
+  task reply
+    hands over to infra "Her line is down."
+    then calls line(customer: "ana")
+    then hands over to finance "The line is mended. She was charged twice."
+    then calls account(customer: "ana")
+    then returns ToSupport("She asks for a week back: more than I may give.")
+  tool line returns "up since today"
+  tool account returns "two charges in May"
+  answer own with provide "I give you the month back." as support who sam
+  answer next with provide "By Friday." as support who sam
+  tool post_reply returns "ok"
+  expect asked infra in reply
+  expect asked finance in reply
+  expect called post_reply(text: "I give you the month back.") then post_reply(text: "By Friday.")
+  expect event task.started in reply 3 times
+}
+
+test "whoever has the customer answers the next message" {
+  run care(customer: "ana") as customer
+  signal message({ customer: "ana", text: "I was charged twice." })
+  signal message({ customer: "ana", text: "Yes, please." })
+  signal message({ customer: "ana", text: "bye" })
+  task reply when text == "I was charged twice." hands over to finance "A bill." then returns Answer("I see it. Shall I credit 20 euros?")
+  task reply when text == "Yes, please." calls credit(customer: "ana", cents: 2000) then returns Answer("Done.")
+  tool credit returns "credited"
+  answer reply with approve as support who sam
+  tool post_reply returns "ok"
+  expect asked triage 1 times
+  expect asked finance 2 times
+  expect told reply "Shall I credit 20 euros?"
+}
+
+test "it is handed round four times and no more" {
+  run care(customer: "ana") as customer
+  signal message({ customer: "ana", text: "Hm." })
+  signal message({ customer: "ana", text: "bye" })
+  task reply hands over to infra "1" then hands over to finance "2" then hands over to infra "3" then hands over to finance "4" then hands over to infra "5"
+    then returns Answer("Here is an answer.")
+  tool post_reply returns "ok"
+  expect event task.handed 4 times
+}
+
+test "no agent answers: the employee does" {
+  run care(customer: "ana") as customer
+  signal message({ customer: "ana", text: "Help." })
+  signal message({ customer: "ana", text: "bye" })
+  task reply fails "503 down"
+  answer reply with provide Answer("I am looking into it.") as support who sam
+  tool post_reply returns "ok"
+  expect called post_reply(text: "I am looking into it.")
+}

@@ -1,0 +1,103 @@
+// O29 Try and catch: the page's own example, then each part of `catch`.
+use roles { owner }
+
+type Pet { id: Int, name: Text }
+type NotFound { status: Int, kind: Text, code: Text, reason: Text, tool: Text }
+
+signal pet_not_found: NotFound
+
+api store {
+  url: "http://127.0.0.1:22200"
+  tries: 1
+  tool get_pet(id: Int) -> Pet  get "/pet/{id}" "One pet."
+  tool buy_pet(id: Int, status: Text) -> Text  put "/pet/{id}" "Marks it sold."
+}
+
+// try / catch.errors.with { type, status } / as / do { emit, set }; the task after it is played only where nothing failed
+workflow buy(id: Int) -> Text {
+  pet = try {
+    call get_pet(id: id) -> p: Pet
+    yield p
+  } on fail capability when failure_status == "404" { skip }
+
+  let error = work(pet).failure                       // as: error
+  if error != none {                                  // do
+    emit pet_not_found(NotFound { status: error.status ?? 0, kind: error.kind, code: error.code ?? "", reason: error.reason, tool: error.tool ?? "" })
+    return "not found: {error.reason}"
+  }
+  call buy_pet(id: id, status: "sold") -> done: Text
+  return done
+}
+
+// errors by type (a URI), by title or detail; when; exceptWhen
+workflow filters(code: Text, status: Int, why: Text) -> Text {
+  let given = Failure { kind: "other", code: code, status: status, reason: why }
+  got = try {
+    if code != "" { fail given }
+    yield "fine"
+  } on fail when failure_code == "https://e.example/errors/no-credit" && failure_status == "422" { skip }
+    on fail when failure_reason == "Out of paper" { skip }
+    on fail when !failure_reason.contains("fire") && failure_code != "fatal" { retry 1  skip }      // exceptWhen
+  return got ?? "caught {work(got).failure?.code ?? "?"} after {work(got).attempts}"
+}
+
+// catch.retry, then what to do instead
+workflow with_retry(id: Int) -> Text {
+  pet = try {
+    call get_pet(id: id) -> p: Pet
+    yield p.name
+  } on fail transient { retry 2 backoff 5s }
+    on fail { skip }
+  if pet == none { return "a spare one, after {work(pet).attempts} tries: {work(pet).failure?.kind ?? "other"}" }
+  return "{pet}, after {work(pet).attempts} tries"
+}
+
+test "a pet that is not there: an event, and nothing is bought" {
+  run buy(id: 7) as owner
+  tool get_pet fails "404 \{\"code\": \"no_such_pet\", \"message\": \"no pet 7\"\}"
+  expect emitted pet_not_found(status: 404, code: "no_such_pet")
+  expect !called buy_pet
+  expect result.starts_with("not found: ")
+}
+test "another failure is not caught" {
+  run buy(id: 7) as owner
+  tool get_pet fails "422 no such form"
+  expect failed "422"
+  expect !emitted pet_not_found
+}
+test "nothing fails, and the pet is bought" {
+  run buy(id: 7) as owner
+  tool get_pet returns Pet { id: 7, name: "Rex" }
+  tool buy_pet returns "sold"
+  expect result == "sold"
+}
+test "by type and status" { run filters(code: "https://e.example/errors/no-credit", status: 422, why: "x")  expect result.starts_with("caught https://e.example/errors/no-credit after 1") }
+test "by the words of it" { run filters(code: "p", status: 1, why: "Out of paper")  expect result == "caught p after 1" }
+test "all but" { run filters(code: "fatal", status: 500, why: "x")  expect failed }
+test "all but, the others" { run filters(code: "small", status: 500, why: "x")  expect result == "caught small after 2" }
+test "retried, then well" {
+  run with_retry(id: 1) as owner
+  tool get_pet fails "503 busy" then returns Pet { id: 1, name: "Rex" }
+  later 5s
+  expect result == "Rex, after 2 tries"
+}
+test "retried, then done without" {
+  run with_retry(id: 1) as owner
+  tool get_pet fails "503 busy"
+  later 5s
+  later 10s
+  expect result == "a spare one, after 3 tries: transient"
+}
+
+// errors.with.instance: a condition cannot read the step (`failure_step` does not exist: tmp/g2.leash), so it is caught, looked at and let go on
+workflow only_from(step: Text) -> Text {
+  got = try {
+    if step != "" { fail Failure { kind: "other", reason: "x", step: step } }
+    yield "fine"
+  } on fail { skip }
+  let error = work(got).failure
+  if error != none && (error.step ?? "") != "/do/0/pay" { fail error }
+  return "caught"
+}
+test "from that step" { run only_from(step: "/do/0/pay")  expect result == "caught" }
+test "from another step" { run only_from(step: "/do/1/ship")  expect failed }

@@ -1,0 +1,25 @@
+use roles { owner }
+notes v per run { coords: Json = "" }
+// a step that does no work: fixed data put into the input, or into a variable
+main(input: Json = {}) -> Json {
+  r = stages {
+    provide {
+      let coords = Json.from_json(r"""{ "x-datum": 0.381018, "y-datum": 622.2269926397355 }""")
+      note v.coords = coords.with("additional", input.at("moreData") ?? {})
+      go to next(input: input.with("coords", coords))
+    }
+    next(input: Json) { yield input }
+  }
+  return r
+}
+workflow through(input: Json) -> Json { return input }
+workflow short(input: Json) -> Json { return input.with("coords", { "x-datum": 0.381018, "y-datum": 622.227 }) }
+test "fixed data put into the input" {
+  run main(input: { georefOf: "Home" }) as owner
+  expect result.to_json.contains("622.2269926397355")
+  expect result.at("georefOf")?.text == "Home"
+  expect result.at("coords.x-datum")?.number == 0.381018
+  expect v.coords.at("additional") == {}
+}
+test "the input goes through" { run through(input: { a: [1, none] }) as owner  expect result == { a: [1, none] } }
+test "a constant" { run short(input: { georefOf: "Home" }) as owner  expect result == { georefOf: "Home", coords: { "x-datum": 0.381018, "y-datum": 622.227 } } }

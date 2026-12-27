@@ -1,0 +1,39 @@
+// Resource pattern 30: Stateful Reallocation (the page's example)
+use roles { owner, partner, manager }
+
+type Audit { society: Text, year: Int }
+type Plan { scope: Text, days: Int }
+queue visits: Audit by society for partner, manager
+
+workflow audit(a: Audit) -> Text {
+  access { run: [owner] }
+  ask partner, manager -> plan: Plan { label: "The plan of the audit?"  show: a  suspend up to 30d  timeout 60d then abort }
+  return "{plan.scope} in {plan.days} days, by {work(plan).who} as {work(plan).role}"
+}
+
+workflow visit(a: Audit) -> Text {
+  access { run: [owner] }
+  add visits a
+  return "put on the list"
+}
+
+test "the senior partner has begun, suspends and passes it on: the junior has what was done" {
+  run audit(a: Audit { society: "Building Society", year: 2026 }) as owner
+  answer plan with begin as partner who sam
+  answer plan with draft { scope: "loans", days: 4 } as partner who sam
+  answer plan with note "the vault is still to do" as partner who sam
+  answer plan with suspend as partner who sam
+  answer plan with pass "jo" as partner who sam
+  answer plan with provide { scope: "loans", days: 4 } as partner who sam refused "jo has this question in hand"
+  answer plan with provide { scope: "loans and vault", days: 5 } as manager who jo
+  expect result == "loans and vault in 5 days, by jo as manager"
+}
+
+test "without suspending it first" {
+  run audit(a: Audit { society: "Building Society", year: 2026 }) as owner
+  answer plan with begin as partner who sam
+  answer plan with draft { scope: "loans", days: 4 } as partner who sam
+  answer plan with pass "jo" as partner who sam
+  answer plan with provide { scope: "loans", days: 4 } as manager who jo
+  expect result == "loans in 4 days, by jo as manager"
+}

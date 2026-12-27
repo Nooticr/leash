@@ -1,0 +1,110 @@
+// O32 What comes next: continue, exit, end, a task by its name.
+use roles { owner }
+
+tools t { tool step(name: Text) -> Text acts "Does a step." }
+
+// Go to: forwards over a step, and back to one. `exit`: a stage with no `go to` leaves the block, and what follows it is played.
+workflow jumps(n: Int, end_now: Bool = false) -> Text {
+  access { run: [owner] }
+  last = stages {
+    a(turn: Int = 1) {
+      call step(name: "a{turn}") -> _x: Text
+      if turn < n { go to a(turn: turn + 1) }
+      go to c(from_turn: turn)
+    }
+    b { call step(name: "b") -> _x: Text  yield "b" }
+    c(from_turn: Int) {
+      call step(name: "c") -> _x: Text
+      if end_now { return "ended in c" }     // end: the whole workflow
+      if from_turn > 2 { go to b }
+      yield "c"                               // exit: leaves the block
+    }
+  }
+  say "after the block"
+  return "left by {last}"
+}
+
+// Leaving a block that stands in another one: only the inner one is left.
+workflow nested() -> Text {
+  access { run: [owner] }
+  outer = stages {
+    one {
+      inner = stages {
+        x { go to y }
+        y { yield "inner left at y" }
+      }
+      say "{inner}"
+      go to two
+    }
+    two { yield "two" }
+  }
+  return outer
+}
+
+// The same within the item of a loop, a branch, and a try.
+workflow inside(ks: List<Int>) -> Text {
+  access { run: [owner] }
+  all = for k in ks {
+    r = stages {
+      s1 { if k > 1 { go to s3 }  go to s2 }
+      s2 { yield "s2" }
+      s3 { yield "s3" }
+    }
+    yield r
+  }
+  tried = try {
+    q = stages { s1 { go to s2 } s2 { yield "tried" } }
+    yield q
+  } on fail { abort }
+  parallel { left = stages { s1 { go to s2 } s2 { yield "left" } } } and { let right = "right" }
+  return "{all.join(",")} {tried} {left} {right}"
+}
+
+// `end` from deep inside.
+workflow end_inside(at: Text) -> Text {
+  access { run: [owner] }
+  for i in range(1, 3) { if at == "loop" && i == 2 { return "ended in the loop at {i}" }  say "item {i}" }
+  try { if at == "try" { return "ended in the try" }  say "tried" } on fail { abort }
+  parallel {
+    if at == "branch" { return "ended in a branch" }
+    let one = 1
+  } and {
+    wait 1s
+    say "the other branch"
+    let two = 2
+  }
+  return "came to the end {one}{two}"
+}
+
+test "back twice, then forwards over b to c, then to b" {
+  run jumps(n: 3) as owner
+  tool step returns "ok"
+  expect called step(name: "a1") then step(name: "a2") then step(name: "a3") then step(name: "c") then step(name: "b")
+  expect result == "left by b"
+}
+test "b is jumped over" {
+  run jumps(n: 1) as owner
+  tool step returns "ok"
+  expect !called step(name: "b")
+  expect said "after the block"
+  expect result == "left by c"
+}
+test "end" {
+  run jumps(n: 1, end_now: true) as owner
+  tool step returns "ok"
+  expect !said "after the block"
+  expect result == "ended in c"
+}
+test "only the inner block is left" {
+  run nested() as owner
+  expect said "inner left at y"
+  expect result == "two"
+}
+test "in a loop, a try, a branch" {
+  run inside(ks: [1, 2]) as owner
+  expect result == "s2,s3 tried left right"
+}
+test "end from a loop" { run end_inside(at: "loop") as owner  expect result == "ended in the loop at 2"  expect !said "tried" }
+test "end from a try" { run end_inside(at: "try") as owner  expect result == "ended in the try" }
+test "end from a branch" { run end_inside(at: "branch") as owner  expect result == "ended in a branch"  expect !said "the other branch" }
+test "no end" { run end_inside(at: "no") as owner  expect result == "came to the end 12" }

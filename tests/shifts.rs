@@ -3,6 +3,8 @@
 //! skipped; each run once, across a change of hours and a server killed and
 //! started again.
 
+mod support_port;
+
 use chrono::{TimeZone, Timelike, Utc};
 use leash::shift::{Moment, Shifts};
 use leash::Program;
@@ -410,11 +412,7 @@ struct Server {
 
 impl Server {
     fn start(program: &Path, runs: &Path) -> Server {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = support_port::free_port();
         let child = Command::new(env!("CARGO_BIN_EXE_leash"))
             .args(["serve", &s(program), "--port", &port.to_string(), "--runs"])
             .arg(runs)

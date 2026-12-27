@@ -1,0 +1,40 @@
+// WDP9 to 11, 27, 28: tasks that know nothing of one another; the passing is said where they are run.
+use roles { owner }
+agent nav { provider: local  model: hub::text::qwen_0_5b }
+type Point { lat: Int, lon: Int }
+type Route { points: List<Point>, km: Int }
+type Trajectory { launch: Point, target: Point, plan: Text }
+
+task identify_shortest_route(from: Text, to: Text) -> route: Route {
+  goal: "The shortest route from {from} to {to}"
+  ensure route.points.len >= 2
+}
+workflow determine_fuel(coordinates: List<Point>) -> Int { return coordinates.len * 100 }
+
+// WDP9: what the first gives goes straight to the second, whose input has another name.
+workflow flight(from: Text, to: Text) -> Int {
+  agent: nav
+  run identify_shortest_route(from, to) -> route
+  run determine_fuel(coordinates: route.points) -> litres
+  return litres
+}
+
+// WDP10, 11: the block has three values; its sub-workflow is given two, and gives back what it nominates.
+workflow determine_optimal_trajectory(a: Point, b: Point) -> Trajectory {
+  let scratch = [a.lat + b.lat, a.lon + b.lon]
+  return Trajectory { launch: a, target: b, plan: "over {scratch}" }
+}
+workflow mission(a: Point, b: Point, secret_payload: Text) -> Text {
+  run determine_optimal_trajectory(a, b) -> t
+  return "{t.plan} with {secret_payload}"
+}
+
+test "the route reaches the fuel, and nothing else does" {
+  run flight(from: "LYS", to: "NCE") as owner
+  task identify_shortest_route returns Route { points: [Point { lat: 45, lon: 5 }, Point { lat: 44, lon: 6 }, Point { lat: 43, lon: 7 }], km: 300 }
+  expect result == 300
+}
+test "nominated data in, nominated data out" {
+  run mission(a: Point { lat: 1, lon: 2 }, b: Point { lat: 3, lon: 4 }, secret_payload: "a camera") as owner
+  expect result == "over [4,6] with a camera"
+}

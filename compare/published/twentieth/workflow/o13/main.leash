@@ -1,0 +1,60 @@
+use roles { editor }
+
+type Hook { id: Text?, task: Text, url: Text }
+type Card { name: Text }
+
+api bureau {
+  url: BUREAU_URL
+  key: BUREAU_KEY
+  a2a: yes
+  timeout: 5s
+  tool send(text: Text, context: Text? = none, urgent: Bool = false) -> RemoteTask   rpc "message/send"   "Begins a task."
+  tool send_and_wait(text: Text) -> Text         rpc "message/send"   "Has it done."
+  tool send_raw(params: Json) -> RemoteTask      rpc "message/send" body params "Any parameters."
+  tool stream(text: Text) -> List<RemoteTask>    rpc "message/stream" "Says how it goes."
+  tool look(task: Text) -> RemoteTask            rpc "tasks/get"      "How it stands."
+  tool all() -> List<RemoteTask>                 rpc "tasks/list"     "All of them."
+  tool stop(task: Text) -> RemoteTask            rpc "tasks/cancel"   "Stops one."
+  tool again(task: Text) -> List<RemoteTask>     rpc "tasks/resubscribe" "Listens again."
+  tool hook(task: Text, url: Text, token: Text) -> Hook  rpc "tasks/pushNotificationConfig/set" "Where to call."
+  tool hook_of(task: Text) -> Hook               rpc "tasks/pushNotificationConfig/get" "One."
+  tool hooks(task: Text) -> List<Hook>           rpc "tasks/pushNotificationConfig/list" "All."
+  tool unhook(task: Text, id: Text)              rpc "tasks/pushNotificationConfig/delete" "None."
+  tool card() -> Card                            rpc "agent/getAuthenticatedExtendedCard" "Its card."
+}
+
+workflow every_method() -> List<Text> {
+  access { run: [editor] }
+  call card() -> c: Card
+  call send(text: "Good morning", urgent: true) -> t: RemoteTask
+  call look(task: t.id) -> l: RemoteTask
+  call stream(text: "Good morning") -> s: List<RemoteTask>
+  call again(task: t.id) -> r: List<RemoteTask>
+  call hook(task: t.id, url: "https://r1.example/hook", token: "w") -> h: Hook
+  call hook_of(task: t.id) -> h1: Hook
+  call hooks(task: t.id) -> hs: List<Hook>
+  call unhook(task: t.id, id: "p1")
+  call hooks(task: t.id) -> hs2: List<Hook>
+  call send_raw(params: { message: { parts: [{ kind: "text", text: "raw" }] }, metadata: { a: 1 } }) -> t2: RemoteTask
+  call stop(task: t2.id) -> st: RemoteTask
+  call send_and_wait(text: "wait for it") -> w: Text
+  return [c.name, t.state, "{l.state} {l.text}", s.map(x => "{x.state}:{x.text}").join("|"), r.map(x => x.state).join("|"), h.url, h1.url, "{hs.len}{hs2.len}", st.state, w]
+}
+
+workflow not_there() -> Text {
+  access { run: [editor] }
+  gone = try { call look(task: "nope") -> x: RemoteTask  yield x.state } on fail { notify editor "{failure_status} {failure_reason}" skip }
+  return "{work(gone).failure?.status ?? 0} {work(gone).failure?.kind ?? "other"}"
+}
+
+workflow listing() -> Int {
+  access { run: [editor] }
+  call all() -> a: List<RemoteTask>
+  return a.len
+}
+
+test "a task that is not there" {
+  run not_there() as editor
+  tool look fails "404 Task not found"
+  expect result == "404 capability"
+}

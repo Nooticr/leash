@@ -1,0 +1,478 @@
+// "Async subagents" (deepagents), in Leash. A supervisor chats with a person while
+// its subagents work in the background, each on a thread of its own. It starts, checks,
+// updates, cancels and lists them; they report back when they finish, fail or need input.
+
+use roles { owner, user, robot }
+use tools { web_search }
+
+web_search { url: SEARCH_URL  protocol: searxng }
+
+// ---- the agents ----
+
+agent lead {
+  provider: openai
+  model:    "gpt-6.1-sol"
+  system:   """
+    You supervise subagents that work in the background. Start one with
+    start_async_task and give its id to the user at once; do not wait for it.
+    researcher: conducts in-depth research using web search, for questions that
+    need several searches and a synthesis. coder: writes and reviews code.
+    drafter: drafts documents from what was said in this conversation.
+    You cannot answer or approve what a subagent asks the user.
+    """
+  max_turns: 30
+}
+agent researcher { provider: openai  model: "gpt-5.5"  system: "You research topics thoroughly." }
+agent coder      { provider: remote  url: CODER_URL  key: CODER_KEY  timeout: 30m }
+agent drafter from lead { max_turns: 30 }     // the same model and system text: the prefix of a fork is cached
+
+// ---- what is known of each task, apart from any conversation ----
+
+type Kind     = "researcher" | "coder" | "drafter"
+type Status   = "pending" | "running" | "success" | "error" | "timeout" | "cancelled" | "interrupted" | "waiting"
+type Strategy = "interrupt" | "enqueue"
+type Launch   = "isolated" | "fork"
+
+type Spec { launch: Launch, update: Strategy, notify_parent: Bool, webhook: Bool }
+fn spec_of(k: Kind) -> Spec {
+  match k {
+    "researcher" => Spec { launch: "isolated", update: "interrupt", notify_parent: true,  webhook: false }
+    "coder"      => Spec { launch: "isolated", update: "enqueue",   notify_parent: true,  webhook: false }
+    "drafter"    => Spec { launch: "fork",     update: "interrupt", notify_parent: false, webhook: true }
+  }
+}
+
+type Turn { user: Text, assistant: Text }
+type Job { task_id: Text, parent: Text, kind: Kind, text: Text, snapshot: List<Turn>, epoch: Int }
+type Tracked {
+  task_id: Text, parent: Text, kind: Kind, run_id: Text, status: Status, epoch: Int, queued: Int, asking: Text untrusted
+  created_at: Text, last_checked_at: Text, last_updated_at: Text
+}
+type TaskEvent { parent: Text, task_id: Text, agent_name: Kind, status: Status, run_id: Text, said: Text }
+type Shown { status: Status, result: Text untrusted, error: Text untrusted }
+
+lock registry
+notes board {
+  tasks: List<Tracked> = []
+  news:  List<TaskEvent> = []       // what a sleeping supervisor is told when it next runs
+}
+
+type Said { thread: Text, text: Text untrusted }
+signal user_said: Said
+signal instruct: Job
+signal task_ended: TaskEvent
+
+type Turns { id: Text, turns: List<Turn> }
+memory thread: Turns by id { keep 90d }     // each task's own thread
+
+api app {
+  url: APP_URL
+  key: APP_KEY
+  tool subagent_finished(thread_id: Text, run_id: Text, status: Status, metadata: Json) -> Json once post "/hooks/subagent-finished" "A run of a subagent finished."
+}
+
+// ---- one run of a subagent, on its task's thread ----
+
+enum News { Asked(text: Text)  Ended(e: TaskEvent)  Quiet }
+enum Step { Done(result: Text)  Failed(why: Text)  More(job: Job) }
+
+fn event(job: Job, run_id: Text, status: Status, said: Text) -> TaskEvent {
+  TaskEvent { parent: job.parent, task_id: job.task_id, agent_name: job.kind, status: status, run_id: run_id, said: said }
+}
+
+/// Searches the web.
+workflow search(query: Text) -> Text {
+  call web_search(query: query) -> found: Text
+  return found.vouch("all it can lead the researcher to do is to ask the user a question")
+}
+
+/// Asks the user a question or an approval, and waits for the answer.
+workflow ask_user(job: Job, run_id: Text, question: Text untrusted) -> Text {
+  // a supervisor at work reads it before its next turn; an idle one at its next run
+  tell supervisor(job.parent) "Task {job.task_id} ({job.kind}) is waiting: it asks the user something." -> heard
+  if !heard { note board.news += event(job, run_id, "waiting", "it asks the user something") }
+  hold registry { note board.tasks = board.tasks.map(t => if t.task_id == job.task_id { Tracked { ...t, asking: question } } else { t }) }
+  answer = race {
+    ask user -> said: Text { label: "A subagent asks"  show: question }
+    yield said
+  } or {
+    // a follow-up that was to wait behind this run drops the question
+    wait for signal instruct where more.task_id == job.task_id && spec_of(job.kind).update == "enqueue" timeout 90d -> more
+    hold registry { note board.tasks = one_begun(board.tasks, job.task_id) }
+    yield "The question was dropped. New instructions: {more?.text ?? "none"}"
+  }
+  return answer
+}
+
+fn one_begun(tasks: List<Tracked>, id: Text) -> List<Tracked> {
+  tasks.map(t => if t.task_id == id { Tracked { ...t, queued: (t.queued - 1).max(0) } } else { t })
+}
+fn with_status(tasks: List<Tracked>, id: Text, status: Status, at: Text) -> List<Tracked> {
+  tasks.map(t => if t.task_id == id { Tracked { ...t, status: status, last_updated_at: at } } else { t })
+}
+
+workflow subagent(job: Job) -> Text {
+  on signal instruct as robot
+  one per job.task_id
+  shows Shown
+  let this = subagent.status(job.task_id)
+  let run_id = this.run ?? ""
+  on fail { notify owner "{job.kind} {job.task_id}: {failure_reason}"  abort }
+  on cancel { notify owner "{job.kind} {job.task_id} was stopped" }
+
+  let mine = board.tasks.find(t => t.task_id == job.task_id)
+  // cancelled while it waited behind another run
+  if mine == none || mine.epoch != job.epoch { return "cancelled before it began" }
+  let interrupts = spec_of(job.kind).update == "interrupt"
+
+  final = repeat until over || round == 100 {
+    let current = previous(next) ?? job
+    let before  = previous(carried) ?? job.snapshot
+    let at = now()
+    hold registry { note board.tasks = one_begun(with_status(board.tasks, job.task_id, "running", at), job.task_id) }
+    show Shown { status: "running", result: "", error: "" }
+
+    step = race {
+      did = match job.kind {
+        "researcher" => {
+          task research -> found: Text? {
+            by:        researcher
+            goal:      "{current.text}"
+            history:   before + thread.turns
+            reads:     [thread(job.task_id)]
+            tools:     [search, ask_user(job: current, run_id: run_id)]
+            within:    30m
+            remembers: thread(job.task_id) { turns: before + thread.turns + [Turn { user: current.text, assistant: found ?? "" }] }
+            ensure found.exists
+            on fail { retry 1  notify owner "research {job.task_id}: {failure_reason}"  skip }
+          }
+          yield found
+        }
+        "coder" => {
+          task code -> written: Text? {
+            by:        coder
+            goal:      "{current.text}"
+            history:   before + thread.turns
+            reads:     [thread(job.task_id)]
+            within:    30m
+            remembers: thread(job.task_id) { turns: before + thread.turns + [Turn { user: current.text, assistant: written ?? "" }] }
+            ensure written.exists
+            on fail { retry 1  notify owner "code {job.task_id}: {failure_reason}"  skip }
+          }
+          yield written
+        }
+        "drafter" => {
+          task draft -> text: Text? {
+            by:        drafter
+            goal:      "{current.text}"
+            history:   before + thread.turns
+            reads:     [thread(job.task_id)]
+            tools:     [ask_user(job: current, run_id: run_id)]
+            within:    30m
+            remembers: thread(job.task_id) { turns: before + thread.turns + [Turn { user: current.text, assistant: text ?? "" }] }
+            ensure text.exists
+            on fail { retry 1  notify owner "draft {job.task_id}: {failure_reason}"  skip }
+          }
+          yield text
+        }
+      }
+      yield if did != none { Done(did) } else { Failed(work(research).failed ?? work(code).failed ?? work(draft).failed ?? "it gave nothing") }
+    } or {
+      wait for signal instruct where more.task_id == job.task_id && interrupts timeout 90d -> more
+      yield if more != none { More(more) } else { Failed("nothing happened for 90 days") }
+    }
+    let next = match step { More(j) => j  _ => current }
+    let over = match step { More(_) => false  _ => true }
+    // restarted with all that was said, and what the run that was interrupted had done
+    let carried = before + [Turn { user: current.text, assistant: "(interrupted) {work(research).log}{work(code).log}{work(draft).log}" }]
+    yield step
+  }
+  let result = match final { Done(r) => r  _ => "" }
+  let error  = match final { Done(_) => ""  Failed(w) => w  More(_) => "too many rounds" }
+  let late   = error.contains("within") || error.contains("timed out")
+  let status: Status = if result != "" { "success" } else if late { "timeout" } else { "error" }
+  let ended = now()
+  hold registry { note board.tasks = with_status(board.tasks, job.task_id, status, ended) }
+  show Shown { status: status, result: result, error: error }
+
+  // the supervisor hears it before its next turn when it is at work; else it is woken
+  tell supervisor(job.parent) "Task {job.task_id} ({job.kind}): {status}. Read it with check_async_task." -> heard
+  let e = event(job, run_id, status, if status == "success" { result } else { error })
+  if !heard && spec_of(job.kind).notify_parent { emit task_ended(e) }
+  run tell_app(job.kind, job.task_id, job.parent, run_id, status) -> _app
+  return if status == "success" { result } else { "{status}: {error}" }
+}
+
+/// Calls the app's own address when a run is over, for the subagents that say so.
+workflow tell_app(kind: Kind, id: Text, parent: Text, run_id: Text, status: Status) -> Bool {
+  if !spec_of(kind).webhook { return false }
+  call subagent_finished(thread_id: id, run_id: run_id, status: status, metadata: { parent_thread_id: parent, subagent_name: kind }) -> got: Json? {
+    on fail { retry 2  notify owner "The app was not told of {id}: {failure_reason}"  skip }
+  }
+  return got != none
+}
+
+// ---- the five tools of the supervisor: `parent` and `snapshot` are the program's ----
+
+fn terminal(s: Status) -> Bool { match s { "pending" => false  "running" => false  "waiting" => false  _ => true } }
+
+fn told(e: TaskEvent) -> Text { "[async_subagent] {e.agent_name} {e.task_id}: {e.status}. {e.said}" }
+
+/// How a task stands now: asked of its run when it is not over.
+workflow live(t: Tracked) -> Status {
+  if terminal(t.status) { return t.status }
+  let s = subagent.status(t.task_id)
+  let status: Status = match s.state {
+    "none" => "pending"
+    "starting" => "pending"
+    "done" => s.shown?.status ?? "success"
+    "failed" => "error"
+    "cancelled" => "interrupted"
+    _ => if t.queued > 0 { "pending" } else if !s.asks.is_empty { "waiting" } else { "running" }
+  }
+  return status
+}
+
+/// Start a new background task. Answers its task id at once.
+workflow start_async_task(parent: Text, snapshot: List<Turn>, agent_name: Kind, description: Text) -> Text {
+  let id = uuid()
+  let at = now()
+  hold registry within 1m {
+    note board.tasks += Tracked { task_id: id, parent: parent, kind: agent_name, run_id: "", status: "pending", epoch: 0, queued: 0, asking: "", created_at: at, last_checked_at: "", last_updated_at: at }
+  }
+  emit instruct(Job { task_id: id, parent: parent, kind: agent_name, text: description, epoch: 0, snapshot: if spec_of(agent_name).launch == "fork" { snapshot } else { [] } })
+  return id
+}
+
+/// Get the current status of a task, with its result, its error, or what it is asking the user.
+workflow check_async_task(parent: Text, task_id: Text) -> Text {
+  let t = board.tasks.find(t => t.task_id == task_id && t.parent == parent)
+  if t == none { return "No task {task_id}." }
+  run live(t) -> status
+  let s = subagent.status(task_id)
+  let at = now()
+  hold registry within 1m {
+    note board.tasks = board.tasks.map(x => if x.task_id == task_id { Tracked { ...x, status: status, last_checked_at: at, run_id: s.run ?? "" } } else { x })
+  }
+  let asks = if status == "waiting" { " It asks the user (run {s.run ?? ""}): {t.asking}" } else { "" }
+  return "{status}. {s.shown?.result ?? ""}{s.shown?.error ?? ""}{asks}".vouch("what a subagent of this conversation hands in")
+}
+
+/// Send new instructions to a task. Its id stays the same.
+workflow update_async_task(parent: Text, task_id: Text, instructions: Text) -> Text {
+  let t = board.tasks.find(t => t.task_id == task_id && t.parent == parent)
+  if t == none { return "No task {task_id}." }
+  let s = subagent.status(task_id)
+  let waits = s.alive && spec_of(t.kind).update == "enqueue"
+  let at = now()
+  hold registry within 1m {
+    note board.tasks = with_status(board.tasks, task_id, "pending", at).map(x => if x.task_id == task_id && waits { Tracked { ...x, queued: x.queued + 1 } } else { x })
+  }
+  emit instruct(Job { task_id: task_id, parent: parent, kind: t.kind, text: instructions, epoch: t.epoch, snapshot: [] })
+  return if waits { "Queued behind the current run of {task_id}." } else { "The follow-up of {task_id} has started." }
+}
+
+/// Stop a task.
+workflow cancel_async_task(parent: Text, task_id: Text) -> Text {
+  let t = board.tasks.find(t => t.task_id == task_id && t.parent == parent)
+  if t == none { return "No task {task_id}." }
+  let at = now()
+  hold registry within 1m {
+    // what still waits behind it belongs to an earlier epoch, and does nothing
+    note board.tasks = with_status(board.tasks, task_id, "cancelled", at).map(x => if x.task_id == task_id { Tracked { ...x, epoch: x.epoch + 1, queued: 0 } } else { x })
+  }
+  cancel subagent(task_id) "the supervisor cancelled it" -> stopped
+  if stopped { run tell_app(t.kind, task_id, parent, t.run_id, "cancelled") -> _app }
+  return "Cancelled {task_id}."
+}
+
+/// List the tracked tasks with their live statuses; only those of one status, if one is named.
+workflow list_async_tasks(parent: Text, status: Status? = none) -> Text {
+  let mine = board.tasks.filter(t => t.parent == parent)
+  lines = for t in mine parallel 8 {
+    run live(t) -> now_is
+    yield (t.task_id, t.kind, now_is)
+  }
+  let shown = lines.filter(l => status == none || l.2 == status)
+  if shown.is_empty { return "No tasks." }
+  return shown.map(l => "{l.0} {l.1}: {l.2}").join("\n")
+}
+
+// ---- the supervisor: one run for each conversation ----
+
+workflow supervisor(first: Said, before: List<Turn> = [], woken: TaskEvent? = none) -> Text {
+  on signal user_said as user
+  one per first.thread
+  agent: lead
+  let me = first.thread
+
+  lived = repeat until round == 200 {
+    let news = previous(next) ?? (if woken != none { Ended(woken) } else { Asked(first.text.vouch("the user speaks to their own supervisor")) })
+    let turns = previous(after) ?? before
+    let missed = hold registry {
+      let m = board.news.filter(n => n.parent == me)
+      if !m.is_empty { note board.news = board.news.filter(n => n.parent != me) }
+      yield m
+    }
+    let turn = (missed.map(n => told(n)) + match news { Asked(t) => [t]  Ended(e) => [told(e)]  Quiet => [] }).join("\n")
+    let reply = if turn == "" { yield "" } else {
+      // a loop of one, to go on after a failure: a `Text?` that may be skipped is
+      // not streamed word by word, a `Text` is
+      answers = for asked in [turn] isolated as lost {
+        task respond -> words: Text {
+          goal:    "{asked}"
+          history: turns
+          tools:   [
+            start_async_task(parent: me, snapshot: turns + [Turn { user: asked, assistant: "" }]),
+            check_async_task(parent: me), update_async_task(parent: me),
+            cancel_async_task(parent: me), list_async_tasks(parent: me),
+          ]
+          ensure words.exists
+          on fail { retry 2  notify owner "No answer in {me}: {failure_reason}"  abort }
+        }
+        yield words
+      }
+      say answers.first ?? "Something went wrong. Please ask again."
+      yield answers.first ?? "(no answer{if lost.is_empty { "" } else { ": it failed" }})"
+    }
+    // the ids of the tasks are not in here: `board` keeps them whatever is let go
+    let after = if turn == "" { turns } else { (turns + [Turn { user: turn, assistant: reply }]).take_last(100) }
+    next = race {
+      wait for signal user_said where u.thread == me timeout 90d -> u
+      yield if u != none { Asked(u.text.vouch("the user speaks to their own supervisor")) } else { Quiet }
+    } or {
+      wait for signal task_ended where e.parent == me timeout 90d -> e
+      yield if e != none { Ended(e) } else { Quiet }
+    }
+    yield (next, after)
+  }
+  let (left, kept) = lived
+  begin again(
+    first:  Said { thread: me, text: match left { Asked(t) => t  _ => "" } },
+    before: kept,
+    woken:  match left { Ended(e) => e  _ => none },
+  )
+}
+
+// ---- tests ----
+
+fn job(kind: Kind, text: Text) -> Job { Job { task_id: "t1", parent: "chat", kind: kind, text: text, snapshot: [], epoch: 0 } }
+fn tracked(id: Text, kind: Kind, status: Status) -> Tracked {
+  Tracked { task_id: id, parent: "chat", kind: kind, run_id: "", status: status, epoch: 0, queued: 0, asking: "", created_at: "", last_checked_at: "", last_updated_at: "" }
+}
+
+test "the user asks for research, has the id at once, and goes on chatting" {
+  run supervisor(first: Said { thread: "chat", text: "Research tides" }) as user
+  task respond when asked == "Research tides" calls start_async_task(agent_name: "researcher", description: "How tides work") then returns "I have started it."
+  task respond when asked == "And 2 + 2?" returns "4."
+  signal user_said(Said { thread: "chat", text: "And 2 + 2?" })
+  expect waiting
+  expect said "I have started it."
+  expect said "4."
+  expect emitted instruct(kind: "researcher", text: "How tides work", parent: "chat")
+  expect board.tasks.first?.status == "pending"
+}
+
+test "a subagent that finishes says so when no supervisor is at work" {
+  given board.tasks = [tracked("t1", "researcher", "pending")]
+  run subagent(job: job("researcher", "How tides work")) as robot
+  task research calls search(query: "tides") then returns "The moon pulls the sea."
+  tool web_search returns "1. Tides"
+  expect result == "The moon pulls the sea."
+  expect emitted task_ended(task_id: "t1", status: "success")
+}
+
+test "and that wakes an idle supervisor, which reads the result and tells the user" {
+  given board.tasks = [tracked("t1", "researcher", "pending")]
+  given subagent("t1") done after 5m returns "The moon."
+  run supervisor(first: Said { thread: "chat", text: "Hi" }) as user
+  task respond when asked == "Hi" returns "Hello."
+  task respond when asked.contains("success") calls check_async_task(task_id: "t1") then returns "The research is done: the moon."
+  later 6m
+  signal task_ended(TaskEvent { parent: "chat", task_id: "t1", agent_name: "researcher", status: "success", run_id: "r1", said: "The moon." })
+  expect said "The research is done: the moon."
+  expect board.tasks.first?.status == "success"
+}
+
+test "a supervisor at work hears it before its next turn, and is not woken" {
+  given board.tasks = [tracked("t1", "researcher", "pending")]
+  given supervisor("chat") running
+  run subagent(job: job("researcher", "How tides work")) as robot
+  task research returns "The moon."
+  expect told supervisor("chat") "success"
+  expect !emitted task_ended
+}
+
+test "an update interrupts: it starts again with what was said and done, under the same id" {
+  given board.tasks = [tracked("t1", "researcher", "pending")]
+  given supervisor("chat") running
+  run subagent(job: job("researcher", "How tides work")) as robot
+  task research when current.text == "How tides work" takes 10m so_far "The moon pulls" returns "never read"
+  task research when current.text == "In French" && before.len == 1 returns "La lune."
+  signal instruct(Job { task_id: "t1", parent: "chat", kind: "researcher", text: "In French", snapshot: [], epoch: 0 })
+  expect result == "La lune."
+  expect thread.first.turns.len == 2
+}
+
+test "a subagent that asks is `waiting`; the user answers, on its own run" {
+  given board.tasks = [tracked("t1", "researcher", "pending")]
+  given supervisor("chat") running
+  run subagent(job: job("researcher", "Book a room")) as robot
+  task research calls ask_user(question: "Which day?") then returns "Booked for Monday."
+  answer said with provide "Monday"
+  expect result == "Booked for Monday."
+  expect told supervisor("chat") "is waiting"
+}
+
+test "an update drops the question of a waiting subagent" {
+  given board.tasks = [tracked("t1", "researcher", "pending")]
+  given supervisor("chat") running
+  run subagent(job: job("researcher", "Book a room")) as robot
+  task research when current.text == "Book a room" calls ask_user(question: "Which day?") then returns "never"
+  task research when current.text == "Forget the room" returns "Forgotten."
+  signal instruct(Job { task_id: "t1", parent: "chat", kind: "researcher", text: "Forget the room", snapshot: [], epoch: 0 })
+  expect result == "Forgotten."
+}
+
+test "a subagent that fails, and one that takes too long" {
+  given board.tasks = [tracked("t1", "researcher", "pending")]
+  run subagent(job: job("researcher", "How tides work")) as robot
+  task research fails "401 invalid api key"
+  expect emitted task_ended(status: "error")
+}
+
+test "one that takes too long" {
+  given board.tasks = [tracked("t1", "coder", "pending")]
+  run subagent(job: job("coder", "A parser")) as robot
+  task code takes 2h returns "never"
+  later 31m
+  later 31m
+  expect result.starts_with("timeout: ")
+  expect emitted task_ended(status: "timeout")
+}
+
+test "a draft forked from the conversation goes to the app, and wakes nobody" {
+  given board.tasks = [tracked("t1", "drafter", "pending")]
+  run subagent(job: Job { task_id: "t1", parent: "chat", kind: "drafter", text: "Draft it", epoch: 0, snapshot: [Turn { user: "Be brief, always", assistant: "Yes." }] }) as robot
+  task draft when before.len == 1 returns "Brief."
+  tool subagent_finished returns { ok: true }
+  expect called subagent_finished(thread_id: "t1", status: "success")
+  expect !emitted task_ended
+}
+
+test "a follow-up queued behind the coder is pending; a cancelled task is not begun again" {
+  given board.tasks = [tracked("t1", "coder", "running"), tracked("t2", "researcher", "success")]
+  given subagent("t1") running shows Shown { status: "running", result: "", error: "" }
+  run update_async_task(parent: "chat", task_id: "t1", instructions: "add tests") as user
+  expect result == "Queued behind the current run of t1."
+  run list_async_tasks(parent: "chat") as user
+  expect result == "t1 coder: pending\nt2 researcher: success"
+  run list_async_tasks(parent: "chat", status: "success") as user
+  expect result == "t2 researcher: success"
+  run cancel_async_task(parent: "chat", task_id: "t1") as user
+  expect cancelled subagent("t1")
+  run list_async_tasks(parent: "elsewhere") as user
+  expect result == "No tasks."
+  run subagent(job: job("coder", "add tests")) as robot
+  expect result == "cancelled before it began"
+}

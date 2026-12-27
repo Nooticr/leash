@@ -1,0 +1,121 @@
+// M3: three specialists discuss a park in one thread that grows. A manager says who speaks next and what about;
+// a person of the parks department may speak at any moment, is asked when an agent needs to know something, and may lead instead.
+use roles { parks, owner }
+
+agent base { provider: http  url: MODEL_URL  max_turns: 4
+  on fail { retry 1  notify owner "The park discussion stopped"  abort } }
+agent manager     from base { system: "You lead a discussion: who speaks next, and about what. You take no side. End it when they agree." }
+agent community   from base { system: "You speak for the residents: access, use, what they will say." }
+agent environment from base { system: "You speak for the trees, the water and the rules on them." }
+agent budget      from base { system: "You speak for building and running costs." }
+
+knowledge civic  { from: "kb/civic/*.md"   index: bm25 }
+knowledge nature { from: "kb/nature/*.md"  index: bm25 }
+knowledge city   { from: "kb/city/*.md"    index: bm25 }
+
+type Speaker = "community" | "environment" | "budget"
+type Line { from: Text, said: Text }
+enum Next {
+  Speak(who: Speaker, about: Text)    /// this one has the floor, and this is what they are to speak to
+  AskThem(question: Text)             /// the department's employee is to answer something
+  Close(consensus: Text)              /// they agree: on this
+}
+type Turn { from: Text, said: Text, over: Bool }
+type Word { chat: Text, said: Text, proposal: Text? }
+signal employee_said: Word
+
+notes chat per run {
+  thread:   List<Line> = []
+  proposal: Text = ""
+}
+
+// Only reads: no agent here is given a tool that acts.
+workflow speak(who: Speaker, about: Text) -> Text {
+  let speaker = match who { "community" => community  "environment" => environment  "budget" => budget }
+  task say_it -> said: Text {
+    by:    speaker
+    goal:  "A discussion of a park proposal. You have the floor. {about}\nAnswer what the others said, and say what you would change."
+    reads: [chat]
+    knows: [civic top 1, nature top 1, city top 1]
+    ensure said.words >= 2 && said.words <= 120
+  }
+  return said
+}
+
+// One turn: who leads says what happens, and it does.
+workflow turn(led_by_person: Bool, n: Int) -> Turn {
+  next = if led_by_person {
+    ask parks -> chosen: Next { label: "Who speaks next, and about what?"  show: chat }
+    yield chosen
+  } else {
+    task lead -> chosen: Next { by: manager  goal: "Say what happens next in this discussion."  reads: [chat]
+      ensure match chosen { Close(consensus) => chat.thread.map(l => l.from).unique.len >= 3  _ => true } else "each of them is heard first" }
+    yield chosen
+  }
+  match next {
+    Speak(who, about) => { run speak(who, about) -> said   return Turn { from: who, said: said, over: false } }
+    AskThem(question) => { ask parks -> reply: Text { label: "The discussion needs you"  show: question }   return Turn { from: "employee", said: reply, over: false } }
+    Close(consensus) => { return Turn { from: "manager", said: consensus, over: true } }
+  }
+}
+
+main(proposal: Text, led_by_person: Bool = false, most: Int = 12) -> Text {
+  let me = run_id()
+  note chat.proposal = proposal
+  end = repeat until over || round == most untold {
+    // a word of the employee is heard at once, whoever is speaking: the turn under way is dropped
+    heard = race {
+      wait for signal employee_said where w.chat == me -> w
+      if w.proposal != none { note chat.proposal = w.proposal }
+      yield Turn { from: "employee", said: w.said, over: false }
+    } or {
+      run turn(led_by_person, round) -> t
+      yield t
+    }
+    note chat.thread += Line { from: heard.from, said: heard.said }
+    let over = heard.over
+    yield if heard.over { heard.said } else { "no agreement after {round} turns; the proposal stands as: {chat.proposal}" }
+  }
+  return end
+}
+
+test "the manager gives the floor, an agent's question goes to the employee, and they agree" {
+  run main(proposal: "A park with a car park on the north side") as parks
+  task lead when n == 1 returns Speak(who: "environment", about: "the trees")
+  task lead when n == 2 returns AskThem("How many oaks are on the north side?")
+  task lead when n == 3 returns Speak(who: "budget", about: "a smaller car park")
+  task lead when n == 4 returns Speak(who: "community", about: "is that enough?")
+  task lead when n == 5 returns Close("Twenty places, on the south side, the oaks stay.")
+  task say_it when who == "environment" returns "The oaks on the north side are protected."
+  task say_it when who == "budget" returns "Twenty places save 90 000."
+  task say_it when who == "community" returns "Enough, with a bus stop."
+  answer reply with provide "Eight, all protected" as parks
+  expect result.starts_with("Twenty places")
+  expect told say_it "Eight, all protected"
+  expect told say_it "Twenty places save 90 000."
+  expect told say_it "a smaller car park"
+  expect told lead "Enough, with a bus stop."
+  expect chat.thread.len == 5
+}
+
+test "the employee speaks unasked, and changes the proposal" {
+  run main(proposal: "A park with a car park", most: 2) as parks
+  given me = "c-1"
+  signal employee_said(Word { chat: "c-1", said: "We can do without the car park.", proposal: "A park, no car park" })
+  task lead takes 5s returns Speak(who: "community", about: "go on")
+  later 1m
+  task say_it returns "Good for the residents."
+  expect told lead "We can do without the car park."
+  expect told say_it "A park, no car park"
+  expect result.contains("no agreement after 2 turns; the proposal stands as: A park, no car park")
+}
+
+test "the employee leads" {
+  run main(proposal: "A park", led_by_person: true) as parks
+  answer chosen with provide Speak(who: "budget", about: "upkeep") as parks
+  answer chosen with provide Close("Agreed.") as parks
+  task say_it returns "12 000 a hectare."
+  expect !asked manager
+  expect told say_it "upkeep"
+  expect result == "Agreed."
+}

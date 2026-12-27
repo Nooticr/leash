@@ -1,0 +1,14 @@
+use roles { owner }
+type Row   { user_id: Text, name: Text, email: Text?, theme: Text?, spent: Number, since: Text }
+db shop {
+  url: SHOP_DB
+  kind: postgres
+  tenant: none
+  timeout: 5s
+  tool find_user(id: Text) -> Row? sql "select user_id, name, email, theme, spent, since from user_profiles where user_id = {id}" "A user by id."
+}
+workflow asked(id: Text = "u1") -> Text {
+  call find_user(id: id) -> u: Row?
+  return "{u?.name ?? "nobody"} {u?.spent ?? 0} {u?.since ?? today}"
+}
+test "x" { run asked() as owner  tool find_user returns none  expect done }

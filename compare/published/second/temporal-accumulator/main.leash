@@ -1,0 +1,149 @@
+// The event accumulator of https://docs.temporal.io/design-patterns/event-accumulator: the items of
+// one order come from several producers, more than once, at any time. One run for each order gathers
+// them; ten quiet seconds, or a flush, and they are fulfilled together.
+
+use roles { owner, producer }
+
+type OrderItem { order_id: Text, item_id: Text, name: Text }
+type Flush  { order_id: Text }
+type Bucket { order_id: Text }
+
+signal add_item: OrderItem     // what producers say
+signal flush:    Flush         // what a person or a test says
+signal gathered: OrderItem     // what `receive` hands to the run that gathers
+
+lock  bucket(order: Text)
+queue buckets: Bucket by order_id     // the orders that have a run gathering for them
+
+api shop {
+  url: SHOP_URL
+  timeout: 10s
+  tool process_items(order: Text, items: List<OrderItem>) -> Text  once post "/orders/{order}/fulfil" "Fulfils the items of an order."
+}
+
+// Signal-with-start: the first item of an order begins its run, the others go to it.
+workflow receive(item: OrderItem) -> Text {
+  on signal add_item as producer
+  access { run: [producer, owner]  decide: [owner] }
+  how = hold bucket(item.order_id) {
+    let b = buckets.status(item.order_id)
+    began = if b.state == "none" || b.state == "done" {
+      add buckets Bucket { order_id: item.order_id }
+      spawn accumulate(order: item.order_id, items: [item]) -> run_id
+      yield "began"
+    } else {
+      emit gathered(item)
+      yield "joined"
+    }
+    yield began
+  }
+  return how
+}
+
+type Heard { item: OrderItem?, flush: Bool }
+
+workflow accumulate(order: Text, items: List<OrderItem> = [], flushing: Bool = false, rounds: Int = 500) -> Text {
+  access { run: [producer, owner]  decide: [owner] }
+  lived = repeat until over || round == rounds {
+    let before = previous(all) ?? items
+    let told = previous(flush) ?? flushing
+    heard = if told { yield Heard { item: none, flush: true } } else {
+      first = race {
+        wait for signal gathered where i.order_id == order timeout 10s -> i
+        yield Heard { item: i, flush: false }
+      } or {
+        wait for signal flush where f.order_id == order timeout 10s -> f
+        yield Heard { item: none, flush: f != none }
+      }
+      yield first
+    }
+    let flush = heard.flush
+    // Quiet, or told to flush: nobody may join while the last look is taken and the bucket is closed.
+    last = if heard.item == none {
+      late = hold bucket(order) {
+        wait for signal gathered where i.order_id == order timeout 1s -> i
+        if i == none { close buckets Bucket { order_id: order } done }
+        yield i
+      }
+      yield late
+    } else { yield heard.item }
+    let all = if last != none && !before.any(i => i.item_id == last.item_id) { before + [last] } else { before }
+    let over = last == none
+    yield (all, flush, over)
+  }
+  let (all, flush, over) = lived
+  if over {
+    call process_items(order: order, items: all) -> said: Text
+    return said
+  }
+  begin again(items: all, flushing: flush)
+}
+
+fn item(id: Text) -> OrderItem = OrderItem { order_id: "A", item_id: id, name: "thing {id}" }
+
+test "items are gathered, repeats dropped, and fulfilled once it is quiet" {
+  run accumulate(order: "A", items: [item("1")]) as producer
+  given queue buckets has [Bucket { order_id: "A" }]
+  tool process_items returns "Order A: 2 items fulfilled"
+  signal gathered(item("2"))
+  signal gathered(item("1"))
+  signal gathered(OrderItem { order_id: "B", item_id: "9", name: "not ours" })
+  later 11s
+  later 1s
+  expect result == "Order A: 2 items fulfilled"
+  expect called process_items(order: "A", items: [item("1"), item("2")])
+  expect called process_items 1 times
+  expect buckets.first.state == "done"
+}
+
+test "each item starts the ten seconds again" {
+  run accumulate(order: "A", items: [item("1")]) as producer
+  given queue buckets has [Bucket { order_id: "A" }]
+  later 9s
+  signal gathered(item("2"))
+  later 9s
+  expect waiting
+  expect !called process_items
+}
+
+test "a flush does not wait" {
+  run accumulate(order: "A", items: [item("1")]) as producer
+  given queue buckets has [Bucket { order_id: "A" }]
+  tool process_items returns "ok"
+  signal flush(Flush { order_id: "A" })
+  later 1s
+  expect done
+  expect called process_items(order: "A", items: [item("1")])
+}
+
+test "a long gathering begins again with what it has" {
+  run accumulate(order: "A", items: [item("1")], rounds: 1) as producer
+  given queue buckets has [Bucket { order_id: "A" }]
+  signal gathered(item("2"))
+  expect done
+  expect begun accumulate(order: "A", items: [item("1"), item("2")])
+}
+
+test "the first item of an order begins its run" {
+  run receive(item: item("1")) as producer
+  expect result == "began"
+  expect begun accumulate(order: "A", items: [item("1")])
+}
+
+test "the next goes to the run that gathers" {
+  run receive(item: item("2")) as producer
+  given queue buckets has [Bucket { order_id: "A" }]
+  expect result == "joined"
+  expect emitted gathered
+}
+
+test "an item that comes with the flush is in the batch, and the flush is not forgotten" {
+  run accumulate(order: "A", items: [item("1")]) as producer
+  given queue buckets has [Bucket { order_id: "A" }]
+  tool process_items returns "ok"
+  signal flush(Flush { order_id: "A" })
+  signal gathered(item("2"))
+  later 1s
+  expect done
+  expect called process_items(order: "A", items: [item("1"), item("2")])
+}

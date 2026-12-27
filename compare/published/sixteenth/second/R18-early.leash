@@ -1,0 +1,30 @@
+// Resource 18: the flight is offered to the captains two weeks before it goes; one commits, and has it when its time comes.
+use roles { owner, captain, dispatcher }
+
+main(flight: Text = "BA12", goes: Text = "2027-01-20T08:00:00Z") -> Text {
+  ask dispatcher -> plane: Text { label: "Which plane?"  show: flight }
+  wait until goes
+  ask captain -> flown: Text { label: "Captain the flight London - Bangkok"  show: { flight: flight, goes: goes }  early: yes }
+  return "{flown} by {work(flown).who} on {plane}"
+}
+
+test "taken two weeks ahead, theirs when it goes" {
+  run main() as owner
+  clock "2027-01-06T08:00:00Z"
+  answer flown with claim as captain who cy
+  answer plane with provide "G-1" as dispatcher
+  later 7d
+  answer flown with claim as captain who bo refused "cy"
+  answer flown with pass "bo" as captain who cy
+  later 8d
+  answer flown with provide "landed" as captain who bo
+  expect result == "landed by bo on G-1"
+}
+test "nobody has it ahead: it is offered still when its turn comes" {
+  run main() as owner
+  clock "2027-01-06T08:00:00Z"
+  answer plane with provide "G-1" as dispatcher
+  later 15d
+  answer flown with provide "landed" as captain who bo
+  expect result == "landed by bo on G-1"
+}

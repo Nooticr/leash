@@ -1,0 +1,68 @@
+// Pattern 19, Distribution on Enablement: "The Delivery Round is allocated to a Paper boy at the time it is required to commence."
+// Pattern 21, Resource-Initiated Allocation: "The Clerk selects the Town Planning work items that she will undertake today
+//   although she only commences working on one of these at this point."
+// Pattern 22, Resource-Initiated Execution: "The Courier Driver selects the next Delivery which is allocated to it and
+//   commences work on it."
+use roles { boy, planner, driver, office }
+
+type Plan { id: Text, street: Text }
+queue plans: Plan by id for planner
+
+workflow round(street: Text) -> Text {
+  access { run: [office] }
+  wait 2h
+  ask boy("tim") -> said: Text { label: "The delivery round"  show: street }
+  return said
+}
+
+workflow town(todo: List<Plan>) -> Int {
+  access { run: [office] }
+  for p in todo { add plans p }
+  return todo.len
+}
+
+// One question for each parcel, allocated to one driver, who begins with whichever they like.
+workflow parcels(ids: List<Text>, who: Text) -> List<Text> {
+  access { run: [office] }
+  let done = for id in ids parallel 10 {
+    ask driver(who) -> left: Text { label: "Deliver this parcel: where was it left?"  show: id }
+    yield "{id} {left}"
+  }
+  return done
+}
+
+test "19: not before it is enabled" {
+  run round(street: "High St") as office
+  later 1h
+  expect waiting
+  expect !event ask.waiting
+}
+
+test "19: and at that moment" {
+  run round(street: "High St") as office
+  later 2h
+  expect waiting
+  expect event ask.waiting
+}
+
+test "21: she takes two, works on neither yet, and nobody else can take them; the third is for the others" {
+  run town(todo: [Plan { id: "1", street: "a" }, Plan { id: "2", street: "b" }, Plan { id: "3", street: "c" }]) as office
+  take plans "1" as planner who ana
+  take plans "2" as planner who ana
+  take plans "2" as planner who bo refused "ana"
+  take plans "3" as planner who bo
+  close plans "2" done as planner who ana
+  expect plans.filter(p => p.id == "1").first.state == "taken"
+  expect plans.filter(p => p.id == "2").first.state == "done"
+  expect plans.filter(p => p.id == "3").first.state == "taken"
+}
+
+test "22: the second first, at a time of their own choosing; `claim` says it is begun" {
+  run parcels(ids: ["p1", "p2", "p3"], who: "dan") as office
+  later 3h
+  answer left when id == "p2" with claim as driver who dan
+  answer left when id == "p2" with provide "door" as driver who dan
+  answer left when id == "p1" with provide "desk" as driver who dan
+  answer left when id == "p3" with provide "shed" as driver who dan
+  expect result == ["p1 desk", "p2 door", "p3 shed"]
+}

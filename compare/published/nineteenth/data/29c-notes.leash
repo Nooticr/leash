@@ -1,0 +1,27 @@
+use roles { owner, clerk }
+notes file { statements: List<Text> = ["b", "a"] }
+// A called workflow is given its copy as it begins (`notes.read`), goes on with it, and writes back in its last step.
+workflow review() -> Int {
+  ask clerk -> better: List<Text> { label: "Review"  show: file.statements }
+  note file.statements = better
+  return better.len
+}
+main() { run review() -> n  return "{n}: {file.statements}" }
+workflow meddle() -> Text { note file.statements += "c"  return "ok" }
+test "in and out" {
+  run main() as owner
+  answer better with provide ["a", "b"]
+  expect file.statements == ["a", "b"]
+  expect event notes.read
+}
+workflow meddle_later() -> Text { wait 2h  hold desk { note file.statements += "c" }  return "ok" }
+lock desk
+// The copy is the workflow's own while it works: what another run writes meanwhile is not seen, and the copy back over it is refused.
+test "somebody else changed the source meanwhile: the write is refused" {
+  run meddle_later() as owner
+  run main() as owner
+  later 2h
+  answer better with provide ["a", "b"]
+  expect failed "file.statements"
+  expect file.statements == ["b", "a", "c"]
+}

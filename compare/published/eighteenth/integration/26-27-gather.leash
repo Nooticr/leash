@@ -1,0 +1,214 @@
+use roles { owner, shop, bank }
+
+// ---------- E26 Composed Message Processor ----------
+// One order, split; each line to the inventory that knows it; the answers put back together.
+
+type Line  { sku: Text, kind: Text, count: Int }
+type Order { id: Text, lines: List<Line> }
+type Stock { sku: Text, left: Int }
+type Checked { id: Text, ok: Bool, stock: List<Stock>, missing: List<Text>, unknown: List<Text> }
+
+api widgets { url: WIDGETS_URL  tries: 1
+  tool widget_stock(sku: Text) -> Stock get "/stock/{sku}" "What is left of a widget." }
+api gadgets { url: GADGETS_URL  tries: 1
+  tool gadget_stock(sku: Text) -> Stock get "/stock/{sku}" "What is left of a gadget." }
+
+workflow check_order(o: Order) -> Checked {
+  stock = for l in o.lines parallel 10 isolated as lost trip never {
+    s = match l.kind {
+      "widget" => { call widget_stock(sku: l.sku) -> w: Stock { within: 2s }  yield w }
+      "gadget" => { call gadget_stock(sku: l.sku) -> g: Stock { within: 2s }  yield g }
+      _        => { fail "nobody keeps a {l.kind}" }
+    }
+    yield s
+  }
+  let missing = o.lines.filter(l => (stock.find(s => s.sku == l.sku)?.left ?? 0) < l.count).map(l => l.sku)
+  let unknown = lost.map((n, why) => "{o.lines.at(n).sku}: {why}")
+  return Checked { id: o.id, ok: missing.is_empty, stock: stock, missing: missing, unknown: unknown }
+}
+
+// The same where the inventories are other systems that answer by a message, in their own time.
+type Ask    { order: Text, sku: Text, count: Int }
+type Answer { order: Text, sku: Text, left: Int }
+signal widget_asked: Ask
+signal gadget_asked: Ask
+signal stock_answered: Answer
+
+workflow check_by_message(o: Order) -> Checked {
+  stock = for l in o.lines parallel 10 {
+    if l.kind == "widget" {
+      emit widget_asked(Ask { order: o.id, sku: l.sku, count: l.count })
+    } else {
+      emit gadget_asked(Ask { order: o.id, sku: l.sku, count: l.count })
+    }
+    wait for signal stock_answered where a.order == o.id && a.sku == l.sku timeout 1h -> a
+    if a != none { yield Stock { sku: a.sku, left: a.left } }
+  }
+  let unknown = o.lines.filter(l => !stock.any(s => s.sku == l.sku)).map(l => l.sku)
+  let missing = o.lines.filter(l => (stock.find(s => s.sku == l.sku)?.left ?? 0) < l.count).map(l => l.sku)
+  return Checked { id: o.id, ok: missing.is_empty, stock: stock, missing: missing, unknown: unknown }
+}
+
+test "each line goes to who knows it, and the order comes back whole and in order" {
+  run check_order(o: Order { id: "O1", lines: [
+    { sku: "w1", kind: "widget", count: 2 }, { sku: "g1", kind: "gadget", count: 5 }, { sku: "w2", kind: "widget", count: 1 }] }) as owner
+  tool widget_stock when sku == "w1" returns Stock { sku: "w1", left: 10 }
+  tool widget_stock when sku == "w2" returns Stock { sku: "w2", left: 1 }
+  tool gadget_stock returns Stock { sku: "g1", left: 4 }
+  expect called widget_stock 2 times
+  expect called gadget_stock 1 times
+  expect result.stock.map(s => s.sku) == ["w1", "g1", "w2"]
+  expect result.missing == ["g1"]
+  expect !result.ok
+}
+
+test "one inventory is down, and a line is of no kind: the rest is aggregated, and those are named" {
+  run check_order(o: Order { id: "O1", lines: [
+    { sku: "w1", kind: "widget", count: 2 }, { sku: "g1", kind: "gadget", count: 5 }, { sku: "x", kind: "nut", count: 1 }] }) as owner
+  tool widget_stock returns Stock { sku: "w1", left: 10 }
+  tool gadget_stock fails "503 down"
+  expect done
+  expect result.stock.len == 1
+  expect result.unknown.len == 2
+  expect result.unknown.at(2).contains("nobody keeps a nut")
+}
+
+test "answers that come as messages, in another order, one never" {
+  run check_by_message(o: Order { id: "O2", lines: [
+    { sku: "w1", kind: "widget", count: 2 }, { sku: "g1", kind: "gadget", count: 5 }, { sku: "g2", kind: "gadget", count: 5 }] }) as owner
+  signal stock_answered(Answer { order: "O2", sku: "g1", left: 9 })
+  signal stock_answered(Answer { order: "O9", sku: "w1", left: 0 })
+  signal stock_answered(Answer { order: "O2", sku: "w1", left: 3 })
+  later 1h
+  expect emitted widget_asked 1 times
+  expect emitted gadget_asked 2 times
+  expect result.stock.map(s => s.sku) == ["w1", "g1"]
+  expect result.unknown == ["g2"]
+}
+
+// ---------- E27 Scatter-Gather ----------
+// By a recipient list: the loan broker asks each bank of the list, and takes the best.
+
+type Loan  { id: Text, amount: Int }
+type Quote { bank: Text, rate: Int }
+
+policy { egress allow ["127.0.0.1", "*.bank.example"] }
+api banks { tries: 1
+  tool ask_bank(to: Url, amount: Int) -> Quote reads post "{to}" "What a bank asks for a loan." }
+
+/// Wait for all, but no bank longer than its time.
+workflow best_of_list(loan: Loan, to: List<Text>, seconds: Int = 3) -> Quote? {
+  quotes = for b in to parallel 20 isolated as lost trip never {
+    race {
+      call ask_bank(to: b, amount: loan.amount) -> q: Quote
+      yield q
+    } or {
+      wait seconds * 1s
+    }
+  }
+  say "{quotes.len} answered, {lost.len} failed, of {to.len}"
+  return quotes.min_by(q => q.rate)
+}
+
+/// The first two will do.
+workflow first_two(loan: Loan, to: List<Text>) -> List<Quote> {
+  quotes = for b in to parallel 20 first 2 isolated as _lost trip never {
+    call ask_bank(to: b, amount: loan.amount) -> q: Quote
+    yield q
+  }
+  return quotes
+}
+
+// By publish-subscribe, as an auction: the broker does not know who is there.
+type Bid { loan: Text, bank: Text, rate: Int }
+signal loan_wanted: Loan
+signal bid_made: Bid
+notes book per run { bids: List<Bid> = [] }
+
+/// Ten minutes, or as soon as there are enough; whoever hears the signal may bid.
+workflow auction(loan: Loan, enough: Int = 100, seconds: Int = 600) -> Quote? {
+  emit loan_wanted(loan) { id: loan.id  expires: 10m }
+  race {
+    repeat until book.bids.len >= enough {
+      wait for signal bid_made where b.loan == loan.id -> b
+      note book.bids += b
+    }
+  } or {
+    wait seconds * 1s
+  }
+  let best = book.bids.min_by(b => b.rate)
+  say "{book.bids.len} bid(s)"
+  return if best == none { none } else { Quote { bank: best.bank, rate: best.rate } }
+}
+
+/// The same as one loop: its first item is the time the auction is open, the others are the bids.
+workflow auction_as_a_loop(loan: Loan, seconds: Int = 600) -> List<Text> {
+  emit loan_wanted(loan) { id: loan.id  expires: 10m }
+  bids = for b in [Bid { loan: loan.id, bank: "", rate: 0 }] and each signal bid_made where b.loan == loan.id parallel 1000 {
+    if b.bank == "" { wait seconds * 1s } else { yield b }
+  }
+  return bids.sort_by(b => b.rate).map(b => b.bank)
+}
+
+test "all of the list are asked at once, the best is taken" {
+  run best_of_list(loan: Loan { id: "L1", amount: 9000 }, to: ["https://a.bank.example/q", "https://b.bank.example/q", "https://c.bank.example/q"]) as owner
+  tool ask_bank when to.contains("a.bank") returns Quote { bank: "a", rate: 7 }
+  tool ask_bank when to.contains("b.bank") returns Quote { bank: "b", rate: 5 }
+  tool ask_bank when to.contains("c.bank") returns Quote { bank: "c", rate: 6 }
+  expect result?.bank == "b"
+}
+test "one is down, one is slow: the best of the rest" {
+  run best_of_list(loan: Loan { id: "L1", amount: 9000 }, to: ["https://a.bank.example/q", "https://b.bank.example/q", "https://c.bank.example/q"]) as owner
+  tool ask_bank when to.contains("a.bank") returns Quote { bank: "a", rate: 7 }
+  tool ask_bank when to.contains("b.bank") fails "503 down"
+  tool ask_bank when to.contains("c.bank") takes 1m returns Quote { bank: "c", rate: 1 }
+  later 3s
+  expect said "1 answered, 1 failed, of 3"
+  expect result?.bank == "a"
+}
+test "nobody answers" {
+  run best_of_list(loan: Loan { id: "L1", amount: 9000 }, to: ["https://b.bank.example/q"]) as owner
+  tool ask_bank fails "503 down"
+  expect result == none
+}
+test "first two" {
+  run first_two(loan: Loan { id: "L1", amount: 9000 }, to: ["https://a.bank.example/q", "https://b.bank.example/q", "https://c.bank.example/q"]) as owner
+  tool ask_bank when to.contains("a.bank") takes 1m returns Quote { bank: "a", rate: 7 }
+  tool ask_bank when to.contains("b.bank") takes 1s returns Quote { bank: "b", rate: 5 }
+  tool ask_bank when to.contains("c.bank") takes 2s returns Quote { bank: "c", rate: 6 }
+  later 3s
+  expect done
+  expect result.map(q => q.bank) == ["b", "c"]
+}
+test "an auction: whoever bids in time" {
+  run auction(loan: Loan { id: "L1", amount: 9000 }) as owner
+  signal bid_made(Bid { loan: "L1", bank: "a", rate: 7 })
+  signal bid_made(Bid { loan: "L2", bank: "z", rate: 1 })
+  later 9m
+  signal bid_made(Bid { loan: "L1", bank: "b", rate: 5 })
+  later 2m
+  expect done
+  expect emitted loan_wanted 1 times
+  expect said "2 bid(s)"
+  expect result?.bank == "b"
+}
+test "an auction that ends as there are enough" {
+  run auction(loan: Loan { id: "L1", amount: 9000 }, enough: 2) as owner
+  signal bid_made(Bid { loan: "L1", bank: "a", rate: 7 })
+  signal bid_made(Bid { loan: "L1", bank: "b", rate: 8 })
+  expect done
+  expect result?.bank == "a"
+}
+test "an auction nobody comes to" {
+  run auction(loan: Loan { id: "L1", amount: 9000 }) as owner
+  later 11m
+  expect result == none
+}
+test "the auction as a loop" {
+  run auction_as_a_loop(loan: Loan { id: "L1", amount: 9000 }) as owner
+  signal bid_made(Bid { loan: "L1", bank: "a", rate: 7 })
+  signal bid_made(Bid { loan: "L2", bank: "z", rate: 1 })
+  signal bid_made(Bid { loan: "L1", bank: "b", rate: 5 })
+  later 11m
+  expect result == ["b", "a"]
+}

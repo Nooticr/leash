@@ -81,8 +81,8 @@ then coloured as the keyword.
 
 Indentation ~
 indent/leash.vim indents as `leash fmt` does: one step a bracket left open,
-a closing bracket back, and in a test's script `calls`, `returns` and `then`
-one step under the line they continue. The inside of a text of several
+a closing bracket back, and in a test's script `calls`, `returns`, `fails` and
+`then` one step under the line they continue. The inside of a text of several
 lines is left as it is. |=| re-indents; |:LeashFormat| lays out the whole
 file.
 

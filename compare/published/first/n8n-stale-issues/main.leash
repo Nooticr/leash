@@ -1,0 +1,197 @@
+// n8n, "Automate Customer Support Issue Resolution using AI Text Classifier":
+// https://n8n.io/workflows/2468
+// Every day, the issues open for a week or more, ten at most, each worked on by itself:
+// resolved -> closed, with a word that fits the mood, or handed to people when the
+//   customer is unhappy;
+// pending  -> a reminder, unless the last word was already ours;
+// nobody answered -> an agent looks for an answer in past issues and in the knowledge base.
+use roles { owner, support }
+
+zone "Europe/Paris"
+
+agent clerk  { provider: openai  model: "gpt-4o-mini"  key: OPENAI_API_KEY }
+agent expert { provider: openai  model: "gpt-4o"       key: OPENAI_API_KEY }
+
+type State = "resolved" | "pending more information" | "still waiting"
+
+type Mood = "positive" | "neutral" | "negative"
+
+type Issue {
+  key: Text, title: Text untrusted, description: Text untrusted, url: Url, created: Text,
+  reporter: Text, reporter_id: Text, reporter_url: Url
+}
+
+type Comment { author: Text, author_id: Text, body: Text untrusted }
+
+type Answer { solution_found: Bool, short_summary_of_issue: Text, response: Text }
+
+type Done = "closed happy" | "closed quietly" | "handed to people" | "reminded" | "left alone" | "answered" | "not answered"
+
+api jira {
+  url: "https://jira.example/rest/api/3"
+  key: JIRA_TOKEN
+  tool open_issues(jql: Text, limit: Int) -> List<Issue> get "/search" "Issues a query finds."
+  tool comments(issue: Text) -> List<Comment> get "/issue/{issue}/comment" "The comments of an issue."
+  tool comment(issue: Text, body: Text) -> Text once post "/issue/{issue}/comment" "Add a comment."
+  tool close_issue(issue: Text) -> Text once put "/issue/{issue}/done" "Move an issue to Done."
+  tool find_similar(title: Text) -> List<Issue> get "/similar" "Issues like this one, in progress or done, four at most."
+}
+
+api notion {
+  url: "https://api.notion.com/v1"
+  key: NOTION_TOKEN
+  tool query_knowledge(search_terms: Text) -> Text untrusted reads post "/search" "Search the knowledge base."
+}
+
+api slack {
+  url: "https://slack.com/api"
+  key: SLACK_TOKEN
+  tool post_message(channel: Text, text: Text) -> Text once post "/chat.postMessage" "Write on a channel."
+}
+
+fn signed(t: Text) -> Text = "{t}\n(this is an automated message)"
+
+fn card(i: Issue, about: Text) -> Text = "*[{i.key}] {i.title}*\n{about}\n<{i.reporter_url}|{i.reporter}> {i.created} <{i.url}|Link to Issue>"
+
+workflow stale_issues() -> List<Text> {
+  schedule cron "0 7 * * *" as support
+  call open_issues(jql: "status IN (\"To Do\", \"In Progress\") AND created <= -7d", limit: 10) -> issues: List<Issue>
+  ends = for i in issues parallel 5 isolated as lost {
+    run settle(i) -> end
+    yield "{i.key}: {end}"
+  }
+  return ends + lost.map((n, why) => "{issues.at(n).key}: failed, {why}")
+}
+
+workflow settle(i: Issue) -> Done {
+  agent: clerk
+  on fail { retry 2  notify support "{i.key} could not be handled"  abort }
+  call comments(issue: i.key) -> said: List<Comment>
+  let thread = said.map(c => "{c.author} (accountId: {c.author_id}) says: {c.body}").join("\n")
+  let topic = "title: {i.title}\noriginal message: {i.description}\nreported by: {i.reporter}"
+
+  task classify -> state: State {
+    goal: """
+      Where does this issue stand?
+      resolved: there are human comments, and a resolution was found or accepted
+      pending more information: there are human comments, and no resolution yet
+      still waiting: the reporter waits for an answer; automated messages aside, there are no comments
+      issue:
+      {topic}
+      comments:
+      {if thread.is_empty { "There are no comments" } else { thread }}
+      """
+    unchecked: ok
+  }
+
+  end = match state {
+    "resolved" => {
+      task feel -> mood: Mood { goal: "The mood of the customer at the end of this issue:\n{topic}\ncomments:\n{thread}"  unchecked: ok }
+      done = match mood {
+        "positive" => {
+          call comment(issue: i.key, body: signed("[~accountid:{i.reporter_id}]\nWe think the issue is resolved so we're autoclosing it. If you've been satisfied with our service, please leave us a review. Feel free to create another ticket if you need further assistance.")) -> a: Text
+          call close_issue(issue: i.key) -> b: Text
+          yield "closed happy"
+        }
+        "neutral" => {
+          call comment(issue: i.key, body: signed("Autoclosing due to inactivity. Please create a new ticket if you require additional support. Thank you!")) -> a: Text
+          call close_issue(issue: i.key) -> b: Text
+          yield "closed quietly"
+        }
+        "negative" => {
+          call post_message(channel: "#support", text: "I found an unclosed ticket which was resolved but the thread overall has a negative sentiment score. Please address or close the ticket.\n{card(i, "")}".vouch("people of support read it")) -> a: Text
+          yield "handed to people"
+        }
+      }
+      yield done
+    }
+    "pending more information" => {
+      let ours = said.last?.body?.contains("this is an automated message") ?? false
+      done = if ours { yield "left alone" } else {
+        task remind -> note: Text {
+          goal: "The user has a pending issue and some time has passed. From the last message of this thread, write a short reminder that sums up what is asked of whom. Only the message.\nissue:\n{topic}\ncomments:\n{thread}"
+          ensure note.words >= 5 && note.words <= 120 else "a short reminder"
+        }
+        call comment(issue: i.key, body: signed(note).vouch("it goes back to the issue it came from")) -> a: Text
+        yield "reminded"
+      }
+      yield done
+    }
+    "still waiting" => {
+      task solve -> answer: Answer {
+        goal:   "Help the user from the company's knowledge base and past issues.\nissue:\n{topic}\ncomments:\n{thread}"
+        system: "Base your answer on what the tools give. If it is not enough, say so; do not mislead the user."
+        by:     expert
+        tools:  [find_similar, query_knowledge]
+        ensure answer.response.words >= 5
+        ensure answer.short_summary_of_issue.words <= 40
+      }
+      if !answer.solution_found {
+        call post_message(channel: "#support", text: "I found a zombie ticket that no one has taken a look at yet.\n{card(i, answer.short_summary_of_issue)}\nI couldn't find an answer in the knowledgebase so I've notified the user and closed the ticket.".vouch("people of support read it")) -> a: Text
+      }
+      call comment(issue: i.key, body: signed("Hey there!\n{answer.response}\nWe'll close this issue now but feel free to create a new one if needed.").vouch("it goes back to the issue it came from")) -> b: Text
+      call close_issue(issue: i.key) -> c: Text
+      yield if answer.solution_found { "answered" } else { "not answered" }
+    }
+  }
+  let last: Done = end
+  return last
+}
+
+fn one(k: Text) -> Issue = Issue {
+  key: k, title: "Lamp {k}", description: "It does not light", url: "https://jira.example/browse/{k}", created: "2026-12-01",
+  reporter: "Ana", reporter_id: "a1", reporter_url: "https://jira.example/people/a1",
+}
+
+fn says(t: Text) -> Comment = Comment { author: "Bo", author_id: "b1", body: t }
+
+test "a happy end, a quiet one and an unhappy one, side by side" {
+  run stale_issues() as support
+  tool open_issues returns [one("K-1"), one("K-2"), one("K-3")]
+  tool comments returns [says("It works now")]
+  task classify returns "resolved"
+  task feel when i.key == "K-1" returns "positive"
+  task feel when i.key == "K-2" returns "neutral"
+  task feel returns "negative"
+  tool comment returns "ok"
+  tool close_issue when issue != "K-3" returns "ok"
+  tool post_message returns "ok"
+  expect result == ["K-1: closed happy", "K-2: closed quietly", "K-3: handed to people"]
+}
+
+test "a reminder is sent once: our own last word is left alone" {
+  run stale_issues() as support
+  tool open_issues returns [one("K-1"), one("K-2")]
+  tool comments when issue == "K-1" returns [says("Which lamp?")]
+  tool comments returns [says("Which lamp?"), says("Please tell us which lamp. (this is an automated message)")]
+  task classify returns "pending more information"
+  task remind returns "Please tell us which lamp does not light."
+  tool comment when issue == "K-1" returns "ok"
+  expect result == ["K-1: reminded", "K-2: left alone"]
+}
+
+test "nobody answered: the knowledge base does, or does not" {
+  run stale_issues() as support
+  tool open_issues returns [one("K-1"), one("K-2")]
+  tool comments returns []
+  task classify returns "still waiting"
+  task solve when i.key == "K-1" calls find_similar(title: "Lamp") calls query_knowledge(search_terms: "lamp") returns Answer { solution_found: true, short_summary_of_issue: "lamp off", response: "Turn the switch behind the lamp first." }
+  task solve returns Answer { solution_found: false, short_summary_of_issue: "lamp off", response: "We could not find an answer to this." }
+  tool find_similar returns []
+  tool query_knowledge returns "Lamps have a switch behind."
+  tool comment returns "ok"
+  tool close_issue returns "ok"
+  tool post_message when text.contains("zombie") returns "ok"
+  expect result == ["K-1: answered", "K-2: not answered"]
+}
+
+test "one issue that cannot be read does not stop the others" {
+  run stale_issues() as support
+  tool open_issues returns [one("K-1"), one("K-2")]
+  tool comments when issue == "K-1" fails "404 not found"
+  tool comments returns [says("Which lamp? (this is an automated message)")]
+  task classify returns "pending more information"
+  expect result.len == 2
+  expect result.at(1) == "K-2: left alone"
+  expect result.at(2).starts_with("K-1: failed")
+}

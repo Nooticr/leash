@@ -1,0 +1,221 @@
+// A data analyst: the model loads a dataset, runs SQL on it, looks at five rows,
+// and never gets the tables themselves. A run keeps its tables in a file of its own.
+
+use roles { owner, app }
+
+use tools { make_dir, download_file, delete_file }
+
+// DuckDB, the program: a table named `Out[1]` for what the model calls `Out[1]`.
+tools cli { allow: [duckdb]  root: "."  timeout: 120s }
+
+api huggingface {
+  url: HF_URL                        // https://datasets-server.huggingface.co
+  timeout: 30s
+  tool dataset_info(dataset: Text) -> Json get "/info" "What a dataset holds: its description, features and splits."
+  tool dataset_files(dataset: Text) -> Json get "/parquet" "The files of a dataset."
+}
+
+agent analyst {
+  provider: openai
+  url: MODEL_URL
+  key: OPENAI_API_KEY
+  model: "gpt-5.2"
+  system: "You are a data analyst and your job is to analyze the data according to the user request."
+}
+
+type Broken { session: Text, why: Text }
+signal sql_broke: Broken
+
+fn unknown(ref: Text) -> Text = "Error: {ref} is not a valid variable reference. Check the previous messages and try again."
+
+fn quoted(text: Text) -> Text = "'" + text.replace("'", "''") + "'"
+
+workflow tables(session: Text) -> List<Text> {
+  call duckdb(args: ["tables/{session}.duckdb", "-csv", "-noheader", "-c", "SELECT table_name FROM duckdb_tables() ORDER BY table_oid"]) -> names: Text
+  return names.lines
+}
+
+/// Load the `split` of dataset `dataset_name` from huggingface.
+workflow load_dataset(
+  session: Text,
+  /// name of the dataset in the form of `<user_name>/<dataset_name>`
+  path: Text,
+  /// load the split of the dataset (default: "train")
+  split: Text = "train"
+) -> Text {
+  call dataset_info(dataset: path) -> answer: Json
+  let configs = answer.at("dataset_info")
+  let first = configs?.keys?.first ?? ""
+  let config = configs?.get(first)
+  let splits = config?.at("splits")?.keys ?? []
+  if !splits.contains(split) {
+    return "{split} is not valid for dataset {path}. Valid splits are {splits.join(",")}"
+  }
+  call dataset_files(dataset: path) -> listed: Json
+  let files = (listed.at("parquet_files")?.items ?? []).filter(f => (f.at("split")?.text ?? "") == split && (f.at("config")?.text ?? first) == first)
+  names = for f in files {
+    let file = "tables/{session}-{f.at("filename")?.text ?? "0000.parquet"}"
+    call download_file(url: f.at("url")?.text ?? "", path: file) -> kept: Text
+    yield file
+  }
+  run tables(session) -> before
+  let ref = "Out[{before.len + 1}]"
+  let from = names.map(n => quoted(n)).join(", ")
+  call duckdb(args: ["tables/{session}.duckdb", "-c", "CREATE TABLE \"{ref}\" AS SELECT * FROM read_parquet([{from}])"]) -> made: Text
+  for name in names { call delete_file(path: name) -> gone: Text? { on fail { skip } } }
+  let description = config?.at("description")?.text ?? ""
+  let features = config?.at("features")
+  return [
+    "Loaded the dataset as `{ref}`.",
+    if description == "" { "" } else { "Description: {description}" },
+    if features == none { "" } else { "Features: {features}" }
+  ].filter(l => l != "").join("\n")
+}
+
+/// Run DuckDB SQL query on the DataFrame. Note that the virtual table name used in DuckDB SQL must be `dataset`.
+workflow run_duckdb(
+  session: Text,
+  /// reference string to the DataFrame
+  dataset: Text,
+  /// the query to be executed using DuckDB
+  sql: Text
+) -> Text {
+  run tables(session) -> there
+  if !there.contains(dataset) { return unknown(dataset) }
+  let ref = "Out[{there.len + 1}]"
+  call duckdb(args: ["tables/{session}.duckdb", "-c", "CREATE TEMP VIEW dataset AS SELECT * FROM \"{dataset}\"; CREATE TABLE \"{ref}\" AS {sql}"]) -> made: Text? { on fail { skip } }
+  if made == none {
+    emit sql_broke(Broken { session: session, why: work(made).failed ?? "" })
+    wait 1m                        // the race in `analyse` hears it, and ends the task here
+    return "The query failed."
+  }
+  return "Executed SQL, result is `{ref}`"
+}
+
+/// Display at most 5 rows of the dataframe.
+workflow display(session: Text, name: Text) -> Text {
+  run tables(session) -> there
+  if !there.contains(name) { return unknown(name) }
+  call duckdb(args: ["tables/{session}.duckdb", "-table", "-c", "SELECT * FROM \"{name}\" LIMIT 5"]) -> rows: Text
+  return rows
+}
+
+workflow analyse(question: Text) -> Text {
+  let session = uuid()
+  call make_dir(path: "tables") -> made: Text
+  answer = race {
+    task look -> said: Text {
+      by: analyst
+      goal: "{question}"
+      tools: [load_dataset(session: session), run_duckdb(session: session), display(session: session)]
+      ensure said.len <= 20000
+    }
+    yield said
+  } or {
+    wait for signal sql_broke where b.session == session -> b
+    fail "{b.why}"
+  }
+  call delete_file(path: "tables/{session}.duckdb") -> gone: Text? { on fail { skip } }
+  return answer
+}
+
+main(question: Text = "Count how many negative comments are there in the dataset `cornell-movie-review-data/rotten_tomatoes`") -> Text {
+  run analyse(question) -> answer
+  return answer
+}
+
+fn movie_reviews() -> Json {
+  { dataset_info: { default: { description: "Movie reviews", features: { text: { dtype: "string" } }, splits: { train: { name: "train" }, test: { name: "test" } } } } }
+}
+
+fn movie_files() -> Json {
+  { parquet_files: [
+      { split: "train", url: "https://hf.example/a.parquet", filename: "0000.parquet" },
+      { split: "test", url: "https://hf.example/b.parquet", filename: "0001.parquet" }
+    ] }
+}
+
+test "loaded, counted, displayed, answered" {
+  run main() as owner
+  given session = "s1"
+  tool make_dir returns "made"
+  tool dataset_info returns movie_reviews()
+  tool dataset_files returns movie_files()
+  tool download_file returns "kept"
+  tool delete_file returns "gone"
+  tool duckdb when args.contains("-csv") returns "" then returns "Out[1]" then returns "Out[1]\nOut[2]"
+  tool duckdb when args.contains("-table") returns "n\n4265"
+  tool duckdb returns ""
+  task look
+    calls load_dataset(path: "cornell-movie-review-data/rotten_tomatoes")
+    calls run_duckdb(dataset: "Out[1]", sql: "SELECT count(*) AS n FROM dataset WHERE label = 0")
+    calls display(name: "Out[2]")
+    returns "There are 4,265 negative comments."
+  expect result == "There are 4,265 negative comments."
+  expect called download_file(url: "https://hf.example/a.parquet") 1 time
+  expect called duckdb(args: ["tables/s1.duckdb", "-table", "-c", "SELECT * FROM \"Out[2]\" LIMIT 5"])
+}
+
+test "what the model reads of a dataset" {
+  run load_dataset(session: "s1", path: "a/b") as owner
+  tool dataset_info returns movie_reviews()
+  tool dataset_files returns movie_files()
+  tool download_file returns "kept"
+  tool delete_file returns "gone"
+  tool duckdb returns ""
+  expect result == "Loaded the dataset as `Out[1]`.\nDescription: Movie reviews\nFeatures: {\"text\":{\"dtype\":\"string\"}}"
+}
+
+test "a dataset that says nothing of itself" {
+  run load_dataset(session: "s1", path: "a/b") as owner
+  tool dataset_info returns { dataset_info: { default: { description: "", splits: { train: {} } } } }
+  tool dataset_files returns movie_files()
+  tool download_file returns "kept"
+  tool delete_file returns "gone"
+  tool duckdb when args.contains("-csv") returns "Out[1]"
+  tool duckdb returns ""
+  expect result == "Loaded the dataset as `Out[2]`."
+}
+
+test "a split that is not there" {
+  run load_dataset(session: "s1", path: "a/b", split: "dev") as owner
+  tool dataset_info returns movie_reviews()
+  expect result == "dev is not valid for dataset a/b. Valid splits are train,test"
+  expect !called download_file
+}
+
+test "a reference that is not there" {
+  run run_duckdb(session: "s1", dataset: "Out[9]", sql: "SELECT 1") as owner
+  tool duckdb returns "Out[1]"
+  expect result == "Error: Out[9] is not a valid variable reference. Check the previous messages and try again."
+  run display(session: "s1", name: "x\"; DROP TABLE dataset; --") as owner
+  tool duckdb returns "Out[1]"
+  expect result.contains("is not a valid variable reference")
+  expect called duckdb 1 time
+}
+
+test "the result of a query is a table in its turn" {
+  run run_duckdb(session: "s1", dataset: "Out[2]", sql: "SELECT 1") as owner
+  tool duckdb when args.contains("-csv") returns "Out[1]\nOut[2]"
+  tool duckdb returns ""
+  expect result == "Executed SQL, result is `Out[3]`"
+}
+
+test "SQL that fails is said to the run" {
+  run run_duckdb(session: "s1", dataset: "Out[1]", sql: "SELECT nope FROM dataset") as owner
+  tool duckdb when args.contains("-csv") returns "Out[1]"
+  tool duckdb fails "Binder Error: no column nope"
+  expect emitted sql_broke(session: "s1")
+}
+
+test "and ends it" {
+  run main() as owner
+  given session = "s1"
+  tool make_dir returns "made"
+  tool delete_file returns "gone"
+  tool duckdb when args.contains("-csv") returns "Out[1]"
+  tool duckdb fails "Binder Error: no column nope"
+  task look calls run_duckdb(dataset: "Out[1]", sql: "SELECT nope FROM dataset") returns "I could not."
+  expect emitted sql_broke
+  expect failed "no column nope"
+}

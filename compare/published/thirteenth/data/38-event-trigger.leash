@@ -1,0 +1,41 @@
+// WDP38: an event starts, or resumes, a task, and hands it the alarm code.
+use roles { owner, plant }
+type Alarm { site: Text, code: Int }
+signal power_alarm: Alarm
+
+// The first task of a new case.
+workflow emergency_shutdown(a: Alarm) -> Text {
+  on signal power_alarm as owner
+  return "shut {a.site}: {a.code}"
+}
+// In the middle of a case: the case has come to it, and it stands still until the event.
+workflow run_plant(site: Text) -> Text {
+  say "started {site}"
+  wait for signal power_alarm where a.site == site timeout 30d -> a
+  return "stopped {site}: {a?.code ?? 0}"
+}
+// Beside the main line: nothing leads to it but the event; the case ends without it when none came.
+workflow shift(site: Text) -> Text {
+  let out = race {
+    wait 4s
+    yield "a quiet shift"
+  } or {
+    wait for signal power_alarm where a.site == site timeout 30d -> a
+    yield "alarm {a?.code ?? 0} dealt with"
+  }
+  return out
+}
+workflow raise_alarm(code: Int) -> Int { emit power_alarm(Alarm { site: "north", code: code })  return code }
+test "it begins a case, with its code" {
+  run raise_alarm(code: 17) as plant
+  expect begun emergency_shutdown(a: Alarm { site: "north", code: 17 })
+}
+test "it wakes the case of its site, with its code" {
+  run run_plant(site: "north") as owner
+  signal power_alarm(Alarm { site: "south", code: 1 })
+  signal power_alarm(Alarm { site: "north", code: 17 })
+  expect result == "stopped north: 17"
+}
+test "without it the case stands still" { run run_plant(site: "north") as owner  signal power_alarm(Alarm { site: "south", code: 1 })  expect waiting }
+test "beside the main line, it comes" { run shift(site: "north") as owner  signal power_alarm(Alarm { site: "north", code: 9 })  expect result == "alarm 9 dealt with" }
+test "beside the main line, it does not come" { run shift(site: "north") as owner  later 5s  expect result == "a quiet shift" }

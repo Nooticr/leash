@@ -1,0 +1,51 @@
+// Pets 1.0, written by `leash tools add` from
+// http://127.0.0.1:22515/openapi.yaml
+// It is the program's from here on. Keep the tools it needs. Say `untrusted` of one that
+// answers with what others wrote, and `reads` of a `post` that changes nothing.
+// Not written:
+// - GET /mine: it wants a cookie, `session`
+// - POST /import: its body is application/xml
+
+api pets {
+  url: "http://127.0.0.1:22514/api"
+  key: PETS_KEY
+
+  tool get_pet_by_id(
+    petId: Int,
+    fields: List<Text>? = none,
+    x_trace: Text? as header "X-Trace" = none,
+  ) -> Pet
+  get "/pet/{petId}" "GET /pet/petId"
+
+  tool delete_pet(petId: Int) -> Text
+  delete "/pet/{petId}" "DELETE /pet/petId"
+
+  tool search_pets(
+    /// Several, with commas between them
+    tags: Text? = none,
+    filter_color: Text? as "filter[color]" = none,
+    /// Default: 20
+    limit: Int? = none,
+  ) -> List<Pet>
+  get "/pet/search" "GET /pet/search"
+
+  tool add_pet(name: Text, kind: Kind, tag: Text? = none, born: Text? = none) -> Pet
+  post "/pet" "POST /pet"
+
+  tool get_photo(petId: Int) -> Image
+  get "/photo/{petId}" "GET /photo/petId"
+
+  tool old_pet(petId: Int) -> Pet
+  get "/old/{petId}" "GET /old/petId"
+}
+
+type Pet {
+  name: Text,
+  kind: Kind,
+  tag: Text?,
+  born: Text?,
+  id: Int,
+  owner: Json?,
+}
+
+type Kind = "cat" | "dog" | "sea-horse"

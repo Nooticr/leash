@@ -1,0 +1,52 @@
+// O35 Errors as things: type, status, what it came from, title, detail. Kept once and named; raised; read by who runs it; read from outside.
+use roles { owner }
+
+type Program { name: Text, version: Text }
+
+// Named and reused (the page's `raise-not-implemented`).
+fn not_implemented(p: Program) -> Failure {
+  Failure {
+    kind: "capability", status: 500,
+    code: "https://open-workflow-specification.org/errors/not-implemented",
+    title: "Not Implemented",
+    reason: "The workflow '{p.name}:{p.version}' is a work in progress and cannot be run yet",
+    step: "/do/0/notImplemented",
+  }
+}
+fn out_of_stock(sku: Text) -> Failure { Failure { kind: "validation", status: 409, code: "https://shop.example/errors/out-of-stock", title: "Out of stock", reason: "no {sku} left" } }
+
+workflow raises(p: Program = Program { name: "raise", version: "0.1.0" }) -> Text {
+  access { run: [owner] }
+  expose "/raises" as owner { open: yes }
+  fail not_implemented(p)
+}
+workflow sells(sku: Text) -> Text {
+  access { run: [owner] }
+  expose "/sells" as owner { open: yes }
+  if sku == "rug" { fail out_of_stock(sku) }
+  if sku == "sofa" { fail "no {sku} made any more" as capability code "https://shop.example/errors/gone" title "Gone" }
+  return "one {sku}"
+}
+// Caught by the workflow around: the thing itself, with all its parts, then handed up as it was.
+workflow around(sku: Text, up: Bool = false) -> Text {
+  access { run: [owner] }
+  got = try { run sells(sku) -> x  yield x } on fail when failure_code.ends_with("/out-of-stock") { skip }  on fail when up { skip }
+  match work(got).failure {
+    none => { return got ?? "" }
+    f => {
+      if up { fail f }
+      return "{f.code ?? "-"} | {f.status ?? 0} | {f.step ?? "-"} | {f.title ?? "-"} | {f.reason} | {f.kind}"
+    }
+  }
+}
+
+test "raised" { run raises() as owner  expect failed "The workflow 'raise:0.1.0' is a work in progress" }
+test "every part is read" { run around(sku: "rug") as owner  expect result == "https://shop.example/errors/out-of-stock | 409 | - | Out of stock | no rug left | validation" }
+test "another type is not taken" { run around(sku: "sofa") as owner  expect failed "no sofa made any more" }
+test "handed up as it was" { run around(sku: "rug", up: true) as owner  expect failed "no rug left" }
+workflow origin() -> Text {
+  access { run: [owner] }
+  got = try { run raises() -> x  yield x } on fail { skip }
+  return work(got).failure?.step ?? "-"
+}
+test "what it came from is said by who raises it" { run origin() as owner  expect result == "/do/0/notImplemented" }

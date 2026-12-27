@@ -1,0 +1,244 @@
+// Jackie, a personal assistant on Telegram: text or voice in, an answer out, with Gmail, the calendar and Google Tasks.
+
+use roles { sender, owner }
+
+agent jackie {
+  provider: openai
+  url:      "https://openrouter.ai/api/v1"
+  model:    "openai/gpt-4.1-mini"
+  key:      OPENROUTER_API_KEY
+}
+
+agent ear {
+  provider: openai
+  does:     speech_to_text
+  model:    "whisper-1"
+  key:      OPENAI_API_KEY
+}
+
+// ---- what Telegram sends and takes
+
+type Person  { id: Int }
+type Voice   { file_id: Text }
+type Message { from: Person, text: Text?, voice: Voice? }
+type Update  { update_id: Int, message: Message? }
+
+type FilePlace { file_path: Text }
+type FileAnswer { result: FilePlace }
+
+api telegram {
+  url: TELEGRAM_BOT_URL          // https://api.telegram.org/bot<token>
+  key: TELEGRAM_BOT_TOKEN        // said so that the token in the address is kept out of the journal
+  tool get_file(file_id: Text) -> FileAnswer reads get "/getFile" "Where a file of a message is kept."
+  tool send_message(chat_id: Int, text: Text, parse_mode: Text) -> Text once post "/sendMessage" "Send a message to a chat."
+  tool set_webhook(url: Text, allowed_updates: List<Text>) -> Text post "/setWebhook" "Say where messages go."
+}
+
+api telegram_files {
+  url: TELEGRAM_FILE_URL         // https://api.telegram.org/file/bot<token>
+  key: TELEGRAM_BOT_TOKEN
+  tool download(folder: Text, name: Text) -> Audio reads get "/{folder}/{name}" "One file of a message."
+}
+
+// ---- Google
+
+type Ref { id: Text }
+type Refs { messages: List<Ref>? }
+type Header { name: Text, value: Text }
+type Payload { headers: List<Header> }
+type Mail { id: Text, snippet: Text, payload: Payload }
+type Found { sender: Text, date: Text, subject: Text, snippet: Text }
+
+api google {
+  url: GOOGLE_API_URL            // https://www.googleapis.com
+  oauth { token: "https://oauth2.googleapis.com/token"  client: GOOGLE_CLIENT_ID  secret: GOOGLE_CLIENT_SECRET  refresh: GOOGLE_REFRESH_TOKEN }
+  tool list_mail(q: Text, labelIds: Text, maxResults: Int) -> Refs reads get "/gmail/v1/users/me/messages" "Find messages."
+  tool read_mail(id: Text, format: Text = "metadata") -> Mail reads get "/gmail/v1/users/me/messages/{id}" "One message."
+  tool post_mail(raw: Text) -> Text once post "/gmail/v1/users/me/messages/send" "Send a message."
+  tool google_calendar(calendar: Text, timeMin: Text, timeMax: Text, fields: Text) -> Text reads get "/calendar/v3/calendars/{calendar}/events" "The events of the calendar between two moments, written 2026-01-31T09:00:00Z."
+}
+
+api google_tasks {
+  url: GOOGLE_TASKS_URL          // https://tasks.googleapis.com
+  oauth { token: "https://oauth2.googleapis.com/token"  client: GOOGLE_CLIENT_ID  secret: GOOGLE_CLIENT_SECRET  refresh: GOOGLE_REFRESH_TOKEN }
+  tool create_task(list: Text, title: Text) -> Text once post "/tasks/v1/lists/{list}/tasks" "Create a task in Google Tasks."
+  tool get_tasks(list: Text) -> Text reads get "/tasks/v1/lists/{list}/tasks" "Get the tasks of Google Tasks."
+}
+
+fn task_list() -> Text = "MTY1MTc5NzMxMzA5NDc5MTQ5NzQ6MDow"
+
+/// Get the unread emails of the inbox received after one date and before another (YYYY-MM-DD), twenty at most.
+workflow get_email(received_after: Text, received_before: Text) -> List<Found> {
+  call list_mail(q: "is:unread after:{received_after.replace("-", "/")} before:{received_before.replace("-", "/")}", labelIds: "INBOX", maxResults: 20) -> refs: Refs
+  mails = for ref in refs.messages ?? [] parallel 5 {
+    call read_mail(id: ref.id, format: "metadata") -> mail: Mail
+    let of = mail.payload.headers.map(h => (h.name.lower, h.value)).to_map
+    yield Found { sender: of.get("from") ?? "", date: of.get("date") ?? "", subject: of.get("subject") ?? "", snippet: mail.snippet }
+  }
+  return mails
+}
+
+/// Send an email. Please format the message nicely in html.
+workflow send_email(to: Text, subject: Text, message: Text) -> Text {
+  ensure !to.contains("\n") && !subject.contains("\n") else "an address and a subject are one line"
+  let crlf = "DQo=".from_base64 ?? "\n"          // a text has no \r
+  let letter = "To: {to}{crlf}Subject: =?UTF-8?B?{subject.to_base64}?={crlf}MIME-Version: 1.0{crlf}Content-Type: text/html; charset=UTF-8{crlf}{crlf}{message}"
+  call post_mail(raw: letter.to_base64.replace("+", "-").replace("/", "_")) -> sent: Text
+  return sent
+}
+
+// ---- the conversation
+
+session chat by person { window 5 turns }
+lock conversation(person: Text)
+
+fn is_message(u: Update) -> Bool = u.message != none
+
+workflow main(update: Update, word: Text = "") -> Text {
+  route post "/telegram/{word}" as sender { open: yes  body: update  wait: 0s }
+  access { run: [sender, owner]  decide: [owner] }
+  agents: [jackie, ear]
+
+  let expected = env("TELEGRAM_HOOK_WORD", "")
+  if word != expected { return "not from Telegram" }
+  if update.message == none { return "nothing to answer" }
+  let message = update.message
+  let who = "{message.from.id}"
+
+  asked = if message.text != none && message.text != "" {
+    yield message.text
+  } else {
+    if message.voice == none { fail "a message with neither text nor voice" }
+    call get_file(file_id: message.voice.file_id) -> place: FileAnswer
+    let parts = place.result.file_path.split("/")
+    call download(folder: parts.take(parts.len - 1).join("/"), name: parts.last ?? "") -> recording: Audio
+    task transcribe -> heard: Text {
+      by: ear
+      reads: [recording]
+      ensure heard.exists
+    }
+    yield heard
+  }
+
+  hold conversation(who) {
+    task answer -> output: Text {
+      by: jackie
+      system: """
+        You are a helpful personal assistant called Jackie.
+
+        Today's date is {today}.
+
+        Guidelines:
+        - When summarizing emails, include Sender, Message date, subject, and brief summary of email.
+        - if the user did not specify a date in the request assume they are asking for today
+        - When answering questions about calendar events, filter out events that don't apply to the question.  For example, the question is about events for today, only reply with events for today. Don't mention future events if it's more than 1 week away
+        - When creating calendar entry, the attendee email is optional
+        """
+      history:   chat
+      reads:     [chat(who).vouch("the bot is its owner's: whoever writes to it may have these tools used")]
+      prompt:    "{asked}"
+      tools: [
+        get_email, send_email,
+        google_calendar(calendar: env_calendar(), fields: "items(summary, start(dateTime))"),
+        create_task(list: task_list()), get_tasks(list: task_list())
+      ]
+      remembers: chat(who) { user: asked, assistant: output }
+      ensure output.exists
+    }
+  }
+
+  call send_message(chat_id: message.from.id, text: output, parse_mode: "Markdown") -> _sent: Text? {
+    on fail { skip }
+  }
+  return output
+}
+
+fn env_calendar() -> Text = "primary"
+
+/// Tells Telegram where to send messages: run once, `leash run . connect address=https://...`.
+workflow connect(address: Text) -> Text {
+  call set_webhook(url: address, allowed_updates: ["message"]) -> said: Text
+  return said
+}
+
+fn text_of(id: Int, text: Text) -> Update = Update { update_id: 1, message: Message { from: Person { id: id }, text: text } }
+fn voice_of(id: Int) -> Update = Update { update_id: 1, message: Message { from: Person { id: id }, voice: Voice { file_id: "f-1" } } }
+
+test "a text is answered in the sender's chat" {
+  run main(update: text_of(42, "What is on today?")) as sender
+  tool google_calendar returns "\{\"items\": []\}"
+  tool send_message returns "ok"
+  task answer calls google_calendar(timeMin: "2026-01-01T00:00:00Z", timeMax: "2026-01-02T00:00:00Z") then returns "Nothing today."
+  expect done
+  expect called google_calendar(fields: "items(summary, start(dateTime))")
+  expect called send_message(chat_id: 42, text: "Nothing today.", parse_mode: "Markdown")
+}
+
+test "a voice message is written down first" {
+  run main(update: voice_of(42)) as sender
+  tool get_file returns FileAnswer { result: FilePlace { file_path: "voice/file_0.oga" } }
+  tool download returns "voice.oga"
+  task transcribe returns "Remind me to call Bo"
+  tool create_task returns "created"
+  tool send_message returns "ok"
+  task answer calls create_task(title: "Call Bo") then returns "It is on your list."
+  expect done
+  expect called download(folder: "voice", name: "file_0.oga")
+  expect called create_task(list: "MTY1MTc5NzMxMzA5NDc5MTQ5NzQ6MDow", title: "Call Bo")
+  expect told answer "Remind me to call Bo"
+}
+
+test "a photo fails and nobody is answered" {
+  run main(update: Update { update_id: 1, message: Message { from: Person { id: 42 } } }) as sender
+  expect failed "neither text nor voice"
+  expect !called send_message
+}
+
+test "the model is down: nobody is answered" {
+  run main(update: text_of(42, "Hello")) as sender
+  task answer fails "503 unavailable"
+  expect failed "503"
+  expect !called send_message
+}
+
+test "Telegram refuses the answer: the run goes on" {
+  run main(update: text_of(42, "Hello")) as sender
+  task answer returns "Hello *you"
+  tool send_message fails "400 can't parse entities"
+  expect done
+}
+
+test "mail is read, and one is sent, with nobody asked" {
+  run main(update: text_of(42, "Any mail? Tell Ana I got hers.")) as sender
+  tool list_mail returns Refs { messages: [Ref { id: "m1" }] }
+  tool read_mail returns Mail { id: "m1", snippet: "See you", payload: Payload { headers: [Header { name: "From", value: "ana@nord.example" }, Header { name: "Subject", value: "Lunch" }, Header { name: "Date", value: "Thu, 1 Jan 2026" }] } }
+  tool post_mail returns "sent"
+  tool send_message returns "ok"
+  task answer
+    calls get_email(received_after: "2026-01-01", received_before: "2026-01-02")
+    then calls send_email(to: "ana@nord.example", subject: "Got it", message: "<p>Thanks</p>")
+    then returns "One mail, from Ana. I told her."
+  expect done
+  expect called list_mail(q: "is:unread after:2026/01/01 before:2026/01/02", labelIds: "INBOX", maxResults: 20)
+  expect called post_mail(raw: "VG86IGFuYUBub3JkLmV4YW1wbGUNClN1YmplY3Q6ID0/VVRGLTg/Qj9SMjkwSUdsMD89DQpNSU1FLVZlcnNpb246IDEuMA0KQ29udGVudC1UeXBlOiB0ZXh0L2h0bWw7IGNoYXJzZXQ9VVRGLTgNCg0KPHA+VGhhbmtzPC9wPg==".replace("+", "-").replace("/", "_"))
+}
+
+test "each sender has a memory of their own, of five turns" {
+  run main(update: text_of(42, "I am Ana")) as sender
+  tool send_message returns "ok"
+  task answer returns "Hello Ana"
+  run main(update: text_of(7, "Who am I?")) as sender
+  tool send_message returns "ok"
+  task answer returns "I do not know"
+  expect !told answer "I am Ana"
+  run main(update: text_of(42, "Who am I?")) as sender
+  tool send_message returns "ok"
+  task answer returns "Ana"
+  expect told answer "I am Ana"
+}
+
+test "an update with no message starts nothing that shows" {
+  run main(update: Update { update_id: 3 }) as sender
+  expect done
+  expect !called send_message
+}

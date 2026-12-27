@@ -1,0 +1,48 @@
+program r4.builtin { leash: "2.8" }
+use roles { owner }
+use tools { web_search, fetch_page, run_python }
+
+policy { egress allow ["http://127.0.0.1"] }
+
+// the engine's search, set to one site
+web_search { url: SEARCH_URL  protocol: searxng  allow: ["docs.shop.example"] }
+
+agent m { provider: openai  url: MODEL_URL  model: "m"  key: MODEL_KEY }
+agent embedder { provider: openai  url: MODEL_URL  model: "emb"  key: MODEL_KEY  does: embedding }
+
+type Paper { id: Text, about: Text }
+memory papers: Paper by id { recall by embedder of about }
+
+/// Finds the documents nearest to a question.
+workflow vector_retrieval(query: Text) -> List<Text> {
+  recall papers similar(query) top 2 -> near
+  return near.map(p => p.about)
+}
+workflow fill() -> Text {
+  for (id, about) in [("p1", "money back"), ("p2", "broken lamps"), ("p3", "opening hours")] { remember papers(id) { about: about } }
+  return "filled"
+}
+workflow ask(q: Text) -> Text {
+  agent: m
+  on fail { retry 1  notify owner "no"  abort }
+  task t -> r: Text { goal: "{q}"  tools: [web_search, vector_retrieval]  ensure r.words <= 200 }
+  return r
+}
+test "both of the engine" {
+  given papers("p1") = Paper { id: "p1", about: "money back" }
+  given papers("p2") = Paper { id: "p2", about: "broken lamps" }
+  given papers("p3") = Paper { id: "p3", about: "opening hours" }
+  run ask(q: "x") as owner
+  task t calls web_search(query: "lamp") then calls vector_retrieval(query: "broken lamps") then returns "ok"
+  tool web_search returns "1. Lamps"
+  expect called web_search(query: "lamp")
+  expect result == "ok"
+}
+test "the nearest first, two of three" {
+  given papers("p1") = Paper { id: "p1", about: "money back" }
+  given papers("p2") = Paper { id: "p2", about: "broken lamps" }
+  given papers("p3") = Paper { id: "p3", about: "opening hours" }
+  run vector_retrieval(query: "broken lamps") as owner
+  expect result.len == 2
+  expect result.first == "broken lamps"
+}

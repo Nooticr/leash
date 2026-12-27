@@ -1,0 +1,83 @@
+// A4: an agent that looks at a screen, acts on it, looks again, and remembers what it learnt of the site.
+use roles { person, owner }
+use tools { run_shell, read_file }
+
+agent operator {
+  provider: anthropic  model: "claude-sonnet-5-5"  key: ANTHROPIC_API_KEY
+  max_turns: 40
+  on fail { retry 1  notify owner "The operator could not finish"  abort }
+}
+
+tools screen {                                  // a headless browser on a tool server
+  url: SCREEN_MCP  timeout: 1m
+  tool screenshot() -> Image untrusted reads "What the screen shows now."
+  tool goto(address: Url) -> Image untrusted reads "Opens an address and shows the screen."
+  tool click(x: Int, y: Int, what: Text) -> Image untrusted acts "Clicks, and shows the screen after it."
+  tool type_text(text: Text) -> Image untrusted acts "Types into the field in focus, and shows the screen after it."
+}
+
+policy {
+  limit tool_call screen.* to 60
+  rule hands for every action {
+    ask person for screen.click when what.lower.contains_any(["pay", "buy", "delete", "send"]), timeout 10m
+    ask person for screen.type_text when text.words > 60, timeout 10m
+    auto otherwise even untrusted
+  }
+}
+
+type Learnt { site: Text, how: Text untrusted, last: Text untrusted }
+memory sites: Learnt by site { keep 365d }      // long-term: how this site works, what was done there
+session said by who { window 10 turns  calls  keep 30d }     // short-term: the talk so far
+
+type Outcome { done: Bool, answer: Text, how: Text }
+
+workflow operate(who: Text, wish: Text, site: Text) -> Text {
+  access { run: [person, owner]  decide: [person, owner] }
+  agent: operator
+  recall sites(site) -> known
+  task work -> o: Outcome {
+    history: said
+    system:  "You use a screen as a person would. Look at each picture before the next action. If a click changed nothing, look again and try otherwise."
+    goal:    "On {site}: {wish}"
+    reads:   [known, said(who).vouch("the person speaks of their own screen")]
+    remembers: said(who) { user: wish, assistant: o.answer }
+    tools:   [screenshot, goto, click, type_text]
+    ensure worked_out.len >= 1                    else "look at the screen before answering"
+    ensure o.answer.words >= 3 && o.answer.words <= 80
+    ensure o.how.words <= 60
+  }
+  remember sites(site) { how: o.how, last: "{wish}: {o.answer}" }
+  return o.answer
+}
+
+test "it looks, acts, sees the screen change, and keeps what it learnt" {
+  given sites("shop.example") = Learnt { site: "shop.example", how: "the search is at the top right", last: "searched lamps" }
+  run operate(who: "ana", wish: "find the price of the red lamp", site: "shop.example") as person who ana
+  task work
+    calls goto(address: "https://shop.example")
+    calls click(x: 900, y: 40, what: "search field")
+    calls type_text(text: "red lamp")
+    calls screenshot()
+    returns { done: true, answer: "The red lamp costs 24 euros.", how: "Search is at 900,40; results come below." }
+  tool goto returns "shots/home.png"
+  tool click returns "shots/search.png"
+  tool type_text returns "shots/typing.png"
+  tool screenshot returns "shots/results.png"
+  expect told work "the search is at the top right"
+  expect called goto then click(what: "search field") then type_text then screenshot
+  expect sites.first.how.contains("900,40")
+
+  run operate(who: "ana", wish: "and the blue one?", site: "shop.example") as person who ana
+  task work calls screenshot() returns { done: true, answer: "The blue lamp costs 19 euros.", how: "Search is at 900,40." }
+  tool screenshot returns "shots/results.png"
+  expect told work "find the price of the red lamp"
+}
+
+test "a click that pays waits for the person, who says no" {
+  run operate(who: "ana", wish: "order it", site: "shop.example") as person who ana
+  task work calls click(x: 5, y: 5, what: "Pay now") returns { done: true, answer: "It is ordered now.", how: "" }
+  tool click returns "shots/paid.png"
+  answer work with reject as person who ana
+  expect failed
+  expect !called click
+}

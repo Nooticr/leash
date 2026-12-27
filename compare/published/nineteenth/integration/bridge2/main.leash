@@ -1,0 +1,34 @@
+use roles { bridge }
+// One channel, in both systems, both ways: what is said on either is on the other, once.
+type Alarm { what: Text }
+signal from_mq: Alarm
+signal to_nats: Alarm
+signal from_nats: Alarm
+signal to_mq: Alarm
+
+events mq {
+  url:    "mqtt://127.0.0.1:21883"
+  source: "https://bridge.example"
+  ids:    own
+  hear "r5-both/alarms" as bridge { on any a: Alarm emit from_mq(a) }
+  send to_mq as "alarm" to "r5-both/alarms"
+}
+events office {
+  url:    "nats://127.0.0.1:24222"
+  source: "https://bridge.example"
+  ids:    own
+  hear "r5.both.alarms" as bridge { on any a: Alarm emit from_nats(a) }
+  send to_nats as "alarm" to "r5.both.alarms"
+}
+workflow over(a: Alarm) -> Text {
+  on signal from_mq as bridge
+  skip a when (received(a).source ?? "") == "https://bridge.example"
+  emit to_nats(a)
+  return a.what
+}
+workflow back(a: Alarm) -> Text {
+  on signal from_nats as bridge
+  skip a when (received(a).source ?? "") == "https://bridge.example"
+  emit to_mq(a)
+  return a.what
+}

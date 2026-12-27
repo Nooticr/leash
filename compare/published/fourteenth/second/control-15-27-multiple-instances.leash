@@ -1,0 +1,128 @@
+use roles { owner, driver }
+
+type Load { rig: Text, what: Text }
+signal more_transport: Load
+type Stop { batch: Text }
+signal enough: Stop
+
+api plant {
+  url: "https://plant.example"
+  tool assemble(rig: Text, loads: Int) -> Text once post "/assemble" "Assembles the rig."
+  tool protein_test(sample: Int) -> Text get "/protein" "Tests one sample."
+}
+
+// 15: loads are added while others are under way; the rig is assembled when all have arrived.
+workflow ship(rig: Text, loads: List<Load>) -> Text {
+  arrived = for l in loads and each signal more_transport where l.rig == rig parallel 100 {
+    ask driver -> place: Text { label: "Where was it put down?"  show: l.what }
+    yield "{l.what}: {place}"
+  }
+  call assemble(rig: rig, loads: arrived.len) -> done: Text
+  return "{done} of {arrived.len}"
+}
+
+test "a shortfall: one more is begun while two are under way" {
+  run ship(rig: "R1", loads: [{ rig: "R1", what: "derrick" }, { rig: "R1", what: "deck" }]) as owner
+  answer place when l.what == "derrick" with provide "A"
+  signal more_transport({ rig: "R1", what: "crane" })
+  signal more_transport({ rig: "R9", what: "of another rig" })
+  answer place when l.what == "deck" with provide "B"
+  answer place when l.what == "crane" with provide "C"
+  tool assemble returns "R1"
+  expect called assemble(rig: "R1", loads: 3)
+  expect result == "R1 of 3"
+}
+
+test "not assembled while the late one is on its way" {
+  run ship(rig: "R1", loads: [{ rig: "R1", what: "derrick" }]) as owner
+  signal more_transport({ rig: "R1", what: "crane" })
+  answer place when l.what == "derrick" with provide "A"
+  expect waiting
+  expect !called assemble
+}
+
+// 27: samples side by side; after an hour, or when somebody says so, what is left is withdrawn and the next step begins.
+workflow proteins(batch: Text, samples: List<Int>) -> Text {
+  parallel tests {
+    results = for s in samples parallel 500 {
+      call protein_test(sample: s) -> r: Text
+      yield r
+    }
+  } and clock while tests {
+    race { wait 1h } or { wait for signal enough where e.batch == batch -> e }
+    stop tests
+  }
+  say "next task"
+  return "{results?.len ?? 0} complete"
+}
+
+// The same, keeping what had ended.
+workflow proteins_kept(samples: List<Int>) -> Text {
+  results = for s in samples parallel 500 {
+    race {
+      call protein_test(sample: s) -> r: Text
+      yield r
+    } or { wait 1h }
+  }
+  say "next task"
+  return "{results.len} of {samples.len}: {results.join(",")}"
+}
+
+// When somebody says so, keeping what had ended: a signal is taken once by a run, so one branch hears it for
+// all, and a note keeps each result (what a stopped branch would have given is `none`).
+workflow proteins_said(batch: Text, samples: List<Int>) -> Text {
+  notes { kept: List<Text> = [] }
+  parallel tests {
+    for s in samples parallel 500 {
+      call protein_test(sample: s) -> r: Text
+      note kept += "{s}{r}"
+    }
+  } and enough_said while tests {
+    wait for signal enough where e.batch == batch -> e
+    stop tests
+  }
+  say "next task"
+  return "{kept.len} of {samples.len}"
+}
+
+test "said once, for every instance left; what had ended is kept" {
+  run proteins_said(batch: "b", samples: [1, 2, 3, 4]) as owner
+  tool protein_test when sample > 2 takes 5h returns "c"
+  tool protein_test returns "x"
+  signal enough({ batch: "b" })
+  expect done
+  expect result == "2 of 4"
+}
+
+test "after an hour the rest is withdrawn and the next task begins" {
+  run proteins(batch: "b", samples: [1, 2, 3]) as owner
+  tool protein_test when sample == 3 takes 5h returns "c"
+  tool protein_test returns "x"
+  later 1h
+  expect done
+  expect said "next task"
+}
+
+test "nothing is stopped when all end in time" {
+  run proteins(batch: "b", samples: [1, 2, 3]) as owner
+  tool protein_test returns "x"
+  expect result == "3 complete"
+}
+
+test "somebody says enough" {
+  run proteins(batch: "b", samples: [1, 2, 3]) as owner
+  tool protein_test when sample == 3 takes 5h returns "c"
+  tool protein_test returns "x"
+  signal enough({ batch: "b" })
+  expect done
+  expect said "next task"
+}
+
+test "what had ended stays" {
+  run proteins_kept(samples: [1, 2, 3]) as owner
+  tool protein_test when sample == 3 takes 5h returns "c"
+  tool protein_test returns "x"
+  later 1h
+  expect done
+  expect result == "2 of 3: x,x"
+}

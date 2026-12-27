@@ -1,0 +1,58 @@
+// Resource 4, Authorization: who may do what with a piece of work, apart from whom it is routed to.
+use roles { owner, clerk, director, senior, auditor }
+
+// Only the director and the senior may finalise a loan, though the clerks are asked too.
+workflow loan(id: Text) -> Text {
+  access {
+    run:              [owner]
+    watch:            [owner, senior]
+    decide:           [owner]
+    answer finalise:  [director, senior]
+    pass:             [holder, senior]
+    release:          [senior]
+    offered:          [auditor]
+    taken:            [senior]
+    cancel:           [senior]
+    pause:            [senior]
+    fork:             [owner]
+  }
+  ask clerk, director, senior -> finalise: Approval { label: "Finalise this loan?"  show: id }
+  return "{id} by {work(finalise).who}"
+}
+
+// Only seniors may suspend an audit, whoever does it.
+workflow audit(id: Text) -> Text {
+  access {
+    run:     [owner]
+    suspend: [senior]
+  }
+  ask auditor -> found: Text { label: "Conduct the audit"  show: id }
+  return found
+}
+
+test "a clerk has it on the list and in hand, and may not finalise it" {
+  run loan(id: "L-1") as owner
+  answer finalise with claim as clerk who ana
+  answer finalise with approve as clerk who ana refused "director"
+  answer finalise with release as clerk who ana
+  answer finalise with claim as clerk who ana
+  answer finalise with release as clerk who bo refused "senior"
+  answer finalise with release as senior who sam
+  answer finalise with claim as clerk who ana
+  answer finalise with pass "dee" as clerk who bo refused
+  answer finalise with pass "dee" as senior who sam
+  answer finalise with approve as director who dee
+  expect result == "L-1 by dee"
+}
+
+test "an auditor may not lay an audit aside, a senior may" {
+  run audit(id: "A-1") as owner
+  answer found with claim as auditor who al
+  answer found with suspend as auditor who al refused "senior"
+  answer found with suspend as senior who sam
+  answer found with provide "all well" as auditor who al refused
+  answer found with resume as auditor who al refused "senior"
+  answer found with resume as senior who sam
+  answer found with provide "all well" as auditor who al
+  expect result == "all well"
+}

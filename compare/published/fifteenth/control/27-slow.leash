@@ -1,0 +1,14 @@
+// 27: a race with a deadline in each item of a wide loop: the time grows with the square of the items
+use roles { owner, lab }
+workflow proteins2(samples: Int) -> Text {
+  let begun = now()
+  let closes = begun.add_minutes(61)
+  results = for n in range(1, samples) parallel 1000 {
+    race { ask lab -> r: Text { label: "Test the protein"  show: n }  yield "{n}: {r}" } or { wait until closes }
+  }
+  return "{results.len}"
+}
+test "n125 " { run proteins2(samples: 125) as owner  clock "2027-01-10T09:00:00Z"  answer r when n <= 3 with provide "fine"  later 62m  expect result == "3" }
+test "n250 " { run proteins2(samples: 250) as owner  clock "2027-01-10T09:00:00Z"  answer r when n <= 3 with provide "fine"  later 62m  expect result == "3" }
+test "n500 " { run proteins2(samples: 500) as owner  clock "2027-01-10T09:00:00Z"  answer r when n <= 3 with provide "fine"  later 62m  expect result == "3" }
+test "n1000 " { run proteins2(samples: 1000) as owner  clock "2027-01-10T09:00:00Z"  answer r when n <= 3 with provide "fine"  later 62m  expect result == "3" }

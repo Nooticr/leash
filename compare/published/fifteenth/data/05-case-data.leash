@@ -1,0 +1,30 @@
+// Pattern 5, Case Data: the employee's assessment results, for every task of one Performance Assessment.
+// What the case begins with (`use context`) is read everywhere, sub-workflows included, and never changes.
+// What the case makes (results) is read by its own steps and nested blocks; a workflow it `run`s has to be given it.
+use roles { owner }
+use context { employee: Text }
+
+agent hr { provider: http  url: "http://agent.invalid" }
+
+workflow letter(results: Text) -> Text {                 // `results` must be passed; `employee` need not
+  return "Dear {employee}: {results}"
+}
+
+workflow performance_assessment() -> Text {
+  agent: hr
+  on fail { retry 1  notify owner "no assessment"  abort }
+  task assess -> results: Text { goal: "Assess {employee}"  ensure results.exists }
+  task salary -> pay: Text { goal: "What raise do these deserve? {results}"  ensure pay.exists }
+  workflow file_it() -> kept: Text { let kept = "{employee}/{results}/{pay}" }
+  run letter(results) -> mail
+  return "{kept} | {mail}"
+}
+
+test "every step reads them; the sub-workflow is given them" {
+  run performance_assessment() as owner
+  given employee = "Ana"
+  task assess returns "good"
+  task salary returns "two percent"
+  expect told salary "good"
+  expect result == "Ana/good/two percent | Dear Ana: good"
+}

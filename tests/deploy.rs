@@ -2,6 +2,8 @@
 //! it safe and the policy says so (`migrate waiting runs auto`); the others
 //! stay, with the reason; a deployment says `version_deployed` once.
 
+mod support_port;
+
 use leash::deploy::{self, Mode, Options, State};
 use leash::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program, Value};
@@ -537,11 +539,7 @@ fn serve(src: &str, at: &Place) -> String {
     std::fs::write(at.prog.join("main.leash"), src).unwrap();
     let program =
         Program::load(&at.prog.to_string_lossy()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let runs = at.runs.to_string_lossy().to_string();
     std::thread::spawn(move || {
         let _ = leash::serve::serve(program, &runs, &format!("127.0.0.1:{port}"));
@@ -605,15 +603,12 @@ fn the_server_moves_waiting_runs_at_start_and_says_version_deployed_once() {
     // The first start of the program here is no deployment.
     assert!(listening(&at).is_empty());
 
-    // The question is on the journal a moment before the walk that wrote it
-    // lets the run go, and a run being played is not moved.
-    for _ in 0..200 {
-        if !at.runs.join(format!("{id}.jsonl.playing")).exists() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(25));
+    // Its question is on record a moment before the first server lets go of
+    // the run; one still played is moved by a later pass, not at the start.
+    let journal = at.runs.join(format!("{id}.jsonl"));
+    while leash::journal::playing(journal.to_str().unwrap()).is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
-
     // The program is edited and the server started again.
     let two = serve(
         &src(AUTO, "first?", "second, reworded?", "TWO", LISTEN),
@@ -800,5 +795,114 @@ fn the_plan_for_ci_fails_on_runs_the_policy_never_leaves_behind() {
         assert_eq!(code, code_wanted, "{word}: {said}");
         let v: Value = serde_json::from_str(said.trim()).unwrap();
         assert_eq!(v["left_behind"], if word == "never" { 1 } else { 0 });
+    }
+}
+
+/// A program that has read, reckoned and noted before it waits for `last`.
+fn many(factor: &str, note: &str, said: &str, last: &str) -> String {
+    format!(
+        r#"
+use roles {{ owner }}
+{AUTO}
+signal paid: Int
+workflow main() -> Text {{
+  access {{ run: [owner] decide: [owner] }}
+  notes {{ seen: Int = 0 }}
+  let factor = {factor}
+  let id = uuid()
+  note seen += {note}
+  say "{said}"
+  {last}
+  let late = 1
+  return "{{factor}} {{late}} {{id.len}}"
+}}
+"#
+    )
+}
+
+#[test]
+fn a_run_is_moved_only_when_all_it_has_read_and_done_is_the_same() {
+    let ask = "ask owner -> ok: Approval { label: \"go on?\" }";
+    let from = many("1", "1", "begun", ask);
+    let tries = [
+        (
+            "same",
+            many("1", "1", "begun", &format!("{ask}\n  say \"new\"")),
+            None,
+        ),
+        // What was said is past; nothing after reads it.
+        ("said", many("1", "1", "begun, in other words", ask), None),
+        (
+            "value",
+            many("2", "1", "begun", ask),
+            Some("`let factor`, which was worked out before it, has changed"),
+        ),
+        (
+            "more",
+            many("1\n  let more = 2", "1", "begun", ask),
+            Some("`let more` now stands before it"),
+        ),
+        (
+            "note",
+            many("1", "2", "begun", ask),
+            Some("was played, and has changed since"),
+        ),
+        (
+            "kind",
+            many("1", "1", "begun", ask).replace("  say \"begun\"", "  let n = now()"),
+            Some("the program now has `let n` at that place"),
+        ),
+    ];
+    for (name, to, stays) in tries {
+        let at = place(&format!("all-{name}"));
+        at.write(&from);
+        let j = at.journal("r1");
+        assert!(matches!(play(&at.load(), &j), Outcome::Waiting));
+        at.write(&to);
+        let p2 = at.load();
+        let out = deploy::deploy(&p2, &at.runs, "", &auto_opts()).unwrap();
+        match stays {
+            None => {
+                assert_eq!(out.pass.moved.len(), 1, "{name}: {:?}", out.pass);
+                // `let id`, the note, the line said.
+                assert_eq!(out.pass.moved[0].1.played, 3, "{name}: {:?}", out.pass);
+            }
+            Some(why) => {
+                let said = out.pass.reasons().join("\n");
+                assert!(
+                    out.pass.moved.is_empty() && said.contains(why),
+                    "{name}: {said}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_run_that_waits_for_a_signal_is_moved_like_any_other() {
+    let wait = "wait for signal paid timeout 3d -> p";
+    let from = many("1", "1", "begun", wait);
+    let later = from.replace("let late = 1", "let late = 2");
+    let other = later.replace("timeout 3d", "timeout 4d");
+    for (to, moves) in [(&later, true), (&other, false)] {
+        let at = place(&format!("signal-{moves}"));
+        at.write(&from);
+        let j = at.journal("r1");
+        assert!(matches!(play(&at.load(), &j), Outcome::Waiting));
+        at.write(to);
+        let p2 = at.load();
+        let out = deploy::deploy(&p2, &at.runs, "", &auto_opts()).unwrap();
+        let said = out.pass.reasons().join("\n");
+        assert_eq!(out.pass.moved.len(), usize::from(moves), "{:?}", out.pass);
+        if moves {
+            assert_eq!(plan_of(&j), p2.plan);
+            assert!(
+                out.pass.moved[0].1.waiting[0].contains("main/p"),
+                "{:?}",
+                out.pass
+            );
+        } else {
+            assert!(said.contains("was begun, and has changed since"), "{said}");
+        }
     }
 }

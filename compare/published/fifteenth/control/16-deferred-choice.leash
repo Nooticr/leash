@@ -1,0 +1,116 @@
+// WCP 16 Deferred Choice
+use roles { owner, agent, manager, postman }
+
+signal at_the_door: Text
+
+type Way = "postman" | "courier"
+
+// a. events decide: the first message, or the time; the branch is played after the choice
+workflow complaint(id: Text) -> Text {
+  chosen = race {
+    wait for signal at_the_door where c == id timeout 30d -> c
+    yield "contact"
+  } or {
+    wait 48h
+    yield "escalate"
+  }
+  if chosen == "contact" {
+    ask agent -> said_: Text { label: "First contact: what did the customer say?"  show: id }
+    return "contact: {said_}"
+  }
+  ask manager -> told: Text { label: "Escalated: what do you do?"  show: id }
+  return "manager: {told}"
+}
+
+test "16a the signal first: the time is withdrawn, though the task lasts longer than 48 hours" {
+  run complaint(id: "7") as owner
+  signal at_the_door("7")
+  later 60h
+  expect waiting
+  expect event ask.waiting in told 0 times
+  answer said_ with provide "it is broken"
+  expect result == "contact: it is broken"
+}
+
+test "16a the time first: the contact is never offered" {
+  run complaint(id: "7") as owner
+  later 49h
+  expect waiting
+  expect event ask.waiting in said_ 0 times
+  answer told with provide "refund"
+  expect result == "manager: refund"
+}
+
+// b. as the page tells it: the contact is chosen when a member of the team STARTS it (`claim`).
+workflow complaint2(id: Text) -> Text {
+  r = race {
+    ask agent -> said_: Text { label: "First contact: what did the customer say?"  show: id }
+    yield "contact: {said_}"
+  } or {
+    wait 48h
+    ask manager -> told: Text { label: "Escalated: what do you do?"  show: id }
+    yield "manager: {told}"
+  }
+  return r
+}
+
+test "16b claimed after 47 hours: the manager is asked all the same" {
+  run complaint2(id: "7") as owner
+  later 47h
+  answer said_ with claim as agent who ana
+  later 2h
+  expect waiting
+  expect event ask.waiting in told 1 times
+}
+
+// c. by a question put first, to whoever comes: the answer to it is the choice, then the work
+workflow complaint3(id: Text) -> Text {
+  chosen = race {
+    ask agent -> taken: Bool { label: "Do you take this first contact?"  show: id }
+    yield "contact"
+  } or {
+    wait 48h
+    yield "escalate"
+  }
+  match chosen {
+    "contact" => {
+      ask agent -> said_: Text { label: "First contact: what did the customer say?"  show: id }
+      return "contact: {said_}"
+    }
+    _ => {
+      ask manager -> told: Text { label: "Escalated: what do you do?"  show: id }
+      return "manager: {told}"
+    }
+  }
+}
+
+test "16c two people decide by coming: the first withdraws the other's" {
+  run complaint3(id: "7") as owner
+  later 47h
+  answer taken with provide true as agent who ana
+  later 2h
+  expect waiting
+  expect event ask.waiting in told 0 times
+}
+
+// d. two persons, either of whom may come first
+workflow airbag(id: Text) -> Text {
+  parallel post {
+    ask postman -> p: Bool { label: "Take this parcel?"  show: id }
+    stop courier
+    ask postman -> way1: Text { label: "Where did you leave it?"  show: id }
+  } and courier {
+    ask agent -> q: Bool { label: "Take this parcel?"  show: id }
+    stop post
+    ask agent -> way2: Text { label: "Where did you leave it?"  show: id }
+  }
+  return "{way1 ?? "-"} {way2 ?? "-"}"
+}
+
+test "16d the courier comes first: the postman's question is withdrawn" {
+  run airbag(id: "7") as owner
+  answer q with provide true
+  answer way2 with provide "at the door"
+  expect result == "- at the door"
+  expect event ask.done 2 times
+}

@@ -1,0 +1,32 @@
+use roles { owner }
+
+type Level = "red" | "amber" | "green"
+
+main(alert: Level, sensors: List<Int>) -> Text {
+  let worst = sensors.max ?? 0
+  if alert == "red" && worst > 3 {          // one of two
+    say "inform fire crew"
+  } else {
+    say "identify false trigger"
+  }
+  parallel a if sensors.len > 2 { say "B: many sensors" }      // several of three
+  and b if worst > 3 { say "C: over three" }
+  and c if worst > 100 { say "D: over a hundred" }
+  return "routed"
+}
+
+test "red" {
+  run main(alert: "red", sensors: [1, 5]) as owner
+  expect said "inform fire crew"
+  expect !said "false trigger"
+  expect said "C:"
+  expect !said "B:"
+  expect !said "D:"
+}
+test "green, and two of the three" {
+  run main(alert: "green", sensors: [1, 5, 2]) as owner
+  expect said "false trigger"
+  expect said "B:"
+  expect said "C:"
+  expect !said "D:"
+}

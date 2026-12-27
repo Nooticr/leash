@@ -1,0 +1,236 @@
+// A crew with a manager: the manager gives each task to a member of the crew,
+// reads what comes back, and hands in the answer. The tasks name nobody.
+
+use roles { owner, client }
+
+policy {
+  limit turns 60 per 1m          // max_rpm
+  egress allow ["*.caller.example"]
+}
+
+type Coworker = "Researcher" | "Writer"
+type ToolName = "search"
+
+type WorkItem {
+  description: Text,
+  expected_output: Text,
+  side_by_side: Bool,            // async_execution
+  tools: List<ToolName>,         // tools for this task alone
+}
+type Done { description: Text, output: Text }
+
+api web {
+  url: SEARCH_URL
+  key: SEARCH_KEY
+  tool search(query: Text) -> Text untrusted get "/search" "Searches the web."
+}
+
+api callbacks {
+  tool task_done(to: Url, description: Text, output: Text) -> Text once post "{to}" "Tells the caller that a task is done."
+}
+
+agent worker {
+  provider:  openai
+  model:     "gpt-4o-mini"
+  key:       OPENAI_API_KEY
+  context:   128000
+  max_turns: 20                  // max_iter
+  on fail { retry 2 notify owner "A member of the crew could not do its work" abort }
+}
+
+agent researcher from worker {
+  system: "You are Researcher. Experienced data analyst with a knack for uncovering hidden trends.\nYour personal goal is: Conduct in-depth analysis"
+}
+
+agent writer from worker {
+  system: "You are Writer. Creative writer passionate about storytelling in technical domains.\nYour personal goal is: Create engaging content"
+}
+
+agent planner from worker {
+  system: "You are Task Execution Planner. You plan the work of a crew, step by step."
+}
+
+// The manager made when nobody names one.
+agent crew_manager from worker {
+  model:  "gpt-4o"
+  system: "You are Crew Manager. You are a seasoned manager with a knack for getting the best out of your team.\nYour personal goal is: Manage the team to complete the task in the best way possible. You give work to the right people, and you check what they hand you."
+}
+
+agent project_manager from crew_manager {
+  system: "You are Project Manager. You're an experienced project manager, skilled in overseeing complex projects and guiding teams to success.\nYour personal goal is: Efficiently manage the crew and ensure high-quality task completion"
+}
+
+/// Gives a piece of work to a coworker and answers what they made of it.
+/// Coworkers: Researcher (in-depth analysis), Writer (engaging content).
+/// They know nothing of the task: put all they need in `work` and `context`.
+workflow delegate_work(coworker: Coworker, work: Text, context: Text = "", task_tools: List<ToolName> = [], may_delegate: Bool = false) -> Text {
+  depth: 3
+  let who = match coworker { "Researcher" => researcher, "Writer" => writer }
+  task do_work -> made: Text {
+    by:    who
+    goal:  "{work}\n\nThis is the context you are working with:\n{context}"
+    tools: [
+      search when coworker == "Researcher" || task_tools.contains("search"),
+      delegate_work(task_tools: task_tools, may_delegate: may_delegate) when may_delegate
+    ]
+    ensure made.words >= 3 else "a full answer"
+  }
+  return made
+}
+
+/// Asks a coworker (Researcher or Writer) one question and answers what they say.
+workflow ask_question(coworker: Coworker, question: Text, context: Text = "") -> Text {
+  let who = match coworker { "Researcher" => researcher, "Writer" => writer }
+  task answer_question -> said: Text {
+    by:   who
+    goal: "{question}\n\nThis is the context you are working with:\n{context}"
+    ensure said.words >= 1
+  }
+  return said
+}
+
+workflow managed_task(item: WorkItem, plan: Text, before: List<Done>, manager: Agent, workers_may_delegate: Bool) -> Done {
+  agent: manager
+  let context = before.map(d => d.output).join("\n\n----------\n\n")
+  task manage -> output: Text {
+    goal: """
+      {item.description}
+      {plan}
+
+      This is the expected criteria for your final answer: {item.expected_output}
+
+      This is the context you're working with:
+      {context}
+
+      Give the work to the coworker whose role fits it. Read what comes back: when it is not
+      what is expected, send it back with what to change. Hand in the whole final answer.
+      """
+    tools: [
+      delegate_work(task_tools: item.tools, may_delegate: workers_may_delegate),
+      ask_question
+    ]
+    ensure output.words >= 3 else "the whole answer, not a word"
+    ensure output != item.description else "the answer, not the task"
+  }
+  return Done { description: item.description, output: output }
+}
+
+// Tasks that follow each other and may go side by side are one group; any other is alone.
+fn groups(items: List<(Int, WorkItem)>) -> List<List<(Int, WorkItem)>> {
+  let together = items.take_while((n, i) => i.side_by_side)
+  if items.is_empty { [] }
+  else if together.is_empty { [items.take(1)] + groups(items.skip(1)) }
+  else { [together] + groups(items.skip(together.len)) }
+}
+
+workflow kickoff(
+  tasks: List<WorkItem>,
+  manager: Agent = crew_manager,
+  planning: Bool = true,
+  workers_may_delegate: Bool = false,
+  callback: Url? = none,
+) -> Text {
+  access { run: [client, owner] decide: [owner] }
+  ensure tasks.len >= 1 else "a crew needs a task"
+
+  plans = if planning {
+    task plan_tasks -> steps: List<Text> {
+      by:    planner
+      goal:  "Write a step-by-step plan for each of these tasks, in their order, one text a task. The crew: Researcher (in-depth analysis), Writer (engaging content).\n\n{tasks.to_json}"
+      ensure steps.len == tasks.len else "one plan for each task"
+    }
+    yield steps
+  } else {
+    yield tasks.map(t => "")
+  }
+
+  stages = for group in groups(tasks.enumerate) {
+    let before = previous(done) ?? []
+    made = for (n, item) in group parallel 10 {
+      run managed_task(item, plans.at(n), before, manager, workers_may_delegate) -> one
+      if callback != none {
+        call task_done(to: callback, description: one.description, output: one.output.vouch("the caller asked for it, whoever wrote it")) -> heard: Text
+      }
+      yield one
+    }
+    let done = before + made
+    yield done
+  }
+  return stages.last?.last?.output ?? ""
+}
+
+test "the manager gives the research to the researcher, and the article to the writer" {
+  run kickoff(tasks: [
+      WorkItem { description: "Find three facts on tides", expected_output: "A list of three facts", side_by_side: false, tools: [] },
+      WorkItem { description: "Write an article on tides", expected_output: "One paragraph", side_by_side: false, tools: [] }
+  ]) as client
+  task plan_tasks returns ["1. Search. 2. List.", "1. Read the facts. 2. Write."]
+  task manage when item.description.starts_with("Find")
+    calls delegate_work(coworker: "Researcher", work: "Three facts on tides", context: "for an article")
+    returns "Moon, sun, twice a day."
+  task manage
+    calls delegate_work(coworker: "Writer", work: "An article from these facts", context: "Moon, sun, twice a day.")
+    returns "The sea rises twice a day, because of the moon and the sun."
+  task do_work when coworker == "Researcher" calls search(query: "tides") returns "The moon, the sun, twice a day."
+  task do_work returns "The sea rises twice a day."
+  tool search returns "Tides: moon and sun."
+  expect result == "The sea rises twice a day, because of the moon and the sun."
+  expect told manage "1. Read the facts. 2. Write."
+  expect told do_work "Three facts on tides"
+  expect begun delegate_work 2 times
+  expect called search 1 times
+}
+
+test "work that is not good enough goes back to the same worker" {
+  run kickoff(tasks: [WorkItem { description: "Write a line on tides", expected_output: "One line that names the moon", side_by_side: false, tools: [] }], planning: false, manager: project_manager) as client
+  task manage
+    calls delegate_work(coworker: "Writer", work: "A line on tides", context: "")
+    then calls delegate_work(coworker: "Writer", work: "Name the moon in it", context: "The sea rises.")
+    then returns "The sea rises with the moon."
+  task do_work when work.contains("Name the moon") returns "The sea rises with the moon."
+  task do_work returns "The sea rises."
+  expect result == "The sea rises with the moon."
+  expect begun delegate_work 2 times
+}
+
+test "a worker that fails is told to the manager, who asks the other" {
+  run kickoff(tasks: [WorkItem { description: "Write a line on tides", expected_output: "One line", side_by_side: false, tools: [] }], planning: false) as client
+  task manage
+    calls delegate_work(coworker: "Researcher", work: "A line on tides")
+    then calls delegate_work(coworker: "Writer", work: "A line on tides")
+    then returns "The sea rises with the moon."
+  task do_work when coworker == "Researcher" fails "401 bad key"
+  task do_work returns "The sea rises with the moon."
+  expect result == "The sea rises with the moon."
+  expect notified owner
+}
+
+test "a manager that hands in nothing three times fails the crew" {
+  run kickoff(tasks: [WorkItem { description: "Write a line on tides", expected_output: "One line", side_by_side: false, tools: [] }], planning: false) as client
+  task manage returns "No."
+  expect failed
+  expect notified owner
+}
+
+test "two go side by side, the third waits for both, and the caller hears of each" {
+  run kickoff(tasks: [
+      WorkItem { description: "Facts on tides", expected_output: "Facts", side_by_side: true, tools: [] },
+      WorkItem { description: "Facts on waves", expected_output: "Facts", side_by_side: true, tools: [] },
+      WorkItem { description: "Write it up", expected_output: "One line", side_by_side: false, tools: ["search"] }
+    ], planning: false, callback: "https://app.caller.example/done") as client
+  task manage when item.description.contains("tides") takes 5m returns "Tides follow the moon."
+  task manage when item.description.contains("waves") takes 5m returns "Waves follow the wind."
+  task manage when context.contains("moon") && context.contains("wind") calls delegate_work(coworker: "Writer", work: "Write it") returns "Moon, wind and sea."
+  task do_work calls search(query: "sea") returns "Moon, wind and sea."
+  tool search returns "The sea."
+  tool task_done returns "ok"
+  later 5m
+  expect result == "Moon, wind and sea."
+  expect called task_done 3 times
+  expect called search
+}
+
+test "nobody to do nothing" {
+  run kickoff(tasks: []) as client
+  expect failed "a crew needs a task"
+}

@@ -196,6 +196,8 @@ not checked until these are fixed: where each agent's failure goes, where text f
 ```
 
 `yield` is the way out: name the `if`, and have each branch yield the value.
+Inside a loop, an `if` with no name hands what it yields to the loop, so
+`for m in messages { if m.urgent { yield m } }` gives the urgent ones.
 
 ## `match`
 
@@ -470,14 +472,14 @@ ok
   assignment: `running` is a running total. `previous` is only allowed
   inside a loop.
 
-### A `for` must yield to give a value
+### What a `for` gives
 
-A `for` that is given a name must yield in every item. It cannot skip items
-by yielding in some branches only:
+A `for` that is given a name gives the list of what its items yield. An item
+that yields nothing is not in it, so an `if` with no `else` keeps some:
 
-*Listing 3-49: a `for` that yields only some of the time (names/main.leash)*
+*Listing 3-49: a `for` that yields for some of its items (names/main.leash)*
 
-```leash,fails
+```leash
 main(names: List<Text> = ["ana", "louis", "mia"]) {
   let long = for name in names {
     if name.len > 3 { yield name }
@@ -486,18 +488,21 @@ main(names: List<Text> = ["ana", "louis", "mia"]) {
 }
 ```
 
-```text
-main.leash:2:14: this `for` is assigned to a name but never yields
-       2 |   let long = for name in names {
-         |              ^^^
-main.leash:3:5: this `if` yields a value: give it a name (`name = if ...`)
-       3 |     if name.len > 3 { yield name }
-         |     ^^
-not checked until these are fixed: where each agent's failure goes, where text from outside goes
-2 error(s): nothing was run
+```bash
+leash run names --quiet yes
 ```
 
-To keep some items, filter the list instead, with a lambda:
+```text
+louis
+```
+
+An `if`, a `match` or a `race` that has no name hands what it yields to the
+loop around it. One that has a name keeps it: `let kept = if … { yield name }
+else { yield "" }` yields to `kept`, and the loop gets nothing from it. A
+named `for` in which nothing yields at all is refused, since its list would
+always be empty.
+
+When there is no step to play, filter the list instead, with a lambda:
 `let long = names.filter(n => n.len > 3)`. List methods like `filter`,
 `map`, `sum_by` and `group_by` do in one expression what a loop of plain
 computation would, and are listed in [List](std/list.md). A `for` is for
@@ -508,12 +513,23 @@ refund.
 
 Two words after the list change how a `for` plays its items. `parallel N`
 plays up to N items at the same time, which matters when each item waits on
-a model or a person. `isolated as lost` lets an item fail alone: the loop
+a model or a person; N is a number, or a value of the run (`parallel at_once`). `isolated as lost` lets an item fail alone: the loop
 gives what the other items yielded, and `lost` lists the positions and
 reasons of those that failed. `trip 5` after it takes five failures in a
 row for the loop's, not each item's (a service that is down fails them
-all): the loop begins no more items and the run fails. `trip 40%` says a
-share of the items instead.
+all): the loop begins no more items and the run fails.
+
+| Written | The loop stops when |
+|---|---|
+| `trip 5` | five items in a row failed |
+| `trip 5 in all` | five failed, wherever they stand |
+| `trip 40%` | that share of the items that ended failed, looked at once five have ended |
+| `trip 10% of all` | that share of the whole list failed |
+| `trip over 10% of all` | more than that share failed: two of twenty may, and the third stops it |
+| `trip 5 or 10% of all` | one of the two came |
+
+The number may be a value of the run, `trip most in all`. The failure has the code `tripped`, so that what
+stands around the loop [can tell it from another](ch10-02-kinds.md#the-engines-own-codes).
 
 ```leash,fragment
 notes = for name in names parallel 4 isolated as lost {
@@ -526,13 +542,72 @@ order, and is refused there. Both are covered with failures in
 [Kinds of failure](ch10-02-kinds.md), and in the
 [Reference](appendix-01-reference.md#for).
 
+A loop that needs only some of its items stops early with `first`: `for
+source in sources parallel 5 first 2` gives the first two that yield, and
+stops the rest. [Side by side, and whichever comes
+first](ch11-05-side-by-side.md) covers it with `parallel { … }`, for
+different steps at once, and `race`, which goes on with the first to end.
+
+### An answer as it is written
+
+An agent takes a few seconds to write an answer, and somebody who listens to it
+waits for the last word before hearing the first. `as it comes` begins the
+loop while the model is still writing:
+
+*Listing 3-50: each sentence is spoken while the next is written (voice/main.leash)*
+
+```leash
+agent helper { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY }
+
+api speaker {
+  url: "https://speaker.example.com"
+  tool speak(text: Text) -> Text  post "/speak"  "Says a text aloud."
+}
+
+main(question: Text) -> Int {
+  agent: helper
+  task answer -> reply: Text {
+    goal: "Answer in three short sentences: {question}"
+    ensure reply.sentences.len == 3
+  }
+  spoken = for s in reply.sentences as it comes {
+    call speak(text: s) -> said: Text
+    yield s
+  }
+  return spoken.len
+}
+
+test "each sentence is spoken" {
+  run main(question: "Why is the sky blue?")
+  task answer returns "Air scatters light. Blue light is scattered most. So we see blue."
+  tool speak returns "ok"
+  expect called speak 3 times
+  expect result == 3
+}
+```
+
+The loop stands right after the task. It goes through `.sentences`, `.lines` or
+`.paragraphs` of a text, or through a list that is the answer or a field of it:
+with `for step in plan.steps as it comes`, work on the first step begins while
+the agent is still writing the third.
+
+> **What comes has not been checked.** The `ensure`s read the answer once it is
+> whole. If they refuse it, the sentences already spoken stay spoken: those the
+> next answer begins with are not said again, and the loop goes on from the first
+> one that differs. So the compiler refuses a tool that acts `once` in such a loop,
+> and a question to a person. A payment waits for the whole answer.
+
+Everything else is as in any loop, and a test plays the task and then the
+loop. A run that dies in the middle and is taken up again says no sentence
+twice, if the model writes the same one again.
+
 ## `repeat`
 
 `for` goes over a list that is known when the loop starts. Sometimes the
 number of rounds is not known: shorten a draft until it is under a hundred
 words, pay a balance until nothing is left. That is `repeat`:
 
-*Listing 3-50: a loop that ends when a condition holds (balance/main.leash)*
+*Listing 3-51: a loop that ends when a condition holds (balance/main.leash)*
 
 ```leash
 main(balance_cents: Int = 10000, monthly_cents: Int = 3000) {
@@ -572,10 +647,11 @@ The forms:
 
 ### `up to N`: a loop with a ceiling
 
-`repeat up to N until` plays at most N rounds. If the condition still does
+`repeat up to N until` plays at most N rounds. N is a number, or a value of the run: `repeat up to rounds until`,
+where `rounds` may be an input. If the condition still does
 not hold after the Nth, the workflow fails, and says so:
 
-*Listing 3-51: a loop with at most five rounds (double/main.leash)*
+*Listing 3-52: a loop with at most five rounds (double/main.leash)*
 
 ```leash
 main(start_cents: Int = 1000) {
@@ -604,6 +680,7 @@ leash run double start_cents=100 --view lines
 #8    1             main             workflow.failed     after 5 round(s), still not: cents >= 10000
 #9    1             main             run.failed          after 5 round(s), still not: cents >= 10000
 -- failed: after 5 round(s), still not: cents >= 10000
+   at main.leash:2, in main/doubled
 ```
 
 From 10.00, four doublings reach 160.00. From 1.00, five doublings reach
@@ -613,8 +690,11 @@ that did not hold. Each round is an event of the journal.
 This is the loop to use around work done by a model: "shorten this draft,
 up to three times, until it is under a hundred words". When the body holds a
 task, the engine tells the model the condition, the round it is in, and what
-the earlier rounds handed in, so each attempt can do better than the last.
-Those loops are shown with tasks in
+the earlier rounds handed in, so each attempt can do better than the last. Where the
+condition is no business of the model, an hour, a count, an empty queue, whose turn it is, write `untold`
+before the brace: `repeat until left == 0 untold { … }`, and its tasks are told nothing of
+the loop. A workflow that the body runs (`run turn(line) -> answer`) is told what a task in its place
+would be. Those loops are shown with tasks in
 [Best of N, lessons and learning](ch06-04-learning.md) and in the
 [Reference](appendix-01-reference.md#repeat).
 
@@ -626,7 +706,7 @@ computes may take up to 1 000 000 rounds; one whose body calls a model, a
 tool or a person, up to 1 000. Past that, the run fails, and says which
 limit it reached. A program sets its own limit in a `policy` block:
 
-*Listing 3-52: a loop that never ends, held by the policy (forever/main.leash)*
+*Listing 3-53: a loop that never ends, held by the policy (forever/main.leash)*
 
 ```leash
 policy {
@@ -648,6 +728,7 @@ leash run forever --quiet yes
 
 ```text
 -- failed: `repeat until left <= 0` went 100 rounds and still did not hold: that is the policy's `limit rounds` (the default is 1000000; `limit rounds N` in the policy raises it, `limit rounds unlimited` lifts it)
+   at main.leash:6, in main/months
 ```
 
 With nothing paid each month, the balance never reaches zero. Without the
@@ -656,12 +737,16 @@ policy has more limits of this kind (on model turns, on money, on the depth
 of recursion you met in [Functions](ch03-03-functions.md#recursion)); the
 [Reference](appendix-01-reference.md#policy) lists them.
 
+A `repeat` plays the same steps each time. Where a run goes between steps that differ, and may come back to one of
+them from several places (an order that is checked, waits to be paid, is checked again), they stand under names in
+[`stages`](ch11-02-waiting.md#going-from-one-state-to-another-stages), and `go to` says which comes next.
+
 ## Why there is no `while`
 
 Leash has no `while` loop, and the compiler answers one with the two loops
 there are:
 
-*Listing 3-53: a `while` loop (balance/main.leash)*
+*Listing 3-54: a `while` loop (balance/main.leash)*
 
 ```leash,fails
 main(balance_cents: Int = 10000, monthly_cents: Int = 3000) {
@@ -695,7 +780,7 @@ needs an unknown number of steps, while every run still ends with a reason.
 This chapter covered the part of Leash that is common to programming
 languages, with the choices that make it fit for workflows. A `let` names a
 value once, and there is no assignment. Types are checked before the run,
-numbers are whole, values that may be missing are marked `?`, and choice
+numbers are worked out in decimal, values that may be missing are marked `?`, and choice
 types hold a text to a few words. A function is pure and typed at both
 ends. Comments are for people, and `///` descriptions for models. `if` and
 `match` give values and, when they hold steps, are branches of the plan

@@ -138,7 +138,7 @@ the provider's or the model's own default stands.
 |---|---|---|
 | `provider:` | `anthropic`, `openai`, `http`, `local`, `remote` | The door; see [Providers and models](ch05-02-providers.md). |
 | `model:` | `"id"`, `hub::text::name`, `hub::text("owner/repo", "file")`, a model named with `let` | Which model. |
-| `key:` | a VARIABLE | The name of the variable that holds the key. |
+| `key:` | a VARIABLE | The name of the variable that holds the key. Left out: `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, for the maker's own address only; with a `url:` elsewhere, no key is sent. |
 | `url:` | `"https://..."`, or a VARIABLE | An endpoint other than the provider's default. |
 
 **What the model is told and how it answers.**
@@ -147,20 +147,23 @@ the provider's or the model's own default stands.
 |---|---|---|
 | `system:` | `"text {input}"`, or an imported text | The system prompt. It may read the agent's inputs. |
 | `thinking:` | `off`, `low`, `medium`, `high`, `xhigh`, `max` | How much the model thinks before it answers. Unset keeps the model's default. |
-| `temperature:`, `top_p:` | `0.3`, `0.9` (three decimals at most) | Sampling, sent with every turn. |
+| `temperature:`, `top_p:` | `0.3`, `0.9` (three decimals at most) | Sampling, sent with every turn. Claude models from 4.7 on take neither. |
 | `stop:` | `["###"]` | Words that end the reply. |
 | `seed:` | `7` | A seed, for providers that take one. |
+| `parameters:` | `{ service_tier: "flex"  presence_penalty: 0.4 }` | What the provider takes and Leash has no word for. It is sent as you write it, and the compiler cannot tell you that a name is misspelt. |
 | `max_tokens:` | a number | The longest reply. |
-| `max_turns:` | a number | Model turns in one attempt at a task (a turn that calls a tool and then answers is two). |
+| `max_turns:` | a number | Model turns in one attempt at a task (a turn that calls a tool and then answers is two); 12 where nothing is said. On its last turn the agent is told to hand in what it has. |
 
 **What the model can hold and do.**
 
 | Setting | Value | What it does |
 |---|---|---|
-| `context:` | a number | The tokens the model holds, what it reads and writes together. A turn that cannot fit is not sent, and the attempt fails at once. |
+| `context:` | a number | The tokens the model holds, what it reads and writes together. A task that cannot fit is not sent, and the attempt fails at once; a long conversation [makes room](#a-conversation-that-grows-long). |
 | `tools: none` | | A model that cannot call tools. It is asked for its result directly. |
 | `tool_calls:` | `native`, `json` | `json` for a server with no tool calls of its own: the engine describes the tools in words and reads one JSON object a turn. |
+| `interface:` | `chat`, `responses` | Which of OpenAI's two interfaces an `openai` agent is asked over ([OpenAI's Responses API](ch05-02-providers.md#openais-responses-api)). |
 | `skills:` | `[name, ...]`, or `none` | The [skills](#skills) the agent may load. |
+| `can:` | `["French", "contracts"]` | What it is good for, in your own words: for the program, to [choose among several](ch12-05-who.md#whoever-can-can), and for a model that chooses. The agent itself is not told. |
 
 **Money and failure.**
 
@@ -168,7 +171,14 @@ the provider's or the model's own default stands.
 |---|---|---|
 | `price { ... }` | `input`, `output`, optional `cached`, `currency` | Per million tokens, so that runs report money and money limits can hold. |
 | `on fail { ... }` | actions | What happens when a task of this agent runs out of attempts. |
-| `timeout:` | a duration | For a `remote` agent only: how long a task waits (10m if unset). |
+| `timeout:` | a duration | How long one whole answer of the model may take. For a `remote` agent, how long a task waits (10m if unset). |
+| `tries:` | 1 to 20 | How many times one request is sent at most while the provider is busy or briefly down; 4 where nothing is said. |
+| `concurrent:` | 1 to 10000 | How many requests to its model may be under way at once, over every run of the process. One more waits its turn. |
+
+**For people.** `metadata: { owner: "support"  reviewed: "2026-11-02" }` says what you
+want kept beside the agent. No model reads it and no run changes by it: it stands on
+the page [`leash doc`](appendix-04-cli.md) writes. An `api`, a set of `tools`, a `db` and
+`handlers` take it too.
 
 **Rules and trust**, each with a section below: `rules:` and the house-rule
 lines (`persona`, `ensure`, `forbid`, `fix:`, `disclose:`), `quarantined`,
@@ -198,7 +208,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `price`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
+main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key` (or a sign-in: `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `system`, `thinking`, `tool_calls`, `interface`, `tools`, `knows`, `skills`, `context`, `long_messages`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `poll`, `concurrent`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
 ```
 
 The compiler also knows which provider takes which setting. Anthropic's API
@@ -234,6 +244,218 @@ main(name: Text = "Ana") {
 main.leash:1:7: agent `writer`: `max_tokens: 9000` leaves no room to read in a `context` of 4096 tokens
 ```
 
+### A conversation that grows long
+
+An agent that works with tools reads everything they answered again on each
+turn. After thirty pages read or forty records looked up, that is more than its
+model holds. The agent goes on all the same: before a turn that would not fit,
+the engine takes the oldest answers it has already read out of the conversation,
+and leaves a note in the place of each:
+
+```text
+(You have read this answer, of 3999 characters; it was taken away to make room for what follows. Call `page` again with the same arguments if you need it.)
+```
+
+- It happens for an agent that says its `context:`, for the local models, and
+  for any other once its provider refuses a turn as too long.
+- The task, its inputs and its checks stay, and so does what the agent has not
+  read yet. An answer too long to fit by itself is cut and says so, unless the
+  task can `escalate to` an agent with more room.
+- A tool that does something (one that is not in `reads:`) is not said to be
+  called again: its note says that it did what was asked.
+- The journal says what went, as `context.trimmed`.
+
+What an agent must still know at the end is better handed in along the way than
+left in a conversation: give each page its own task in a `for`, and the results
+to one that puts them together (see [`for`](ch03-05-control-flow.md#for)).
+
+### Summing up what is long
+
+What was taken away is lost to the agent until it calls again. It can read a
+**summary** in its place, written by a workflow of your program:
+
+*Listing 5-7b: long answers and long conversations, summed up*
+
+```leash
+use roles { owner }
+
+api library {
+  url: "https://library.example"
+  tool page(n: Int) -> Text get "/pages/{n}" "One page of the report."
+}
+
+agent small  { provider: anthropic  model: "claude-haiku-5-5" }
+agent reader {
+  provider: anthropic
+  model:    "claude-opus-5-6"
+  long_answers:      digest over 8000 characters
+  long_conversation: digest over 60000 characters keep 3 turns
+}
+
+/// What an agent keeps of something long.
+workflow digest(said: Text untrusted, goal: Text = "") -> Text {
+  task shorten -> short: Text {
+    by:   small
+    goal: "Sum the text up for this work, and keep names, numbers and dates.\n\nThe work: {goal}\n\nThe text:\n{said}"
+    ensure short.len < 2000
+    on fail { notify owner "a long text was not summed up" }
+  }
+  return short
+}
+
+main(question: Text = "What does the report say about tea?") -> Text {
+  task answer -> found: Text {
+    by:    reader
+    tools: [page]
+    goal:  "{question} Read the pages from 1 on."
+    ensure found.len > 10
+    on fail { notify owner "no answer" }
+  }
+  return found
+}
+
+test "a long page is read as its summary" {
+  run main() as owner
+  tool page when n == 1 returns "Tea, and tea again. ".repeat(500)
+  tool page returns "The end."
+  task answer
+    calls page(n: 1)
+    then calls page(n: 2)
+    then returns "It says that tea is drunk."
+  task shorten when goal.contains("tea") returns "Page 1: tea is drunk."
+  expect result == "It says that tea is drunk."
+  expect event context.summed 1 times
+}
+```
+
+```bash
+$ leash test . --holes off
+ok    a long page is read as its summary  (23 events)
+1 test(s), 0 failed
+```
+
+`long_answers` hands every answer of more than 8000 characters to `digest`
+before the model has read any of it. In place of the page, `reader` is sent:
+
+```text
+(This answer had 10000 characters. Summed up:)
+Page 1: tea is drunk.
+```
+
+`long_conversation` does the same with what was said and answered so far. When a
+turn would read more than 60000 characters, all but the last 3 turns go to
+`digest`, together with the summary from before, if there is one. `over 20 turns`
+counts turns.
+
+- `digest` is **a workflow like any other**. Its first `Text` input takes what is
+  long. An input named `goal` takes the goal of the task, so that it knows what
+  matters. A cheaper model can do it, and its checks, its cost and its tests are
+  yours.
+- **It never fails the task.** When it fails, or what it returns is no shorter,
+  the agent reads what it would have read without the setting.
+- Your checks still read the whole answer of a tool, not its summary.
+- What a person told the agent while it worked stays word for word.
+- In a talk (`speakers`, `handoffs`), what everyone said so far is summed up, by turns or by characters.
+- The journal keeps each summary as `context.summed`. A run that died and is
+  played again reads it there, and pays for it once.
+
+A person may write a long text too, and a conversation may go on over many runs:
+
+*Listing 5-7c: long messages, and what was said in earlier runs*
+
+```leash
+use roles { owner, guest }
+
+agent small { provider: anthropic  model: "claude-haiku-5-5" }
+agent clerk {
+  provider: anthropic
+  model:    "claude-opus-5-6"
+  long_messages:     digest over 4000 characters as "Message summary: {summary}"
+  long_conversation: digest over 10 turns keep 2 turns
+}
+
+/// What the clerk reads of something long. Kept for a week: said again, it is not asked again.
+workflow digest(said: Text untrusted) -> Text {
+  task shorten -> short: Text {
+    by:    small
+    reuse: 7d at most 500
+    goal:  "Sum this up in a few sentences, and keep names, numbers and dates.\n\n{said}"
+    ensure short.len < 1500
+    on fail { notify owner "a long text was not summed up" }
+  }
+  return short
+}
+
+session talk by customer { window 50 turns  keep 30d }
+
+main(customer: Text, message: Text) -> Text {
+  access { run: [guest] }
+  conversation: talk(customer)
+  task reply -> answer: Text {
+    by:   clerk
+    goal: "Answer the customer: {message}"
+    ensure answer.len < 2000
+    on fail { notify owner "no answer" }
+  }
+  return answer
+}
+
+test "a long letter is read as its summary" {
+  run main(customer: "ana", message: "The blue cup came broken. ".repeat(300)) as guest
+  task shorten returns "Ana's blue cup came broken."
+  task reply returns "We send another one."
+  expect told reply "Answer the customer: Message summary: Ana's blue cup came broken."
+}
+
+test "what was said long ago is read as its summary" {
+  given talk("ana") = [
+    TalkTurn { user: "I am Ana, and I like tea.", assistant: "Hello Ana." },
+    TalkTurn { user: "Question 2", assistant: "Answer 2" },
+    TalkTurn { user: "Question 3", assistant: "Answer 3" },
+    TalkTurn { user: "Question 4", assistant: "Answer 4" },
+    TalkTurn { user: "Question 5", assistant: "Answer 5" },
+    TalkTurn { user: "Question 6", assistant: "Answer 6" },
+    TalkTurn { user: "Question 7", assistant: "Answer 7" },
+    TalkTurn { user: "Question 8", assistant: "Answer 8" },
+    TalkTurn { user: "Question 9", assistant: "Answer 9" },
+    TalkTurn { user: "Question 10", assistant: "Answer 10" },
+    TalkTurn { user: "Question 11", assistant: "Answer 11" },
+  ]
+  run main(customer: "ana", message: "What do I like?") as guest
+  task shorten returns "She is Ana, and likes tea."
+  task reply returns "Tea."
+  expect told reply "She is Ana, and likes tea."
+  expect !told reply "Question 9"
+  expect told reply "Question 10"
+}
+```
+
+`long_messages` is for a text that the task gives its agent: one in its goal, in a value or a file it
+reads, or said before. Here the letter has 7800 characters, and the clerk is sent:
+
+```text
+Answer the customer: Message summary: Ana's blue cup came broken.
+```
+
+- `as "Message summary: {summary}"` is what stands around a summary. Without it, a line of the engine
+  says that this is one. All three settings take it.
+- The texts of the program itself, those it `import`s among them, are read as they are written. What
+  such a text is given (`brief(letter)`) is summed up inside it.
+- Your checks, and whatever comes after the task, still have the whole text.
+
+`long_conversation` counts what a [session](ch12-01-memory.md) or a `history:` brings from earlier
+runs by itself, before the task begins. Here the talk had eleven turns: the first nine became one
+summary, and the last two stayed.
+
+The earlier turns come again with every message, and so would the question to `digest`. `reuse: 7d at
+most 500` keeps the last 500 summaries for a week, and the same text is not paid for twice (see [A
+result used again](ch12-03-notes.md#a-result-used-again-reuse)). For a talk that goes on for months, a
+session that is [`summarized`](ch12-01-memory.md) keeps one summary and adds to it.
+
+A summary is a model's work, and may drop what turns out to matter. For numbers
+that must be right, check the result against the tool's answer
+([`ensure`](ch06-02-ensure.md)).
+
 ## Agent inputs
 
 A program that writes for several shops wants one agent whose system prompt
@@ -251,7 +473,6 @@ agent writer(shop: Text, tone: Text = "warm") {
   key:         ANTHROPIC_API_KEY
   system:      "You write for the customers of {shop}. Your tone is {tone}."
   thinking:    off
-  temperature: 0.3
   max_tokens:  400
   max_turns:   4
   price { input: "1.00" output: "5.00" currency: USD }
@@ -372,7 +593,20 @@ main/thanks  (agent writer, attempt 1)
 
 Two things are worth seeing. The agent reads only what its task mentions: the
 goal names `name`, so `name` is all it is shown. And it is offered `calc`, the
-engine's own calculator, unless the task says `tools: []`.
+engine's own calculator, though the task names no tool:
+[what a task can say of its tools](ch06-01-tasks.md) tells when it is not.
+
+A value the goal names is shown whole, whatever the goal does with it. `"Tell {c.name} that the card ending in {c.card.last_chars(4)} has expired"`
+writes four digits in the goal, and sends all of the record `c` beside it, the whole card number too. What an agent must not read is left out before
+the task, by a name for the part it may:
+
+```leash,fragment
+let name = c.name
+let ending = c.card.last_chars(4)
+let note = task "Tell {name} that the card ending in {ending} has expired"
+```
+
+`leash explain` prints what is sent, and `leash analyze` warns where a goal cuts a text that is sent whole.
 
 ## House rules
 
@@ -518,6 +752,46 @@ and it compiles: the program may then act on `wish == "refund"`, because that
 word is the program's own. `spotlight: datamark` or `spotlight: delimit` on
 an agent marks the text from outside in what its model reads. Both are part
 of [Untrusted text and acting tools](ch08-02-untrusted.md).
+
+## `record: result`
+
+A run's journal holds what every agent was asked and what it said. That is how a run goes on after a
+crash, and how you find out later what happened. Some talk should not be written down: a patient's, a client's.
+An agent that says `record: result` leaves only what it hands in:
+
+*Listing 5-12b: an agent whose words are not kept (main.leash)*
+
+```leash
+type Mood = "calm" | "worried" | "in danger"
+
+agent listener { provider: local  model: hub::text::qwen_0_5b  record: result }
+
+main(said: Text pii) -> Mood {
+  agent: listener
+  mood: Mood = task hear {
+    goal: "How is this person? {said}"
+    ensure mood.exists
+  }
+  return mood
+}
+
+test "only the word is kept" {
+  run main(said: "I cannot sleep")
+  task hear returns "worried"
+  expect result == "worried"
+}
+```
+
+The journal says that `hear` began, how many turns it took and what they cost, which tools were called, and
+`"worried"`. The goal, the answers and what the tools were given and gave are not there.
+
+It costs two things. A task that was stopped in the middle begins again from its first turn, since there is nothing to
+take it up from. And for that reason such an agent has no tool that acts: the compiler refuses one,
+which would be called twice. Do that in a `call` after the task.
+
+The inputs of the run are the program's, and are kept: here, what the person said, on the first line. Mark them `pii` and
+give the policy `redact` and `keep journals` lines ([Protecting data](ch08-03-data.md)), or have the agent fetch the
+words itself, with a tool that reads.
 
 ## A policy for one agent
 

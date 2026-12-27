@@ -2,6 +2,8 @@
 //! contract over HTTP and a socket, on a real server, and the `remote`
 //! agent that speaks it from the other side.
 
+mod support_port;
+
 use leash::host::{Host, Msg, ToolSpec, TurnRequest};
 use leash::{Engine, LiveHost, Outcome, Program};
 use serde_json::{json, Value};
@@ -71,14 +73,36 @@ workflow answer(goal: Text, company: Text = "Nord", mood: Text = "calm") -> Text
 }
 
 type Said = "sent" | "not_yet"
+type Report { word: Said }
 
 workflow said() -> Text {
   expose "/said" as visitor { open: yes }
   access { decide: [owner] }
-  ask visitor -> s: Said { label: "Sent?" }
-  let out = "{s}"
+  ask visitor -> s: Report { label: "Sent?" }
+  let out = "{s.word}"
   ensure out.exists
   return out
+}
+
+// A caller who asks another run something, and has its answer in one request.
+type Ask { id: Text, n: Int }
+type Sum { id: Text, total: Int }
+signal asked: Ask
+signal summed: Sum
+
+workflow adds(a: Ask) -> Text {
+  on signal asked as owner
+  emit summed(Sum { id: a.id, total: a.n * 2 })
+  return "ok"
+}
+
+workflow double(n: Int) -> Int {
+  expose "/double" as visitor { open: yes }
+  access { run: [visitor]  decide: [owner] }
+  let id = uuid()
+  emit asked(Ask { id: id, n: n })
+  wait for signal summed where s.id == id timeout 20s -> s
+  return s?.total ?? 0
 }
 
 workflow staff(word: Text = "x") -> Text {
@@ -95,11 +119,7 @@ fn server() -> String {
     static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     URL.get_or_init(|| {
         std::env::set_var("EXPOSE_TEST_KEY", "s3cret");
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = support_port::free_port();
         let runs = scratch("runs");
         let program = accepted(DESK);
         std::thread::spawn(move || {
@@ -210,7 +230,7 @@ workflow quote(item: Text) -> Text {{
         ),
         (
             r#"expose "/quote" as visitor { open: yes colour: "red" }"#,
-            "an endpoint takes `describe`, `key`, `open`, `limit`, `origins` and `wait`, not `colour`",
+            "an endpoint takes `describe`, `key`, `signed_in`, `claims`, `introspect`, `open`, `limit`, `origins`, `wait`, `streams`, `a2a`, `ag_ui`, `mcp`, `page` and `files`, not `colour`",
         ),
         (
             r#"expose "/quote" as visitor { open: yes }
@@ -247,7 +267,7 @@ main() {
   ensure x.exists
   return x
 }"#,
-        "`expose` goes in a workflow of the file",
+        "`expose` and `route` go in a workflow of the file",
     );
     // A stranger gives values, not the program's workers.
     let staffed = |param: &str| {
@@ -310,7 +330,7 @@ fn an_endpoint_answers_over_http() {
             .map(|e| e["path"].as_str().unwrap().to_string())
             .collect()
     };
-    assert_eq!(paths(&index), ["/quote", "/said"]);
+    assert_eq!(paths(&index), ["/quote", "/said", "/double"]);
     let bearer = [("authorization", "Bearer s3cret")];
     let (_, index, _) = call(
         "GET",
@@ -318,7 +338,10 @@ fn an_endpoint_answers_over_http() {
         &bearer,
         None,
     );
-    assert_eq!(paths(&index), ["/quote", "/desk/answer", "/said", "/staff"]);
+    assert_eq!(
+        paths(&index),
+        ["/quote", "/desk/answer", "/said", "/double", "/staff"]
+    );
     // The card says what it takes and answers.
     let (code, card, _) = call("GET", &format!("{base}/quote"), &[], None);
     assert_eq!(code, 200);
@@ -377,6 +400,11 @@ fn an_endpoint_answers_over_http() {
             "has no input `nope`",
         ),
         (json!({"inputs": [1]}), "`inputs` is an object"),
+        // Sent bare, as another service would take them: told where they go.
+        (
+            json!({"item": "x"}),
+            "a workflow's inputs are sent under `inputs`",
+        ),
     ] {
         let (code, v, _) = call("POST", &format!("{base}/quote"), &[], Some(body));
         assert_eq!(code, 400, "{v}");
@@ -767,7 +795,8 @@ fn a_task_is_handed_to_a_remote_agent() {
         "{}",
         reasons(&journal)
     );
-    // One that asks its caller is asking a task, which cannot answer.
+    // One that asks its caller is asking a task that says nobody who
+    // answers.
     let (out, journal) = play(
         &caller(&base, "", "desk(\"Sud\", \"asking\")", "heard.exists"),
         "remote-asking.jsonl",
@@ -813,6 +842,73 @@ fn a_task_is_handed_to_a_remote_agent() {
     );
 }
 
+/// What the run on the other side asks is put to a workflow of this program:
+/// here to a person, while nothing of this program runs. The answer goes to
+/// the run that asked.
+#[test]
+fn what_a_remote_run_asks_is_answered() {
+    let base = server();
+    let asked = |reply: &str| {
+        caller(&base, "", "desk(\"Sud\", \"asking\")", "heard.exists").replace(
+            "    ensure heard.exists\n",
+            "    questions: reply(about: topic)\n    ensure heard.exists\n",
+        ) + reply
+    };
+    let play = |p: &Program, journal: &str| {
+        Engine::live(p)
+            .journal(journal)
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap()
+            .outcome
+    };
+    let p = accepted(&asked(
+        r#"
+type Sure = "approve" | "reject"
+workflow reply(question: Text, choices: List<Text>, about: Text) -> Text {
+  ensure choices == ["approve", "reject"]
+  ask owner -> said: Sure { label: "They ask" show: [question, about] }
+  return "{said}"
+}"#,
+    ));
+    let journal = scratch("remote-answered.jsonl");
+    let out = play(&p, &journal);
+    assert!(matches!(&out, Outcome::Waiting), "{out:?}");
+    let text = std::fs::read_to_string(&journal).unwrap();
+    let ask = (text.lines())
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|e| e["kind"] == "ask.waiting")
+        .unwrap();
+    let ask = ask["data"]["id"].as_str().unwrap_or("").to_string();
+    assert!(text.contains("Are you sure?"), "{text}");
+    leash::answer(&journal, &ask, "provide", Some(json!("approve")), "owner").unwrap();
+    let out = play(&p, &journal);
+    assert!(
+        matches!(&out, Outcome::Done(v) if v.as_str().is_some_and(|s| s.starts_with("Sud (asking) heard: "))),
+        "{out:?}\n{}",
+        reasons(&journal)
+    );
+    // One run there for the task, however often this side looked.
+    let turns = |j: &str| {
+        let text = std::fs::read_to_string(j).unwrap();
+        let of = |l: &&str| l.contains("\"kind\":\"agent.turn\"") && !l.contains("\"replayed\"");
+        text.lines().filter(of).count()
+    };
+    assert_eq!(turns(&journal), 2);
+    // An answer that is none it takes: said, and the run there is stopped.
+    let p = accepted(&asked(
+        r#"
+workflow reply(question: Text, about: Text) -> Text { return "perhaps" }"#,
+    ));
+    let journal = scratch("remote-perhaps.jsonl");
+    let out = play(&p, &journal);
+    assert!(matches!(&out, Outcome::Failed(_)), "{out:?}");
+    let why = reasons(&journal);
+    assert!(
+        why.contains("Are you sure?") && why.contains("was answered \\\"perhaps\\\""),
+        "{why}"
+    );
+}
+
 #[test]
 fn a_turn_asked_twice_begins_one_run() {
     let base = server();
@@ -830,6 +926,7 @@ fn a_turn_asked_twice_begins_one_run() {
     let mut turn = |key: &str| {
         (&mut host as &mut dyn Host)
             .turn(&TurnRequest {
+                conversation: None,
                 agent: &agent,
                 path: "main/ask_desk",
                 task: "ask_desk",
@@ -839,6 +936,7 @@ fn a_turn_asked_twice_begins_one_run() {
                 goal: "What do you know?",
                 reads: &[],
                 wants: &leash::ast::Type::Text,
+                asked: None,
                 messages: &messages,
                 tools: &tools,
                 inputs: &Value::Null,
@@ -847,7 +945,9 @@ fn a_turn_asked_twice_begins_one_run() {
                 given: &given,
                 key,
                 halt: &Default::default(),
+                begun: None,
                 media: &[],
+                same: Default::default(),
             })
             .unwrap()
     };
@@ -912,13 +1012,6 @@ main() {{
     );
     refused(
         &with(
-            r#"provider: http url: "https://desk.example.com/turn" timeout: 5m"#,
-            "",
-        ),
-        "`timeout` is how long a task waits for a `remote` agent's run",
-    );
-    refused(
-        &with(
             r#"provider: remote url: "https://desk.example.com/answer""#,
             "tools: [fetch]",
         ),
@@ -931,7 +1024,7 @@ main() {{
 }
 
 /// A caller's answer says which asking it answers (`n`, as `asks` lists it), as the owner's
-/// does: an answer late for its asking never answers the question asked again after it.
+/// does: an answer of another asking is refused, and so is one of the wrong shape.
 #[test]
 fn an_exposed_answer_names_its_asking() {
     let base = server();
@@ -945,35 +1038,42 @@ fn an_exposed_answer_names_its_asking() {
             "POST",
             &format!("{base}/said/runs/{id}/answers"),
             &[],
-            Some(json!({"ask": q, "n": n, "answer": "provide", "value": v})),
+            Some(json!({"ask": q, "n": n, "answer": "provide", "value": {"word": v}})),
         )
     };
     // An asking that is not open is refused, and nothing is recorded.
     let (code, v, _) = answer(1, "sent");
     assert_eq!(code, 409, "{v}");
-    // Outside the options: recorded, and asked again as asking 1.
+    // No report as the program has it: whoever gave it is told so, and the
+    // question stands as it stood.
     let (code, v, _) = answer(0, "maybe");
-    assert_eq!(code, 200, "{v}");
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        let (_, v, _) = call("GET", &format!("{base}/said/runs/{id}"), &[], None);
-        if v["asks"][0]["n"] == 1 {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "never asked again: {v}"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    let (code, v, _) = answer(0, "maybe");
-    assert_eq!((code, v["again"].clone()), (200, json!(true)), "{v}");
-    let (code, v, _) = answer(0, "sent");
-    assert_eq!(code, 409, "{v}");
+    assert_eq!(code, 400, "{v}");
+    let why = v["error"].as_str().unwrap_or("");
+    assert!(
+        why.starts_with("the question wants Report: Report.word: expected a Said"),
+        "{v}"
+    );
     let (_, still, _) = call("GET", &format!("{base}/said/runs/{id}"), &[], None);
-    assert_eq!(still["asks"][0]["n"], 1, "{still}");
-    let (code, v, _) = answer(1, "sent");
+    assert_eq!(still["asks"][0]["n"], 0, "{still}");
+    let (code, v, _) = answer(0, "sent");
     assert_eq!(code, 200, "{v}");
+    // Said twice, it is the same answer; another is late.
+    let (code, v, _) = answer(0, "sent");
+    assert_eq!((code, v["again"].clone()), (200, json!(true)), "{v}");
     let (_, done, _) = call("GET", &format!("{base}/said/runs/{id}?wait=5"), &[], None);
     assert_eq!(done["result"], "sent", "{done}");
+}
+
+/// A caller asks to be kept until the run is over or asks it something: a
+/// run that waits for another run is neither, and goes on while it waits.
+#[test]
+fn a_caller_is_kept_while_the_run_waits_for_another() {
+    let (code, run, _) = call(
+        "POST",
+        &format!("{}/double?wait=20", server()),
+        &[],
+        Some(json!({"inputs": {"n": 21}})),
+    );
+    assert_eq!((code, &run["state"]), (201, &json!("done")), "{run}");
+    assert_eq!(run["result"], 42, "{run}");
 }

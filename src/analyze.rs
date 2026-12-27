@@ -61,6 +61,26 @@ pub const CODES: &[(&str, &str)] = &[
     ("secret", "what looks like a key, written in the program"),
     ("open-door", "an endpoint anyone may call, with no limit"),
     ("clear-text", "a key sent over plain http"),
+    (
+        "idle-script",
+        "a script in a page, which no browser runs there",
+    ),
+    (
+        "open-input",
+        "text anyone may send reaches a tool that acts",
+    ),
+    (
+        "shown-whole",
+        "a goal shows a part of a value, and the agent reads all of it",
+    ),
+    (
+        "deprecated",
+        "what says of itself that it is on its way out, still used",
+    ),
+    (
+        "text-in-a-body",
+        "words of a call put into XML or JSON as they are",
+    ),
     ("undescribed", "an endpoint that does not say what it does"),
     ("untested", "a workflow no test plays"),
 ];
@@ -79,6 +99,38 @@ pub struct Report {
     /// The passes that could not be made, because of an error an earlier
     /// one found: what the program may still hold that nobody looked for.
     pub not_made: Vec<&'static str>,
+}
+
+/// The longest line shown whole. Of a longer one (a table, a file written by
+/// a program) a part is, around the place.
+const SHOWN: usize = 240;
+
+/// A line as it is shown, and what marks the place under it.
+fn marked(text: &str, column: usize, end: usize) -> (String, String) {
+    let line: Vec<char> = text
+        .trim_end()
+        .chars()
+        .map(|c| if c == '\t' { ' ' } else { c })
+        .collect();
+    let (at, long) = (column.saturating_sub(1), end.saturating_sub(column).max(1));
+    if line.len() <= SHOWN {
+        return (
+            line.into_iter().collect(),
+            " ".repeat(at) + &"^".repeat(long),
+        );
+    }
+    let from = at.saturating_sub(SHOWN / 3).min(line.len() - SHOWN);
+    let to = from + SHOWN;
+    let (before, after) = (
+        if from > 0 { "…" } else { "" },
+        if to < line.len() { "…" } else { "" },
+    );
+    let shown: String = line[from..to].iter().collect();
+    let room = to.saturating_sub(at).max(1);
+    (
+        format!("{before}{shown}{after}"),
+        " ".repeat(at - from + before.chars().count()) + &"^".repeat(long.min(room)),
+    )
 }
 
 impl Report {
@@ -123,16 +175,8 @@ impl Report {
             }
             out.push_str(&format!("  --> {}:{}:{}\n", d.file, d.line, d.column));
             if let Some(text) = self.line_of(&d.file, d.line) {
-                let shown: String = text
-                    .chars()
-                    .map(|c| if c == '\t' { ' ' } else { c })
-                    .collect();
-                out.push_str(&format!("{:>6} | {}\n", d.line, shown.trim_end()));
-                out.push_str(&format!(
-                    "       | {}{}\n",
-                    " ".repeat(d.column.saturating_sub(1)),
-                    "^".repeat(d.end_column.saturating_sub(d.column).max(1))
-                ));
+                let (shown, under) = marked(&text, d.column, d.end_column);
+                out.push_str(&format!("{:>6} | {shown}\n       | {under}\n", d.line));
             }
             out.push('\n');
         }
@@ -182,6 +226,10 @@ fn place(all: &str, line: usize, message: &str) -> (usize, usize, usize) {
     if let Some(at) = crate::fault::place(all, line, message) {
         return at;
     }
+    // Inside the expression it is about, where that is known.
+    if let Some(at) = crate::about::stretch(all, line, message) {
+        return in_stretch(all, at, message);
+    }
     let lines: Vec<&str> = all.lines().collect();
     let Some(first) = line.checked_sub(1).and_then(|i| lines.get(i)) else {
         return (line, 1, 2);
@@ -190,7 +238,8 @@ fn place(all: &str, line: usize, message: &str) -> (usize, usize, usize) {
         return (line, c, e);
     }
     // The block opened on the line: its lines, until its braces close.
-    let mut depth: i64 = 0;
+    // What is said of a test may be of any line under its `run`.
+    let mut depth: i64 = i64::from(message.starts_with("test \"") && !first.contains('{'));
     let mut end = line;
     for (i, text) in lines.iter().enumerate().skip(line - 1).take(80) {
         end = i + 1;
@@ -212,16 +261,59 @@ fn place(all: &str, line: usize, message: &str) -> (usize, usize, usize) {
     }
     // Each name the message quotes in turn, the first one first: the name
     // at fault comes before a suggestion (`did you mean ...`).
+    // A text that happens to hold it is not where it is named, unless
+    // nothing else is.
     for q in message.split('`').skip(1).step_by(2) {
-        let one = format!("`{q}`");
-        for (i, l) in lines.iter().enumerate().take(end).skip(line) {
-            if let Some((c, e)) = quoted(l, &one) {
-                return (i + 1, c, e);
+        let one = alone(q, message);
+        for in_texts in [false, true] {
+            for (i, l) in lines.iter().enumerate().take(end).skip(line) {
+                if let Some((c, e)) = quoted_where(l, &one, 0..l.len(), in_texts) {
+                    return (i + 1, c, e);
+                }
             }
         }
     }
     let (c, e) = span(first, message);
     (line, c, e)
+}
+
+/// What is said of a name that nobody declared.
+const UNKNOWN: &str = " is not defined here";
+
+/// The message as if it quoted this name alone.
+fn alone(q: &str, message: &str) -> String {
+    let of = if message.contains(UNKNOWN) {
+        UNKNOWN
+    } else {
+        ""
+    };
+    format!("`{q}`{of}")
+}
+
+/// The first name the message quotes that stands between these bytes of
+/// `all`, or what of it is on its first row.
+fn in_stretch(all: &str, (from, to): (usize, usize), message: &str) -> (usize, usize, usize) {
+    let mut rows = vec![];
+    let mut at = all[..from].rfind('\n').map_or(0, |i| i + 1);
+    let first = all[..at].matches('\n').count() + 1;
+    for row in all[at..].split_inclusive('\n') {
+        if at >= to {
+            break;
+        }
+        rows.push((at, row.trim_end()));
+        at += row.len();
+    }
+    for q in message.split('`').skip(1).step_by(2) {
+        for (i, (at, row)) in rows.iter().enumerate() {
+            let within = from.saturating_sub(*at)..(to - at).min(row.len());
+            if let Some((c, e)) = quoted_within(row, &alone(q, message), within) {
+                return (first + i, c, e);
+            }
+        }
+    }
+    let (at, row) = rows[0];
+    let column = |byte: usize| row[..byte - at].chars().count() + 1;
+    (first, column(from), column(to.min(at + row.len())))
 }
 
 /// The columns of the first name the message quotes that the line holds.
@@ -243,7 +335,71 @@ fn quoted(text: &str, message: &str) -> Option<(usize, usize)> {
 }
 
 fn quoted_in(text: &str, message: &str) -> Option<(usize, usize)> {
+    quoted_within(text, message, 0..text.len())
+}
+
+fn quoted_within(
+    text: &str,
+    message: &str,
+    within: std::ops::Range<usize>,
+) -> Option<(usize, usize)> {
+    let mut tries = [false, true].into_iter();
+    tries.find_map(|in_texts| quoted_where(text, message, within.clone(), in_texts))
+}
+
+/// What of a line is the words of a text, or of a remark: not the values
+/// that stand in a text (`"{name}"`).
+fn words_of(line: &str) -> Vec<std::ops::Range<usize>> {
+    let mut out = vec![];
+    let (mut from, mut depth, mut prev) = (None, 0, ' ');
+    for (i, c) in line.char_indices() {
+        match (from, c) {
+            (_, _) if prev == '\\' => {
+                prev = ' ';
+                continue;
+            }
+            (None, '"') if depth > 0 => {}
+            (None, '"') => from = Some(i),
+            (None, '/') if prev == '/' && depth == 0 => {
+                out.push(i..line.len());
+                return out;
+            }
+            (None, '}') if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    from = Some(i);
+                }
+            }
+            (None, '{') if depth > 0 => depth += 1,
+            (Some(at), '{') => {
+                out.push(at..i);
+                (from, depth) = (None, 1);
+            }
+            (Some(at), '"') => {
+                out.push(at..i);
+                from = None;
+            }
+            _ => {}
+        }
+        prev = c;
+    }
+    out.extend(from.map(|at| at..line.len()));
+    out
+}
+
+fn quoted_where(
+    text: &str,
+    message: &str,
+    within: std::ops::Range<usize>,
+    in_texts: bool,
+) -> Option<(usize, usize)> {
+    let texts = match in_texts {
+        true => vec![],
+        false => words_of(text),
+    };
     let word = |c: char| c.is_alphanumeric() || c == '_';
+    // `Cell { x: x }`: the name that nobody declared is the second.
+    let read = message.contains(UNKNOWN);
     let mut quoted = message.split('`').skip(1).step_by(2);
     let found = quoted.find_map(|q| {
         // `.push(...)` stands for a call the line writes with its values.
@@ -253,7 +409,12 @@ fn quoted_in(text: &str, message: &str) -> Option<(usize, usize)> {
             text.match_indices(t).find_map(|(at, _)| {
                 let before = text[..at].chars().next_back();
                 let after = text[at + t.len()..].chars().next();
-                let whole = !(t.starts_with(word) && before.is_some_and(word))
+                let field = text[at + t.len()..].starts_with(':');
+                let whole = !(read && field)
+                    && within.start <= at
+                    && at + t.len() <= within.end
+                    && !texts.iter().any(|r| r.contains(&at))
+                    && !(t.starts_with(word) && before.is_some_and(word))
                     && !(t.ends_with(word) && after.is_some_and(word));
                 whole.then(|| {
                     let col = text[..at].chars().count() + 1;
@@ -388,8 +549,26 @@ pub fn refusal(path: &str, compiler: &[String]) -> Report {
         .iter()
         .map(|d| (d.file.clone(), d.line, pass_of(d.code)))
         .collect();
+    // Nor is anything said of the values of a type that is not declared:
+    // what they can do is not known before it is.
+    let unknown: Vec<String> = report
+        .diagnostics
+        .iter()
+        .filter(|d| pass_of(d.code) == 0)
+        .filter_map(|d| d.message.split("type `").nth(1))
+        .filter_map(|rest| rest.split_once("` is not declared"))
+        .map(|(name, _)| name.to_string())
+        .collect();
+    let of_an_unknown = |d: &Diagnostic| {
+        d.message
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .any(|w| unknown.iter().any(|u| u == w))
+    };
     report.diagnostics.retain(|d| {
         let mine = pass_of(d.code);
+        if mine == 1 && of_an_unknown(d) {
+            return false;
+        }
         d.line == 0
             || !earlier
                 .iter()
@@ -422,16 +601,8 @@ impl Report {
                 .line_of(&d.file, d.line)
                 .filter(|t| !t.trim().is_empty())
             {
-                let shown: String = text
-                    .chars()
-                    .map(|c| if c == '\t' { ' ' } else { c })
-                    .collect();
-                out.push_str(&format!("{:>8} | {}\n", d.line, shown.trim_end()));
-                out.push_str(&format!(
-                    "         | {}{}\n",
-                    " ".repeat(d.column.saturating_sub(1)),
-                    "^".repeat(d.end_column.saturating_sub(d.column).max(1))
-                ));
+                let (shown, under) = marked(&text, d.column, d.end_column);
+                out.push_str(&format!("{:>8} | {shown}\n         | {under}\n", d.line));
             }
         }
         if !self.not_made.is_empty() && self.diagnostics.iter().any(|d| d.line > 0) {
@@ -608,25 +779,12 @@ fn read(path: &str) -> Report {
     // What a value is given to is settled first: past a refusal there,
     // nothing else can be read.
     let mut found: Vec<(&'static str, String)> = vec![];
-    // A schedule at a shift has its moments from there, as in the compiler.
-    found.extend(
-        crate::shift::settle(&mut file)
-            .into_iter()
-            .map(|e| ("rules", e)),
-    );
-    // The type of a turn of each session, before anything reads a type.
-    let mut linked = crate::memory::derive_types(&mut file);
-    linked.extend(crate::generic::prepare(&mut file));
-    if linked.is_empty() {
-        linked = crate::link::link(&mut file);
-    }
-    // What each agent holds its tasks to is written into them first, as the
-    // compiler does.
-    if linked.is_empty() {
-        linked = crate::house::apply(&mut file);
-    }
+    let mut aside = vec![];
+    let linked = crate::prepared(&mut file, &mut aside);
+    found.extend(aside.into_iter().map(|e| ("rules", e)));
     let mut broke = false;
     if linked.is_empty() {
+        crate::about::begin();
         let rules = crate::check::check(&file);
         let sound = rules.is_empty();
         found.extend(rules.into_iter().map(|e| ("rules", e)));
@@ -757,9 +915,9 @@ struct Item {
     to: usize,
 }
 
-const ITEMS: [&str; 18] = [
+const ITEMS: [&str; 19] = [
     "workflow", "agent", "type", "enum", "rule", "fn", "tools", "api", "db", "signal", "handlers",
-    "task", "test", "eval", "policy", "team", "use", "import",
+    "task", "test", "eval", "policy", "team", "use", "import", "trial",
 ];
 
 fn last(name: &str) -> &str {
@@ -933,6 +1091,30 @@ pub fn columns(text: &str, message: &str) -> (usize, usize) {
     span(text, message)
 }
 
+/// `c.card`: a value and its fields, as they are written.
+fn path_of(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Var(v) => Some(v.clone()),
+        Expr::Field(of, name) => Some(format!("{}.{name}", path_of(of)?)),
+        _ => None,
+    }
+}
+
+/// `c.card.last_chars(4)`: what a part is taken of, and by what: the methods
+/// that are there to show less of a text than all of it.
+fn cut_from(e: &Expr) -> Option<(String, String)> {
+    match e {
+        Expr::Call(of, name, _) => match name.as_str() {
+            "last_chars" | "first_chars" | "sha256" | "sha384" | "sha512" | "sha1" | "md5" => {
+                Some((path_of(of)?, name.clone()))
+            }
+            _ => cut_from(of),
+        },
+        Expr::Field(of, _) => cut_from(of),
+        _ => None,
+    }
+}
+
 fn constant(e: &Expr) -> bool {
     match e {
         Expr::Lit(_) => true,
@@ -941,6 +1123,16 @@ fn constant(e: &Expr) -> bool {
         Expr::Not(x) | Expr::Neg(x) => constant(x),
         _ => false,
     }
+}
+
+/// A script a page holds. One that is data, not a program, is read by who
+/// looks for it.
+fn idle_script(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    low.match_indices("<script").any(|(i, _)| {
+        let tag = low[i..].split('>').next().unwrap_or("");
+        !tag.contains("json")
+    })
 }
 
 /// What looks like a key someone pasted: the marks the well-known ones
@@ -1015,6 +1207,144 @@ type Found = (
     String,
 );
 
+/// What says of itself `Deprecated: ...`, wherever the program still names
+/// it: not where it is declared, nor in a test, which plays it as long as it
+/// is there.
+fn going(f: &ast::File, srcs: &[Option<Src>], files: &[String], out: &mut Vec<Found>) {
+    struct Going<'a> {
+        kind: &'a str,
+        name: &'a str,
+        /// The set of a tool.
+        set: Option<&'a str>,
+        /// The file and the words of its declaration.
+        idx: usize,
+        own: (usize, usize),
+        says: String,
+    }
+    let mut all: Vec<Going> = vec![];
+    for (idx, s) in srcs.iter().enumerate() {
+        let Some(s) = s else { continue };
+        let lines: Vec<String> = s.text.lines().map(String::from).collect();
+        for i in &s.items {
+            if i.name.is_empty() || ["test", "use", "import", "policy"].contains(&&*i.kind) {
+                continue;
+            }
+            let doc = crate::doc::doc_above(&lines, s.toks[i.from].line);
+            if let Some(says) = doc.and_then(|d| crate::doc::going(&d)) {
+                all.push(Going {
+                    kind: &i.kind,
+                    name: &i.name,
+                    set: None,
+                    idx,
+                    own: (i.from, i.to),
+                    says,
+                });
+            }
+        }
+    }
+    for e in &f.tools {
+        let idx = e.line / crate::FILE_SPAN;
+        let Some(Some(s)) = srcs.get(idx) else {
+            continue;
+        };
+        let own = s.item(&["tools", "api", "db"], &e.name);
+        let own = own.map_or((0, 0), |i| (i.from, i.to));
+        for t in e.apis.iter().chain(&e.contracts) {
+            if let Some(says) = crate::doc::going(&t.describe) {
+                all.push(Going {
+                    kind: "tool",
+                    name: last(&t.name),
+                    set: Some(last(&e.name)),
+                    idx,
+                    own,
+                    says,
+                });
+            }
+        }
+    }
+    // The name of a file as a module: `tasks` for `tasks.leash`, and for
+    // `tasks/main.leash`.
+    let module = |idx: usize| {
+        let path = std::path::Path::new(files.get(idx).map_or("", String::as_str));
+        let of = |p: Option<&std::ffi::OsStr>| p.and_then(|n| n.to_str()).map(String::from);
+        match of(path.file_stem()).as_deref() {
+            Some("main") => of(path.parent().and_then(|p| p.file_name())),
+            other => other.map(String::from),
+        }
+    };
+    for g in &all {
+        let home = module(g.idx);
+        for (idx, s) in srcs.iter().enumerate() {
+            let Some(s) = s else { continue };
+            // Its short name says it in its own file; a tool's does in all.
+            let here = idx == g.idx || g.set.is_some();
+            let mut n = 0;
+            for (k, t) in s.toks.iter().enumerate() {
+                let Tok::Ident(word) = &t.tok else { continue };
+                if last(word) != g.name || idx == g.idx && (g.own.0..g.own.1).contains(&k) {
+                    continue;
+                }
+                let before = k.checked_sub(1).map(|b| &s.toks[b].tok);
+                let after = s.toks.get(k + 1).map(|t| &t.tok);
+                let named = match before {
+                    Some(Tok::Sym("." | "?.")) => {
+                        let of = k.checked_sub(2).map(|b| &s.toks[b].tok);
+                        matches!((of, g.set), (Some(Tok::Ident(of)), Some(set)) if last(of) == set)
+                    }
+                    Some(Tok::Ident(w)) => w != "let",
+                    _ => true,
+                };
+                // A type is no field, input or `let`.
+                let value = g.name.starts_with(char::is_lowercase);
+                let named = named && !(value && matches!(after, Some(Tok::Sym(":" | "="))));
+                let mut path = word.rsplit("::").skip(1);
+                let its = match path.next() {
+                    Some(of) => home.as_deref() == Some(of),
+                    None => here,
+                };
+                let within = |i: &&Item| (i.from..i.to).contains(&k);
+                let around = s.items.iter().find(within);
+                let played = around.is_some_and(|i| ["test", "eval", "use"].contains(&&*i.kind));
+                // A value of the same name, there: `let length = 3`.
+                let called = matches!(after, Some(Tok::Sym("(")))
+                    || matches!(before, Some(Tok::Ident(w)) if ["run", "call", "by"].contains(&&**w));
+                let own = |i: &Item| {
+                    value
+                        && (i.from..i.to.min(s.toks.len())).any(|j| {
+                            let is = |t: Option<&Token>, all: &[&str]| match t.map(|t| &t.tok) {
+                                Some(Tok::Sym(x)) => all.contains(x),
+                                Some(Tok::Ident(x)) => all.contains(&&**x),
+                                _ => false,
+                            };
+                            matches!(&s.toks[j].tok, Tok::Ident(n) if n == g.name)
+                                && (is(s.toks.get(j + 1), &[":"])
+                                    || is(s.toks.get(j.wrapping_sub(1)), &["let", "for", "->"]))
+                        })
+                };
+                if !named || !its || played || !called && around.is_some_and(own) {
+                    continue;
+                }
+                let more = match g.says.as_str() {
+                    "" => String::new(),
+                    says => format!(": {says}"),
+                };
+                n += 1;
+                out.push((
+                    idx * crate::FILE_SPAN + t.line,
+                    Some(s.columns(t)),
+                    Severity::Warning,
+                    "deprecated",
+                    format!("{} `{}` is on its way out{more}", g.kind, g.name),
+                ));
+                // One name in hundreds of places is told often enough.
+                if n == 50 {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 fn lints(f: &ast::File, report: &mut Report) {
     let srcs: Vec<Option<Src>> = report.sources.iter().map(|s| Src::read(s)).collect();
     let at = |n: usize| (n / crate::FILE_SPAN, n % crate::FILE_SPAN);
@@ -1030,6 +1360,47 @@ fn lints(f: &ast::File, report: &mut Report) {
             .map(|s| s.uses(last(name), 0, s.toks.len()))
             .sum()
     };
+    for (line, why) in &f.looser {
+        out.push((
+            *line,
+            None,
+            Severity::Warning,
+            "looser-than-schema",
+            why.clone(),
+        ));
+    }
+    // A text that is XML or JSON, with the words of a call in it.
+    for (t, m) in f.made().filter(|(_, m)| m.header.is_none()) {
+        let media = t.media.as_deref().unwrap_or("").to_ascii_lowercase();
+        let Some(ast::Expr::Str(parts)) = f.rule(&m.rule).map(|r| &r.body) else {
+            continue;
+        };
+        let begins = match parts.first() {
+            Some(ast::Part::Lit(s)) => s.trim_start(),
+            _ => "",
+        };
+        let (what, sign, way, xml) = if media.contains("xml") || begins.starts_with('<') {
+            ("XML", "<", ".escape_html", " as xml \"note\"")
+        } else if media.contains("json") || begins.starts_with('{') {
+            ("JSON", "\"", ".to_json", "")
+        } else {
+            continue;
+        };
+        for p in parts {
+            let ast::Part::Expr(ast::Expr::Var(n)) = p else {
+                continue;
+            };
+            if (t.inputs.iter()).any(|(i, ty)| i == n && matches!(f.solid(ty), ast::Type::Text)) {
+                out.push((
+                    m.line,
+                    None,
+                    Severity::Warning,
+                    "text-in-a-body",
+                    format!("tool `{}`: `{{{n}}}` goes into {what} as it is, and one that holds `{sign}` changes what is said: `{{{n}{way}}}`, or a body that is a record (`body {{ {n}: {n} }}{xml}`), which writes each value as it must be", t.name),
+                ));
+            }
+        }
+    }
     let mut declared: Vec<(usize, &str, String)> = vec![];
     for d in &f.fns {
         match &d.method {
@@ -1047,13 +1418,8 @@ fn lints(f: &ast::File, report: &mut Report) {
             )),
         }
     }
-    // The rule a tool's `require` is made into is asked by the tool.
-    let required: HashSet<&str> = f
-        .tools
-        .iter()
-        .flat_map(|e| e.apis.iter().chain(&e.contracts))
-        .flat_map(|t| t.guards.iter().map(|g| g.rule.as_str()))
-        .collect();
+    // The rule a `require` is made into is asked by its tool, or its type.
+    let required = f.inner_rules();
     for d in f
         .rules
         .iter()
@@ -1065,7 +1431,16 @@ fn lints(f: &ast::File, report: &mut Report) {
             format!("rule `{}` is never asked", last(&d.name)),
         ));
     }
-    for d in f.types.iter().filter(|d| d.origin.is_none()) {
+    // A turn of a `session` has a type that the engine writes.
+    let made = |d: &crate::ast::TypeDecl| f.sessions.iter().any(|s| s.line == d.line);
+    // One that came with another out of a schema is named by that schema.
+    let brought = |d: &crate::ast::TypeDecl| {
+        d.from.is_some()
+            && f.types.iter().any(|t| {
+                t.line == d.line && t.name != d.name && last(&d.name).starts_with(last(&t.name))
+            })
+    };
+    for d in (f.types.iter()).filter(|d| d.origin.is_none() && !made(d) && !brought(d)) {
         let what = if d.variants.is_empty() {
             "type"
         } else {
@@ -1078,6 +1453,13 @@ fn lints(f: &ast::File, report: &mut Report) {
         ));
     }
     for d in &f.agents {
+        // One a trial tries takes the place of another.
+        if f.trials
+            .iter()
+            .any(|t| t.tries.iter().any(|(n, _)| n == &d.name))
+        {
+            continue;
+        }
         // A program's one agent does the tasks no agent is named for: it
         // is written once and works all the same.
         fn works_in(steps: &[ast::Step], name: &str) -> bool {
@@ -1141,6 +1523,12 @@ fn lints(f: &ast::File, report: &mut Report) {
         }
     }
 
+    going(f, &srcs, &report.files, &mut out);
+
+    let paged = crate::endpoint::routes(f)
+        .iter()
+        .any(|(_, r)| r.reply == ast::Reply::Html);
+
     // An input nothing reads, and a `let` nothing reads.
     let in_texts = |name: &str| f.texts.iter().any(|t| words(&t.content).any(|w| w == name));
     let mut inputs = |line: usize,
@@ -1186,7 +1574,15 @@ fn lints(f: &ast::File, report: &mut Report) {
         // A workflow that hears a signal takes it as its first input,
         // read or not.
         let skip = usize::from(!w.body.listens.is_empty());
-        inputs(w.line, kinds, &w.name, what, &w.params, skip);
+        // A page for a conversation names it, also to one that answers each
+        // message on its own.
+        let page = w.body.exposes.iter().any(|e| e.chat || e.ag_ui);
+        let read = w.params.iter().skip(skip);
+        let read: Vec<ast::Param> = read
+            .filter(|p| !page || p.name != "thread")
+            .cloned()
+            .collect();
+        inputs(w.line, kinds, &w.name, what, &read, 0);
     }
     for d in &f.fns {
         inputs(
@@ -1260,6 +1656,33 @@ fn lints(f: &ast::File, report: &mut Report) {
                         Severity::Warning,
                         "unused",
                         format!("`{name}` is given a value and never read"),
+                    ));
+                }
+            }
+        }
+        // A script written in a page: its browser is told to run none but
+        // those the route names.
+        if paged {
+            let idle = |d: &&ast::FnDecl| match &d.body.value {
+                Expr::Str(parts) => parts
+                    .iter()
+                    .any(|p| matches!(p, ast::Part::Lit(t) if idle_script(t))),
+                _ => false,
+            };
+            let brought = f.fns.iter().filter(idle).map(|d| at(d.line));
+            let brought: Vec<usize> = brought.filter(|(i, _)| *i == idx).map(|l| l.1).collect();
+            for t in &s.toks {
+                let here = matches!(&t.tok, Tok::Str(text) if idle_script(text));
+                let from =
+                    matches!(&t.tok, Tok::Ident(w) if w == "import") && brought.contains(&t.line);
+                if here || from {
+                    let (n, cols) = word_at(idx, s, t);
+                    out.push((
+                        n,
+                        cols,
+                        Severity::Warning,
+                        "idle-script",
+                        "no script written in a page runs: keep it in a file of its own (`import \"page.js\" as page_js`) and name it in the route, `scripts: [page_js]`".to_string(),
                     ));
                 }
             }
@@ -1407,7 +1830,7 @@ fn lints(f: &ast::File, report: &mut Report) {
         let mut all = vec![];
         loops(&w.body.steps, &mut all);
         for r in all {
-            for t in crate::unsaid::told_unsaid(r) {
+            for t in crate::unsaid::told_unsaid(f, r) {
                 out.push((
                     t.line,
                     None,
@@ -1435,14 +1858,24 @@ fn lints(f: &ast::File, report: &mut Report) {
         )
     });
     if !said_limit {
-        fn open<'a>(steps: &'a [ast::Step], out: &mut Vec<&'a ast::Repeat>) {
+        // Which of the two it is, its line and its steps.
+        type Open<'a> = (bool, usize, Vec<&'a [ast::Step]>);
+        fn open<'a>(steps: &'a [ast::Step], out: &mut Vec<Open<'a>>) {
             for s in steps {
                 match s {
                     ast::Step::Repeat(r) => {
                         if r.unbounded {
-                            out.push(r);
+                            out.push((false, r.line, vec![r.steps.as_slice()]));
                         }
                         open(&r.steps, out);
+                    }
+                    ast::Step::Stages(g) => {
+                        if g.most.is_none() && g.circles() {
+                            out.push((true, g.line, s.blocks()));
+                        }
+                        for one in &g.list {
+                            open(&one.steps, out);
+                        }
                     }
                     ast::Step::Workflow(w) => open(&w.body.steps, out),
                     other => {
@@ -1466,17 +1899,76 @@ fn lints(f: &ast::File, report: &mut Report) {
         for w in f.workflows.iter().filter(|w| !w.from_task) {
             let mut all = vec![];
             open(&w.body.steps, &mut all);
-            for r in all {
-                if spends(&r.steps) && w.body.budget.is_none() {
+            for (stages, line, steps) in all {
+                if steps.iter().any(|s| spends(s)) && w.body.budget.is_none() {
+                    let (what, n) = match stages {
+                        true => ("these `stages` can come back to one another with no `at most`, and call", "at most"),
+                        false => ("this `repeat until` has no `up to` and calls", "up to"),
+                    };
+                    let rounds = if stages { "stages" } else { "rounds" };
                     out.push((
-                        r.line,
+                        line,
                         None,
                         Severity::Hint,
                         "unbounded",
-                        "this `repeat until` has no `up to` and calls a model, a tool or a person: the engine stops it at 1000 rounds and 1000 model turns; say what you want with `limit rounds`, `limit turns` or `limit money` in the policy, or `up to` here".to_string(),
+                        format!("{what} a model, a tool or a person: the engine stops it at 1000 {rounds} and 1000 model turns; say what you want with `limit rounds`, `limit turns` or `limit money` in the policy, or `{n}` here"),
                     ));
                 }
             }
+        }
+    }
+
+    // What comes in by a door that is open to anyone, and where it goes.
+    for (line, said) in crate::taint::from_anyone(f) {
+        out.push((
+            line,
+            None,
+            Severity::Warning,
+            "open-input",
+            format!("{said}. Mark the input `untrusted`, and the compiler holds it as it holds a web page; or narrow it to a choice type, or say who may call"),
+        ));
+    }
+
+    // `ends in {card.last_chars(4)}`: the goal says four digits, and the
+    // agent reads the whole number beside it.
+    for t in crate::memory::tasks(f).into_iter().filter(|t| !t.exact) {
+        let said: Vec<&Expr> = (t.goal.iter())
+            .filter_map(|p| match p {
+                ast::Part::Expr(e) => Some(e),
+                ast::Part::Lit(_) => None,
+            })
+            .collect();
+        let whole = |of: &str| said.iter().any(|e| path_of(e).as_deref() == Some(of));
+        for e in &said {
+            let Some((of, cut)) = cut_from(e).filter(|(of, _)| !whole(of)) else {
+                continue;
+            };
+            let (idx, row) = at(t.line);
+            let Some(Some(s)) = srcs.get(idx) else {
+                continue;
+            };
+            let call = format!(".{cut}(");
+            let holds = |t: &&Token| {
+                t.line >= row && matches!(&t.tok, Tok::Str(raw) if raw.contains(&call))
+            };
+            let Some(tok) = s.toks.iter().find(holds) else {
+                continue;
+            };
+            let (line, cols) = word_at(idx, s, tok);
+            let root = of.split('.').next().unwrap_or(&of);
+            let nor = match root == of {
+                true => String::new(),
+                false => format!(" (and so for whatever else it says of `{root}`)"),
+            };
+            out.push((
+                line,
+                cols,
+                Severity::Warning,
+                "shown-whole",
+                format!(
+                    "the goal shows a part of `{of}`, and the agent reads all of `{root}` beside it: give the part a name before the task, `let part = {of}.{cut}(...)`, and write `{{part}}` in the goal{nor}"
+                ),
+            ));
         }
     }
 
@@ -1495,7 +1987,7 @@ fn lints(f: &ast::File, report: &mut Report) {
                 ),
             ));
         }
-        if e.describe.is_none() {
+        if crate::endpoint::described(w, e).is_none() {
             out.push((
                 e.line,
                 None,
@@ -1504,6 +1996,21 @@ fn lints(f: &ast::File, report: &mut Report) {
                 format!(
                     "`{}` does not say what it does: a caller reads `describe` on its card",
                     e.path
+                ),
+            ));
+        }
+    }
+    for (w, r) in crate::endpoint::routes(f) {
+        if r.door.open && r.door.limit.is_none() {
+            out.push((
+                r.door.line,
+                None,
+                Severity::Warning,
+                "open-door",
+                format!(
+                    "`{}` is open to anyone and has no `limit`: nothing bounds what a caller may have workflow `{}` begin",
+                    r.door.path,
+                    last(&w.name)
                 ),
             ));
         }
@@ -1517,7 +2024,7 @@ fn lints(f: &ast::File, report: &mut Report) {
         else {
             continue;
         };
-        if a.key.is_some() && !near(host) {
+        if (a.key.is_some() || a.door.is_some()) && !near(host) {
             out.push((
                 a.line,
                 None,
@@ -1548,21 +2055,24 @@ fn lints(f: &ast::File, report: &mut Report) {
             ));
         }
     } else {
-        let names: HashSet<&str> = f.workflows.iter().map(|w| last(&w.name)).collect();
+        // An agent that has a workflow sum up for it plays that, too.
+        let sums = |a: &&ast::AgentDecl| crate::condense::of(a).next().is_some();
+        let sums = f.agents.iter().filter(sums).map(|a| last(&a.name));
+        let names = f.workflows.iter().map(|w| last(&w.name));
+        let names: HashSet<&str> = names.chain(sums).collect();
         let mut played: Vec<String> = f
             .tests
             .iter()
+            .flat_map(ast::TestDecl::plays)
             .map(|t| last(&t.workflow).to_string())
             .collect();
         let mut i = 0;
         while i < played.len() {
             let name = played[i].clone();
             for s in srcs.iter().flatten() {
-                for item in s
-                    .items
-                    .iter()
-                    .filter(|it| matches!(it.kind.as_str(), "workflow" | "task") && it.name == name)
-                {
+                for item in s.items.iter().filter(|it| {
+                    matches!(it.kind.as_str(), "workflow" | "task" | "agent") && it.name == name
+                }) {
                     for t in &s.toks[item.from..item.to.min(s.toks.len())] {
                         if let Tok::Ident(n) = &t.tok {
                             if names.contains(last(n)) && !played.iter().any(|p| p == last(n)) {

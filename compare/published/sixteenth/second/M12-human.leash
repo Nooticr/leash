@@ -1,0 +1,88 @@
+// M12: where people come in: an observer of a group chat (optional), a reviewer whose no goes back to the maker (feedback),
+// a gate that has to be passed (approval), a person at the end of a failure (escalation), and a yes for risky calls only.
+use roles { owner, reviewer, observer }
+api shop { url: "http://127.0.0.1:21601"  tool refund(order: Text, cents: Int) -> Text once by order post "/refunds" "Pays money back." }
+policy { rule refunds for shop.refund { auto when cents <= 2000  ask owner when cents <= 50000  never otherwise } }
+
+agent maker { provider: http  url: "http://127.0.0.1:21602/turn" }
+agent doubter from maker { system: "You doubt." }
+type Review { fine: Bool, change: Text }
+type Said { who: Text, text: Text }
+
+workflow group(topic: Text) -> List<Said> {
+  access { run: [owner]  watch: [owner, observer] }
+  on fail { retry 1  ask owner "The group is stuck on {topic}: {failure_reason}" { retry | provide | abort } }
+  last = repeat until round == 2 {
+    let before = previous(now) ?? []
+    task speak_a -> a: Text { by: maker  goal: "Say your view on {topic}. Until now: {before}"  ensure a.words <= 40 }
+    task speak_b -> b: Text { by: doubter  goal: "Answer {a}"  ensure b.words <= 40 }
+    // optional: the observer may add a word, and nobody waits long for it
+    word = race { ask observer -> w: Text? { label: "Anything to add?"  show: b }  yield w } or { wait 10m  yield none }
+    let now = before + [Said { who: "a", text: a }, Said { who: "b", text: b }] + if word == none { [] } else { [Said { who: "observer", text: word }] }
+    yield now
+  }
+  return last
+}
+
+main(topic: Text, order: Text = "A-1", cents: Int = 1500) -> Text {
+  access { run: [owner] }
+  agent: maker
+  on fail { retry 1  ask owner "It does not come to a letter" { retry | provide | abort } }
+  run group(topic) -> talk
+  letter = repeat up to 3 until r.fine {
+    task draft -> text: Text { goal: "A letter on {topic} out of {talk}. The reviewer wants: {previous(r)?.change ?? "(nothing yet)"}"  ensure text.words <= 100 }
+    ask reviewer -> r: Review { label: "Is it right? If not, what must change?"  show: text  ensure r.fine || r.change != "" else "Say what to change" }
+    yield text
+  }
+  ask owner -> go: Approval { label: "Send it?"  show: letter }
+  task settle -> done: Text { goal: "Refund {cents} cents of {order}"  tools: [refund(order: order, cents: cents)]  requires: [refund]  ensure done.words <= 20 }
+  return "{letter} / {done}"
+}
+
+test "feedback loops back, the gate is passed, a small refund goes out alone" {
+  run main(topic: "tea") as owner
+  task speak_a returns "Tea is good."
+  task speak_b returns "Is it?"
+  answer w with provide "Ask the growers." as observer
+  later 10m
+  task draft when round == 1 returns "Tea."
+  answer r with provide { fine: false, change: "say who grows it" } as reviewer
+  task draft when round == 2 returns "Tea, grown by Ana."
+  answer r with provide { fine: true, change: "" } as reviewer
+  answer go with approve as owner
+  task settle calls refund() returns "refunded"
+  tool refund returns "ok"
+  expect told draft "say who grows it"
+  expect told draft "Ask the growers."
+  expect result == "Tea, grown by Ana. / refunded"
+}
+test "a no at the gate stops it" {
+  run main(topic: "tea") as owner
+  task speak_a returns "Tea is good."
+  task speak_b returns "Is it?"
+  later 10m
+  later 10m
+  task draft returns "Tea."
+  answer r with provide { fine: true, change: "" } as reviewer
+  answer go with reject "not this week" as owner
+  expect !called refund
+  expect failed "not this week"
+}
+test "a large refund waits for the owner, and an agent that fails is helped by a person" {
+  run main(topic: "tea", cents: 9000) as owner
+  task speak_a when round == 1 fails "500 down"
+  task speak_a when round == 2 returns "Still tea."
+  answer speak_a with provide "Tea it is." as owner
+  task speak_b returns "Is it?"
+  later 10m
+  later 10m
+  task draft returns "Tea."
+  answer r with provide { fine: true, change: "" } as reviewer
+  answer go with approve as owner
+  task settle calls refund() returns "refunded"
+  answer settle with approve as owner
+  tool refund returns "ok"
+  expect told speak_b "Tea it is."
+  expect called refund(cents: 9000)
+  expect result == "Tea. / refunded"
+}

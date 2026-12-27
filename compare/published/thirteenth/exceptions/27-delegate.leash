@@ -1,0 +1,73 @@
+// 27 Delegation (Chief Accountant's outstanding work to the assistant before going on leave),
+// 31 (from one worker to another), and what `assign` does and does not do.
+use roles { boss }
+
+type Item { id: Text, what: Text }
+
+agent chief { provider: http  url: "http://agent.invalid" }
+agent assistant { provider: http  url: "http://agent.invalid" }
+
+queue books: Item by id owned by chief
+queue help: Item by id owned by assistant
+queue pool: Item by id
+
+// All that is on the chief's list and not begun goes to the assistant.
+workflow leave(ids: List<Text>) -> Text {
+  agent: chief
+  for id in ids {
+    let s = books.status(id)
+    if s.state == "ready" {
+      hand books Item { id: id, what: "handed on" } to help within 1d done within 3d else notify boss "{id} was not taken"
+    }
+  }
+  return "gone"
+}
+
+// The same by taking each.
+workflow leave_all() -> Text {
+  agent: chief
+  for b in books.ready { hand books b to help within 1d done within 3d else notify boss "{b.id} was not taken" }
+  return "gone"
+}
+
+workflow assist() -> Text {
+  agent: assistant
+  let did = for h in help.ready { close help h done  yield "{h.id} {h.what}" }
+  return did.join(", ")
+}
+
+// An item of the pool assigned to the assistant.
+workflow give(id: Text) -> Text {
+  agent: chief
+  mark pool Item { id: id, what: "-" } assign assistant
+  return "given"
+}
+
+workflow chief_takes() -> Text {
+  agent: chief
+  let did = for h in pool.ready { close pool h done  yield h.id }
+  return did.join(", ")
+}
+
+test "27: what the chief has not begun is taken by the assistant" {
+  given queue books has [{ id: "vat", what: "VAT return" }, { id: "pay", what: "payroll", state: "done" }]
+  run leave(ids: ["vat", "pay"]) as boss
+  expect books.filter(b => b.id == "vat").first.stage == "handed to help"
+  run assist() as boss
+  expect result == "vat handed on"
+}
+
+test "27: all of it, taken one by one" {
+  given queue books has [{ id: "vat", what: "VAT return" }, { id: "pay", what: "payroll" }]
+  run leave_all() as boss
+  run assist() as boss
+  expect result == "vat VAT return, pay payroll"
+}
+
+test "assign does not keep the others from taking it" {
+  given queue pool has [{ id: "a", what: "x" }]
+  run give(id: "a") as boss
+  expect pool.first.assignee == "assistant"
+  run chief_takes() as boss
+  expect result == "a"
+}

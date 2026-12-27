@@ -1,0 +1,42 @@
+use roles { owner }
+type Reading { bpm: Int, temp: Number }
+signal reading: Reading
+signal door: Text
+
+workflow each_two(n: Int = 0) -> Text {
+  schedule every 1m as owner
+  return "beat"
+}
+workflow nine() -> Text {
+  schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner
+  return "good morning"
+}
+/// `after`: a delay after the end of the one before
+workflow after_each(n: Int = 1) -> Text {
+  schedule at start as owner
+  wait 2s
+  begin again(n: n + 1)
+}
+/// `on … one`
+workflow on_one(r: Reading) -> Text {
+  on signal reading as owner skip r when r.temp <= 38
+  let who = received.first
+  return "{r.temp} {who?.id ?? "?"} by {who?.by ?? "?"} at {who?.at ?? "?"}"
+}
+/// `on … any` of two
+workflow on_any_a(r: Reading) -> Text {
+  on signal reading as owner
+  run handle("reading {r.bpm}") -> x
+  return x
+}
+workflow on_any_b(d: Text) -> Text {
+  on signal door as owner
+  run handle("door {d}") -> x
+  return x
+}
+workflow handle(what: Text) -> Text { return "handled {what}" }
+
+test "one" {
+  run on_one(r: Reading { bpm: 60, temp: 39 }) as owner
+  expect result.starts_with("39 reading-test-1")
+}

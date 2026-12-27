@@ -1,0 +1,75 @@
+// E17 Message Expiration. A queue item has a date it is `due`, not one it expires: what follows is written by hand.
+use roles { owner, sender, admin }
+
+type Quote { id: Text, symbol: Text, price: Int }
+type Late  { id: Text, from: Text, message: Quote }
+
+signal quote_expired: Quote
+queue quotes: Quote by id
+queue dead: Late by id for admin
+
+// the sender says how long the message is viable: `due in`, and a signal when that is over
+workflow send(q: Quote) -> Text {
+  access { run: [owner, sender] }
+  add quotes q "new" due in 30m else emit quote_expired(q)
+  return "sent"
+}
+
+// the messaging system's part, written here: the message is pulled off the shelf
+workflow expire(q: Quote) -> Text {
+  on signal quote_expired as owner
+  let s = quotes.status(q.id)
+  if s.state == "ready" {
+    close quotes q blocked "expired"
+    add dead Late { id: q.id, from: "quotes", message: q } "expired"
+    return "expired"
+  }
+  return "too late: {s.state}"
+}
+
+// the receiver's part: what is past its date is thrown away
+workflow receive() -> List<Text> {
+  got = for q in quotes.ready limit 10 {
+    if q.overdue {
+      close quotes q blocked "expired"
+      add dead Late { id: q.id, from: "quotes", message: Quote { id: q.id, symbol: q.symbol, price: q.price } } "expired"
+    } else { close quotes q done  yield q.id }
+  }
+  return got
+}
+
+test "in time" {
+  run send(q: Quote { id: "q1", symbol: "ABC", price: 100 }) as sender
+  later 20m
+  run receive() as owner
+  expect result == ["q1"]
+}
+
+test "too late, and a receiver that looks at the date throws it away" {
+  run send(q: Quote { id: "q1", symbol: "ABC", price: 100 }) as sender
+  later 40m
+  run receive() as owner
+  expect result == []
+  expect quotes.first.state == "blocked"
+  expect dead.first.id == "q1"
+}
+
+test "the shelf is cleared by the signal" {
+  run send(q: Quote { id: "q1", symbol: "ABC", price: 100 }) as sender
+  later 40m
+  run expire(q: Quote { id: "q1", symbol: "ABC", price: 100 }) as owner
+  expect result == "expired"
+  expect quotes.first.state == "blocked"
+}
+
+// What the queue does by itself with an item past its date: it hands it over all the same.
+workflow careless() -> List<Text> {
+  got = for q in quotes.ready limit 10 { close quotes q done  yield q.id }
+  return got
+}
+test "a receiver that does not look is given the stale message" {
+  run send(q: Quote { id: "q1", symbol: "ABC", price: 100 }) as sender
+  later 2d
+  run careless() as owner
+  expect result == ["q1"]
+}

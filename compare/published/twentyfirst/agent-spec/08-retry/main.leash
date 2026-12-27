@@ -1,0 +1,78 @@
+// P8: the retry policy of the page, for a model and for a tool. `tries: 1` leaves every retry to it.
+use roles { owner }
+
+failures page {
+  // any 5xx but 501, a timeout, a lost connection: "full" jitter
+  on fail transient { retry 4 backoff 200ms by 2 up to 1s jitter full }
+  // 429: "equal" jitter
+  on fail quota { retry 4 backoff 200ms by 2 up to 1s jitter equal }
+  // a status with a word of its own (recoverable_statuses: {"409": ["IncorrectState"]}): "decorrelated"
+  on fail validation when failure_status == "409" && failure_code == "IncorrectState" { retry 4 backoff 200ms by 2 up to 1s jitter decorrelated }
+  // the rest is not tried again: the error is raised and the run is over
+  on fail { retry 0  notify owner "{failure} {failure_status} {failure_code}"  abort }
+}
+
+agent model {
+  provider: openai
+  url:      MODEL_URL
+  model:    "m"
+  key:      MODEL_KEY
+  tries:    1
+  timeout:  1s
+  on fail as page
+}
+
+api service {
+  url: MODEL_URL
+  tries: 1
+  timeout: 1s
+  tool look(q: Text) -> Text reads get "/look" "Looks."
+}
+
+workflow ask(q: Text = "x") -> Text {
+  agent: model
+  task say -> said: Text { goal: "Say {q}"  tools: [look]  ensure said.words <= 5 }
+  return said
+}
+workflow fetch(q: Text = "x") -> Text {
+  call look(q: q) -> r: Text { on fail as page }
+  return r
+}
+
+test "any 5xx, then an answer" {
+  run ask() as owner
+  task say calls look(q: "x") then fails "503 busy" then fails "504 late" then fails "507 full" then fails "429 slow down" then returns "Hello."
+  tool look returns "y"
+  expect result == "Hello."
+  expect called look 1 time
+}
+test "four retries and no more" {
+  run ask() as owner
+  task say fails "503 busy"
+  expect failed "503"
+  expect event task.attempt_failed 5 times
+  expect notified owner "transient 503"
+}
+test "501 is not tried again" {
+  run ask() as owner
+  task say fails "501 not implemented"
+  expect failed
+  expect event task.attempt_failed 1 times
+}
+test "nor a key that is refused, nor a request that is wrong" {
+  run ask() as owner
+  task say fails "401 no"
+  expect failed
+  expect event task.attempt_failed 1 times
+}
+test "409 with the word" {
+  run fetch() as owner
+  tool look fails "409 \{\"code\": \"IncorrectState\", \"message\": \"m\"\}" then returns "y"
+  expect result == "y"
+}
+test "409 with another word" {
+  run fetch() as owner
+  tool look fails "409 \{\"code\": \"Other\", \"message\": \"m\"\}" then returns "y"
+  expect failed
+  expect called look 1 time
+}

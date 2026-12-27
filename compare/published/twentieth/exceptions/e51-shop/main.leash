@@ -1,0 +1,23 @@
+// E51 Message History, the originator and, at the end, the one that reads it.
+use roles { owner, bus }
+type Order { id: Text, what: Text }
+type Bill { id: Text, text: Text }
+signal order_placed: Order
+signal bill_came: Bill
+
+events broker {
+  url: BROKER_URL
+  source: "https://shop.example"
+  trail: shared
+  send order_placed to "r2-e51/placed"
+  hear "r2-e51/billed" as bus { on any b: Bill emit bill_came(b) }
+}
+
+workflow sell(id: Text, what: Text) -> Text {
+  emit order_placed(Order { id: id, what: what }) { id: id }
+  return "placed"
+}
+workflow bill(b: Bill) -> List<Text> {
+  on signal bill_came as bus
+  return (received(b)?.trail ?? []).map(h => "{h.name}#{h.id} by {h.by} at {h.source ?? "here"} after {h.after.join("+")}")
+}

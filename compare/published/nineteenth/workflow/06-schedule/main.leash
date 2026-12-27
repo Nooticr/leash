@@ -1,0 +1,72 @@
+// O6: schedules: every, cron, after, on events (one, any, all, until), read as data, envelope or raw.
+use roles { owner, robot }
+
+type Temp { patient: Text, celsius: Number }
+type Bpm { patient: Text, beats: Int }
+signal temperature: Temp
+signal heart: Bpm
+signal placed: Json
+signal cancelled: Json
+signal rawly: Text
+signal closed: Text
+
+webhook "/events" from cloudevents key EVENTS_KEY as robot {
+  on "vitals.temperature" t: Temp where t.celsius > 38 emit temperature(t)
+  on "vitals.bpm" b: Bpm where b.beats < 60 || b.beats > 100 emit heart(b)
+  on "order.placed" j: Json emit placed(j)
+  on "order.cancelled" j: Json emit cancelled(j)
+  on "label" t: Text emit rawly(t)
+}
+
+workflow tick() -> Text {
+  schedule every 2s as owner
+  return "tick"
+}
+workflow clock() -> Text {
+  schedule cron "*/1 * * * *" as owner
+  return "minute"
+}
+workflow rest() -> Text {
+  schedule after 3s as owner
+  wait 2s
+  return "rested"
+}
+// all of them, that belong together
+workflow alarm(t: Temp, b: Bpm) -> Text {
+  on signal temperature and heart where t.patient == b.patient within 1h as robot
+  return "{t.patient}: {t.celsius} {b.beats}"
+}
+// any of several, the envelope read
+workflow any_order(o: Json) -> Text {
+  on signal placed as robot
+  on signal cancelled as robot
+  let r = received(o)
+  return "{r?.type ?? "-"} {r?.source ?? "-"} {r?.id ?? "-"} {o.at("id")?.text ?? "-"}"
+}
+// raw
+workflow raw(x: Text) -> Text {
+  on signal rawly as robot
+  return "<{x}> {received(x)?.attributes?.get("datacontenttype") ?? "-"}"
+}
+// any, until a condition: the run begins with the list
+workflow batch(all: List<Temp>) -> Text {
+  on signal temperature as robot gather 1h until all.len >= 2
+  return "{all.len}: {all.map(t => t.patient).join(",")}"
+}
+
+test "all of them" {
+  run alarm from signal temperature(Temp { patient: "Ana", celsius: 39.0 }) and heart(Bpm { patient: "Ana", beats: 130 })
+  expect result == "Ana: 39 130"
+}
+test "not of one patient" {
+  run alarm from signal temperature(Temp { patient: "Ana", celsius: 39.0 }) and heart(Bpm { patient: "Bo", beats: 130 })
+  expect refused
+}
+test "a filter" {
+  run batch from webhook "/events" "vitals.temperature" { patient: "Ana", celsius: 37.0 }
+  expect refused
+}
+test "any of two" {
+  run any_order from webhook "/events" "order.cancelled" { id: "A7" }
+  expect result.contains("A7")
+}

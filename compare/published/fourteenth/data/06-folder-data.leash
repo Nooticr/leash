@@ -1,0 +1,35 @@
+// 6 Folder Data: cases of Approve Travel Request share the cash reserves of
+// the folder they nominate as they begin; a case may nominate several (m-n).
+use roles { owner }
+type Folder { name: Text, cash: Int, asked: List<Text> }
+memory folder: Folder by name { keep 365d }
+
+workflow check_cash(folder_name: Text, cost: Int) -> Bool {
+  recall folder(folder_name) -> f
+  return (f?.cash ?? 0) >= cost
+}
+
+main(who: Text, cost: Int, folders: List<Text>) -> List<Text> {
+  took = for name in folders {
+    run check_cash(folder_name: name, cost: cost) -> enough
+    if enough {
+      remember folder(name) { cash: folder.cash - cost  asked: folder.asked + [who] }
+    }
+    yield if enough { "{name} yes" } else { "{name} no" }
+  }
+  return took
+}
+
+test "two cases share one folder, a third case binds two" {
+  given folder("sales") = Folder { name: "sales", cash: 100, asked: [] }
+  given folder("lab") = Folder { name: "lab", cash: 500, asked: [] }
+  run main(who: "Ana", cost: 60, folders: ["sales"]) as owner
+  expect result == ["sales yes"]
+  run main(who: "Bo", cost: 60, folders: ["sales"]) as owner
+  expect result == ["sales no"]
+  run main(who: "Cy", cost: 40, folders: ["sales", "lab"]) as owner
+  expect result == ["sales yes", "lab yes"]
+  expect folder.filter(f => f.name == "sales").first.cash == 0
+  expect folder.filter(f => f.name == "lab").first.cash == 460
+  expect folder.filter(f => f.name == "sales").first.asked == ["Ana", "Cy"]
+}

@@ -11,8 +11,10 @@ In many agent frameworks the answer is an exception that someone forgot to
 catch, a log line nobody reads, or a loop that keeps calling the model until
 the bill is noticed. Leash takes the opposite view: **a failure must always
 reach someone**. Every task has a failure policy, written or not, and every
-policy ends by telling a person or asking one. A program whose failure policy
-tells nobody does not compile. When you write no policy at all, the engine's
+policy that ends the run tells a person or asks one. A program where a run
+could fail so and nobody be told does not compile; only `skip`, which goes on
+without the result, may be silent, and the result is `none` then for all to
+see. When you write no policy at all, the engine's
 own applies: two more attempts, then the run fails and whoever started it is
 told why.
 
@@ -29,13 +31,16 @@ and as it ends (`on error`, `on finalize`, `on cancel`), and that tell people
 or call your application. They change nothing in the run; they make sure the
 people and systems around it hear what it did.
 
-This chapter has two sections:
+This chapter has three sections:
 
 - [`on fail`](ch10-01-on-fail.md) writes a failure policy step by step:
   `retry`, `escalate to`, `notify`, `ask` and `abort`, where a policy may be
   written and which one plays, what the compiler refuses, and the hooks that
   observe a workflow's end.
 - [Kinds of failure](ch10-02-kinds.md) shows how the engine sorts each
-  failure into one of eight kinds, how `on fail transient`, `on fail auth`
+  failure into one of nine kinds, how `on fail transient`, `on fail auth`
   and the others give each its own handling, with waits and backoff, and why
-  a tool that is not connected is not called again in the same run.
+  a tool that is not connected is left alone for a while.
+- [Putting right what was done](ch10-03-undo.md) takes back the hotel when the flight
+  cannot be had: `undo`, which is played when a workflow fails or is stopped, the last
+  thing done first.

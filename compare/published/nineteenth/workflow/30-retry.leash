@@ -1,0 +1,38 @@
+// O30 Retry policy, each part of it; named ones, used in several places.
+use roles { owner }
+
+api shop {
+  url: "http://127.0.0.1:22400"
+  tries: 1                                  // each try is one request: what is tried again is what is said here
+  tool flaky(status: Int, times: Int, key: Text) -> Text get "/flaky/{status}/{times}/{key}" "Fails so many times."
+  tool slow(s: Text) -> Text get "/slow/{s}" "Slow."
+}
+
+failures constant { on fail when true { retry 4 wait 1s }  on fail { notify owner "constant: {failure_reason}"  abort } }
+failures linear   { on fail transient { retry 3 backoff 1s plus 1s }  on fail { notify owner "linear"  abort } }
+failures exponential { on fail transient { retry 3 backoff 500ms by 2 up to 1500ms }  on fail { notify owner "exp"  abort } }
+failures all_of_it {
+  // when, except when, delay, backoff, count, time for all of them, jitter
+  on fail when failure_status == "503" && !failure_reason.contains("no more") { retry 10 for 6s backoff 1s plus 500ms up to 2s jitter 100ms to 300ms }
+  on fail { notify owner "all_of_it: {failure_status}"  abort }
+}
+
+workflow a(key: Text, times: Int, status: Int = 503) -> Text { access { run: [owner] }  call flaky(status: status, times: times, key: "c{key}") -> r: Text { on fail as constant }  return r }
+workflow b(key: Text, times: Int, status: Int = 503) -> Text { access { run: [owner] }  call flaky(status: status, times: times, key: "l{key}") -> r: Text { on fail as linear }  return r }
+workflow c(key: Text, times: Int, status: Int = 503) -> Text { access { run: [owner] }  call flaky(status: status, times: times, key: "e{key}") -> r: Text { on fail as exponential }  return r }
+workflow d(key: Text, times: Int, status: Int = 503) -> Text { access { run: [owner] }  call flaky(status: status, times: times, key: "a{key}") -> r: Text { on fail as all_of_it }  return r }
+// The delay worked out, one try at most so long, on several steps together.
+workflow e(s: Text, base: Duration = 500ms) -> Text {
+  access { run: [owner] }
+  r = try within 1s {
+    call slow(s: s) -> x: Text
+    yield x
+  } on fail transient { retry 2 for 1m backoff base by 1 } on fail { skip }
+  return r ?? "{work(r).attempts} tries: {work(r).failure?.reason ?? ""}"
+}
+test "linear: tried four times in all" { run b(key: "1", times: 9) as owner  tool flaky fails "503 busy"  expect failed "503"  expect event call.failed 4 times  expect event wait.started 3 times  expect notified owner "linear" }
+test "constant: any failure" { run a(key: "1", times: 1, status: 404) as owner  tool flaky fails "404 no" then returns "ok"  expect result == "ok" }
+test "not when it says otherwise" { run d(key: "1", times: 9) as owner  tool flaky fails "503 no more"  expect failed  expect event wait.started 0 times  expect notified owner "all_of_it: 503" }
+test "not for another status" { run d(key: "1", times: 9) as owner  tool flaky fails "500 busy"  expect failed  expect event wait.started 0 times }
+test "no longer than six seconds" { run d(key: "1", times: 9) as owner  tool flaky fails "503 busy"  expect failed  expect event wait.started 3 times }
+test "each try one second at most" { run e(s: "3") as owner  tool slow takes 3s returns "late"  later 10s  expect result.contains("3 tries: ")  expect result.contains("within 1s") }

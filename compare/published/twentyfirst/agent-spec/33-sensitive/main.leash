@@ -1,0 +1,28 @@
+// OpenAiCompatibleConfig with api_key, key_file, cert_file, ca_file; sensitive_headers; a secret given to one run.
+use roles { owner }
+tls llm_tls { hosts: ["127.0.0.1"]  cert: LLM_CERT_FILE  key: LLM_KEY_FILE  ca: LLM_CA_FILE }
+agent llm {
+  provider: openai  url: "http://localhost:30201/v1"  model: "some_model_id"  key: LLM_API_KEY
+  headers { "X-Gateway-Key": GATEWAY_KEY }
+}
+api echo {
+  url: "http://localhost:30201/api"
+  key: ECHO_KEY
+  headers { "X-Sensitive": GATEWAY_KEY }
+  tool say_back(x: Int) -> Json reads get "/echo/{x}" "Says back what it was sent."
+  tool fail_with(x: Int) -> Json reads get "/echofail/{x}" "Fails, and says back what it was sent."
+}
+api safe { url: "https://127.0.0.1:30204"  key: ECHO_KEY  tool ping() -> Text reads get "/x" "x" }
+api own { url: "http://localhost:30201/api"  key: per run  tool mine(x: Int) -> Json reads get "/echo/{x}" "Says back." }
+
+main(token: Secret) -> Json {
+  agent: llm
+  on fail { notify owner "x"  abort }
+  connect own with token
+  call mine(x: 2) -> m: Json
+  call say_back(x: 1) -> r: Json
+  task t -> words: Text { goal: "Repeat: {r}"  ensure words.len > 0 }
+  return { back: r, mine: m, words: words }
+}
+workflow failing() -> Json { call fail_with(x: 1) -> r: Json { on fail { notify owner "it said: {failure_reason}"  abort } }  return r }
+test "x" { run main(token: "t") as owner  tool say_back returns {}  tool mine returns {}  task t returns "x"  expect done }

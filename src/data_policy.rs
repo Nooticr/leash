@@ -35,7 +35,7 @@
 //! values live where `keep` and `redact` already govern.
 
 use crate::ast::*;
-use crate::host::{Msg, ToolResult};
+use crate::host::{EarlierCall, Msg, ToolResult};
 use crate::redact::Kind;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -108,6 +108,20 @@ pub fn masked(f: &File, agent: &str) -> Vec<Kind> {
                     }
                 }
             }
+        }
+    }
+    out
+}
+
+/// The kinds it masks for any agent, by their words.
+pub fn masked_for_any(f: &File) -> Vec<&'static str> {
+    if f.data_lines.iter().all(|l| l.verb != DataVerb::Mask) {
+        return vec![];
+    }
+    let mut out = vec![];
+    for k in f.agents.iter().flat_map(|a| masked(f, &a.name)) {
+        if !out.contains(&k.word()) {
+            out.push(k.word());
         }
     }
     out
@@ -529,6 +543,23 @@ impl Sieve {
         for m in messages {
             out.push(match m {
                 Msg::User(t) => Msg::User(text(self, t)),
+                Msg::Earlier {
+                    agent,
+                    text: t,
+                    calls,
+                } => Msg::Earlier {
+                    agent: *agent,
+                    text: text(self, t),
+                    calls: calls
+                        .iter()
+                        .map(|c| EarlierCall {
+                            tool: c.tool.clone(),
+                            args: self.masker.value(&c.args),
+                            answer: text(self, &c.answer),
+                            failed: c.failed,
+                        })
+                        .collect(),
+                },
                 Msg::Assistant { .. } => m.clone(),
                 Msg::ToolResults(rs) => Msg::ToolResults(
                     rs.iter()
@@ -566,6 +597,13 @@ impl Sieve {
             for m in &sent.messages {
                 match m {
                     Msg::User(t) => add(count_in_text(t, &self.deny)),
+                    Msg::Earlier { text, calls, .. } => {
+                        add(count_in_text(text, &self.deny));
+                        for c in calls {
+                            add(count_in_value(&c.args, &self.deny));
+                            add(count_in_text(&c.answer, &self.deny));
+                        }
+                    }
                     Msg::ToolResults(rs) => {
                         for r in rs {
                             add(count_in_text(&r.content, &self.deny));
@@ -612,6 +650,11 @@ pub fn prompt_of(messages: &[Msg], from: usize) -> String {
     for m in &messages[from.min(messages.len())..] {
         match m {
             Msg::User(t) => out.push(t.clone()),
+            Msg::Earlier { agent, text, calls } => out.push(format!(
+                "[{}] {}",
+                crate::history::side(*agent),
+                crate::history::whole(text, calls)
+            )),
             Msg::ToolResults(rs) => {
                 for r in rs {
                     out.push(format!("[{}] {}", r.name, r.content));
@@ -661,7 +704,7 @@ impl Fence {
     /// Whether an address may be spoken to: the handler of a hook, the
     /// model of an agent. Its resolved address is pinned for the call.
     pub fn url(&self, what: &str, url: &str) -> Result<Option<crate::egress::Pin>, Refusal> {
-        if let Some(why) = self.egress.refuses_url(url) {
+        if let Some(why) = self.egress.refuses_below(url) {
             return Err(Refusal {
                 reason: "egress",
                 why: format!("{what} is at {}: {why}", crate::net::hide(url)),
@@ -710,8 +753,8 @@ impl Fence {
         }
         // The web (`web.rs`): an address a model gave, held harder, and the
         // rules kept for each redirect it meets.
-        crate::web::hold(full, &self.egress);
-        if let Some(why) = crate::web::first_refusal(full, args, &self.egress) {
+        crate::web::hold(f, full, &self.egress);
+        if let Some(why) = crate::web::first_refusal(f, full, args, &self.egress) {
             return Err(Refusal {
                 reason: "egress",
                 why,
@@ -736,21 +779,30 @@ impl Fence {
         // The resolved address, pinned for the call.
         if self.live && self.egress.deny_private {
             let mut urls: Vec<String> = vec![];
-            if let Some(u) = crate::egress::tool_url(f, full) {
-                urls.push(u);
-            }
+            urls.extend(crate::egress::tool_url_for(f, full, args));
+            urls.extend(
+                crate::egress::side_urls(f, full, args)
+                    .into_iter()
+                    .map(|(_, u)| u),
+            );
             urls.extend(
                 crate::egress::url_args(f, full, args)
                     .into_iter()
                     .map(|(_, u)| u),
             );
-            let mut pin = None;
+            let mut pin: Option<crate::egress::Pin> = None;
             for u in urls {
                 if crate::net::is_local(&u) || crate::net::host_of(&u).is_empty() {
                     continue;
                 }
                 match crate::egress::resolve_public(&u) {
-                    Ok(addrs) => pin = Some(crate::egress::pin(&u, addrs)),
+                    Ok(addrs) => {
+                        let to = crate::egress::pin(&u, addrs);
+                        pin = Some(match pin.take() {
+                            Some(p) => p.and(to),
+                            None => to,
+                        });
+                    }
                     Err(why) => {
                         return Err(Refusal {
                             reason: "egress",
@@ -773,13 +825,15 @@ impl Fence {
 /// an exception to.
 pub fn check(f: &File) -> Vec<(usize, String)> {
     let mut out = vec![];
-    let known_tool = |pattern: &str| {
-        pattern == "leash.calc"
-            || f.tools.iter().any(|e| {
-                e.names
-                    .iter()
-                    .any(|n| tool_matches(pattern, &format!("{}.{n}", e.name)))
-            })
+    let known_tool = |pattern: &str| pattern == "leash.calc" || crate::whole::speaks_of(f, pattern);
+    // What a program says to others goes by the name of its block.
+    let told = |pattern: &str| {
+        let all = f.events.iter().flat_map(|d| {
+            let sends = d.sends.iter();
+            sends.map(move |s| format!("{}.{}", d.name, s.signal))
+        });
+        all.into_iter()
+            .any(|n| crate::ast::tool_matches(pattern, &n))
     };
     for l in &f.data_lines {
         let scope = match &l.agent {
@@ -796,9 +850,9 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
             }
         }
         match &l.to {
-            DataTo::Tool(p) if !known_tool(p) => out.push(say(format!(
-                "`{p}` matches no declared tool (write `set.tool` or `set.*`)"
-            ))),
+            DataTo::Tool(p) if !known_tool(p) && (l.agent.is_some() || !told(p)) => out.push(say(
+                format!("`{p}` matches no declared tool (write `set.tool` or `set.*`)"),
+            )),
             DataTo::Model(Door::Agent(n)) => {
                 if f.agent(n).is_none() {
                     out.push(say(format!(

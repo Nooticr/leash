@@ -1,0 +1,27 @@
+// P33: keys, secret headers and a key the run is given: a name in the program, the value at loading, never written out.
+use roles { owner }
+
+agent writer { provider: http  url: WRITER_URL  key: WRITER_KEY  on fail { retry 1  notify owner "nothing written"  abort } }
+
+api shop {
+  url: "http://127.0.0.1:23341"
+  key: SHOP_KEY
+  headers { "X-Desk": "north"  "X-Partner-Token": PARTNER_TOKEN }     // `headers` and `sensitive_headers`
+  tool who() -> Text untrusted reads get "/who" "What the shop saw of us: it says our keys back."
+}
+api billing { url: "http://127.0.0.1:23341"  key: per run  tool due() -> Text untrusted reads get "/due" "What is due." }
+
+workflow go(token: Secret) -> Text {
+  call who() -> seen: Text
+  connect billing with token
+  call due() -> owed: Text
+  task t -> said: Text { by: writer  goal: "Say this back: {seen}"  ensure said.len > 3 }
+  return "{seen} | {owed} | {said}"
+}
+test "the names are enough for a test" {
+  run go(token: "key-of-ana-1234") as owner
+  tool who returns "you"
+  tool due returns "9 EUR"
+  task t returns "you, back"
+  expect result == "you | 9 EUR | you, back"
+}

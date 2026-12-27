@@ -1,0 +1,56 @@
+// WCP39: take_deposit and insurance_payment both need the one card machine: never both at once, within one process instance.
+use roles { clerk }
+
+lock card_machine(run: Text)
+
+main() -> Text {
+  let me = run_id()
+  parallel {
+    hold card_machine(me) {
+      ask clerk -> card1: Text { label: "Take the deposit: card" }
+      ask clerk -> slip1: Text { label: "Take the deposit: slip" }
+    }
+  } and {
+    hold card_machine(me) {
+      ask clerk -> card2: Text { label: "Insurance payment: card" }
+      ask clerk -> slip2: Text { label: "Insurance payment: slip" }
+    }
+  }
+  return "done"
+}
+
+test "the other section has not begun while one is half way" {
+  run main() as clerk
+  answer card1 with provide "1234"
+  expect waiting
+  expect event ask.waiting in slip1 1 times
+  expect event ask.waiting in card2 0 times
+  expect event lock.waiting 1 times
+}
+
+test "it begins once the first is complete" {
+  run main() as clerk
+  answer card1 with provide "1234"
+  answer slip1 with provide "s1"
+  expect waiting
+  expect event ask.waiting in card2 1 times
+}
+
+test "both are done in the end" {
+  run main() as clerk
+  answer card1 with provide "1234"
+  answer slip1 with provide "s1"
+  answer card2 with provide "5678"
+  answer slip2 with provide "s2"
+  expect result == "done"
+}
+
+test "another process instance is not held up by it" {
+  run main() as clerk
+  given me = "case 1"
+  answer card1 with provide "1234"
+  run main() as clerk
+  given me = "case 2"        // in a test, `run_id()` gives every run the same id
+  expect waiting
+  expect event ask.waiting in card1 1 times
+}

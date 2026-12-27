@@ -1,0 +1,23 @@
+use roles { owner }
+workflow a(n: Int) -> Text {
+  for i in range(1, 5) {
+    if i == 2 { continue }                 // on to the next
+    if i > n { break }                     // exit: out of this block
+    say "at {i}"
+  }
+  if n == 9 { return "ended early" }       // end
+  say "last"
+  return "ended"
+}
+test "continue, exit" { run a(n: 3) as owner  expect said "at 3"  expect !said "at 2"  expect !said "at 4"  expect said "last" }
+test "end" { run a(n: 9) as owner  expect !said "last"  expect result == "ended early" }
+/// "go back to an earlier step": rebuilt as a loop round it
+workflow back(tries: Int = 3) -> Text {
+  ok = repeat up to 10 until good {
+    ask owner -> said: Text { label: "Your order?" }
+    let good = said.starts_with("A-")
+    yield said
+  }
+  return ok
+}
+test "back to the question" { run back() as owner  answer said with provide "x"  answer said with provide "A-1"  expect result == "A-1" }

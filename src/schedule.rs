@@ -124,9 +124,65 @@ fn zone_of(zone: Option<&str>) -> Result<Tz, String> {
 
 pub(crate) fn duration(d: &str) -> Result<i64, String> {
     match crate::expr::duration_ms(d) {
-        Some(ms) if ms >= 60_000 => Ok(ms),
-        _ => Err(format!("`every {d}`: a minute at least (1m, 15m, 6h, 1d)")),
+        Some(ms) if ms >= 1000 => Ok(ms),
+        _ => Err(format!("`every {d}`: a second at least (10s, 15m, 6h, 1d)")),
     }
+}
+
+/// Whether its moments are told apart by the second: `every 10s`, and `after`,
+/// whose moments are wherever its last run ended.
+pub fn fine(s: &Schedule) -> bool {
+    match &s.when {
+        When::Every(d) => duration(d).is_ok_and(|ms| ms < 60_000),
+        When::After(_) => true,
+        _ => false,
+    }
+}
+
+/// How the last run a schedule began stands.
+pub enum Last {
+    /// It never began one, or none of them is kept.
+    Never,
+    /// The run of this id has not ended.
+    Going(String),
+    /// When it ended, in milliseconds.
+    Ended(i64),
+}
+
+/// What `after 10m` counts from. `known`: the run it last began, where that is
+/// remembered; else it is the newest among the schedule's journals.
+pub fn last_run(runs: &std::path::Path, workflow: &str, i: usize, known: Option<&String>) -> Last {
+    let there = |id: &String| runs.join(format!("{id}.jsonl")).exists();
+    let Some(id) = known
+        .filter(|id| there(id))
+        .cloned()
+        .or_else(|| its_runs(runs, workflow, i).pop())
+    else {
+        return Last::Never;
+    };
+    if !seen_over(runs, &id) && going(runs, &id) {
+        return Last::Going(id);
+    }
+    // The end is the last thing said, or near it; one that began again has
+    // its work go on in the run that took its place.
+    let text = std::fs::read_to_string(runs.join(format!("{id}.jsonl"))).unwrap_or_default();
+    let mut ended = Last::Never;
+    for line in text.lines().rev().take(200) {
+        let Ok(e) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let next = e["data"]["child"].as_str();
+        match (e["kind"].as_str().unwrap_or(""), next) {
+            ("run.spawned", Some(next)) if e["data"]["again"].is_u64() && next != id => {
+                return last_run(runs, workflow, i, Some(&next.to_string()));
+            }
+            ("run.done" | "run.failed" | "run.cancelled", _) if matches!(ended, Last::Never) => {
+                ended = e["ts"].as_i64().map_or(Last::Never, Last::Ended);
+            }
+            _ => {}
+        }
+    }
+    ended
 }
 
 /// A moment written with its offset (`2027-01-04T09:00:00+01:00`, or `Z`), or
@@ -161,13 +217,57 @@ pub fn validate_when(when: &When, zone: Option<&str>) -> Result<(), String> {
             Ok(())
         }
         When::Every(d) => duration(d).map(|_| ()),
+        When::After(d) => duration(d)
+            .map(|_| ())
+            .map_err(|_| format!("`after {d}`: a second at least (30s, 10m, 1d)")),
         When::At(t) => moment(t, tz).map(|_| ()),
+        When::Start => Ok(()),
     }
 }
 
 /// What is wrong with a schedule, if anything.
 pub fn validate(s: &Schedule) -> Result<(), String> {
     validate_when(&s.when, s.zone.as_deref())?;
+    if matches!(s.when, When::Start) {
+        let beside = [
+            ("spread", s.spread.is_some()),
+            ("late", s.late.is_some()),
+            ("when", s.cond.is_some()),
+            ("in shift", s.shift.is_some()),
+        ];
+        if let Some((word, _)) = beside.iter().find(|(_, there)| *there) {
+            return Err(format!(
+                "`at start` is the moment a server starts, and takes no `{word}`: look at it in the workflow, with an `if`"
+            ));
+        }
+    }
+    if let When::After(d) = &s.when {
+        let beside = [
+            (
+                "zone",
+                s.zone.is_some(),
+                "it counts from the end of a run, not from a time of day",
+            ),
+            (
+                "late",
+                s.late.is_some(),
+                "one that no server was there for begins as soon as one is",
+            ),
+            (
+                "overlap allow",
+                s.overlap,
+                "it begins once the last run has ended",
+            ),
+            (
+                "in shift",
+                s.shift.is_some(),
+                "it has no hours for a tenant to set",
+            ),
+        ];
+        if let Some((word, _, why)) = beside.iter().find(|(_, there, _)| *there) {
+            return Err(format!("`after {d}` takes no `{word}`: {why}"));
+        }
+    }
     if let Some(d) = &s.spread {
         let ms = crate::expr::duration_ms(d)
             .filter(|ms| *ms >= 1000)
@@ -183,7 +283,48 @@ pub fn validate(s: &Schedule) -> Result<(), String> {
             }
         }
     }
+    if let Some(d) = &s.late {
+        let fits = late_ms(s).is_some_and(|ms| (60_000..=31 * 86_400_000).contains(&ms));
+        if !fits {
+            return Err(format!(
+                "`late {d}`: how long after its moment a run may still begin, a minute at least and 31 days at most (30m, 12h, 2d)"
+            ));
+        }
+    }
     Ok(())
+}
+
+/// How late a run of the schedule may begin, if it says so.
+pub fn late_ms(s: &Schedule) -> Option<i64> {
+    s.late.as_deref().and_then(crate::expr::duration_ms)
+}
+
+/// The first moment after `after` that the five fields of a cron text let
+/// through, as the clocks of `tz` say. None when there is none in five years.
+pub(crate) fn next_of(c: &Cron, tz: Tz, after: i64) -> Option<i64> {
+    let start = Utc.timestamp_millis_opt(after).single()?.with_timezone(&tz);
+    let mut day = start.date_naive();
+    // Five years covers a 29 February.
+    for _ in 0..(366 * 5) {
+        if c.day(day) {
+            for h in &c.hours {
+                for m in &c.minutes {
+                    let local = day.and_hms_opt(*h, *m, 0)?;
+                    // A time the clocks skip does not happen; one
+                    // they repeat happens the first time.
+                    let at = match tz.from_local_datetime(&local) {
+                        LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => t,
+                        LocalResult::None => continue,
+                    };
+                    if at.timestamp_millis() > after {
+                        return Some(at.timestamp_millis());
+                    }
+                }
+            }
+        }
+        day = day.succ_opt()?;
+    }
+    None
 }
 
 /// The first moment the schedule fires strictly after `after`, both in
@@ -196,32 +337,11 @@ pub fn next_after(s: &Schedule, after: i64) -> Option<i64> {
             Some((after.div_euclid(step) + 1) * step)
         }
         When::At(t) => moment(t, tz).ok().filter(|m| *m > after),
-        When::Cron(text) => {
-            let c = cron(text).ok()?;
-            let start = Utc.timestamp_millis_opt(after).single()?.with_timezone(&tz);
-            let mut day = start.date_naive();
-            // Five years covers a 29 February.
-            for _ in 0..(366 * 5) {
-                if c.day(day) {
-                    for h in &c.hours {
-                        for m in &c.minutes {
-                            let local = day.and_hms_opt(*h, *m, 0)?;
-                            // A time the clocks skip does not happen; one
-                            // they repeat happens the first time.
-                            let at = match tz.from_local_datetime(&local) {
-                                LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => t,
-                                LocalResult::None => continue,
-                            };
-                            if at.timestamp_millis() > after {
-                                return Some(at.timestamp_millis());
-                            }
-                        }
-                    }
-                }
-                day += Duration::days(1);
-            }
-            None
-        }
+        // Its moment is the server's, not the clock's.
+        When::Start => None,
+        // Nor these: they are a run's (`Hours::from_last`).
+        When::After(_) => None,
+        When::Cron(text) => next_of(&cron(text).ok()?, tz, after),
     }
 }
 
@@ -229,8 +349,23 @@ pub fn next_after(s: &Schedule, after: i64) -> Option<i64> {
 pub fn show(s: &Schedule, at: i64) -> String {
     let tz = zone(s).unwrap_or(Tz::UTC);
     match Utc.timestamp_millis_opt(at).single() {
-        Some(t) => t.with_timezone(&tz).format("%Y-%m-%d %H:%M %Z").to_string(),
+        Some(t) => {
+            let shape = match fine(s) {
+                true => "%Y-%m-%d %H:%M:%S %Z",
+                false => "%Y-%m-%d %H:%M %Z",
+            };
+            t.with_timezone(&tz).format(shape).to_string()
+        }
         None => at.to_string(),
+    }
+}
+
+/// `run_id`, to the second where two moments fall in one minute.
+pub fn moment_id(s: &Schedule, workflow: &str, index: usize, at: i64) -> String {
+    let id = run_id(workflow, index, at);
+    match fine(s) {
+        true => format!("{id}{:02}", at.div_euclid(1000).rem_euclid(60)),
+        false => id,
     }
 }
 
@@ -264,21 +399,28 @@ pub fn busy(runs: &std::path::Path, workflow: &str, i: usize) -> bool {
 /// a schedule's journals grow by one at every moment, and reading them all at
 /// each one, for every tenant, is what made the clock slow.
 pub fn busy_run(runs: &std::path::Path, workflow: &str, i: usize) -> Option<String> {
+    // The newest first: the run going is almost always the last one.
+    let names = its_runs(runs, workflow, i);
+    names.into_iter().rev().find(|id| going(runs, id))
+}
+
+/// The runs of the schedule that are kept, the oldest first.
+fn its_runs(runs: &std::path::Path, workflow: &str, i: usize) -> Vec<String> {
     let prefix = run_id(workflow, i, 0);
     let prefix = prefix
         .rsplit_once('-')
         .map(|(p, _)| format!("{p}-"))
         .unwrap_or_default();
-    let dir = std::fs::read_dir(runs).ok()?;
-    let mut names: Vec<String> = dir
+    let mut names: Vec<String> = std::fs::read_dir(runs)
+        .into_iter()
+        .flatten()
         .flatten()
         .map(|e| e.file_name().to_string_lossy().to_string())
         .filter(|n| n.starts_with(&prefix) && n.ends_with(".jsonl"))
         .map(|n| n.trim_end_matches(".jsonl").to_string())
         .collect();
-    // The newest first: the run going is almost always the last one.
     names.sort();
-    names.into_iter().rev().find(|id| going(runs, id))
+    names
 }
 
 /// Whether the run of this id has not ended: its journal is there and it is
@@ -293,6 +435,28 @@ pub fn going(runs: &std::path::Path, id: &str) -> bool {
                 && st["state"] != "cancelled"
                 && !st["origin"]["queued"].is_object()
         })
+}
+
+/// Whether the last line of its journal says the run of this id has ended.
+/// Read from the end of the file alone, however long: for one looked at each
+/// second. (`going` reads the whole, and is the one that is sure.)
+pub(crate) fn seen_over(runs: &std::path::Path, id: &str) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let end = || -> std::io::Result<Vec<u8>> {
+        let mut f = std::fs::File::open(runs.join(format!("{id}.jsonl")))?;
+        let len = f.metadata()?.len();
+        f.seek(SeekFrom::Start(len.saturating_sub(64 * 1024)))?;
+        let mut last = vec![];
+        f.read_to_end(&mut last)?;
+        Ok(last)
+    };
+    let Ok(end) = end() else { return true };
+    let end = String::from_utf8_lossy(&end);
+    let last = end.trim_end().rsplit('\n').next().unwrap_or("");
+    serde_json::from_str::<serde_json::Value>(last).is_ok_and(|e| {
+        let kind = e["kind"].as_str().unwrap_or("");
+        matches!(kind, "run.done" | "run.failed" | "run.cancelled")
+    })
 }
 
 /// How long a tenant's moments of this schedule are put off: a share of its
@@ -328,7 +492,7 @@ pub fn stable_hash(parts: &[&str]) -> u64 {
 /// moments (ten weeks of them, which holds a month's): what a spread must stay under, or one moment's run would begin
 /// after the next moment's. None for a schedule that happens once.
 pub fn shortest_gap(s: &Schedule) -> Option<i64> {
-    if matches!(s.when, When::At(_)) {
+    if matches!(s.when, When::At(_) | When::Start | When::After(_)) {
         return None;
     }
     // From a fixed day, so that the answer is the same whoever asks.
@@ -440,7 +604,13 @@ impl<'a> Asked<'a> {
             .cloned()
             .collect();
         if !own.is_empty() {
-            globals.extend(notes_of(&workflow.name, &own)?);
+            // Those of the run the moment would begin.
+            let mut with = serde_json::Map::new();
+            for (n, e) in &s.inputs {
+                with.insert(n.clone(), crate::testing::eval_in(file, e, &Value::Null)?);
+            }
+            let holder = crate::others::holder(file, workflow, &Value::Object(with))?;
+            globals.extend(notes_of(&holder, &own)?);
         }
         for set in file.shared_notes.iter().filter(|x| read.contains(&x.name)) {
             let v = notes_of(&set.name, &set.notes)?;

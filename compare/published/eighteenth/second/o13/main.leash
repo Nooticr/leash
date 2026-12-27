@@ -1,0 +1,71 @@
+// O13 Call A2A
+use roles { owner }
+type Price { item: Text, amount: Money }
+
+agent pricing(item: Text) {
+  provider: remote
+  url:      "http://127.0.0.1:22517"
+  key:      PRICING_KEY
+  timeout:  8s
+  on fail { retry 0  notify owner "No price for {item}: {failure_reason}"  abort }
+}
+
+/// message/send, and what comes of it (tasks/get until it is done)
+workflow quote(item: Text) -> Text {
+  access { run: [owner] }
+  task ask_price -> price: Price {
+    by:   pricing(item)
+    goal: "Give the price of {item}, delivered."
+    ensure price.amount > 0 EUR
+  }
+  return "{price.item}: {price.amount}"
+}
+
+/// the other methods, by hand: JSON-RPC over a plain call
+api a2a {
+  url: "http://127.0.0.1:22517"  key: PRICING_KEY
+  tool rpc(message: Json) -> Json post "/rpc" body message "One call of the protocol."
+  tool rpc_text(message: Json) -> Text post "/rpc" body message "The same, where events come back."
+}
+workflow stream(params: Json) -> List<Text> {
+  access { run: [owner] }
+  let id = uuid()
+  call rpc_text(message: { jsonrpc: "2.0", id: id, method: "message/stream", params: params }) -> said: Text
+  return said.lines
+}
+/// an agent that asks back, by hand: send, look, answer, look again
+workflow talk(item: Text) -> Json {
+  access { run: [owner] }
+  run by_hand("message/send", { message: { role: "user", kind: "message", messageId: "m1", parts: [{ kind: "text", text: item }] } }) -> t
+  let task_id = t.at("id")?.text ?? ""
+  let state = t.at("status.state")?.text ?? ""
+  if state == "input-required" {
+    ask owner -> more: Text { label: "The other agent asks"  show: t.at("status.message.parts.1.text")?.text ?? "" }
+    run by_hand("message/send", { message: { role: "user", kind: "message", messageId: "m2", taskId: task_id, parts: [{ kind: "text", text: more }] } }) -> t2
+  }
+  last = repeat up to 20 until (now_t.at("status.state")?.text ?? "") != "working" {
+    wait 1s
+    run by_hand("tasks/get", { id: task_id }) -> now_t
+    yield now_t
+  }
+  return last
+}
+workflow by_hand(method: Text, params: Json) -> Json {
+  access { run: [owner] }
+  let id = uuid()
+  call rpc(message: { jsonrpc: "2.0", id: id, method: method, params: params }) -> said: Json
+  let wrong = said.at("error.message")?.text
+  if wrong != none { fail "{method}: {wrong}" }
+  return said.at("result") ?? {}
+}
+
+test "a price" {
+  run quote(item: "table") as owner
+  task ask_price returns { item: "table", amount: 120.00 EUR }
+  expect result == "table: 120.00 EUR"
+}
+test "a method the other side does not know" {
+  run by_hand(method: "tasks/nothing", params: {}) as owner
+  tool rpc returns { error: { code: -32601, message: "no such" } }
+  expect failed "no such"
+}

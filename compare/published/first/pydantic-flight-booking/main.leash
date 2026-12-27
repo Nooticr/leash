@@ -1,0 +1,175 @@
+// Flight booking: https://pydantic.dev/docs/ai/examples/complex-workflows/flight-booking/
+//
+// A search agent finds the cheapest flight, calling a tool behind which a
+// second agent reads the booking page. The customer buys, or has it search
+// again; then a third agent reads their seat out of what they type.
+
+use roles { customer }
+use context { site }
+
+agent searcher {
+  provider: openai
+  model:    "gpt-5.2"
+  key:      OPENAI_API_KEY
+  system:   "Your job is to find the cheapest flight for the user on the given date."
+}
+
+agent extractor {
+  provider: openai
+  model:    "gpt-5.2"
+  key:      OPENAI_API_KEY
+  system:   "Extract all the flight details from the given text."
+}
+
+agent seater {
+  provider: openai
+  model:    "gpt-5.2"
+  key:      OPENAI_API_KEY
+  system:   "Extract the user's seat preference. Seats A and F are window seats. Row 1 is the front row and has extra leg room. Rows 14, and 20 also have extra leg room."
+}
+
+/// Details of the most suitable flight.
+type Flight {
+  number:      Text
+  price:       Int
+  origin:      Text   /// three-letter airport code
+  destination: Text   /// three-letter airport code
+  date:        Text   /// YYYY-MM-DD
+}
+
+enum Search {
+  Found(flight: Flight)
+  NoFlight                /// when no valid flight is found
+}
+
+type Letter = "A" | "B" | "C" | "D" | "E" | "F"
+
+enum Seat {
+  Chosen(row: Int, seat: Letter)
+  Unclear                 /// unable to extract a seat selection
+}
+
+type Wish = "buy" | "search"
+
+// How many requests this app can make to the models, all agents together.
+policy {
+  limit turns 15
+}
+
+/// Get details of all flights.
+workflow extract_flights() -> List<Flight> {
+  agent: extractor
+  flights: List<Flight> = task extract {
+    goal: "Extract all the flight details from this page:\n{site.page}"
+    ensure flights.all(f => f.date.is_date) else "every date is written YYYY-MM-DD"
+  }
+  return flights
+}
+
+workflow find_seat() -> Seat {
+  agent: seater
+  // A `for` with a `break` and not `repeat until read.is == "Chosen"`: a repeat
+  // tells the model "your result must make this hold: read.is == "Chosen"".
+  seats = for n in range(1, 50) {
+    if n > 1 { say "Could not understand seat preference. Please try again." }
+    ask customer -> wanted: Text { label: "What seat would you like?" }
+    let said = (previous(said) ?? []) + [wanted]
+    read: Seat = task read_seat {
+      goal: "What the customer answered, the last answer last: {said}"
+      ensure match read { Chosen(row, seat) => row >= 1 && row <= 30, Unclear => true } else "a row is from 1 to 30"
+    }
+    if read.is == "Chosen" {
+      yield read
+      break
+    }
+  }
+  return seats.first ?? Unclear
+}
+
+main(origin: Text = "SFO", destination: Text = "ANC", date: Text = "2025-01-10") -> Text {
+  agent: searcher
+  access { run: [customer]  decide: [customer] }
+
+  outcome = repeat until over {
+    let turned_down = previous(seen) ?? []
+    task search -> found: Search {
+      goal:  "Find me a flight from {origin} to {destination} on {date}. The customer turned these down, suggest another: {turned_down}"
+      tools: [extract_flights]
+      ensure match found { Found(f) => f.origin == origin, NoFlight => true }           else "the flight should have origin {origin}"
+      ensure match found { Found(f) => f.destination == destination, NoFlight => true } else "the flight should have destination {destination}"
+      ensure match found { Found(f) => f.date == date, NoFlight => true }               else "the flight should be on {date}"
+      ensure match found { Found(f) => !turned_down.contains(f.number), NoFlight => true } else "the customer turned this one down"
+      on fail { retry 4  notify customer "The search did not work"  abort }
+    }
+    step = match found {
+      NoFlight => {
+        say "No flight found"
+        yield (true, turned_down, "No flight found")
+      }
+      Found(flight) => {
+        say "Flight found: {flight.number}, {flight.price}"
+        ask customer -> answer: Wish? {
+          label: "Do you want to buy this flight, or keep searching?"
+          show:  flight
+        }
+        let wish = answer ?? "search"   // Enter alone: keep searching
+        bought = if wish == "buy" {
+          run find_seat() -> seat
+          say "Purchasing flight {flight.number}, {seat}"
+          yield "bought {flight.number}, {seat}"
+        } else { yield "" }
+        yield (wish == "buy", turned_down + [flight.number], bought)
+      }
+    }
+    let (over, seen, said) = step
+    yield said
+  }
+  return outcome
+}
+
+test "the cheapest flight is bought, with a seat" {
+  given site = { page: "1. Flight SFO-AK123 - Price: $350 ... 4. Flight NYC-LA101 - Price: $250" }
+  run main() as customer
+  task search calls extract_flights() returns Found(Flight { number: "NYC-LA101", price: 250, origin: "SFO", destination: "ANC", date: "2025-01-10" })
+  task extract returns [Flight { number: "SFO-AK123", price: 350, origin: "SFO", destination: "ANC", date: "2025-01-10" }, Flight { number: "NYC-LA101", price: 250, origin: "SFO", destination: "ANC", date: "2025-01-10" }]
+  answer answer with provide "buy"
+  answer wanted with provide "a window seat at the front"
+  task read_seat returns Chosen(1, "A")
+  expect done
+  expect begun extract_flights
+  expect result.starts_with("bought NYC-LA101")
+}
+
+test "the customer searches again, and types a seat nobody understands" {
+  given site = { page: "the page" }
+  run main() as customer
+  task search when turned_down.is_empty returns Found(Flight { number: "NYC-LA101", price: 250, origin: "SFO", destination: "ANC", date: "2025-01-10" })
+  task search returns Found(Flight { number: "SFO-AK123", price: 350, origin: "SFO", destination: "ANC", date: "2025-01-10" })
+  answer answer with provide none
+  answer answer with provide "buy"
+  answer wanted with provide "whatever"
+  answer wanted with provide "20 F"
+  task read_seat when said.len == 1 returns Unclear
+  task read_seat returns Chosen(20, "F")
+  expect done
+  expect result.starts_with("bought SFO-AK123")
+}
+
+test "a flight on the wrong day is refused, then none is found" {
+  given site = { page: "the page" }
+  run main() as customer
+  task search returns Found(Flight { number: "SFO-AK789", price: 400, origin: "SFO", destination: "JNU", date: "2025-01-20" })
+    then returns NoFlight
+  expect done
+  expect event ensure.failed in search
+  expect result == "No flight found"
+}
+
+test "a customer who never decides is stopped by the limit of 15 requests" {
+  given site = { page: "the page" }
+  run main() as customer
+  task search when turned_down.len < 40 returns Found(Flight { number: "F-{turned_down.len}", price: 400, origin: "SFO", destination: "ANC", date: "2025-01-10" })
+  answer answer when turned_down.len < 40 with provide "search"
+  expect failed
+  expect event task.failed in search
+}

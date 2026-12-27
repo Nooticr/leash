@@ -138,7 +138,9 @@ task <name> -> <result>: <type> {
   to `<result>` for the steps after the task, and the `ensure` lines read it by
   that name.
 - `goal:` is what the agent is asked, in words. `{name}` writes a value in.
-  The goal may also be a value, `goal: brief(ticket)`.
+  The goal may also be a value, `goal: brief(ticket)`. The engine adds what
+  the agent can read, the checks and how to hand in; `prompt:` in its place
+  [sends your words alone](#sent-as-it-is-written-prompt).
 - `ensure` lines say when the result is ready. Each is a condition the engine
   checks, in order; `else` says it in plain words, for the model and for the
   person who reads why a run failed. They are the subject of the
@@ -232,7 +234,7 @@ main(m: Text = "Refund please") {
 ```
 
 ```text
-main.leash:7:3: "refnud" is not a Kind: it is one of "refund", "delivery", "other"
+main.leash:7:13: "refnud" is not a Kind: it is one of "refund", "delivery", "other"
 ```
 
 ## Task settings
@@ -304,15 +306,15 @@ a tool that is a plain HTTP request; tools are the subject of
 |---|---|
 | `label: "..."` | The name shown to people. Fixed text. |
 | `by: <agent>` | The agent that does this task, instead of the workflow's first. `by: clerk("Sud")` gives it inputs. |
-| `tools: [a, b]` | The tools the agent is offered for this task, and no others; `[]` for none. Without `tools:`, a task is offered `calc` alone. |
+| `tools: [a, b]` | The tools the agent is offered for this task, and no others; `[]` for none. `calc`, the engine's calculator, is offered beside them, named or not, except to a small model on this machine, a `remote` agent, and an agent whose policy denies `leash.calc`. `refund(customer: order.customer)` gives an input itself, and [the agent does not see it](ch08-01-declaring.md#what-the-program-gives-itself-refundcustomer-ordercustomer). |
 | `answer: [calc]` | Tools whose answer may be the result: when `calc` answers a value that would pass the type and every `ensure`, it is handed in, as if the agent had. A small model that works a sum out and then loses its place is done all the same. The task's checks must then all be computed. |
 | `system: "..."` | Added to the system prompt, after the agent's and the workflows'. |
 | `fix: <expression>` | Applied by the engine to the result before it is checked, in turn when there are several. A fix gives a value of the same type and calls no tool. It does what trimming, cutting and lowering can do; it does not make a wrong answer right. |
 | `example: <value>` | One result of the right form, shown as a form and not as the answer. Small models follow one example better than a paragraph; give one that could not be the answer. |
 | `requires: [t]` | Tools the agent must have called, and been answered by, before it may hand in. The agent is not offered the hand-in until then. |
-| `reads: [x]` | More values for the agent to read. By default it reads only what its goal, its system text and its checks name. |
+| `reads: [x]` | More values for the agent to read. By default it reads only what its goal, its system text and its checks name. A value is read whole: a goal that says `{client.city}` sends all of `client`. To send the city alone, name it first: `let city = client.city`, then `{city}`; `expect !told task "..."` in a test holds what must not leave to it. |
 | `autonomy: ask` | A person is asked before this task runs; see [Autonomy rules](ch09-03-autonomy.md). |
-| `empty: ok` | An empty text is a result. Otherwise a text with nothing in it is refused. |
+| `empty: ok` | An empty text is a result. Otherwise a text with nothing in it is refused, or is `none` where the result is a `Text?`. |
 
 A few more settings connect a task to what outlives a run, and have their
 own sections: `knows:` (passages of a [knowledge](ch12-02-knowledge.md)
@@ -327,6 +329,114 @@ The compiler holds the settings to each other: a `requires` tool must be in
 `tools`, an `example` must be of the task's type, a `fix` must give the same
 type (a record's fix rebuilds the record: `fix: Answer { ...answer, reply:
 answer.reply.trim }`), and an `answer` task may not use `check` or `judge`.
+
+## What must hold before it: `require`
+
+An `ensure` is what the result must meet. `require` is what must hold before the task begins, looked at with no model:
+
+*Listing 6-6a: three tasks that do not begin at any price (main.leash)*
+
+```leash
+use roles { owner }
+
+type Order { id: Text  lines: List<Text>  wish: Text? }
+
+notes desk { free: Int = 0 }
+
+agent clerk { provider: anthropic  model: "claude-haiku-5-5" }
+
+workflow pack(order: Order) -> Text {
+  agent: clerk
+  task greet -> card: Text? {
+    require order.wish.exists else skip
+    goal: "Write a card that says: {order.wish}"
+    ensure card.exists
+  }
+  task list -> packed: Text {
+    require order.lines.len > 0 else "order {order.id} has nothing in it"
+    require desk.free > 0       else wait timeout 3d
+    goal: "Write the packing list of {order.lines.join(", ")}"
+    ensure packed.words > 0
+  }
+  return "{card ?? "no card"} / {packed}"
+}
+
+test "no wish: no card, and no model is asked for one" {
+  given desk.free = 1
+  task list returns "1 mug"
+  run pack(order: Order { id: "o1", lines: ["mug"] }) as owner
+  expect result == "no card / 1 mug"
+}
+
+test "nothing to pack" {
+  run pack(order: Order { id: "o1", lines: [] }) as owner
+  expect failed "order o1 has nothing in it"
+}
+
+test "it waits for a desk" {
+  run pack(order: Order { id: "o1", lines: ["mug"] }) as owner
+  expect waiting
+}
+```
+
+What follows `else` says what becomes of the task when it does not hold:
+
+| | |
+|---|---|
+| `else "why"` | the task fails, in these words. No attempt is made and no `on fail` retries it: nothing would be different |
+| `else skip` | it is left out, and its result is `none`: the type is a `Text?` |
+| `else wait timeout 3d` | the run waits until it holds, as with [`wait until`](ch11-02-waiting.md#waiting-until-something-holds-wait-until), and fails after three days |
+
+They are looked at in the order written. What one has settled the rest of the task knows: after `require order.wish.exists`, the goal may say
+`{order.wish}` where a text is wanted. It holds for this task alone, not for the steps after it.
+
+A `require` always says which of the three. `requires: [tool]`, with an `s`, is another thing: a tool to be called on the way.
+
+## Sent as it is written: `prompt:`
+
+A `goal` is worked into a message: the engine adds what the task can read,
+the list of its checks, a calculator, and a tool to hand the result in with.
+That wording was measured, and it is what most tasks want. When you already
+have the exact words, brought from another program or tuned by hand, write
+`prompt:` in place of `goal:`.
+
+```leash
+use roles { app }
+
+agent writer { provider: anthropic  model: "claude-haiku-5-5" }
+
+main(topic: Text) -> Text {
+  agent: writer
+  task joke -> said: Text {
+    prompt: "Write one short joke about {topic}."
+    ensure said.words <= 40 else "at most forty words"
+  }
+  return said
+}
+
+test "it is sent these words" {
+  run main(topic: "crabs") as app
+  task joke returns "Why did the crab blush? The sea weed."
+  expect told joke "Write one short joke about crabs."
+  expect !told joke "forty words"
+}
+```
+
+The model is sent that sentence, and nothing else. **For a `Text` or a `Text?`,
+what it answers in words is the result**, with no tool to call. With `tools:`
+it works until a turn that calls none, and that turn's words are the result.
+Each tool goes by the name you gave it, a [workflow of
+yours](ch04-03-calling.md) too.
+For any other type it hands the result in, as it does for a `goal`.
+
+The checks hold the answer all the same. The model does not know them before
+its first answer unless you say so: write `{checks}` where the list should
+stand (and `{rounds}`, in a `repeat`, for what the earlier rounds gave). An
+answer that is refused is tried again, and that time it is told why.
+
+What the task itself names still goes beside your words: `system:`, `tools:`,
+`reads:`, `knows:`, `learns:`, an `example:`. A value your words only mention is
+not sent a second time.
 
 ## `explore` and `pick`: several candidates, one kept
 

@@ -1,0 +1,192 @@
+/// A lead that finds the right specialists by what their cards say, starts each on its part as
+/// a run of its own, may speak to them or stop them while they work, and combines what they found.
+
+use roles { owner }
+use tools { run_python, run_js, run_shell }
+sandbox { root: "work"  timeout: 60s }
+
+agent claude     { provider: anthropic  model: "claude-sonnet-5-6" }
+agent researcher from claude { system: "Answer in five sentences or fewer, and say what you are unsure of." }
+agent coder      from claude { system: "Write the code, run it and its tests, then say what you ran." }
+agent lead       from claude { system: "Find specialists, start them, then combine their results." }
+
+// ---- The specialists, and the card each is found by ----
+
+type Card { id: Text, description: Text }
+
+fn cards() -> List<Card> {
+  [
+    Card { id: "researcher", description: "Answers a factual question" },
+    Card { id: "coder",      description: "Writes and tests code in a sandbox" }
+  ]
+}
+
+type Finished { team: Text, who: Text, asked: Text, ok: Bool, text: Text }
+signal finished: Finished
+
+workflow specialist(team: Text, id: Text, message: Text) -> Text {
+  said = if id == "coder" {
+    task write_code -> done: Text? {
+      by: coder
+      goal: "{message}"
+      tools: [run_shell, run_python, run_js]
+      ensure (done ?? "").words >= 3
+      on fail { retry 1  skip }
+    }
+    yield done
+  } else {
+    task look_up -> found: Text? {
+      by: researcher
+      goal: "{message}"
+      ensure (found ?? "").words <= 200 else "five sentences or fewer"
+      on fail { retry 1  skip }
+    }
+    yield found
+  }
+  emit finished(Finished { team: team, who: id, asked: message, ok: said != none, text: said ?? "it failed" })
+  return said ?? "it failed"
+}
+
+// ---- What a lead with `discovery` is given ----
+
+/// Lists the specialists that can be started, each with what it does.
+workflow list_agents(allowed: List<Text>) -> List<Card> { return cards().filter(c => allowed.contains(c.id)) }
+
+/// Starts a specialist on a message, by its id in the list, and answers the id of its run. It works while you go on; its result comes later.
+workflow start_agent(team: Text, allowed: List<Text>, id: Text, message: Text) -> Text {
+  if !cards().any(c => c.id == id && allowed.contains(id)) { fail "no agent `{id}`: read list_agents" }
+  spawn specialist(team: team, id: id, message: message) -> begun
+  return begun
+}
+
+/// Says something to a specialist while it works, by the id of its run.
+workflow message_agent(run_id: Text, message: Text) -> Text {
+  tell specialist(run_id) "{message}" -> heard
+  return if heard { "said" } else { "nobody is at work in {run_id}" }
+}
+
+/// Stops a specialist, by the id of its run.
+workflow stop_agent(run_id: Text) -> Text {
+  cancel specialist(run_id) "the lead stopped it" -> stopped
+  return if stopped { "stopped" } else { "it had ended" }
+}
+
+// ---- The lead, and the function that asks the team ----
+
+enum Move {
+  /// Wait until one of the specialists you started has finished.
+  Wait
+  /// The combined answer.
+  Answer(text: Text)
+  /// You cannot go on without knowing this from whoever asked.
+  Ask(question: Text)
+}
+
+workflow ask_team(request: Text, allowed: List<Text> = ["researcher", "coder"]) -> Text {
+  agent: lead
+  on fail { retry 2  notify owner "The team gave no answer to: {request}"  abort }
+  let team = uuid()
+
+  last = repeat up to 20 until over {
+    let before = previous(log) ?? "nothing yet"
+    let begun_before = previous(begun) ?? 0
+    let ended_before = previous(ended) ?? 0
+    task decide -> move: Move {
+      goal: "The request:\n{request}\n\nWhat was done and said until now:\n{before}"
+      tools: [list_agents(allowed: allowed), start_agent(team: team, allowed: allowed), message_agent, stop_agent]
+      ensure move.is.exists
+    }
+    let calls = work(decide).calls
+    let begun = begun_before + calls.filter(c => c.tool.ends_with("start_agent") && c.ok).len
+    let stopped = ended_before + calls.filter(c => c.tool.ends_with("stop_agent") && c.answer.contains("stopped")).len
+    heard = if begun > stopped {
+      wait for signal finished where f.team == team timeout 1h -> f
+      yield f
+    } else { yield none }
+    let ended = stopped + (if heard != none { 1 } else { 0 })
+    let news = if heard != none { "{heard.who} finished \"{heard.asked}\": {heard.text}" }
+      else if move == Wait { "nobody is at work, or nobody finished in an hour" } else { "" }
+    let log = "{before}\n{work(decide).log}\n{news}"
+    let over = move != Wait && begun <= stopped      // an answer given while others work is not the last word
+    yield move
+  }
+  answer = match last {
+    Ask(question) => { fail "AgentNeedsInput: {question}" }
+    Answer(text)  => { yield text }
+    Wait          => { fail "the lead never answered" }
+  }
+  return answer
+}
+
+test "a request in two parts: two specialists at once, one combined answer" {
+  run ask_team(request: "What does HTTP 429 mean? Then write a fetch wrapper that retries on it.") as owner
+  given specialist("s1") running
+  given specialist("s2") running
+  task decide when round == 1 calls list_agents()
+    then calls start_agent(id: "researcher", message: "What does HTTP 429 mean?") calls start_agent(id: "coder", message: "Write fetchWithRetry")
+    then returns Wait
+  signal finished(Finished { team: "00000000-0000-7503-a7e1-80773d78ef76", who: "coder", asked: "Write fetchWithRetry", ok: true, text: "Wrote and ran fetchWithRetry.ts. Its test passes." })
+  signal finished(Finished { team: "00000000-0000-7503-a7e1-80773d78ef76", who: "researcher", asked: "What does HTTP 429 mean?", ok: true, text: "Too Many Requests." })
+  task decide when before.contains("coder finished") && !before.contains("researcher finished") returns Wait
+  task decide when before.contains("researcher finished") returns Answer("429 means Too Many Requests. Here is fetchWithRetry.")
+  expect begun specialist(id: "coder")
+  expect begun specialist(id: "researcher")
+  expect told decide "Writes and tests code in a sandbox"
+  expect told decide "coder finished"
+  expect result == "429 means Too Many Requests. Here is fetchWithRetry."
+}
+
+test "the lead speaks to one at work, and stops the other" {
+  run ask_team(request: "r") as owner
+  given specialist("s1") running
+  given specialist("s2") running
+  task decide when round == 1 calls start_agent(id: "researcher", message: "a") calls start_agent(id: "coder", message: "b") then returns Wait
+  signal finished(Finished { team: "00000000-0000-75b3-913b-ae57e9fa14bb", who: "researcher", asked: "a", ok: true, text: "short" })
+  task decide when round == 2 calls message_agent(run_id: "s2", message: "in Python, please") calls stop_agent(run_id: "s2") then returns Answer("done without the coder")
+  expect told specialist("s2") "in Python"
+  expect cancelled specialist("s2") "the lead stopped it"
+  expect result == "done without the coder"
+}
+
+test "an answer is not the last word while a specialist is at work" {
+  run ask_team(request: "r") as owner
+  given specialist("s1") running
+  task decide when round == 1 calls start_agent(id: "researcher", message: "a") then returns Answer("too early")
+  signal finished(Finished { team: "00000000-0000-75b3-913b-ae57e9fa14bb", who: "researcher", asked: "a", ok: true, text: "short" })
+  task decide when round == 2 returns Answer("with what they found")
+  expect result == "with what they found"
+}
+
+test "a lead that ends with a question fails the function" {
+  run ask_team(request: "do it") as owner
+  task decide returns Ask("Do what?")
+  expect failed "AgentNeedsInput: Do what?"
+}
+
+test "an agent nobody has published" {
+  run ask_team(request: "r") as owner
+  task decide calls start_agent(id: "lawyer", message: "a") then returns Answer("There is no lawyer here.")
+  expect event workflow.returned
+  expect !begun specialist
+  expect result == "There is no lawyer here."
+}
+
+test "the coder writes and runs code, and says so to its team" {
+  run specialist(team: "t", id: "coder", message: "fetchWithRetry") as owner
+  task write_code calls run_shell(script: "node --test") returns "Wrote it, ran its test: it passes."
+  tool run_shell returns "1 pass"
+  expect emitted finished(team: "t", who: "coder", ok: true)
+}
+
+test "a specialist whose model is down says that it failed" {
+  run specialist(team: "t", id: "researcher", message: "429?") as owner
+  task look_up fails "529 overloaded"
+  expect emitted finished(team: "t", ok: false, text: "it failed")
+}
+
+test "a lead that may start the researcher only" {
+  run ask_team(request: "write code", allowed: ["researcher"]) as owner
+  task decide calls start_agent(id: "coder", message: "a") then returns Answer("I may not start a coder.")
+  expect !begun specialist
+  expect done
+}

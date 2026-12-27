@@ -81,9 +81,9 @@ workflow handle(ticket: Ticket) -> Text {
   }
 
   task reply -> r: Reply {
+    history: chat
     goal: """Answer this ticket in the customer's own language ({customer.language}, when known).
 They came {customer.visits} time(s) before, and last asked about {customer.last_issue}.
-What was said in this ticket so far: {chat}
 The new message: {ticket.text}
 Say which passages of the policies your answer rests on, by their ids."""
     reads:     [customer(ticket.customer_id), chat(ticket.id)]

@@ -1,0 +1,14 @@
+use roles { owner }
+tools far { image: "busybox:1.37"  allow: [cat, sleep]  options: ["-v", "/srv/elsewhere:/far:ro", "--label", "who=r2"]  timeout: 20s }
+tools out { image: "busybox:1.37"  allow: [sh]  root: "work"  timeout: 20s }
+tools nope { image: "r2-no-such-image:1"  pull: never  allow: [echo as e2]  timeout: 20s }
+workflow main() -> Text {
+  call cat(args: ["/far/f.txt"]) -> t: Text
+  call e2(args: ["x"]) -> r: Text? { on fail { skip } }
+  spawn later() -> id
+  return "{t} {work(r).failed} {id}"
+}
+workflow later() -> Text {
+  call sh(args: ["-c", "sleep 3; echo done > late.txt; echo ok"]) -> t: Text
+  return t
+}

@@ -1,0 +1,60 @@
+use roles { owner }
+
+// The page's example: four look-ups side by side, then one message to the user.
+type UserInfo { name: Text, date_of_birth: Text }
+type Item { title: Text, price: Text }
+
+agent marketer { provider: http  url: "http://127.0.0.1:30201/turn/marketer" }
+
+api shop {
+  url: "http://127.0.0.1:30201/api"
+  tool get_current_time() -> Text reads get "/time" "Return current time"
+  tool get_user_information(username: Text) -> UserInfo reads get "/user/{username}" "Retrieve information about a user"
+  tool get_user_last_purchases(username: Text) -> List<Item> reads get "/purchases/{username}" "Retrieve the list of purchases made by a user"
+  tool get_items_on_sale() -> List<Item> reads get "/sale" "Retrieve the list of items currently on sale"
+}
+
+workflow time_flow() -> Text { call get_current_time() -> t: Text  return t }
+workflow user_flow(username: Text) -> UserInfo { call get_user_information(username: username) -> u: UserInfo  return u }
+workflow purchases_flow(username: Text) -> List<Item> { call get_user_last_purchases(username: username) -> l: List<Item>  return l }
+workflow sale_flow() -> List<Item> { call get_items_on_sale() -> l: List<Item>  return l }
+
+main(username: Text = "ada") -> Text {
+  agent: marketer
+  on fail { retry 1  notify owner "no message"  abort }
+  parallel {
+    run time_flow() -> current_time
+    run user_flow(username) -> user_info
+    run purchases_flow(username) -> user_purchases
+    run sale_flow() -> items_on_sale
+  }
+  task write -> message: Text {
+    goal: "Write a welcome message for {user_info.name}, born {user_info.date_of_birth}. Time: {current_time}. Bought: {user_purchases}. On sale: {items_on_sale}"
+    ensure message.contains(user_info.name) else "names the user"
+  }
+  say message
+  return message
+}
+
+test "all four are there when the message is written" {
+  run main() as owner
+  tool get_current_time takes 3s returns "2026-12-27 10:00"
+  tool get_user_information takes 2s returns UserInfo { name: "Ada", date_of_birth: "1815-12-10" }
+  tool get_user_last_purchases takes 1s returns [Item { title: "loom", price: "12" }]
+  tool get_items_on_sale returns [Item { title: "gears", price: "3" }]
+  later 3s
+  task write returns "Hello Ada, gears are on sale."
+  expect result == "Hello Ada, gears are on sale."
+  expect told write "gears"
+  expect told write "loom"
+}
+
+test "one that fails fails the whole, and no message is written" {
+  run main() as owner
+  tool get_current_time returns "2026-12-27 10:00"
+  tool get_user_information fails "500 the user service broke"
+  tool get_user_last_purchases returns [Item { title: "loom", price: "12" }]
+  tool get_items_on_sale returns []
+  expect failed "user service broke"
+  expect event task.started 0 times
+}

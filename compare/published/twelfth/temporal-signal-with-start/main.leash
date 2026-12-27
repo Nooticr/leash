@@ -1,0 +1,96 @@
+// A shopping cart that exists from its first item on: one run for each cart, begun by the
+// first item sent to it, and told of each one that follows.
+
+use roles { client }
+
+type AddItem { cart_id: Text, item_id: Text, product_id: Text, quantity: Int }
+type CartItem { product_id: Text, quantity: Int }
+
+signal add_item: AddItem
+
+/// One cart. `turn` is how many events a run keeps before a fresh one goes on in its place.
+workflow cart(first: AddItem, items: List<CartItem> = [], processed: List<Text> = [], turn: Int = 1000) -> Text {
+  on signal add_item as client
+  one per first.cart_id
+  shows List<CartItem>
+
+  held = repeat until full {
+    sig = if round == 1 {
+      yield first
+    } else {
+      wait for signal add_item where next.cart_id == first.cart_id timeout 3650d -> next
+      yield next ?? first          // `first` again is a duplicate: it adds nothing
+    }
+    let seen = previous(ids) ?? processed
+    let before = previous(now_items) ?? items
+    let new = !seen.contains(sig.item_id)      // the same item id twice counts once
+    let now_items = if new { before + [CartItem { product_id: sig.product_id, quantity: sig.quantity }] } else { before }
+    let ids = if new { seen + [sig.item_id] } else { seen }
+    show now_items
+    let read = events()
+    let full = read > turn
+    yield (now_items, ids)
+  }
+  let (all, done) = held
+  begin again(items: all, processed: done)
+}
+
+/// What a cart holds, asked by anybody at any time.
+workflow get_items(cart_id: Text) -> List<CartItem> {
+  let c = cart.status(cart_id)
+  return c.shown ?? []
+}
+
+test "the first item makes the cart, and the others join it" {
+  run cart(first: AddItem { cart_id: "c1", item_id: "i1", product_id: "tea", quantity: 2 }) as client
+  signal add_item(AddItem { cart_id: "c1", item_id: "i2", product_id: "cup", quantity: 1 })
+  signal add_item(AddItem { cart_id: "c2", item_id: "i3", product_id: "pot", quantity: 1 })
+  signal add_item(AddItem { cart_id: "c1", item_id: "i4", product_id: "tea", quantity: 5 })
+  expect waiting
+  run get_items(cart_id: "c1") as client
+  expect result == [
+    CartItem { product_id: "tea", quantity: 2 },
+    CartItem { product_id: "cup", quantity: 1 },
+    CartItem { product_id: "tea", quantity: 5 }]
+}
+
+test "the same item sent again changes nothing, whatever it says" {
+  run cart(first: AddItem { cart_id: "c1", item_id: "i1", product_id: "tea", quantity: 2 }) as client
+  signal add_item(AddItem { cart_id: "c1", item_id: "i1", product_id: "tea", quantity: 9 })
+  signal add_item(AddItem { cart_id: "c1", item_id: "i1", product_id: "cup", quantity: 1 })
+  expect waiting
+  run get_items(cart_id: "c1") as client
+  expect result == [CartItem { product_id: "tea", quantity: 2 }]
+}
+
+test "no cart, nothing in it" {
+  run get_items(cart_id: "nobody") as client
+  expect result.is_empty
+}
+
+test "a cart nobody touches for a year is still there" {
+  run cart(first: AddItem { cart_id: "c1", item_id: "i1", product_id: "tea", quantity: 0 }) as client
+  later 365d
+  expect waiting
+  run get_items(cart_id: "c1") as client
+  expect result == [CartItem { product_id: "tea", quantity: 0 }]
+}
+
+test "a cart that has a long story hands its items to a fresh run" {
+  run cart(first: AddItem { cart_id: "c1", item_id: "i1", product_id: "tea", quantity: 2 }, turn: 10) as client
+  signal add_item(AddItem { cart_id: "c1", item_id: "i2", product_id: "cup", quantity: 1 })
+  signal add_item(AddItem { cart_id: "c1", item_id: "i1", product_id: "tea", quantity: 7 })
+  expect done
+  expect begun cart(items: [CartItem { product_id: "tea", quantity: 2 }, CartItem { product_id: "cup", quantity: 1 }], processed: ["i1", "i2"])
+}
+
+test "one that is cancelled is gone, and the next item begins another" {
+  run cart(first: AddItem { cart_id: "c1", item_id: "i1", product_id: "tea", quantity: 2 }) as client
+  later 10s
+  cancel as client "emptied"
+  expect cancelled
+  run cart(first: AddItem { cart_id: "c1", item_id: "i1", product_id: "pot", quantity: 1 }) as client
+  expect waiting
+  run get_items(cart_id: "c1") as client
+  expect result == [CartItem { product_id: "pot", quantity: 1 }]
+}

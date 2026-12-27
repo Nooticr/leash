@@ -1,0 +1,65 @@
+use roles { owner }
+
+/// What the flow gives, whichever end it came to.
+type Outs { output_a: Text, output_b: Text, rounds: Int }
+/// The defaults of the flow, for what an end does not give.
+fn outs(output_a: Text = "default_value_a", output_b: Text = "default_value_b", rounds: Int = 0) -> Outs = Outs { output_a, output_b, rounds }
+
+type Verdict = "good" | "bad" | "hopeless"
+agent m { provider: openai  url: MODEL_URL  model: "m"  key: MODEL_KEY }
+
+/// A graph: draft, look, back to draft, two ends. `limit rounds` or `at most` hold the loop.
+workflow flow(input_1: Text, input_2: Text = "input_2_default") -> Outs {
+  agent: m
+  on fail { retry 1  notify owner "no"  abort }
+  ended = stages at most 9 {
+    draft(notes: Text = "", tried: Int = 0) {
+      task write -> text: Text { goal: "Write of {input_1} for {input_2}. {notes}"  ensure text.words <= 100 }
+      go to look(text: text, tried: tried + 1)
+    }
+    look(text: Text, tried: Int) {
+      task judge -> verdict: Verdict { goal: "How is this: {text}"  unchecked: ok }
+      match verdict {
+        "good"     => { go to end_node_a(text: text, rounds: tried) }
+        "bad"      => { go to draft(notes: "The last one was bad: {text}", tried: tried) }
+        "hopeless" => { go to end_node_b(why: text) }
+      }
+    }
+    end_node_a(text: Text, rounds: Int) { yield outs(output_a: text, rounds: rounds) }
+    end_node_b(why: Text) { yield outs(output_b: why, output_a: "another default of this end") }
+  }
+  return ended
+}
+/// A flow in a flow, with the ends as branches.
+workflow outer(q: Text) -> Text {
+  run flow(input_1: q) -> r
+  return if r.output_b != "default_value_b" { "gave up: {r.output_b}" } else { "{r.output_a} after {r.rounds}" }
+}
+
+test "through the loop to the first end; the other output has its default" {
+  run flow(input_1: "tea") as owner
+  task write returns "one"
+  task write when tried == 1 returns "two"
+  task judge returns "bad"
+  task judge when tried == 2 returns "good"
+  expect told write "The last one was bad: one"
+  expect result == Outs { output_a: "two", output_b: "default_value_b", rounds: 2 }
+}
+test "the other end" {
+  run flow(input_1: "tea") as owner
+  task write returns "one"
+  task judge returns "hopeless"
+  expect result == Outs { output_a: "another default of this end", output_b: "one", rounds: 0 }
+}
+test "round for ever is stopped" {
+  run flow(input_1: "tea") as owner
+  task write returns "one"
+  task judge returns "bad"
+  expect failed "at most 9"
+}
+test "as a step" {
+  run outer(q: "tea") as owner
+  task write returns "one"
+  task judge returns "good"
+  expect result == "one after 1"
+}

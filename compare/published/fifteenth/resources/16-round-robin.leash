@@ -1,0 +1,26 @@
+use roles { league, referee }
+
+type Staff { name: Text, role: Text }
+import "refs.json" as staff: List<Staff>
+people: staff
+
+// Pattern 16: Umpire Match goes round the referees who are there
+workflow umpire(game: Text, away: List<Text> = []) -> Text {
+  access { run: [league] }
+  let who = in_turn(staff.filter(p => p.role == "referee" && !away.contains(p.name)).map(p => p.name))
+  ask referee(who) -> score: Text { label: "Umpire the match"  show: game }
+  return "{score} {work(score).who}"
+}
+
+test "round, past who is away, and round again" {
+  run umpire(game: "1") as league who lea
+  answer score with provide "g1" as referee who rob
+  run umpire(game: "2", away: ["ria"]) as league who lea
+  answer score with provide "g2" as referee who rob refused "sam"
+  answer score with provide "g2" as referee who sam
+  run umpire(game: "3") as league who lea
+  answer score with provide "g3" as referee who ria
+  run umpire(game: "4") as league who lea
+  answer score with provide "g4" as referee who rob
+  expect result == "g4 rob"
+}

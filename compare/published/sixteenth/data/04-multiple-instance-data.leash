@@ -1,0 +1,79 @@
+// Pattern 4, Multiple Instance Data; 12, To Multiple Instance Task; 13, From Multiple Instance Task.
+// "Each instance of the Expert Assessment task is provided with the case history and test results at
+// commencement and manages its own working notes until it returns a verdict at completion."
+use roles { owner, expert }
+
+agent reviewer { provider: anthropic  model: "claude-haiku-5-5" }
+
+type Verdict { by: Text, words: Int, sick: Bool }
+type Album { title: Text, year: Int }
+
+// 4, first scenario: many instances side by side, each with its own `seen` and `notes_of_mine`.
+workflow assess(history: Text, results: List<Int>, experts: List<Text>) -> List<Verdict> {
+  verdicts = for who in experts parallel 10 {
+    ask expert -> seen: Text { label: "Your working notes"  show: { for: who, history: history, results: results } }
+    let notes_of_mine = "{who} notes: {seen}"
+    ask expert -> sick: Bool { label: "Your verdict"  show: notes_of_mine }
+    yield Verdict { by: who, words: notes_of_mine.words, sick: sick }
+  }
+  return verdicts
+}
+
+// 12: one instance for each entry of the list, each with a distinct entry, and all with the same shared `rule`.
+// 13: the list of what they gave goes to the next task, in the order of the list.
+workflow review_albums(albums: List<Album>, rule: Text) -> Text {
+  agent: reviewer
+  marks = for album in albums parallel 3 {
+    task review -> mark: Int {
+      goal: "Mark {album.title} ({album.year}) from 1 to 10. {rule}"
+      ensure mark >= 1 && mark <= 10
+    }
+    yield (album.title, mark)
+  }
+  task prepare_page -> page: Text {
+    goal: "One line that names the best of these: {marks}"
+    ensure page.words <= 20
+  }
+  return page
+}
+
+// 4, third scenario: two tasks of the case share one implementation, each with data of its own.
+workflow assess_twice(history: Text) -> Int {
+  parallel {
+    run assess(history: history, results: [1], experts: ["Ida"]) -> before
+    run assess(history: "{history}, treated", results: [2, 3], experts: ["Ida"]) -> since
+  }
+  return before.len + since.len
+}
+
+test "each expert has their own notes, and the verdicts come back as one list" {
+  run assess(history: "cough", results: [7, 9], experts: ["Ana", "Bo", "Cy"]) as owner
+  answer seen when who == "Cy" with provide "nothing at all here" as expert
+  answer seen when who == "Ana" with provide "wheeze" as expert
+  answer seen when who == "Bo" with provide "wheeze, left" as expert
+  answer sick when who == "Bo" with provide true as expert
+  answer sick when who == "Ana" with provide true as expert
+  answer sick when who == "Cy" with provide false as expert
+  expect result.map(v => v.by) == ["Ana", "Bo", "Cy"]
+  expect result.map(v => v.words) == [3, 4, 6]
+  expect result.map(v => v.sick) == [true, true, false]
+}
+
+test "each review is given its own album, all are given the rule, and the next task has all the marks" {
+  run review_albums(albums: [{ title: "Blue", year: 1971 }, { title: "Kid A", year: 2000 }], rule: "Be strict.") as owner
+  task review when album.title == "Blue" returns 9
+  task review when album.title == "Kid A" returns 8
+  task prepare_page when marks.len == 2 && marks.map((t, m) => m) == [9, 8] returns "Blue is the best, with 9."
+  expect told review "Mark Blue (1971) from 1 to 10. Be strict."
+  expect told review "Mark Kid A (2000) from 1 to 10. Be strict."
+  expect result == "Blue is the best, with 9."
+}
+
+test "two tasks of one implementation" {
+  run assess_twice(history: "cough") as owner
+  answer seen when history == "cough" with provide "a" as expert
+  answer seen when history == "cough, treated" with provide "b" as expert
+  answer sick with provide true as expert
+  answer sick with provide false as expert
+  expect result == 2
+}

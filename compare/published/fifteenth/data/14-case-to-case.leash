@@ -1,0 +1,20 @@
+// Pattern 14, Case to Case: the best price a case of Re-balance Portfolio finds goes to the other cases under way.
+use roles { owner }
+
+type Price { security: Text, cents: Int, from: Text }
+signal best_price: Price                                               // said by a case, heard by the cases; nothing stored by the program
+
+workflow rebalance(portfolio: Text, wants: Text, finds: List<Price> = []) -> Text {
+  one per portfolio
+  for p in finds { emit best_price(p) }
+  wait for signal best_price where heard.security == wants && heard.from != portfolio timeout 2d -> heard
+  return "{portfolio} buys {wants} at {heard?.cents ?? 0}, said by {heard?.from ?? "nobody"}"
+}
+
+test "what one finds the other, already running, uses" {
+  run rebalance(portfolio: "p1", wants: "gold") as owner
+  expect waiting
+  run rebalance(portfolio: "p2", wants: "tin", finds: [Price { security: "silver", cents: 3, from: "p2" }, Price { security: "gold", cents: 70, from: "p2" }]) as owner
+  expect emitted best_price(security: "gold", cents: 70)
+  expect event signal.received 1 times
+}

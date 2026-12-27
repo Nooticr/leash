@@ -9,7 +9,7 @@
 //! changes from one run to the next: no date, no absolute path, everything
 //! sorted.
 
-use crate::ast::Type;
+use crate::ast::{Type, EVERY};
 use crate::{Program, FILE_SPAN};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -38,9 +38,9 @@ impl Format {
 }
 
 /// The order kinds are shown in on a page.
-const KINDS: [&str; 16] = [
-    "workflow", "task", "fn", "rule", "type", "enum", "trait", "signal", "lock", "rubric", "agent",
-    "tools", "api", "db", "schedule", "role",
+const KINDS: [&str; 17] = [
+    "workflow", "task", "fn", "rule", "type", "enum", "trait", "signal", "lock", "rubric",
+    "failures", "agent", "tools", "api", "db", "schedule", "role",
 ];
 
 /// One line under a declaration: a field, a variant, a tool, a method.
@@ -89,6 +89,9 @@ struct Module {
 /// Everything there is to show: the modules, each with its declarations.
 pub struct Docs {
     title: String,
+    /// What the program says it is, `key: value`, and its summary.
+    says: Vec<(String, String)>,
+    summary: Option<String>,
     modules: Vec<Module>,
     /// Packages with what they come from.
     packages: Vec<(String, String)>,
@@ -209,15 +212,55 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         for p in &w.params {
             named_in(&p.ty, &mut it.uses);
         }
+        // Those of which something is said: the signature has every input.
+        for p in w.params.iter().filter(|p| p.doc.is_some()) {
+            it.parts_title = "Inputs";
+            it.parts.push(Part {
+                head: format!("{}: {}", p.name, crate::expr::type_name(&p.ty)),
+                notes: vec![],
+                doc: p.doc.clone(),
+            });
+        }
         named_in(&w.out_type, &mut it.uses);
+        it.facts.extend(marks_said(&w.body.marks));
         for s in &w.body.schedules {
             it.facts.push(("schedule".into(), s.src()));
         }
         for l in &w.body.listens {
             it.facts.push((
                 "begins on".into(),
-                format!("signal {} as {}", l.signal, l.role),
+                format!("signal {} as {}", l.said(), l.role),
             ));
+        }
+        for l in &w.body.when_listens {
+            let said = match l.holds {
+                true => format!("when {} as {}", l.src, l.role),
+                false => format!("a change of {} as {}", l.src, l.role),
+            };
+            it.facts.push(("begins on".into(), said));
+        }
+        // Whom a signal it hears comes from, outside the program.
+        for h in &f.webhooks {
+            for l in &h.lines {
+                if w.body
+                    .listens
+                    .iter()
+                    .any(|x| x.signals().any(|s| s == l.signal))
+                {
+                    let what = if l.events.is_empty() {
+                        "any event".to_string()
+                    } else {
+                        l.events.join(", ")
+                    };
+                    it.facts.push((
+                        "said by".into(),
+                        match h.heard {
+                            Some(_) => format!("events {} ({what})", h.path),
+                            None => format!("webhook {} ({what})", h.path),
+                        },
+                    ));
+                }
+            }
         }
     }
     let mut methods: BTreeMap<String, Vec<(String, Option<String>)>> = BTreeMap::new();
@@ -239,7 +282,9 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         }
         named_in(&x.out, &mut items[at].uses);
     }
-    for r in &f.rules {
+    // (One that a `require` was made into is said where it stands.)
+    let own = f.inner_rules();
+    for r in (f.rules.iter()).filter(|r| !own.contains(r.name.as_str())) {
         let Some(at) = add(&mut items, "rule", &r.name, r.line, Cut::Whole) else {
             continue;
         };
@@ -263,7 +308,10 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         let lines = &sources[i].lines;
         let it = &mut items[at];
         if t.variants.is_empty() {
-            it.parts_title = "Fields";
+            it.parts_title = match t.held.is {
+                Some(_) => "Held to",
+                None => "Fields",
+            };
             for (n, ty) in &t.fields {
                 named_in(ty, &mut it.uses);
                 let mut notes = vec![];
@@ -271,9 +319,24 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                     notes.push("untrusted".to_string());
                 }
                 it.parts.push(Part {
-                    head: format!("{n}: {}", crate::expr::type_name(ty)),
+                    head: format!(
+                        "{}: {}",
+                        crate::names::as_written(n),
+                        crate::usual::typed(ty, n, &t.held)
+                    ),
                     notes,
                     doc: t.docs.iter().find(|(d, _)| d == n).map(|(_, d)| d.clone()),
+                });
+            }
+            if let Some(is) = &t.held.is {
+                named_in(is, &mut it.uses);
+                it.facts.push(("is".into(), crate::expr::type_name(is)));
+            }
+            for g in &t.guards {
+                it.parts.push(Part {
+                    head: format!("require {}", g.src),
+                    notes: vec![],
+                    doc: Some(g.says.clone()),
                 });
             }
             if !t.choices.is_empty() {
@@ -342,12 +405,21 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         if let Some(p) = &s.priority {
             items[at].facts.push(("priority".into(), p.clone()));
         }
+        if let Some(k) = &s.kept {
+            items[at].facts.push(("kept".into(), k.clone()));
+        }
     }
     for l in &f.locks {
-        add(&mut items, "lock", &l.name, l.line, Cut::Header);
+        if let Some(at) = add(&mut items, "lock", &l.name, l.line, Cut::Header) {
+            // One taken from another member is that member's to lend.
+            items[at].public = l.public && !f.borrowed.iter().any(|b| b.name == l.name);
+        }
     }
     for r in &f.rubrics {
         add(&mut items, "rubric", &r.name, r.line, Cut::Whole);
+    }
+    for r in &f.failures {
+        add(&mut items, "failures", &r.name, r.line, Cut::Whole);
     }
     for a in &f.agents {
         // Never its source: an agent's block may say where its key is.
@@ -383,6 +455,7 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         if let Some((base, _)) = &a.base {
             it.facts.push(("from".into(), base.clone()));
         }
+        it.facts.extend(told(&a.metadata));
     }
     for e in f.tools.iter().chain(f.handler_sets.iter()) {
         if e.hub || e.workflows {
@@ -401,10 +474,16 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         let it = &mut items[at];
         it.parts_title = "Tools";
         if e.db {
-            it.facts
-                .push(("served by".into(), "a database, read only".into()));
+            let what = match e.apis.iter().any(crate::taint::acts) {
+                true => "a database",
+                false => "a database, read only",
+            };
+            it.facts.push(("served by".into(), what.into()));
         } else if e.builtin {
             it.facts.push(("served by".into(), "the engine".into()));
+        } else if let Some(img) = &e.image {
+            let what = format!("containers of `{}`", img.shown());
+            it.facts.push(("served by".into(), what));
         } else if e.cli {
             it.facts
                 .push(("served by".into(), "programs of this machine".into()));
@@ -415,7 +494,22 @@ pub fn collect(program: &Program, all: bool) -> Docs {
             ));
         } else if kind == "tools" {
             it.facts.push(("served by".into(), "an MCP server".into()));
+        } else if e.a2a.is_some() {
+            let what = "an agent that speaks Agent2Agent";
+            it.facts.push(("served by".into(), what.into()));
+        } else if let Some(p) = &e.proto {
+            it.facts.push((
+                "served by".into(),
+                format!("a gRPC service, as `{}` says", p.path),
+            ));
         }
+        if let Some(d) = &e.document {
+            it.facts.push((
+                "held to".into(),
+                format!("its OpenAPI document, `{}`", d.path),
+            ));
+        }
+        it.facts.extend(told(&e.metadata));
         let mut tools: Vec<Part> = vec![];
         for t in e.apis.iter().chain(e.contracts.iter()) {
             let inputs: Vec<String> = t
@@ -423,7 +517,11 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                 .iter()
                 .map(|(n, ty)| {
                     named_in(ty, &mut it.uses);
-                    format!("{n}: {}", crate::expr::type_name(ty))
+                    let place = match t.sent(n) {
+                        None => String::new(),
+                        Some((place, called)) => format!(" as {}", place.said(called)),
+                    };
+                    format!("{n}: {}{place}", crate::expr::type_name(ty))
                 })
                 .collect();
             let mut head = format!("{}({})", t.name, inputs.join(", "));
@@ -431,10 +529,23 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                 named_in(o, &mut it.uses);
                 head = format!("{head} -> {}", crate::expr::type_name(o));
             }
-            let acts = t.acts || t.once || (!t.method.is_empty() && t.method != "get" && !t.reads);
+            let acts = crate::taint::acts(t);
             let mut notes = vec![];
             if !t.method.is_empty() {
-                notes.push(format!("{} {}", t.method, t.path));
+                let whole = (t.whole.as_ref().or(t.shaped().map(|m| &m.src))).map(|b| {
+                    format!(
+                        " body {}",
+                        b.split_whitespace().collect::<Vec<_>>().join(" ")
+                    )
+                });
+                let form = t.body_as().map(|how| format!(" {how}"));
+                notes.push(format!(
+                    "{} {}{}{}",
+                    t.verb(),
+                    t.path,
+                    whole.unwrap_or_default(),
+                    form.unwrap_or_default()
+                ));
             }
             notes.push(if acts { "acts" } else { "reads" }.to_string());
             if t.untrusted {
@@ -467,7 +578,10 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                 }
             }
             tools.push(Part {
-                head: n.clone(),
+                head: match n == EVERY {
+                    true => "every tool its server lists".to_string(),
+                    false => n.clone(),
+                },
                 notes,
                 doc: None,
             });
@@ -586,9 +700,15 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                 .then(a.line.cmp(&b.line))
         });
     }
-    let title = root
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
+    let own = f.program.clone().unwrap_or_default();
+    let mut says = vec![];
+    if !own.name.is_empty() {
+        says.push(("program".into(), own.name.clone()));
+    }
+    says.extend(marks_said(&own.marks));
+    let folder = (root.file_name()).map(|n| n.to_string_lossy().to_string());
+    let title = (own.title.or(Some(own.name).filter(|n| !n.is_empty())))
+        .or(folder)
         .unwrap_or_else(|| "program".into());
     let mut packages: Vec<(String, String)> = f
         .packages_used
@@ -598,9 +718,30 @@ pub fn collect(program: &Program, all: bool) -> Docs {
     packages.sort();
     Docs {
         title,
+        says,
+        summary: own.summary,
         modules,
         packages,
     }
+}
+
+/// A version, tags and metadata, as they are shown.
+/// `metadata: { team: "care" }`, as lines of the page.
+fn told(all: &[(String, serde_json::Value)]) -> impl Iterator<Item = (String, String)> + '_ {
+    let shown = |v: &serde_json::Value| v.as_str().map_or(v.to_string(), str::to_string);
+    all.iter().map(move |(k, v)| (k.clone(), shown(v)))
+}
+
+fn marks_said(m: &crate::ast::Marks) -> Vec<(String, String)> {
+    let mut out = vec![];
+    if let Some(v) = &m.version {
+        out.push(("version".to_string(), v.clone()));
+    }
+    if !m.tags.is_empty() {
+        out.push(("tags".to_string(), m.tags.join(", ")));
+    }
+    out.extend(told(&m.metadata));
+    out
 }
 
 fn rank(kind: &str) -> usize {
@@ -641,8 +782,17 @@ fn signature(lines: &[String], line: usize, cut: Cut) -> String {
     let mut depth: i64 = 0;
     let mut brace: i64 = 0;
     let mut started = false;
-    'lines: for raw in lines.iter().skip(line.saturating_sub(1)) {
+    let from = line.saturating_sub(1);
+    'lines: for (n, raw) in lines.iter().enumerate().skip(from) {
         let code = code_part(raw);
+        // A schema that stands in the program is part of its type.
+        if n == from && code.contains(" from ") && code.matches("\"\"\"").count() == 1 {
+            let rest = &lines[n + 1..];
+            let end = rest.iter().position(|l| l.contains("\"\"\""));
+            out.push(code.trim_end().to_string());
+            out.extend(rest.iter().take(end.map_or(0, |e| e + 1)).cloned());
+            break 'lines;
+        }
         let b = code.as_bytes();
         let mut i = 0;
         let mut cut_at: Option<usize> = None;
@@ -764,7 +914,7 @@ fn code_part(line: &str) -> &str {
 /// What the `///` lines just above a declaration say, line by line: as the
 /// parser reads them, over blank lines and plain comments, up to the code
 /// before. A `///` line with nothing on it parts two paragraphs.
-fn doc_above(lines: &[String], line: usize) -> Option<String> {
+pub(crate) fn doc_above(lines: &[String], line: usize) -> Option<String> {
     let mut out: Vec<String> = vec![];
     let mut n = line.checked_sub(1)?;
     while n > 0 {
@@ -784,6 +934,28 @@ fn doc_above(lines: &[String], line: usize) -> Option<String> {
         out.pop();
     }
     (!out.is_empty()).then(|| out.join("\n"))
+}
+
+/// What is said to be on its way out, and what to use in its place: a
+/// sentence of its words that begins `Deprecated:`, to the end of that
+/// paragraph. An OpenAPI document that marks a call so gives a tool whose
+/// words begin `Deprecated.`, and no advice.
+pub(crate) fn going(doc: &str) -> Option<String> {
+    if doc.trim_start().starts_with("Deprecated. ") {
+        return Some(String::new());
+    }
+    let mut lines = doc.lines().map(str::trim);
+    let first = lines.find_map(|l| {
+        let mut at = l
+            .match_indices("Deprecated:")
+            .map(|(i, w)| (i, i + w.len()));
+        let begins = |s: &str| s.is_empty() || s.ends_with(['.', '!', '?', ')']);
+        at.find(|(i, _)| begins(l[..*i].trim_end()))
+            .map(|(_, end)| &l[end..])
+    })?;
+    let rest = lines.take_while(|l| !l.is_empty());
+    let all: Vec<&str> = std::iter::once(first.trim()).chain(rest).collect();
+    Some(all.join(" ").trim().to_string())
 }
 
 /// A `///` after a name on its own line: `Skipped  /// nothing was sent`.
@@ -956,6 +1128,15 @@ impl<'a> Pages<'a> {
             Format::Md => {
                 let mut s = String::new();
                 let _ = writeln!(s, "# {}\n", d.title);
+                if let Some(says) = &d.summary {
+                    let _ = writeln!(s, "{says}\n");
+                }
+                for (k, v) in &d.says {
+                    let _ = writeln!(s, "- {k}: {v}");
+                }
+                if !d.says.is_empty() {
+                    s.push('\n');
+                }
                 let _ = writeln!(s, "The declarations of the program, one page for each module. Written by `leash doc`.\n");
                 let _ = writeln!(s, "## Modules\n");
                 for m in &own {
@@ -975,6 +1156,16 @@ impl<'a> Pages<'a> {
             Format::Html => {
                 let mut s = String::new();
                 let _ = writeln!(s, "<h1>{}</h1>", esc(&d.title));
+                if let Some(says) = &d.summary {
+                    let _ = writeln!(s, "<p>{}</p>", esc(says));
+                }
+                if !d.says.is_empty() {
+                    s.push_str("<ul>\n");
+                    for (k, v) in &d.says {
+                        let _ = writeln!(s, "<li>{}: {}</li>", esc(k), esc(v));
+                    }
+                    s.push_str("</ul>\n");
+                }
                 let _ = writeln!(s, "<p>The declarations of the program, one page for each module. Written by <code>leash doc</code>.</p>");
                 let _ = writeln!(s, "<h2>Modules</h2>");
                 for m in &own {
@@ -1289,6 +1480,7 @@ fn plural(kind: &str) -> String {
         "signal" => "Signals",
         "lock" => "Locks",
         "rubric" => "Rubrics",
+        "failures" => "What is done about failures",
         "agent" => "Agents",
         "tools" => "Tool sets",
         "api" => "API tools",

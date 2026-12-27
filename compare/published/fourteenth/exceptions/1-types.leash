@@ -1,0 +1,184 @@
+// The five types of exception
+use roles { boss, clerk }
+
+agent junior { provider: local  model: hub::text::qwen_0_5b }
+agent senior { provider: local  model: hub::text::qwen_0_5b }
+
+type Fix { store: Text }
+type Rate { eur: Number }
+queue fixes: Fix by store
+signal halted: Text
+lock desk(n: Text) at most 1
+
+api bank {
+  url: "https://bank.example"
+  key: BANK_KEY
+  tool rate(day: Text) -> Rate get "/rate" "The rate of a day"
+}
+
+// 1 Work item failure: per kind, and said in the program
+workflow report(topic: Text) -> Text {
+  task write -> text: Text? {
+    by: junior
+    goal: "Write on {topic}"
+    ensure (text ?? "").words >= 3 else "at least three words"
+    on fail unavailable { notify boss "No model"  abort }
+    on fail { retry 1  notify boss "Refused twice: {failure_reason}"  skip }
+  }
+  return text ?? "nothing: {work(write).failed ?? ""}"
+}
+test "1: an item that fails is tried again, then gone on without" {
+  run report(topic: "tea") as boss
+  task write returns "no" then returns "none"
+  expect notified boss "Refused twice"
+  expect result.starts_with("nothing")
+}
+// ... and when it is a person who cannot do it
+workflow signed(id: Text) -> Text {
+  ask clerk -> ok: Approval { label: "Sign it?"  show: id }
+  return "signed"
+}
+workflow file_it(id: Text) -> Text {
+  run signed(id) -> how { on fail { skip } }
+  return how ?? "not signed: {work(how).failed ?? ""}"
+}
+test "1: a person says no, and the case goes on another way" {
+  run file_it(id: "A") as boss
+  answer ok with reject "the amount is wrong" as clerk who ana
+  expect result.contains("the amount is wrong")
+}
+
+// 2 Deadline: of a question, of a task, of a queue's item
+workflow late(id: Text) -> Text {
+  ask clerk -> total: Int { label: "Total?"  show: id  timeout 2d then abort }
+  return "{total}"
+}
+test "2: not answered in two days" {
+  run late(id: "A") as boss
+  later 1d
+  expect waiting
+  later 2d
+  expect failed "no answer after 2d"
+}
+workflow slow(id: Text) -> Text {
+  task sum -> total: Text? {
+    by: junior  goal: "Sum {id}"  within: 5m
+    ensure total.exists
+    on fail { notify boss "Too slow: {failure_reason}"  skip }
+  }
+  return total ?? "gone on without"
+}
+test "2: a task over its time is stopped" {
+  run slow(id: "A") as boss
+  task sum takes 10m returns "12"
+  later 6m
+  expect result == "gone on without"
+}
+
+// 3 Resource unavailable: a tool that is not there; nobody free
+workflow price(day: Text) -> Text {
+  call rate(day: day) -> r: Rate? { on fail unavailable { notify boss "The bank is not there"  skip } }
+  return if r == none { "no rate" } else { "a rate" }
+}
+test "3: the bank is not there" {
+  run price(day: "2027-01-01") as boss
+  tool rate fails "not connected"
+  expect notified boss "not there"
+  expect result == "no rate"
+}
+workflow at_desk(id: Text) -> Text {
+  how = hold desk("one") within 1h {
+    yield "done"
+  } else {
+    yield "nobody free"
+  }
+  return how
+}
+test "3: no resource is found in an hour" {
+  given desk("one") held
+  run at_desk(id: "A") as boss
+  later 2h
+  expect result == "nobody free"
+}
+
+// 4 External trigger: halts what is under way
+workflow job(id: Text) -> Text {
+  how = race {
+    ask clerk -> total: Int { label: "Total?"  show: id }
+    yield "{total}"
+  } or {
+    wait for signal halted where h == id -> h
+    yield "halted from outside"
+  }
+  return how
+}
+test "4: a word from outside ends the question" {
+  run job(id: "A") as boss
+  signal halted("B")
+  expect waiting
+  signal halted("A")
+  expect result == "halted from outside"
+}
+
+// 5 Constraint: watched for as long as the work goes on
+workflow guarded(id: Text) -> Text {
+  parallel work {
+    ask clerk -> total: Int { label: "Total?"  show: id }
+  } and watch while work {
+    wait until fixes.figures().open >= 2
+    notify boss "Too much is open: {id} is stopped"
+    stop work
+  }
+  return if total == none { "stopped" } else { "went through" }
+}
+workflow add_one(store: Text) -> Text {
+  add fixes Fix { store: store } "x"
+  return "ok"
+}
+test "5: broken while the question is open" {
+  run guarded(id: "A") as boss
+  run add_one(store: "n") as boss
+  run add_one(store: "s") as boss
+  expect notified boss "Too much is open"
+}
+test "5: not broken" {
+  run guarded(id: "A") as boss
+  answer total with provide 3 as clerk who ana
+  expect result == "went through"
+}
+
+// 2 again: a deadline to begin, and one to end
+queue inbox: Fix by store
+queue shops: Fix by store
+workflow send_on() -> Text {
+  n = for f in inbox.ready limit 5 {
+    hand inbox f to shops within 1d done within 3d else notify boss "{f.store}: not begun, or not done, in time"
+    yield f.store
+  }
+  return n.join(",")
+}
+test "2: nobody has begun in a day" {
+  given queue inbox has [{ store: "n" }]
+  run send_on() as boss
+  later 2d
+  expect notified boss "not begun"
+  expect inbox.first.state == "done"
+}
+
+// 3 again: the engine does not know that nobody is there: a question for a name that no person bears is open for ever
+workflow nobody() -> Text {
+  ask clerk("zz-no-such-person") -> total: Int { label: "Total?" }
+  return "{total}"
+}
+test "3: a person who is not there is not noticed" {
+  run nobody() as boss
+  later 300d
+  expect waiting
+}
+test "2: before the day is over, nobody is told" {
+  given queue inbox has [{ store: "n" }]
+  run send_on() as boss
+  later 1h
+  expect inbox.first.stage == "handed to shops"
+  expect shops.first.escalated == false
+}

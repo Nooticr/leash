@@ -1,0 +1,64 @@
+// E10 Command Message, E11 Document Message
+use roles { owner, app }
+
+// A command: what to do, and with what. Said by name, one procedure for each shape.
+enum Command {
+  GetLastTradePrice(symbol: Text)
+  Cancel(order: Text, why: Text)
+}
+type Told { id: Text, does: Command }
+signal command: Told
+
+api broker {
+  url: "http://127.0.0.1:21493"
+  tool price(symbol: Text) -> Int  get "/price/{symbol}"  "The last price."
+  tool cancel(order: Text, why: Text) -> Text  once by order post "/cancel"  "Cancel an order."
+}
+
+workflow invoke(c: Told) -> Text {
+  on signal command as app
+  calls { on fail transient, unavailable { retry 5 backoff 1s } }
+  match c.does {
+    GetLastTradePrice(symbol) => { call price(symbol: symbol) -> p: Int   return "{symbol}: {p}" }
+    Cancel(order, why)        => { call cancel(order: order, why: why) -> said: Text  return said }
+  }
+}
+
+test "a command invokes the procedure it names" {
+  tool price returns 1250
+  run invoke(c: Told { id: "1", does: GetLastTradePrice("DIS") }) as app
+  expect called price(symbol: "DIS") 1 times
+  expect result == "DIS: 1250"
+}
+test "the application is down for a moment: the command is still carried out, once" {
+  tool cancel fails "503 down" then returns "cancelled"
+  run invoke(c: Told { id: "2", does: Cancel("o1", "too late") }) as app
+  later 5s
+  expect done
+  expect result == "cancelled"
+}
+test "the same command said twice cancels once" {
+  tool cancel returns "cancelled"
+  run invoke(c: Told { id: "2", does: Cancel("o1", "too late") }) as app
+  run invoke(c: Told { id: "2", does: Cancel("o1", "too late") }) as app
+  expect !called cancel
+}
+
+// A document: a structure, whole; each receiver does with it what it will.
+type Line { sku: Text, count: Int, cents: Int }
+type PurchaseOrder { id: Text, customer: Text, lines: List<Line>, notes: Map<Text, Text> }
+signal purchase_order: PurchaseOrder
+
+workflow transfer(po: PurchaseOrder) -> Text { emit purchase_order(po)  return "transferred" }
+workflow total(po: PurchaseOrder) -> Int { on signal purchase_order as app  return po.lines.sum_by(l => l.count * l.cents) }
+workflow archive(po: PurchaseOrder) -> Text { on signal purchase_order as owner  return "{po.id}: {po.lines.len} lines, {po.notes.keys.join(",")}" }
+
+test "the document arrives whole, at each" {
+  run transfer(po: PurchaseOrder { id: "p1", customer: "c1", lines: [Line { sku: "a", count: 2, cents: 100 }, Line { sku: "b", count: 1, cents: 50 }], notes: { gate: "back" } }) as owner
+  expect begun total(po: PurchaseOrder { id: "p1", customer: "c1", lines: [Line { sku: "a", count: 2, cents: 100 }, Line { sku: "b", count: 1, cents: 50 }], notes: { gate: "back" } }) 1 times
+  expect begun archive 1 times
+}
+test "and each does its own with it" {
+  run total(po: PurchaseOrder { id: "p1", customer: "c1", lines: [Line { sku: "a", count: 2, cents: 100 }, Line { sku: "b", count: 1, cents: 50 }], notes: {} }) as app
+  expect result == 250
+}

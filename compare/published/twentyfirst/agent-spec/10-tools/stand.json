@@ -1,0 +1,7 @@
+{"rules":[
+ {"path":"/api/measure","replies":[{"json":[12,"rain"]}]},
+ {"path":"/clerk","replies":[
+  {"json":{"text":"","calls":[{"id":"1","name":"get_location","args":{"precise":true}},{"id":"1b","name":"show_text","args":{"text":"one moment"}}]}},
+  {"json":{"text":"","calls":[{"id":"2","name":"measure","args":{"lat":45.7,"lon":4.8}}]}},
+  {"json":{"text":"","calls":[{"id":"3","name":"show_text","args":{"text":"12, rain"}}]}},
+  {"json":{"text":"","calls":[{"id":"4","name":"submit","args":{"said":"12, rain"}}]}}]}]}

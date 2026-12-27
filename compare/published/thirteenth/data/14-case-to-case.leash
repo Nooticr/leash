@@ -1,0 +1,24 @@
+// WDP14 Case to Case: the best price one case finds goes to the cases of the same security that are under way.
+use roles { owner }
+type Price { security: Text, cents: Int, from: Text }
+signal better_price: Price
+
+workflow rebalance_portfolio(who: Text, security: Text, found: Int) -> Text {
+  shows Price
+  let me = run_id()
+  show Price { security: security, cents: found, from: who }
+  emit better_price(Price { security: security, cents: found, from: who })
+  wait for signal better_price where p.security == security && p.from != who && p.cents < found timeout 1h -> p
+  return "{who} buys at {p?.cents ?? found} (from {p?.from ?? "nobody"})"
+}
+
+test "a price passes from one case to another, and not to the one of another security" {
+  run rebalance_portfolio(who: "ana", security: "ACME", found: 120) as owner
+  expect waiting
+  run rebalance_portfolio(who: "cy", security: "NORD", found: 300) as owner
+  expect waiting
+  run rebalance_portfolio(who: "bo", security: "ACME", found: 100) as owner
+  expect event signal.received 1 times
+  later 1h
+  expect result == "bo buys at 100 (from nobody)"
+}

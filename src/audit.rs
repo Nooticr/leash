@@ -19,27 +19,57 @@ pub struct Audit {
 
 struct Walker<'a> {
     file: &'a File,
+    /// Within a `together`.
+    whole: bool,
     /// (address, kind) -> position of the first such event in the journal.
     at: HashMap<(String, String), usize>,
     /// Keys of the events, for the checks that are told apart by line.
     keys: HashSet<String>,
-    loops: HashMap<String, usize>,
+    loops: HashMap<(String, u64), usize>,
     /// (loop address, block number, item): an item of an `isolated` loop
     /// that failed and was set aside. What it owed is not owed any more.
     set_aside: HashSet<(String, u64, usize)>,
     /// (address, block number) -> the branch an `if` took.
     branches: HashMap<(String, u64), String>,
+    /// (address, block number) -> of a race that was decided, or a loop that
+    /// had the `first N` it asked for: the lanes that are owed whole.
+    decided: HashMap<(String, u64), HashSet<usize>>,
     /// (address, block number) -> for each round played, whether its condition was met.
     rounds: HashMap<(String, u64), Vec<bool>>,
+    /// What each round of a `listen` heard, by its place among what it
+    /// hears; and those that are over.
+    heard: HashMap<(String, u64), Vec<usize>>,
+    over: HashSet<(String, u64)>,
+    /// The stages a run went through, by their names.
+    staged: HashMap<(String, u64), Vec<String>>,
     /// (address, step number) -> for each look a `follow` made, whether its
     /// steps were played after it.
     looks: HashMap<(String, u64), Vec<bool>>,
     expected: HashSet<String>,
-    /// A `break` (true) or a `continue` (false) the walk has just passed, on
-    /// a branch the run took: the rest of the item is not owed, and after a
-    /// `break` no later item either.
-    left: Option<bool>,
+    /// The steps the run was forked past, whose result a person gave: nothing
+    /// is owed of what is inside, and the result stands where it was written.
+    given: HashSet<String>,
+    /// (address, block number) -> the branches of a `parallel` that began, or
+    /// were left out (false).
+    began: HashMap<(String, u64, usize), bool>,
+    /// Branches another of their `parallel` stopped.
+    stopped: HashSet<(String, u64, usize)>,
+    /// What the walk has just passed, on a branch the run took: the rest of
+    /// the item, or of the workflow, is not owed.
+    left: Option<Left>,
     audit: Audit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Left {
+    /// The loop goes on with its next item or round.
+    Continue,
+    /// No later item is owed either.
+    Break,
+    /// Nor is what follows in the workflow.
+    Return,
+    /// The run went on at another stage.
+    Go,
 }
 
 pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
@@ -66,14 +96,22 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
     }
     let mut w = Walker {
         file,
+        whole: false,
         at: HashMap::new(),
         keys: HashSet::new(),
         loops: HashMap::new(),
         set_aside: HashSet::new(),
         branches: HashMap::new(),
+        decided: HashMap::new(),
         rounds: HashMap::new(),
+        heard: HashMap::new(),
+        over: HashSet::new(),
+        staged: HashMap::new(),
         looks: HashMap::new(),
+        began: HashMap::new(),
+        stopped: HashSet::new(),
         expected: HashSet::new(),
+        given: HashSet::new(),
         left: None,
         audit: Audit {
             planned: 0,
@@ -87,23 +125,46 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
         let kind = ev["kind"].as_str().unwrap_or("").to_string();
         if let Some(k) = ev["k"].as_str() {
             w.keys.insert(k.to_string());
-            if kind == "loop.expanded" {
-                // The key carries the line of the `for`: `addr|loop.expanded|line|0`.
-                let base = k.rsplit_once('|').map(|(b, _)| b).unwrap_or(k);
-                w.loops.insert(
-                    base.to_string(),
-                    ev["data"]["count"].as_u64().unwrap_or(0) as usize,
-                );
+            if matches!(kind.as_str(), "loop.expanded" | "loop.grew") {
+                // (One that is given more items says how many there are now.)
+                let key = (addr.clone(), ev["data"]["seq"].as_u64().unwrap_or(0));
+                w.loops
+                    .insert(key, ev["data"]["count"].as_u64().unwrap_or(0) as usize);
             }
         }
         let at_line = (addr.clone(), ev["data"]["seq"].as_u64().unwrap_or(0));
         match kind.as_str() {
+            "run.forked" => {
+                let set = ev["data"]["set"].as_array().into_iter().flatten();
+                w.given.extend(
+                    set.filter(|s| s["given"] == true)
+                        .filter_map(|s| s["run"].as_str().or(s["addr"].as_str()))
+                        .map(String::from),
+                );
+            }
             "item.failed" => {
                 w.set_aside.insert((
                     ev["addr"].as_str().unwrap_or("").to_string(),
                     ev["data"]["seq"].as_u64().unwrap_or(0),
                     ev["data"]["item"].as_u64().unwrap_or(0) as usize,
                 ));
+            }
+            "branch.begun" | "branch.skipped" => {
+                let branch = ev["data"]["branch"].as_u64().unwrap_or(0) as usize;
+                let at = (at_line.0, at_line.1, branch);
+                w.began.insert(at, kind == "branch.begun");
+            }
+            "branch.stopped" if ev["data"]["over"] != true => {
+                let branch = ev["data"]["branch"].as_u64().unwrap_or(0) as usize;
+                let at = ev["data"]["at"].as_str().unwrap_or("").to_string();
+                w.stopped.insert((at, at_line.1, branch));
+            }
+            "race.won" | "loop.enough" | "block.left" => {
+                let kept = ev["data"]["left"]["but"].as_array().into_iter().flatten();
+                let kept = kept
+                    .filter_map(|n| n.as_u64().map(|n| n as usize))
+                    .collect();
+                w.decided.insert(at_line, kept);
             }
             "branch.taken" => {
                 w.branches.insert(
@@ -121,6 +182,18 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
                 .entry(at_line)
                 .or_default()
                 .push(ev["data"]["met"] == true),
+            "listen.round" => w
+                .heard
+                .entry(at_line)
+                .or_default()
+                .push(ev["data"]["way"].as_u64().unwrap_or(0) as usize),
+            "stage.begun" => {
+                let stage = ev["data"]["stage"].as_str().unwrap_or("").to_string();
+                w.staged.entry(at_line).or_default().push(stage);
+            }
+            "listen.over" | "stages.over" => {
+                w.over.insert(at_line);
+            }
             _ => {}
         }
         w.at.entry((addr, kind)).or_insert(i);
@@ -162,6 +235,8 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
                 && e["data"]["ok"] == true
         });
         let kept = (w.audit.planned, w.audit.done, w.audit.remaining.len());
+        // The workflow walked before it came to its `return`.
+        w.left = None;
         w.step(child, &wf.name, "workflow.done", 0);
         w.steps(&wf.body.steps, child, "", 0);
         if !ended {
@@ -172,11 +247,15 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
     }
     // What the agents read of their skills is what the program holds.
     w.audit.problems.extend(crate::skills::audit(file, events));
-    // Nothing may be done that the plan does not hold.
+    // Nothing may be done that the plan does not hold. (What a way that lost
+    // its race did in a round it did not end is on record, and no more.)
+    let behind = crate::race::Behind::of(events);
     for ev in events {
         let kind = ev["kind"].as_str().unwrap_or("");
         let addr = ev["addr"].as_str().unwrap_or("");
-        if matches!(kind, "task.done" | "ask.done" | "workflow.done") && !w.expected.contains(addr)
+        if matches!(kind, "task.done" | "ask.done" | "workflow.done")
+            && !w.expected.contains(addr)
+            && !behind.has(addr)
         {
             w.audit
                 .problems
@@ -230,6 +309,10 @@ impl Walker<'_> {
     fn step(&mut self, addr: &str, name: &str, kind: &str, after: usize) -> Option<usize> {
         self.audit.planned += 1;
         self.expected.insert(addr.to_string());
+        if self.given.contains(addr) {
+            self.audit.done += 1;
+            return Some(after);
+        }
         match self.at.get(&(addr.to_string(), kind.to_string())) {
             Some(&pos) => {
                 self.audit.done += 1;
@@ -249,17 +332,47 @@ impl Walker<'_> {
         }
     }
 
+    /// An item of a loop, or a way of a race. One that is not `owed` (it was
+    /// set aside, or another came in first) owes nothing more: what it did
+    /// stays in the plan (it is on record), what it did not do is not missed.
+    fn lane(&mut self, steps: &[Step], addr: &str, idx: &str, after: usize, owed: bool) -> usize {
+        let kept = (
+            self.audit.planned,
+            self.audit.done,
+            self.audit.problems.len(),
+            self.audit.remaining.len(),
+        );
+        let left = self.left;
+        let end = self.steps(steps, addr, idx, after);
+        if !owed {
+            self.left = left;
+            self.audit.planned = kept.0;
+            self.audit.done = kept.1;
+            self.audit.problems.truncate(kept.2);
+            self.audit.remaining.truncate(kept.3);
+        }
+        end
+    }
+
     /// Walks steps in plan order. `after` is where the previous step ended.
     fn steps(&mut self, steps: &[Step], addr: &str, idx: &str, mut after: usize) -> usize {
+        // Where the step before the one looked at could begin.
+        let mut before = after;
         for s in steps {
-            // Left by a `break` or a `continue`: what follows in the item
-            // was never to be played.
+            let ahead = std::mem::replace(&mut before, after);
+            // Left by a `break` or a `continue`, or by a `return`: what
+            // follows in the item, or the workflow, was never to be played.
             if self.left.is_some() {
                 break;
             }
             match s {
                 Step::Task(t) => {
                     let a = format!("{addr}.{}{idx}", t.num);
+                    let left = self.at.contains_key(&(a.clone(), "task.done".to_string()))
+                        && !t.unless.is_empty();
+                    if !left {
+                        after = self.steps(&t.needs, addr, idx, after);
+                    }
                     after = self.step(&a, &t.name, "task.done", after).unwrap_or(after);
                 }
                 Step::Ask(k) => {
@@ -270,7 +383,10 @@ impl Walker<'_> {
                 }
                 Step::Workflow(w) => {
                     let a = format!("{addr}.{}{idx}", w.num);
-                    let inner = self.steps(&w.body.steps, &a, "", after);
+                    let owed = !self.given.contains(&a);
+                    let inner = self.lane(&w.body.steps, &a, "", after, owed);
+                    // It returned early, and what follows it goes on.
+                    self.left = None;
                     after = self
                         .step(&a, &w.name, "workflow.done", after)
                         .unwrap_or(inner);
@@ -280,13 +396,22 @@ impl Walker<'_> {
                     if let Some(pos) = self.step(&a, &r.target, "run.spawned", after) {
                         after = pos;
                     }
+                    if r.again {
+                        self.left = Some(Left::Return);
+                    }
                 }
                 Step::Run(r) => {
                     let a = format!("{addr}.{}{idx}", r.num);
                     let Some(target) = self.file.workflow(&r.target) else {
                         continue;
                     };
-                    let inner = self.steps(&target.body.steps, &a, "", after);
+                    // One that goes back to itself goes as deep as it went.
+                    if r.deeper && !self.at.keys().any(|(at, _)| at.starts_with(&a)) {
+                        continue;
+                    }
+                    let owed = !self.given.contains(&a);
+                    let inner = self.lane(&target.body.steps, &a, "", after, owed);
+                    self.left = None;
                     after = self
                         .step(&a, &r.target, "workflow.done", after)
                         .unwrap_or(inner);
@@ -298,29 +423,62 @@ impl Walker<'_> {
                     let late = self
                         .at
                         .contains_key(&(a.clone(), "lock.timeout".to_string()));
-                    let kind = if late { "lock.timeout" } else { "lock.taken" };
-                    let name = format!("hold {}", h.names());
+                    let kind = match h.whole {
+                        true => "together.kept",
+                        false if late => "lock.timeout",
+                        false => "lock.taken",
+                    };
+                    let name = h.called();
                     after = self.step(&a, &name, kind, after).unwrap_or(after);
                     let played = match &h.els {
                         Some(els) if late => els,
                         _ => &h.steps,
                     };
+                    let around = std::mem::replace(&mut self.whole, h.whole);
                     after = self.steps(played, addr, idx, after);
+                    self.whole = around;
                 }
-                Step::Uuid(u) => {
+                // Written down is what is owed of it. What it holds is played
+                // only where the workflow, or the item, fails.
+                Step::Undo(u) => {
                     let a = format!("{addr}.{}{idx}", u.num);
-                    after = self.step(&a, &u.name, "uuid.made", after).unwrap_or(after);
+                    after = self.step(&a, "undo", "undo.ready", after).unwrap_or(after);
+                    self.lane(&u.steps, addr, idx, after, false);
+                    self.left = None;
+                }
+                Step::Made(u) => {
+                    let a = format!("{addr}.{}{idx}", u.num);
+                    // In a `together` it is made before any of it is kept.
+                    let from = if self.whole { 0 } else { after };
+                    let at = self.step(&a, &u.name, u.what.event(), from);
+                    after = at.unwrap_or(after).max(after);
                 }
                 Step::Let(..) | Step::Fail(..) => {}
+                // Said beside a step, and no step of the plan: a run begun
+                // before it was written misses nothing.
+                Step::Noted(x) => {
+                    self.expected.insert(x.at(addr, idx));
+                }
                 Step::Say(say) => {
                     let a = format!("{addr}.{}{idx}", say.num);
-                    if let Some(pos) = self.step(&a, "say", "said", after) {
+                    if let Some(pos) = self.step(&a, say.word(), say.event(), after) {
                         after = pos;
                     }
                 }
                 Step::Wait(w) => {
                     let a = format!("{addr}.{}{idx}", w.num);
                     if let Some(pos) = self.step(&a, "wait", "wait.done", after) {
+                        after = pos;
+                    }
+                }
+                Step::WaitHeld(w) => {
+                    let a = format!("{addr}.{}{idx}", w.num);
+                    let late = (a.clone(), "until.timeout".to_string());
+                    let kind = match self.at.contains_key(&late) {
+                        true => "until.timeout",
+                        false => "until.held",
+                    };
+                    if let Some(pos) = self.step(&a, "wait until", kind, after) {
                         after = pos;
                     }
                 }
@@ -381,6 +539,21 @@ impl Walker<'_> {
                         after = pos;
                     }
                 }
+                Step::Stop(s) => {
+                    let a = format!("{addr}.{}{idx}", s.num);
+                    let to = s.names.iter().filter_map(|(_, to)| match to {
+                        StopAt::Branch { seq, lane } => Some((seq.to_string(), lane.to_string())),
+                        _ => None,
+                    });
+                    let keys = to.map(|(seq, lane)| crate::journal::key_of(&[&seq, &lane]));
+                    let keys: Vec<String> =
+                        keys.map(|n| format!("{a}|branch.stopped|{n}|0")).collect();
+                    self.audit.planned += 1;
+                    match keys.iter().all(|k| self.keys.contains(k)) {
+                        true => self.audit.done += 1,
+                        false => self.audit.remaining.push(format!("{a} {}", s.said())),
+                    }
+                }
                 Step::Post(po) => {
                     let a = format!("{addr}.{}{idx}", po.num);
                     if let Some(pos) = self.step(&a, &po.metric, "metric.posted", after) {
@@ -396,6 +569,59 @@ impl Walker<'_> {
                     }
                     after = end;
                 }
+                Step::Race(r) => {
+                    let won = self
+                        .decided
+                        .get(&(format!("{addr}{idx}"), r.seq as u64))
+                        .cloned();
+                    if won.is_none() {
+                        self.audit.planned += 1;
+                        self.audit
+                            .remaining
+                            .push(format!("{addr}{idx} race (nobody has come in yet)"));
+                    }
+                    let mut end = after;
+                    let mut left = None;
+                    for (k, way) in r.ways.iter().enumerate() {
+                        let owed = won.as_ref().is_some_and(|w| w.contains(&k));
+                        let last = self.lane(way, addr, &format!("{idx}[{k}]"), after, owed);
+                        if owed {
+                            end = end.max(last);
+                            left = self.left;
+                        }
+                        self.left = None;
+                    }
+                    self.left = left;
+                    after = end;
+                }
+                Step::Listen(l) => {
+                    let key = (format!("{addr}{idx}"), l.seq as u64);
+                    let mut heard = self.heard.get(&key).cloned().unwrap_or_default();
+                    // One that is being dealt with is owed as well.
+                    let n = heard.len();
+                    let under_way = l.ears.iter().position(|e| {
+                        let a = |w: &crate::ast::WaitSignal| format!("{addr}.{}{idx}[{n}][", w.num);
+                        let k = l.ears.iter().position(|o| std::ptr::eq(o, e));
+                        let at = e.wait().zip(k).map(|(w, k)| format!("{}{k}]", a(w)));
+                        let came = at.map(|at| (at, "signal.received".to_string()));
+                        came.is_some_and(|c| self.at.contains_key(&c))
+                    });
+                    heard.extend(under_way);
+                    let mut left = None;
+                    for (i, k) in heard.iter().enumerate() {
+                        let Some(ear) = l.ears.get(*k) else { continue };
+                        after = self.steps(&ear.steps, addr, &format!("{idx}[{i}][{k}]"), after);
+                        left = self.left.take().filter(|l| *l != Left::Continue);
+                    }
+                    self.left = left.filter(|l| *l == Left::Return);
+                    if !self.over.contains(&key) && self.left.is_none() {
+                        self.audit.planned += 1;
+                        self.audit
+                            .remaining
+                            .push(format!("{addr}{idx} {} (it goes on)", l.called()));
+                    }
+                }
+                Step::Branches(b) => after = self.branches(b, addr, idx, after),
                 Step::If(i) => {
                     let taken = self
                         .branches
@@ -420,12 +646,13 @@ impl Walker<'_> {
                         .get(&(format!("{addr}{idx}"), r.seq as u64))
                         .cloned()
                         .unwrap_or_default();
-                    let mut broke = false;
+                    let mut left = None;
                     for i in 0..rounds.len() {
                         after = self.steps(&r.steps, addr, &format!("{idx}[{i}]"), after);
-                        broke = self.left.take() == Some(true);
+                        left = self.left.take().filter(|l| *l != Left::Continue);
                     }
-                    if rounds.last() != Some(&true) && !broke {
+                    self.left = left.filter(|l| *l == Left::Return);
+                    if rounds.last() != Some(&true) && left.is_none() {
                         self.audit.planned += 1;
                         self.audit
                             .remaining
@@ -433,44 +660,41 @@ impl Walker<'_> {
                     }
                 }
                 Step::For(f) => {
-                    let key = format!("{addr}{idx}|loop.expanded|{}", f.seq);
+                    let key = (format!("{addr}{idx}"), f.seq as u64);
                     match self.loops.get(&key).copied() {
                         Some(count) => {
                             // Items may run side by side: each starts where
                             // the loop started, and the loop ends with the last.
                             let mut end = after;
+                            // `as it comes`: it began beside its task.
+                            let start = if f.coming { ahead } else { after };
+                            let enough = self.decided.get(&(format!("{addr}{idx}"), f.seq as u64));
+                            let enough = enough.cloned();
+                            let mut left = None;
                             for i in 0..count {
                                 let aside = self.set_aside.contains(&(
                                     format!("{addr}{idx}"),
                                     f.seq as u64,
                                     i,
                                 ));
-                                // An item set aside owes nothing more: what it
-                                // did before it failed stays in the plan (it is
-                                // on record), what it did not do is not owed.
-                                let kept = (
-                                    self.audit.planned,
-                                    self.audit.done,
-                                    self.audit.problems.len(),
-                                    self.audit.remaining.len(),
-                                );
-                                end = end.max(self.steps(
-                                    &f.steps,
-                                    addr,
-                                    &format!("{idx}[{i}]"),
-                                    after,
-                                ));
-                                if aside {
-                                    self.audit.planned = kept.0;
-                                    self.audit.done = kept.1;
-                                    self.audit.problems.truncate(kept.2);
-                                    self.audit.remaining.truncate(kept.3);
-                                }
-                                // After a `break` no item is begun.
-                                if self.left.take() == Some(true) {
-                                    break;
+                                // Nor does one that was not among the
+                                // `first N`, wherever it had got to.
+                                let owed = !aside && enough.as_ref().is_none_or(|e| e.contains(&i));
+                                let item = format!("{idx}[{i}]");
+                                end = end.max(self.lane(&f.steps, addr, &item, start, owed));
+                                // After a `break` no item is begun, nor after
+                                // a `return`: side by side, others were.
+                                match self.left.take() {
+                                    Some(Left::Continue) | None => {}
+                                    l => {
+                                        left = l;
+                                        if enough.is_none() {
+                                            break;
+                                        }
+                                    }
                                 }
                             }
+                            self.left = left.filter(|l| *l == Left::Return);
                             after = end;
                         }
                         None => {
@@ -492,12 +716,73 @@ impl Walker<'_> {
                             .push(format!("{addr}{idx} ensure {}", en.src()));
                     }
                 }
-                Step::Return(..) | Step::Yield(..) => {}
-                Step::Break(_) => self.left = Some(true),
-                Step::Continue(_) => self.left = Some(false),
+                Step::Yield(..) => {}
+                Step::Stages(g) => {
+                    let key = (format!("{addr}{idx}"), g.seq as u64);
+                    let went = self.staged.get(&key).cloned().unwrap_or_default();
+                    let mut left = None;
+                    for (i, name) in went.iter().enumerate() {
+                        let Some(k) = g.at(name) else { continue };
+                        let at = format!("{idx}[{i}][{k}]");
+                        after = self.steps(&g.list[k].steps, addr, &at, after);
+                        left = self.left.take();
+                    }
+                    self.left = left.filter(|l| *l == Left::Return);
+                    // Between two of them, or before the first.
+                    if went.is_empty() || (left == Some(Left::Go) && !self.over.contains(&key)) {
+                        self.audit.planned += 1;
+                        self.audit
+                            .remaining
+                            .push(format!("{addr}{idx} {} (it goes on)", g.called()));
+                    }
+                }
+                Step::Go(_) => self.left = Some(Left::Go),
+                Step::Return(..) => self.left = Some(Left::Return),
+                Step::Break(_) => self.left = Some(Left::Break),
+                Step::Continue(_) => self.left = Some(Left::Continue),
             }
         }
         after
+    }
+
+    /// `parallel news { ... } and report after news { ... }`: each starts
+    /// where those it comes after have ended. One that was left out owes
+    /// nothing, nor do those that were told to stop when another returned.
+    fn branches(&mut self, b: &Branches, addr: &str, idx: &str, after: usize) -> usize {
+        let at = format!("{addr}{idx}");
+        let left = self.decided.get(&(at.clone(), b.seq as u64)).cloned();
+        let mut ends: Vec<usize> = vec![];
+        let mut leaves = None;
+        for (k, one) in b.list.iter().enumerate() {
+            let began = self.began.get(&(at.clone(), b.seq as u64, k)).copied();
+            let stopped = self.stopped.contains(&(at.clone(), b.seq as u64, k));
+            let owed =
+                began != Some(false) && !stopped && left.as_ref().is_none_or(|l| l.contains(&k));
+            let from = match &one.after {
+                After::All(of) => of.iter().map(|j| ends[*j]).max(),
+                _ => None,
+            };
+            let from = from.unwrap_or(after);
+            // Whether it is to be played at all is not said yet.
+            if one.maybe && one.waits() && !stopped && began.is_none() && left.is_none() {
+                self.audit.planned += 1;
+                let head = one.head(&b.list);
+                self.audit
+                    .remaining
+                    .push(format!("{at} branch `{head}` (not begun yet)"));
+                ends.push(from);
+                continue;
+            }
+            let end = self.lane(&one.steps, addr, &format!("{idx}[{k}]"), from, owed);
+            ends.push(if owed { end } else { from });
+            if let (true, Some(l)) = (owed, self.left.take()) {
+                leaves = Some(l);
+            }
+        }
+        // One that returned has ended the others; with none, all of them have
+        // still to end, or have.
+        self.left = leaves.filter(|_| left.is_some());
+        ends.into_iter().max().unwrap_or(after)
     }
 }
 

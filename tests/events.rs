@@ -574,11 +574,14 @@ workflow triage(batch: List<Review>) -> Int {
 
 fn review(id: &str, stars: i64, at: u64) -> Signal {
     Signal {
+        about: Default::default(),
         id: id.into(),
         name: "review_received".into(),
         value: json!({"id": id, "stars": stars, "text": "t"}),
         at,
+        nth: 0,
         by: "owner".into(),
+        kept: None,
     }
 }
 

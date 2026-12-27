@@ -180,7 +180,7 @@ punctuation."
   "Words that declare something run: a function name follows.")
 
 (defconst leash--structure-words
-  '("agent" "tools" "api" "handlers" "skill" "package" "workspace" "lock" "type" "enum" "trait"
+  '("agent" "tools" "api" "handlers" "tls" "skill" "package" "workspace" "lock" "type" "enum" "trait"
     "signal")
   "Words that declare something of a kind: a type name follows.")
 
@@ -189,22 +189,23 @@ punctuation."
     "impl" "team" "policy" "let" "use" "import" "public" "private"
     ;; control
     "if" "else" "match" "then" "otherwise" "when" "for" "in" "parallel"
-    "repeat" "up" "to" "until" "return" "yield" "await" "fail" "abort"
-    "retry" "wait" "break" "continue" "hold"
+    "and" "race" "or" "repeat" "up" "to" "until" "untold" "return" "yield" "await" "fail" "abort"
+    "retry" "wait" "break" "continue" "hold" "undo" "try" "together" "listen" "stages" "go" "stop" "while" "connect" "connected"
     ;; modifiers
     "verified" "only" "once" "idempotent" "retries" "untrusted" "acts" "reads" "require" "total"
     "local" "within" "most" "per" "metric" "target" "shared" "held"
     ;; actions and clauses
     "run" "call" "start" "spawn" "ask" "expose" "ensure" "forbid" "disclose"
-    "persona" "check" "judge" "learns" "teaches" "told" "must" "should" "by"
-    "emit" "post" "notify" "escalate" "backoff" "fails" "schedule" "cron"
-    "every" "zone" "shift" "choices" "overlap" "on" "before" "after" "gate" "approve"
-    "approves" "limit" "log" "expect" "cancel" "given" "returns" "calls"
+    "persona" "check" "judge" "learns" "reuse" "teaches" "told" "must" "should" "by"
+    "emit" "post" "notify" "escalate" "backoff" "replacing" "fails" "schedule" "cron"
+    "every" "zone" "shift" "choices" "overlap" "on" "before" "after" "around" "proceed" "gate" "approve"
+    "approves" "limit" "log" "expect" "cancel" "given" "returns" "takes" "calls"
     "called" "as" "allow" "deny" "quorum" "starter" "queued" "asked" "edits" "who" "clock" "mask"
     "egress" "spotlight" "quarantined" "pii" "secret" "datamark" "delimit"
-    "cascade" "sample" "best" "picks" "trusted" "snapshot" "unsure" "with" "quota"
-    "goal" "mark" "hand" "refuse" "helped" "priority" "due" "assign" "stage"
-    "evidence" "comment" "received"
+    "cascade" "trial" "webhook" "events" "send" "sample" "best" "picks" "trusted" "snapshot" "unsure" "with" "quota"
+    "goal" "prompt" "mark" "hand" "refuse" "helped" "seen" "suspend" "priority" "due" "assign" "stage"
+    "evidence" "comment" "received" "guards" "holds" "kept" "show" "shows" "tell" "recall" "remember" "forget"
+    "release" "pass" "restart" "away" "anyway"
     "moderation" "injection_scan" "web_search" "sandbox" "delegates" "makes")
   "The other keywords.  Leash keywords are keywords by their place.")
 
@@ -263,7 +264,7 @@ punctuation."
     ;; `name(': a call.
     (,(concat "\\(" leash--name "\\)(") 1 font-lock-function-name-face)
     ;; Durations (`30m'), amounts (`2.00'), numbers.
-    ("\\_<[0-9]+\\(?:\\.[0-9]+\\|[[:alpha:]]+\\)?\\_>" . font-lock-constant-face)
+    ("\\_<[0-9]+\\(?:\\(?:\\.[0-9]+\\)?[eE][+-]?[0-9]+\\|\\.[0-9]+\\|[[:alpha:]]+\\(?:[0-9]+[[:alpha:]]+\\)*\\)?\\_>" . font-lock-constant-face)
     ;; `{value}' inside a string: code.
     (leash--interpolation 0 'leash-interpolation-face t))
   "What `leash-mode' colours.")
@@ -318,7 +319,7 @@ one that ends on `returns' two.  Nil inside a string."
                               (forward-char))
                             n)))
                (extra (cond
-                       ((looking-at-p "^\\s-*\\(?:calls\\|returns\\|then\\)\\_>") 1)
+                       ((looking-at-p "^\\s-*\\(?:calls\\|returns\\|fails\\|then\\)\\_>") 1)
                        ((and (leash--previous-code-line)
                              (leash--code-line-end-p "returns"))
                         2)

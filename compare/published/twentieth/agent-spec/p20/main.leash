@@ -1,0 +1,50 @@
+use roles { owner }
+
+agent m { provider: openai  url: MODEL_URL  model: "m"  key: MODEL_KEY  tools: none  temperature: 0.7 }
+// this node's own generation parameters
+agent short from m { max_tokens: 30  temperature: 0.0 }
+
+type Order { id: Int, item: Text, total: Number? }
+type Mood { mood: Text   /// one word
+  score: Int             /// from 1 to 10
+}
+
+api orders {
+  openapi: "orders.yaml"
+  headers { "X-Team": "r4"  "X-Token": SECRET_HEADER }
+  tool order(order_id: Int, store_id: Text) -> Order reads operation "getOrder" "One order."
+}
+api raw { url: "http://127.0.0.1:23250/v3"
+  tool order_raw(id: Int) -> HttpReply reads get "/orders/{id}" "The whole answer."
+}
+tools box { url: BOX_URL  tool lookup(word: Text) -> Text reads "Looks a word up" }
+
+workflow llm_node(request: Text) -> Text {
+  on fail { retry 1  notify owner "no"  abort }
+  // one round, the raw text
+  task raw_text -> text: Text { by: short  prompt: "You are a great assistant. Please help the user with this request: {request}"  ensure text.words <= 100 }
+  // one round, several outputs
+  task moods -> m: Mood { by: m  prompt: "What is the mood of: {request}"  ensure m.score >= 1 && m.score <= 10 }
+  return "{text} [{m.mood}, {m.score + 0}]"
+}
+workflow api_node(order_id: Int) -> Text {
+  call order(order_id: order_id, store_id: "s1") -> o: Order { on fail transient { retry 2 backoff 100ms } }
+  call order_raw(id: order_id) -> r: HttpReply
+  return "{o.item} for {o.total ?? 0}; {r.status} {r.headers?.get("x-part") ?? "-"}"
+}
+workflow tool_node(word: Text) -> Text { call lookup(word: word) -> t: Text  return t }
+
+test "llm" {
+  run llm_node(request: "book a room") as owner
+  task raw_text returns "Done."
+  task moods returns Mood { mood: "calm", score: 7 }
+  expect told raw_text "with this request: book a room"
+  expect result == "Done. [calm, 7]"
+}
+test "api" {
+  run api_node(order_id: 7) as owner
+  tool order returns Order { id: 7, item: "tea", total: 4.5 }
+  tool order_raw returns HttpReply { status: 200, body: "", headers: Map { "x-part": "p" } }
+  expect result == "tea for 4.5; 200 p"
+}
+test "tool" { run tool_node(word: "tea") as owner  tool lookup returns "a leaf"  expect result == "a leaf" }

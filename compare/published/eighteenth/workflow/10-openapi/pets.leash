@@ -1,0 +1,35 @@
+// Petstore 1.0.7, written by `leash tools add` from
+// http://127.0.0.1:22108/v2/swagger.json
+// It is the program's from here on. Keep the tools it needs. Say `untrusted` of one that
+// answers with what others wrote, and `reads` of a `post` that changes nothing.
+// Not written:
+// - POST /pet/xml: its body is application/xml
+
+api pets {
+  url: "http://127.0.0.1:22108/v2"
+  key: PETS_KEY
+  header: "api_key"
+
+  tool find_pets_by_status(status: List<FindPetsByStatusStatusItem>) -> List<Pet>
+  get "/pet/findByStatus" "Finds Pets by status. Multiple status values can be provided"
+
+  tool add_pet(
+    name: Text,
+    id: Int? = none,
+    status: FindPetsByStatusStatusItem? = none,
+    photoUrls: List<Text>? = none,
+  ) -> Pet
+  post "/pet" "Add a pet"
+
+  tool photo(petId: Int, x_size: Text? as header "X-Size" = none) -> Json
+  get "/pet/{petId}/photo" "Its photo"
+}
+
+type FindPetsByStatusStatusItem = "available" | "pending" | "sold"
+
+type Pet {
+  id: Int?,
+  name: Text,
+  status: FindPetsByStatusStatusItem?,
+  photoUrls: List<Text>?,
+}

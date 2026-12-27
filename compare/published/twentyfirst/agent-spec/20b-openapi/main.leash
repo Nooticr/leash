@@ -1,0 +1,4 @@
+type Order { id: Text, total: Int }
+api shop { openapi: "shop.yaml"  tool get_order(order: Text as "orderId") -> Order operation "getOrder" "One order." }
+main(order: Text = "A-1") -> Int { call get_order(order: order) -> o: Order  return o.total }
+test "one" { run main()  tool get_order returns Order { id: "A-1", total: 3 }  expect result == 3 }

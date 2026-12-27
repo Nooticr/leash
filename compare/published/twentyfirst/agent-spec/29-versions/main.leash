@@ -1,0 +1,14 @@
+use roles { owner }
+
+program round.versions { leash: "2.8"  version: "2.0.0"  title: "What the program says it is" }
+
+/// Deprecated: use `greet`, which takes the language.
+workflow hello(name: Text) -> Text { return "Hello {name}" }
+workflow greet(name: Text, language: Text = "en") -> Text { return if language == "fr" { "Bonjour {name}" } else { "Hello {name}" } }
+
+main(name: Text = "Ana") -> Text {
+  ask owner -> ok: Approval { label: "Greet?" }
+  run hello(name) -> words
+  return "two: {words}"
+}
+test "version two" { run main() as owner  answer ok with approve  expect result == "two: Hello Ana" }

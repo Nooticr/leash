@@ -65,8 +65,12 @@ struct Site {
     task: String,
     line: usize,
     tools: Vec<String>,
+    /// Those of them that an agent brings, and which agents.
+    theirs: Vec<(String, Vec<String>)>,
     performers: Vec<Who>,
     ups: Vec<Who>,
+    /// It hands work on to other agents, or makes steps.
+    hands_on: bool,
 }
 
 struct Walk<'f> {
@@ -117,6 +121,14 @@ impl<'f> Walk<'f> {
                 }
             }
             Expr::Agent(r) => out.push(Origin::Named(r.name.clone(), line)),
+            // The name of a task: no agent is in what it did.
+            // `work(sort).by`: whoever did that task.
+            Expr::Rule(name, args) if name == crate::expr::WORK => {
+                if let Some(Expr::Var(n)) = args.first() {
+                    let did = (top.to_string(), crate::expr::work_key(n));
+                    out.push(Origin::Var(did));
+                }
+            }
             Expr::Rule(name, args) => {
                 if self.f.rule(name).is_none() && self.f.agent(name).is_some() {
                     out.push(Origin::Named(name.clone(), line));
@@ -216,8 +228,11 @@ impl<'f> Walk<'f> {
     /// A task, the tools it is offered and who may perform it.
     fn site(&mut self, t: &'f Task, top: &str, performer: Option<Who>, ups: &[Who]) {
         let Some(who) = performer else { return };
-        let quarantine = self.f.agents.iter().any(|a| a.quarantined);
-        if self.f.agent_policies.is_empty() && !crate::egress::said(self.f) && !quarantine {
+        let quarantine = self.f.agents.iter().any(|a| a.quarantined || a.unrecorded);
+        // One agent's model may search by itself where another's cannot.
+        let searches = crate::by_provider::block(self.f).is_some();
+        let policy = !self.f.agent_policies.is_empty() || crate::egress::said(self.f);
+        if !policy && !quarantine && !searches {
             return;
         }
         let mut tools: Vec<String> = vec![];
@@ -235,9 +250,53 @@ impl<'f> Walk<'f> {
             task: t.name.clone(),
             line: t.line,
             tools,
-            performers: vec![who],
+            performers: std::iter::once(who).chain(Self::others(t, top)).collect(),
+            theirs: t.theirs.clone(),
             ups: ups.to_vec(),
+            hands_on: !t.delegates.is_empty() || t.makes.is_some(),
         });
+    }
+
+    /// Whoever may have done a task: its agent, those it is handed up to,
+    /// and those that they hand it to in their own `on fail`.
+    fn did<'w>(&self, of: impl Iterator<Item = &'w Who>, line: usize) -> Vec<Origin> {
+        fn ups(a: &AgentDecl) -> impl Iterator<Item = &AgentRef> {
+            let acts = a.on_fail.iter().flat_map(|(acts, _)| acts);
+            acts.filter_map(|x| match x {
+                Action::Escalate(r) => Some(r),
+                _ => None,
+            })
+        }
+        let mut out = vec![];
+        let mut named: Vec<&str> = vec![];
+        for w in of {
+            match w {
+                Who::Named(n) => named.extend(self.f.agent(n).map(|a| a.name.as_str())),
+                Who::Value(node) => {
+                    out.push(Origin::Var(node.clone()));
+                    let all = self.f.agents.iter().flat_map(ups);
+                    named.extend(all.map(|r| r.name.as_str()));
+                }
+            }
+        }
+        let mut i = 0;
+        while let Some(a) = named.get(i).copied() {
+            i += 1;
+            for r in self.f.agent(a).into_iter().flat_map(ups) {
+                if !named.contains(&r.name.as_str()) {
+                    named.push(&r.name);
+                }
+            }
+        }
+        let known = named.into_iter().filter(|n| self.f.agent(n).is_some());
+        out.extend(known.map(|n| Origin::Named(n.to_string(), line)));
+        out
+    }
+
+    /// Whom a task may be handed to while it is done.
+    fn others<'w>(t: &'w Task, top: &'w str) -> impl Iterator<Item = Who> + 'w {
+        let to = t.hands.iter().flat_map(|h| &h.to);
+        to.map(move |r| Self::who(r, top))
     }
 
     fn who(r: &AgentRef, top: &str) -> Who {
@@ -260,6 +319,19 @@ impl<'f> Walk<'f> {
             }
         }
         self.steps(&b.steps, &at);
+        for e in b.hooks.iter().flat_map(Hook::says) {
+            self.said(e, at.top);
+        }
+    }
+
+    /// What a signal sends goes to each workflow it begins.
+    fn said(&mut self, em: &'f crate::ast::Emit, top: &str) {
+        let from = self.from(&em.value, top, em.line);
+        for (listener, how) in self.f.listeners(&em.signal) {
+            if let Some(p) = how.input(listener, &em.signal) {
+                self.give((listener.name.clone(), p.name.clone()), from.clone());
+            }
+        }
     }
 
     fn steps(&mut self, steps: &'f [Step], at: &At<'f>) {
@@ -283,6 +355,12 @@ impl<'f> Walk<'f> {
                             None => at.ups.iter().map(|r| Self::who(r, top)).collect(),
                         };
                         let performer = t.by.as_ref().or(at.first).map(|r| Self::who(r, top));
+                        if self.f.asked.contains(&t.name) {
+                            let others: Vec<Who> = Self::others(t, top).collect();
+                            let all = performer.iter().chain(&others).chain(&ups);
+                            let did = self.did(all, t.line);
+                            self.give(node(&crate::expr::work_key(&t.name)), did);
+                        }
                         self.site(t, top, performer, &ups);
                     }
                     if crate::expr::holds_agent(&t.out_type, self.f) {
@@ -319,12 +397,15 @@ impl<'f> Walk<'f> {
                         self.give(node(to), from);
                     }
                 }
-                Step::Break(_) | Step::Continue(_) => {}
-                Step::Emit(em) => {
-                    let from = self.from(&em.value, top, em.line);
-                    for (listener, _) in self.f.listeners(&em.signal) {
-                        if let Some(p) = listener.params.first() {
-                            self.give((listener.name.clone(), p.name.clone()), from.clone());
+                Step::Break(_) | Step::Continue(_) | Step::Noted(_) => {}
+                Step::Emit(em) => self.said(em, top),
+                Step::Keep(k) if k.later_signals().next().is_some() => {
+                    for (signal, value) in k.later_signals() {
+                        let from = self.from(value, top, k.line);
+                        for (listener, how) in self.f.listeners(signal) {
+                            if let Some(p) = how.input(listener, signal) {
+                                self.give((listener.name.clone(), p.name.clone()), from.clone());
+                            }
                         }
                     }
                 }
@@ -400,16 +481,65 @@ impl<'f> Walk<'f> {
                     inner.yields = r.bind.clone();
                     self.steps(&r.steps, &inner);
                 }
+                Step::Stages(g) => {
+                    let mut inner = at.clone();
+                    inner.yields = g.bind.clone();
+                    for s in &g.list {
+                        self.steps(&s.steps, &inner);
+                    }
+                }
+                // (No stage is handed an agent.)
+                Step::Go(_) => {}
+                Step::Listen(l) => {
+                    let mut inner = at.clone();
+                    inner.yields = l.bind.clone();
+                    for ear in &l.ears {
+                        self.steps(&ear.steps, &inner);
+                    }
+                }
                 Step::Follow(f) => {
                     self.steps(&f.look, at);
                     self.steps(&f.steps, at);
                 }
                 Step::Watch(w) => self.steps(&w.look, at),
+                Step::Undo(u) => self.steps(&u.steps, at),
                 Step::Parallel(list, _) | Step::Seq(list) => self.steps(list, at),
+                Step::Branches(b) => {
+                    for one in &b.list {
+                        self.steps(&one.steps, at);
+                    }
+                    // What the first items yielded is of what they all do.
+                    if let [Branch { steps, .. }, Branch {
+                        after:
+                            After::Items {
+                                name: Some(name), ..
+                            },
+                        line,
+                        ..
+                    }] = b.list.as_slice()
+                    {
+                        if let Some(Step::For(For { bind: Some(of), .. })) = steps.first() {
+                            let from = self.from(&Expr::Var(of.clone()), top, *line);
+                            self.give(node(name), from);
+                        }
+                    }
+                }
                 Step::Hold(h) => {
+                    let one = h.on.iter().find_map(|o| o.args.get(o.one?));
+                    if let (Some(who), Some(list)) = (&h.who, one) {
+                        let from = self.from(list, top, h.line);
+                        self.give(node(who), from);
+                    }
                     let mut inner = at.clone();
                     inner.yields = h.bind.clone().or(at.yields.clone());
                     for b in s.blocks() {
+                        self.steps(b, &inner);
+                    }
+                }
+                Step::Race(r) => {
+                    let mut inner = at.clone();
+                    inner.yields = r.bind.clone().or(at.yields.clone());
+                    for b in &r.ways {
                         self.steps(b, &inner);
                     }
                 }
@@ -417,10 +547,17 @@ impl<'f> Walk<'f> {
                 | Step::Say(_)
                 | Step::Wait(_)
                 | Step::WaitSignal(_)
+                | Step::WaitHeld(_)
                 | Step::Fail(..)
-                | Step::Uuid(_)
                 | Step::Keep(_)
-                | Step::Post(_) => {}
+                | Step::Post(_)
+                | Step::Stop(_) => {}
+                Step::Made(u) => {
+                    if let Some(list) = u.of_list().or(u.some_of()) {
+                        let from = self.from(list, top, u.line);
+                        self.give(node(&u.name), from);
+                    }
+                }
             }
         }
     }
@@ -485,7 +622,7 @@ pub fn analyze(f: &File) -> Flow {
             },
         );
     }
-    for t in &f.tests {
+    for t in f.tests.iter().flat_map(|t| t.plays()) {
         for (name, value) in &t.args {
             let from = w.from(value, &t.workflow, t.line);
             w.give((t.workflow.clone(), name.clone()), from);
@@ -578,15 +715,21 @@ pub fn analyze(f: &File) -> Flow {
             at += 1;
         }
         for agent in &agents {
+            // Not those that another agent brings.
+            let its = |n: &&String| {
+                let whose = site.theirs.iter().find(|(x, _)| x == *n);
+                whose.is_none_or(|(_, who)| who.contains(agent))
+            };
+            let offered = || site.tools.iter().filter(its);
+            let mut tools = offered().peekable();
             // A quarantined agent is offered no tool, and hands in nothing
             // but the program's own words and fields marked `untrusted`.
             if f.agent(agent).is_some_and(|a| a.quarantined) {
                 let mut said = vec![];
-                if !site.tools.is_empty() {
+                if tools.peek().is_some() {
                     said.push(format!(
                         "it is offered {}: a quarantined agent has no tool",
-                        site.tools
-                            .iter()
+                        tools
                             .map(|t| format!("`{}`", f.full_tool(t).unwrap_or_else(|| t.clone())))
                             .collect::<Vec<_>>()
                             .join(", ")
@@ -609,8 +752,44 @@ pub fn analyze(f: &File) -> Flow {
                     }
                 }
             }
-            for short in &site.tools {
+            // Begun again after a stop, one whose calls are not on record
+            // would not know what it did.
+            if f.agent(agent).is_some_and(|a| a.unrecorded) {
+                if site.hands_on {
+                    let e = format!(
+                        "line {}: task `{}` of `{}` may be performed by `{agent}`, whose calls are not on record (`record: result`), and hands work on or makes steps of its own: begun again after a stop, it would not know what it had handed on. Give the task another agent",
+                        site.line, site.task, site.top
+                    );
+                    if !flow.errs.contains(&e) {
+                        flow.errs.push(e);
+                    }
+                }
+                for short in offered() {
+                    let full = f.full_tool(short).unwrap_or_else(|| short.clone());
+                    if !crate::unrecorded::acts(f, &full) {
+                        continue;
+                    }
+                    let e = format!(
+                        "line {}: task `{}` of `{}` is offered `{full}`, which acts, and may be performed by `{agent}`, whose calls are not on record (`record: result`): begun again after a stop, it would not know what it had done. Do it in a `call` of the program's, after the task, or give the task another agent",
+                        site.line, site.task, site.top
+                    );
+                    if !flow.errs.contains(&e) {
+                        flow.errs.push(e);
+                    }
+                }
+            }
+            for short in offered() {
                 let full = f.full_tool(short).unwrap_or_else(|| short.clone());
+                let own = f.agent(agent);
+                if let Some(why) = own.and_then(|a| crate::by_provider::refuses(f, a, &full)) {
+                    let e = format!(
+                        "line {}: task `{}` of `{}` is offered `{full}`: {why}",
+                        site.line, site.task, site.top
+                    );
+                    if !flow.errs.contains(&e) {
+                        flow.errs.push(e);
+                    }
+                }
                 if let Some(why) = crate::egress::offered_refusal(f, agent, &full) {
                     let e = format!(
                         "line {}: task `{}` of `{}` is offered `{full}`, and agent `{agent}` may perform it: {why}. Take `{full}` out of the task's tools, give the task another agent (`by:`), or change the `egress` policy",

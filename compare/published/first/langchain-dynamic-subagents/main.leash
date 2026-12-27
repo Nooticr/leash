@@ -1,0 +1,145 @@
+// Dynamic subagents: a bracket of rewrites judged in pairs until one is left, and a
+// sweep for dead code that goes on until a round finds nothing new.
+// After https://docs.langchain.com/oss/python/deepagents/dynamic-subagents.md
+
+use roles { owner }
+use tools { new_workflow }
+
+agent writer {
+  provider: anthropic  model: "claude-sonnet-5-6"  key: ANTHROPIC_API_KEY
+  system: "You are an expert programmer focused on clean code. Rewrite the given function to maximize readability. Explain your choices."
+}
+agent judging {
+  provider: anthropic  model: "claude-opus-5-6"  key: ANTHROPIC_API_KEY
+  system: "You are a code quality judge. Compare two implementations and pick the more readable one. Justify your choice with specific criteria."
+}
+agent analyzer {
+  provider: anthropic  model: "claude-sonnet-5-6"  key: ANTHROPIC_API_KEY
+  system: "You are a code analyst specializing in dead code detection. Report each with file path and evidence."
+}
+
+type Pick { winner: Side, why: Text }
+type Side = "A" | "B"
+
+workflow tournament(code: Text, variants: Int = 5) -> Text {
+  on fail { retry 2  notify owner "The tournament stopped"  abort }
+  ensure variants >= 1 else "at least one variant"
+
+  first = for n in range(1, variants) parallel 5 {
+    task rewrite -> v: Text {
+      by:   writer
+      goal: "Rewrite this for readability (variant {n}):\n{code}"
+      ensure v.exists
+      ensure v != code else "a rewrite, not the same code"
+    }
+    yield v
+  }
+
+  final = repeat until bracket.len == 1 {
+    let field = previous(bracket) ?? first
+    bracket = for pair in field.chunks(2) parallel 4 {
+      if pair.len == 1 {
+        yield pair.at(1)
+      } else {
+        task compare -> p: Pick {
+          by:   judging
+          goal: "Pick the more readable:\n\nA:\n{pair.at(1)}\n\nB:\n{pair.at(2)}"
+          ensure p.why.words >= 3
+        }
+        yield if p.winner == "A" { pair.at(1) } else { pair.at(2) }
+      }
+    }
+    yield bracket
+  }
+  return final.at(1)
+}
+
+/// The same goal, with the orchestration written by the agent itself.
+workflow lead(code: Text) -> Text {
+  agent: judging
+  on fail { retry 1  notify owner "The lead gave up"  abort }
+  task orchestrate -> best: Text {
+    goal: "Rewrite this for readability. Launch several rewrites, compare them in pairs until one is left, and hand it in:\n{code}"
+    tools: [new_workflow]
+    makes: 2
+    delegates: [writer]
+    ensure best.exists && best != code
+  }
+  return best
+}
+
+type Finding { file: Text, name: Text, evidence: Text }
+
+fn key(f: Finding) -> Text { "{f.file}#{f.name}" }
+
+/// Sweep until a round brings nothing that was not already found.
+workflow sweep(folder: Text) -> List<Finding> {
+  on fail { retry 2  notify owner "The sweep stopped"  abort }
+  all = repeat until fresh.is_empty {
+    let known = previous(found) ?? []
+    task look -> seen: List<Finding> {
+      by:   analyzer
+      goal: "Find unused exports, unreachable functions and orphaned modules in {folder}. Already found, do not repeat: {known.map(f => key(f)).join(", ")}. An empty list when there is nothing more."
+      ensure seen.all(f => f.evidence.exists) else "evidence for each"
+    }
+    let fresh = seen.unique_by(f => key(f)).filter(f => !known.any(k => key(k) == key(f)))
+    let found = known + fresh
+    yield found
+  }
+  return all
+}
+
+test "five variants: three rounds, with a bye" {
+  run tournament(code: "def f(): pass") as owner
+  task rewrite when n == 1 returns "v1"
+  task rewrite when n == 2 returns "v2"
+  task rewrite when n == 3 returns "v3"
+  task rewrite when n == 4 returns "v4"
+  task rewrite when n == 5 returns "v5"
+  task compare when pair.at(1) == "v1" returns Pick { winner: "B", why: "names say what they do" }
+  task compare when pair.at(1) == "v3" returns Pick { winner: "A", why: "names say what they do" }
+  task compare when pair.at(1) == "v2" && pair.at(2) == "v3" returns Pick { winner: "A", why: "names say what they do" }
+  task compare when pair.at(2) == "v5" returns Pick { winner: "B", why: "names say what they do" }
+  expect done
+  expect result == "v5"
+}
+
+test "one variant wins without a judge" {
+  run tournament(code: "def f(): pass", variants: 1) as owner
+  task rewrite returns "v1"
+  expect done
+  expect result == "v1"
+}
+
+test "none at all is refused" {
+  run tournament(code: "def f(): pass", variants: 0) as owner
+  expect failed
+}
+
+test "a judge that gives no reason is asked again, then the run stops" {
+  run tournament(code: "def f(): pass", variants: 2) as owner
+  task rewrite when n == 1 returns "v1"
+  task rewrite when n == 2 returns "v2"
+  task compare returns Pick { winner: "A", why: "yes" }
+  expect failed
+  expect event notify.sent
+}
+
+test "the sweep stops when a round brings nothing new" {
+  run sweep(folder: "src/") as owner
+  task look when round == 1 returns [Finding { file: "a.ts", name: "old", evidence: "no import" }, Finding { file: "a.ts", name: "old", evidence: "twice" }]
+  task look when round == 2 returns [Finding { file: "a.ts", name: "old", evidence: "again" }, Finding { file: "b.ts", name: "gone", evidence: "no import" }]
+  task look when round == 3 returns [Finding { file: "b.ts", name: "gone", evidence: "again" }]
+  expect done
+  expect result.map(f => f.name) == ["old", "gone"]
+}
+
+test "the lead writes its own bracket" {
+  run lead(code: "def f(): pass") as owner
+  task orchestrate calls new_workflow(source: "workflow bracket(code: Text) -> Text \{\n  first = for n in range(1, 2) parallel 2 \{\n    task rewrite -> v: Text \{ by: writer  goal: \"Rewrite (variant \{n\}): \{code\}\"  ensure v.exists \}\n    yield v\n  \}\n  task compare -> best: Text \{ goal: \"The more readable: \{first\}\"  ensure first.contains(best) \}\n  return best\n\}", args: { code: "def f(): pass" }) returns "v2"
+  task rewrite when n == 1 returns "v1"
+  task rewrite when n == 2 returns "v2"
+  task compare returns "v2"
+  expect done
+  expect event workflow.made
+}

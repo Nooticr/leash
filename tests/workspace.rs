@@ -4,6 +4,8 @@
 //! members), `leash org`, and one process that serves them all. No model is
 //! asked anywhere: the members compute, say and listen.
 
+mod support_port;
+
 use leash::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program};
 use serde_json::{json, Value};
@@ -251,7 +253,7 @@ fn a_name_the_member_does_not_have_is_refused_with_the_nearest() {
     );
     let errs = refused(
         &d,
-        "member `a` declares no signal, type, rubric, fn, rule or trait `sad`",
+        "member `a` declares no signal, type, rubric, fn, rule, trait or lock `sad`",
     );
     assert!(
         errs.iter().any(|e| e.contains("did you mean `said`")),
@@ -1972,7 +1974,7 @@ fn the_command_line_takes_a_workspace() {
     assert_eq!(code, 1);
     assert!(
         err.contains("employees/editor/main.leash:1")
-            && err.contains("declares no signal, type, rubric, fn, rule or trait `nothing`"),
+            && err.contains("declares no signal, type, rubric, fn, rule, trait or lock `nothing`"),
         "{err}"
     );
 }
@@ -2050,11 +2052,7 @@ fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
 
 fn serve(d: &Path, runs: &Path) -> String {
     std::env::remove_var("LEASH_TOKEN");
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let ws = leash::workspace::load(&s(d)).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let runs = s(runs);
     std::thread::spawn(move || {
@@ -3661,3 +3659,61 @@ fn a_clash_of_methods_across_members_is_said_where_they_are_written() {
         "{errs:?}"
     );
 }
+
+/// A run that 2.8.0 left waiting in a member goes on in this version: what
+/// the member takes from another is said as it was, whatever a declaration
+/// has learned to say since.
+#[test]
+fn the_plan_of_a_member_is_what_it_was_in_2_8_0() {
+    let ws = tree(
+        "as-in-280",
+        &[
+            (
+                "workspace.leash",
+                "workspace pair {\n  goal:    \"a and b\"\n  members: [\"a\", \"b\"]\n}\n",
+            ),
+            ("a/main.leash", SHARES_ALL),
+            ("b/main.leash", TAKES_ALL),
+        ],
+    );
+    let p = Program::load(&s(&ws.join("b"))).unwrap();
+    assert_eq!(&p.plan[..12], "f83497c679a7");
+}
+
+const SHARES_ALL: &str = r#"use roles { owner }
+
+/// What a person wrote.
+public type Note { text: Text untrusted  by: Text? pii(email)  n: Int  tags: List<Text>  all: Map<Text, Int> }
+public type Mood = "good" | "bad"
+public type Page<T> { items: List<T>  next: Text? }
+public enum Way { Sent(to: Text, at: Int) Kept }
+public trait Shown { fn shown(self) -> Text }
+public signal said: Note
+public signal urgent_said: Note priority urgent
+public fn shout(t: Text, end: Text = "!") -> Text {
+  let up = t.upper
+  if up.len > 3 { "{up}{end}" } else { match end { "!" => up.trim, _ => "none" } }
+}
+public fn first<T>(xs: List<T>) -> T? { xs.at(1) }
+public fn total(xs: List<Int>) -> Int { xs.map(x => x * 2 + 1).filter(x => x > 2 && x != 7).sum }
+public fn way(w: Way) -> Text { match w { Sent(to, at) if at > 1 => "to {to}", Sent(to, _) => to, Kept => "kept" } }
+public rule short(n: Note) = n.text.len < 100 && !(n.n < 0) || n.by.exists
+public rubric Clear { "it is short"  "it is clear" }
+
+impl Shown for Note { fn shown(self) -> Text { "{self.text} ({self.n})" } }
+impl Note { fn twice(self) -> Int { self.n * 2 - 1 } }
+
+workflow main() -> Text {
+  return "a"
+}
+"#;
+
+const TAKES_ALL: &str = r#"use roles { owner }
+use a { Note, Mood, Page, Way, Shown, shout, first, total, way, short, said }
+
+workflow main() -> Text {
+  let n = Note { text: "hello", by: none, n: 2, tags: [], all: {} }
+  ask owner -> ok: Bool { label: "Send it?" }
+  return "{shout("abcd")} {n.twice()} {total([1, 2, 3])} {way(Kept)}"
+}
+"#;

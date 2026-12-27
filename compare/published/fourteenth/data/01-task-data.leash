@@ -1,0 +1,32 @@
+// 1 Task Data: the working trajectory is only used within Calculate Flight Path.
+// `trajectory` is declared by the task (an input), made anew for each instance,
+// and unknown outside (refused/01-task-data-read-outside.leash).
+use roles { owner }
+agent pilot { provider: http  url: "http://agent.invalid" }
+
+task calculate_flight_path(from: Text, to: Text, trajectory: List<Text>, ceiling: Int = 300) -> path: Text {
+  goal: "Turn the working trajectory {trajectory} into one flight path from {from} to {to}, below level {ceiling}"
+  ensure path.contains(trajectory.at(2)) else "the path goes over the waypoint of the working trajectory"
+  ensure path.contains("FL{ceiling}")           else "it says the level"
+}
+
+main(legs: List<Text> = ["B", "C"]) -> List<Text> {
+  agent: pilot
+  paths = for to in legs {
+    run calculate_flight_path(from: "A", to: to, trajectory: ["A", "waypoint A{to}", to]) -> p
+    yield p
+  }
+  return paths
+}
+
+test "each instance has its own working trajectory" {
+  run main() as owner
+  task calculate_flight_path when to == "B" returns "A > waypoint AB > B, FL300"
+  task calculate_flight_path when to == "C" returns "A > waypoint AC > C, FL300"
+  expect result == ["A > waypoint AB > B, FL300", "A > waypoint AC > C, FL300"]
+}
+test "the trajectory of the first instance does not serve the second" {
+  run main() as owner
+  task calculate_flight_path returns "A > waypoint AB > B, FL300"
+  expect failed "working trajectory"
+}

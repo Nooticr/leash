@@ -1,0 +1,70 @@
+// A call to a model inside a step. Which model answered, how many tokens it read and wrote, how long
+// it took and what it cost is on the record of that step: nothing here asks for it.
+
+use roles { owner }
+
+type Maker = "openai" | "anthropic" | "google" | "own"
+
+agent gpt {
+  provider: openai
+  url:      OPENAI_URL
+  model:    "gpt-4o"
+  key:      OPENAI_API_KEY
+  price { input: "2.50"  output: "10.00"  currency: USD }
+}
+
+agent claude {
+  provider: anthropic
+  url:      ANTHROPIC_URL
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+  price { input: "1.00"  output: "5.00"  currency: USD }
+}
+
+agent gemini {                                   // through Google's OpenAI-compatible door; no price: no cost shown
+  provider: openai
+  url:      GOOGLE_URL
+  model:    "gemini-2.5-flash"
+  key:      GOOGLE_API_KEY
+}
+
+agent own {                                      // a program of ours behind a URL
+  provider: http
+  url:      OWN_URL
+  model:    "house-1"
+}
+
+main(prompt: Text = "Say hello.", maker: Maker = "openai") -> Text {
+  agents: [gpt, claude, gemini, own]
+  on fail { retry 1  notify owner "No answer from {maker}: {failure_reason}"  abort }
+  who = match maker { "openai" => gpt  "anthropic" => claude  "google" => gemini  "own" => own }
+  task answer -> text: Text { by: who  prompt: "{prompt}"  ensure text.exists }
+  return text
+}
+
+test "gpt-4o answers, and the turn is on the record" {
+  run main() as owner
+  task answer returns "Hello!"
+  expect result == "Hello!"
+  expect event agent.turn in answer 1 times
+}
+
+test "the model does not answer" {
+  run main() as owner
+  task answer fails "401 bad key"
+  expect failed
+  expect notified owner "No answer from openai"
+}
+
+test "each maker is asked by its own agent" {
+  run main(maker: "anthropic") as owner
+  task answer returns "Hi."
+  expect done
+}
+
+test "a busy model is asked again, and both tries are on the record" {
+  run main(maker: "own") as owner
+  task answer fails "529 overloaded" then returns "Hi."
+  expect event task.attempt_failed in answer
+  expect done
+}

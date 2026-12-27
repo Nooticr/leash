@@ -1,0 +1,136 @@
+// P4: an agent defined once, with a prompt, a model, tools and a tool box. It speaks with the guest until its outputs are filled.
+use roles { owner, guest }
+
+api hotel {
+  url: "http://127.0.0.1:30100/hotel"
+  /// Which nights are free.
+  tool free_nights(city: Text) -> Int reads get "/free/{city}" "How many nights are free in a town."
+}
+tools house {
+  url:   "http://127.0.0.1:30100/mcp"
+  use:   all
+  reads: all
+}
+
+workflow shorter(text: Text) -> Text {
+  agent: small
+  task cut -> brief: Text { goal: "In 20 words: {text}"  ensure brief.words <= 30 }
+  return brief
+}
+
+agent small { provider: http  url: "http://127.0.0.1:30100/small"  max_turns: 1 }
+agent clerk {
+  provider: http
+  url:      "http://127.0.0.1:30100/clerk"
+  system:   "You book rooms. Ask the guest what you do not know."
+  tools:    [free_nights, house.*]
+  max_turns: 8
+  long_answers:      shorter over 400 characters
+  long_conversation: shorter over 5 turns keep 1 turn
+}
+
+/// What the agent fills in before it ends.
+type Booking {
+  city: Text              /// the town
+  nights: Int             /// how many nights
+  breakfast: Bool = false /// with breakfast
+  require nights >= 1 else "at least one night"
+}
+
+workflow book(wish: Text) -> Booking {
+  access { run: [guest, owner]  decide: [guest, owner] }
+  on fail { retry 1  notify owner "no booking"  abort }
+  task talk -> booking: Booking {
+    by:       clerk
+    goal:     "Book a room: {wish}"
+    speakers: [guest] up to 6 timeout 1d
+  }
+  say work(talk).log
+  return booking
+}
+
+/// The same agent, with nobody to speak to, in another flow.
+workflow count(city: Text) -> Int {
+  on fail { retry 0  notify owner "no count"  abort }
+  task look -> nights: Int { by: clerk  goal: "How many nights are free in {city}?"  ensure nights >= 0 }
+  return nights
+}
+
+test "two questions, a tool of its own, one of the box, and the outputs are filled" {
+  run book(wish: "a room") as guest
+  task talk
+    hands over to guest "Which town?"
+    then calls free_nights(city: "Lyon")
+    then calls house_rules(topic: "pets")
+    then hands over to guest "How many nights?"
+    then returns { city: "Lyon", nights: 2 }
+  tool free_nights returns 5
+  tool house_rules returns "No pets."
+  answer talk with provide "Lyon" as guest
+  answer talk with provide "Two, please" as guest
+  expect result.nights == 2
+  expect result.breakfast == false
+  expect said "(guest) Two, please"
+  expect asked clerk in talk
+}
+
+test "it does not end before its outputs are filled" {
+  run book(wish: "a room in Lyon") as guest
+  task talk returns { city: "Lyon" } then hands over to guest "How many nights?" then returns { city: "Lyon", nights: 3, breakfast: true }
+  answer talk with provide "3 with breakfast" as guest
+  expect event output.rejected in talk 1 times
+  expect result.nights == 3
+  expect result.breakfast
+}
+
+test "outputs that never come: the run fails" {
+  run book(wish: "a room") as guest
+  task talk returns { city: "Lyon", nights: 0, breakfast: false }
+  expect failed "at least one night"
+}
+
+test "the same agent with nobody to speak to" {
+  run count(city: "Lyon") as owner
+  task look calls free_nights(city: "Lyon") returns 5
+  tool free_nights returns 5
+  expect result == 5
+}
+
+test "a long answer is read as its summary" {
+  run count(city: "Lyon") as owner
+  tool house_rules returns "No pets. ".repeat(100)
+  task look calls house_rules(topic: "all") then returns 1
+  task cut returns "No pets."
+  expect event context.summed 1 times
+  expect result == 1
+}
+
+/// The guest asked by a tool of the agent's: each question and its answer are then turns like any other.
+workflow ask_guest(question: Text) -> Text {
+  access { run: [guest, owner]  decide: [guest] }
+  ask guest -> said: Text { label: "The hotel asks"  show: question }
+  return said
+}
+workflow book_by_tool(wish: Text) -> Booking {
+  access { run: [guest, owner]  decide: [guest, owner] }
+  on fail { retry 1  notify owner "no booking"  abort }
+  task chat -> booking: Booking { by: clerk  goal: "Book a room: {wish}"  tools: [ask_guest] }
+  return booking
+}
+test "a long talk is summed up" {
+  run book_by_tool(wish: "a room") as guest
+  task chat
+    calls ask_guest(question: "Which town?")
+    then calls ask_guest(question: "Which street?")
+    then calls ask_guest(question: "Which week?")
+    then calls ask_guest(question: "With whom?")
+    then calls ask_guest(question: "Smoking?")
+    then calls ask_guest(question: "How many nights?")
+    then returns { city: "Lyon", nights: 2 }
+  task cut returns "A room in Lyon, week 9."
+  answer said when question == "Which town?" with provide "Lyon" as guest
+  answer said when question == "How many nights?" with provide "Two" as guest
+  answer said when question != "Which town?" && question != "How many nights?" with provide "Any" as guest
+  expect result.nights == 2
+  expect event context.summed
+}

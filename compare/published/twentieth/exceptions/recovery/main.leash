@@ -1,0 +1,140 @@
+// The three recovery actions of the exception patterns: no action, rollback, compensate.
+use roles { owner, clerk }
+
+api shop {
+  url: "http://127.0.0.1:23160"
+  tries: 1
+  tool reserve(id: Text) -> Text  post "/reserve/{id}" "Reserve the goods."
+  tool give_back(id: Text) -> Text post "/give_back/{id}" "Give the goods back."
+  tool label(id: Text, to: Text) -> Text post "/label/{id}" "Print a label."
+  tool void_label(id: Text) -> Text post "/void/{id}" "Void the label."
+  tool charge(id: Text) -> Text post "/charge/{id}" "Take the money."
+  tool refund(id: Text) -> Text post "/refund/{id}" "Pay it back."
+  tool newsletter(id: Text) -> Text post "/newsletter/{id}" "Put them on the list."
+  tool voucher(id: Text) -> Text post "/voucher/{id}" "Send a voucher."
+}
+notes books { sold: Int = 0  log: List<Text> = [] }
+
+// NIL: nothing is done about it, and the case goes on.
+workflow nil(id: Text) -> Text {
+  call newsletter(id: id) -> on_list: Text? { on fail { skip } }
+  call reserve(id: id) -> r: Text
+  return "{r} {on_list ?? "not on the list"}"
+}
+test "NIL: the list does not answer, and nobody is told, nothing undone" {
+  run nil(id: "o1") as owner
+  tool newsletter fails "404 no such list"
+  tool reserve returns "ok"
+  expect result == "ok not on the list"
+  expect !event notify.sent
+  expect called newsletter 1 times
+}
+
+// RBK: back to a point, and on from there. What each step did since is taken back, the last first.
+workflow rbk(id: Text) -> Text {
+  call reserve(id: id) -> r: Text
+  undo { call give_back(id: id) }
+  note books.sold += 1
+  undo
+  got = try {                                                    // the point: everything after this line is taken back
+    ask clerk -> address: Text { label: "Where to?" }
+    note books.log += ["label for {address}"]
+    undo                                                         // alone: what the engine keeps, it puts back itself
+    call label(id: id, to: address) -> l: Text
+    undo { call void_label(id: id) }
+    call charge(id: id) -> c: Text
+    undo { call refund(id: id) }
+    yield address
+  } on fail validation, unavailable, transient { retry 1 } on fail { abort }
+  return got
+}
+test "RBK: back to the question, not to the start" {
+  run rbk(id: "o1") as owner
+  tool reserve returns "ok"
+  answer address with provide "Paris" as clerk
+  tool label returns "l1"
+  tool charge fails "422 no such address" then returns "paid"
+  tool void_label returns "void"
+  answer address with provide "Oslo" as clerk
+  expect result == "Oslo"
+  expect called void_label then label
+  expect !called give_back
+  expect !called refund
+  expect books.log == ["label for Oslo"]
+  expect books.sold == 1
+}
+test "RBK: twice is too often, and then all of it is taken back" {
+  run rbk(id: "o1") as owner
+  tool reserve returns "ok"
+  answer address with provide "Paris" as clerk
+  answer address with provide "Rome" as clerk
+  tool label returns "l1"
+  tool charge fails "422 no such address"
+  tool void_label returns "void"
+  tool give_back returns "back"
+  expect failed "no such address"
+  expect called void_label 2 times
+  expect called give_back 1 times
+  expect books.log == []
+  expect books.sold == 0
+}
+
+// COM: a process of its own that makes up for it: it may ask people, wait, and do what is no reverse of anything.
+workflow make_up(id: Text, why: Text) -> Text {
+  ask clerk -> how: Text { label: "What do we give them for it?"  show: why  timeout 2d then abort }
+  call voucher(id: id) -> v: Text
+  return "{how}: {v}"
+}
+workflow com(id: Text) -> Text {
+  call reserve(id: id) -> r: Text
+  got = try {
+    call charge(id: id) -> c: Text
+    yield c
+  } on fail { skip }
+  if got == none {
+    run make_up(id: id, why: "the payment went wrong") -> done
+    return "made up: {done}"
+  }
+  return "sold"
+}
+test "COM: a process of its own" {
+  run com(id: "o1") as owner
+  tool reserve returns "ok"
+  tool charge fails "500 broken"
+  answer how with provide "a voucher of 10" as clerk
+  tool voucher returns "V-1"
+  expect result == "made up: a voucher of 10: V-1"
+}
+
+// COM, attached to the step itself: a process with a loop and a branch, played when what comes after the step fails or is cancelled.
+workflow let_go(id: Text, rooms: List<Text>) -> Text {
+  for r in rooms { call give_back(id: "{id}-{r}") }
+  if rooms.len > 1 { call voucher(id: id) }
+  return "let go of {rooms.len}"
+}
+workflow trip(id: Text) -> Text {
+  call reserve(id: id) -> r: Text
+  undo { run let_go(id: id, rooms: ["a", "b"]) -> _ }
+  ask clerk -> go: Bool { label: "All well?" }
+  if !go { fail "the trip is off" }
+  return "gone"
+}
+test "COM: attached to a step" {
+  run trip(id: "t1") as owner
+  tool reserve returns "ok"
+  tool give_back returns "ok"
+  tool voucher returns "V"
+  answer go with provide false as clerk
+  expect failed "the trip is off"
+  expect called give_back(id: "t1-b")
+  expect called voucher 1 times
+}
+test "COM: when the case is cancelled as well" {
+  run trip(id: "t1") as owner
+  tool reserve returns "ok"
+  tool give_back returns "ok"
+  tool voucher returns "V"
+  cancel as owner "no more"
+  expect cancelled
+  expect called give_back 2 times
+}

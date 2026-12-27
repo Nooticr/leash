@@ -1,0 +1,17 @@
+[
+ {"name":"fred","roles":["mechanic"],"under":"mo"},
+ {"name":"gus","roles":["mechanic"],"under":"mo"},
+ {"name":"mo","roles":["manager","senior_manager"],"under":null},
+ {"name":"lea","roles":["advisor"],"under":"mo"},
+ {"name":"lou","roles":["advisor"],"under":"mo"},
+ {"name":"uma","roles":["umpire"],"under":null},
+ {"name":"ulf","roles":["umpire"],"under":null},
+ {"name":"fay","roles":["finance_director"],"under":null},
+ {"name":"sol","roles":["senior_loans"],"under":"fay"},
+ {"name":"fin","roles":["accountant"],"under":"sol"},
+ {"name":"ann","roles":["accountant"],"under":"sol"},
+ {"name":"cai","roles":["clerk"],"under":"sol"},
+ {"name":"ada","roles":["auditor"],"under":"mo"},
+ {"name":"abe","roles":["auditor"],"under":"mo"},
+ {"name":"own","roles":["owner"],"under":null}
+]

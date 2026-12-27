@@ -79,6 +79,10 @@ pub struct Settings {
     /// How long one write of an answer may wait for the caller to read
     /// (`WRITE_WITHIN`).
     pub write_within: Duration,
+    /// `--view yes`: the page to look at runs (`page.rs`).
+    pub view: bool,
+    /// `--says yes`: what the runs say is written in the log too.
+    pub says: bool,
 }
 
 /// A rate: `per_sec` calls a second, `burst` of them at once.
@@ -97,6 +101,8 @@ static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     keep_alive_requests: 1000,
     rate: None,
     write_within: WRITE_WITHIN,
+    view: false,
+    says: false,
 });
 
 pub fn settings() -> Settings {
@@ -125,6 +131,81 @@ pub fn set_drain(d: Duration) {
 
 pub fn set_metrics(m: MetricsAccess) {
     SETTINGS.lock().unwrap_or_else(|e| e.into_inner()).metrics = m;
+}
+
+pub fn set_view(on: bool) {
+    lock(&SETTINGS).view = on;
+}
+
+pub fn set_says(on: bool) {
+    lock(&SETTINGS).says = on;
+}
+
+/// A line a run said, in the log: one line of it, with the run's id. It is
+/// taken as its journal has it, with what the data policy masks masked.
+pub fn said(run: &str, ev: &Value) {
+    if let Some(text) = ev["data"]["text"].as_str() {
+        let text = text.trim_end();
+        if settings().log_json {
+            println!(
+                "{}",
+                json!({
+                    "ts": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    "level": "info", "msg": text, "run": run,
+                })
+            );
+        } else {
+            println!("leash: run {run} says: {}", text.replace('\n', "\n  "));
+        }
+    }
+}
+
+/// A run that failed, in the log: which, of what workflow, at which step, and
+/// the kind of the failure. Its reason may hold words of the person it works
+/// for: they are written where the run's own words are (`--says yes`).
+pub(crate) fn fell(journal: &str, written: &str, why: &str) {
+    let run = std::path::Path::new(journal)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let events: Vec<Value> = written
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let fell = |e: &&Value| matches!(e["kind"].as_str(), Some("task.failed" | "call.failed"));
+    let last = events.iter().rev().find(fell).cloned().unwrap_or_default();
+    let step = last["path"].as_str().unwrap_or("").to_string();
+    let kind = last["data"]["kind"].as_str().unwrap_or("").to_string();
+    let says = settings().says;
+    if settings().log_json {
+        let mut line = json!({
+            "ts": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            "level": "warn", "msg": "run failed", "run": run,
+        });
+        for (key, value) in [("step", step), ("kind", kind)] {
+            if !value.is_empty() {
+                line[key] = json!(value);
+            }
+        }
+        if says {
+            line["why"] = json!(why);
+        }
+        eprintln!("{line}");
+        return;
+    }
+    let at = match step.is_empty() {
+        true => String::new(),
+        false => format!(" at {step}"),
+    };
+    let of = match kind.is_empty() {
+        true => String::new(),
+        false => format!(" ({kind})"),
+    };
+    let told = match says {
+        true => format!(": {}", why.replace('\n', "\n  ")),
+        false => format!(". Why: leash status {journal}"),
+    };
+    eprintln!("leash: run {run} failed{at}{of}{told}");
 }
 
 pub fn set_keep_alive(idle: Duration) {
@@ -231,6 +312,15 @@ pub fn draining() -> bool {
     DRAINING.load(Ordering::SeqCst)
 }
 
+/// When a server that stops begins no new step: the last third of the time
+/// it was given is for what is under way, so that a call is not sent only to
+/// be cut.
+static NO_NEW_STEP: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+pub(crate) fn no_new_step() -> bool {
+    NO_NEW_STEP.get().is_some_and(|at| Instant::now() >= *at)
+}
+
 /// A walk of a run, counted from the moment it has a place until it ends.
 pub(crate) struct Walk;
 
@@ -263,11 +353,9 @@ impl Drop for Walk {
     }
 }
 
-/// Takes connections until the server is told to stop, then drains: see the
-/// top of this file. Each connection is served on a thread of its own.
-pub(crate) fn accept(listener: TcpListener, serve: Arc<dyn Fn(Conn) + Send + Sync>) {
-    // The marks of the runs this process plays are kept fresh, so that a
-    // replica on another machine never takes one for abandoned.
+/// The marks of the runs this process plays are kept fresh, so that a
+/// replica on another machine never takes one for abandoned.
+pub(crate) fn keep_marks() {
     static BEAT: std::sync::Once = std::sync::Once::new();
     BEAT.call_once(|| {
         std::thread::spawn(|| loop {
@@ -275,6 +363,25 @@ pub(crate) fn accept(listener: TcpListener, serve: Arc<dyn Fn(Conn) + Send + Syn
             crate::journal::beat_marks();
         });
     });
+}
+
+/// Takes no new work, and gives what is under way until `until` to end: how
+/// many runs still walk then. They are in their journals.
+pub(crate) fn wind_up(until: Instant) -> i64 {
+    DRAINING.store(true, Ordering::SeqCst);
+    loop {
+        let runs = WALKING.load(Ordering::SeqCst).max(0);
+        if runs == 0 || Instant::now() >= until {
+            return runs;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Takes connections until the server is told to stop, then drains: see the
+/// top of this file. Each connection is served on a thread of its own.
+pub(crate) fn accept(listener: TcpListener, serve: Arc<dyn Fn(Conn) + Send + Sync>) {
+    keep_marks();
     let _ = listener.set_nonblocking(true);
     let mut until: Option<Instant> = None;
     let mut said_error = false;
@@ -283,6 +390,7 @@ pub(crate) fn accept(listener: TcpListener, serve: Arc<dyn Fn(Conn) + Send + Syn
             DRAINING.store(true, Ordering::SeqCst);
             let drain = settings().drain;
             until = Some(Instant::now() + drain);
+            let _ = NO_NEW_STEP.set(Instant::now() + drain * 2 / 3);
             eprintln!(
                 "leash: stopping: no new work is taken; {} request(s) and {} run(s) under way have {}s to end",
                 IN_FLIGHT.load(Ordering::SeqCst).max(0),
@@ -294,10 +402,12 @@ pub(crate) fn accept(listener: TcpListener, serve: Arc<dyn Fn(Conn) + Send + Syn
             let requests = IN_FLIGHT.load(Ordering::SeqCst).max(0);
             let runs = WALKING.load(Ordering::SeqCst).max(0);
             if requests + runs == 0 {
+                crate::trace_out::flush();
                 eprintln!("leash: stopped: what was under way has ended");
                 return;
             }
             if Instant::now() >= until {
+                crate::trace_out::flush();
                 eprintln!(
                     "leash: stopped at the end of the drain time: {requests} request(s) cut; {runs} run(s) still walking are left in their journals and resumed at the next start"
                 );
@@ -562,6 +672,8 @@ struct Ctx {
     began: Instant,
     status: u16,
     counted: bool,
+    /// The trace the caller is in (`traceparent`).
+    trace: Option<String>,
 }
 
 thread_local! {
@@ -616,6 +728,10 @@ pub(crate) fn answering(method: &str, path: &str, headers: &HashMap<String, Stri
             began: Instant::now(),
             status: 0,
             counted: true,
+            trace: headers
+                .get("traceparent")
+                .filter(|v| crate::trace::parent_of(v).is_some())
+                .map(|v| v.trim().to_string()),
         })
     });
     Answering
@@ -650,6 +766,11 @@ impl Drop for Answering {
 /// The id of the request this thread answers.
 pub(crate) fn request_id() -> Option<String> {
     CTX.with(|c| c.borrow().as_ref().map(|c| c.id.clone()))
+}
+
+/// The trace the request this thread answers is part of.
+pub(crate) fn trace_parent() -> Option<String> {
+    CTX.with(|c| c.borrow().as_ref().and_then(|c| c.trace.clone()))
 }
 
 /// The status this thread answered with.
@@ -738,6 +859,16 @@ const RUN_BOUNDS: &[f64] = &[
     1.0, 5.0, 15.0, 60.0, 300.0, 900.0, 3600.0, 14400.0, 86400.0, 604800.0,
 ];
 
+/// The figures of a team that are shown.
+#[derive(Clone)]
+struct Figures {
+    /// The member of a workspace it is, or nothing.
+    member: String,
+    board: std::path::PathBuf,
+    /// Each, and what it is before anyone moves it.
+    of: Vec<(String, Value)>,
+}
+
 #[derive(Default)]
 struct Registry {
     http: BTreeMap<(String, u16), u64>,
@@ -756,6 +887,12 @@ struct Registry {
     tokens: BTreeMap<&'static str, u64>,
     money: BTreeMap<String, i64>,
     tools: BTreeMap<String, (u64, u64)>,
+    /// The program's own counters (`leash.count`): by name, then by labels
+    /// as they are written on the page.
+    counters: BTreeMap<String, BTreeMap<String, u64>>,
+    /// What each of them counts, where the program says it.
+    counted: BTreeMap<String, String>,
+    figures: Vec<Figures>,
     /// The state of each run the server has looked at, by journal.
     states: HashMap<String, String>,
 }
@@ -812,6 +949,13 @@ pub(crate) fn run_state(journal: &str, state: &str) {
     });
 }
 
+/// Of these journals, those this server has neither walked nor looked at.
+pub(crate) fn unknown(journals: Vec<String>) -> Vec<String> {
+    let mut left = journals;
+    with(|r| left.retain(|j| !r.states.contains_key(j)));
+    left
+}
+
 /// A walk of a run ended: how (`waiting`, `done`, `failed`, `cancelled`,
 /// `error`), and the lines it wrote, read for what they cost. A run that
 /// ended is measured from its first line.
@@ -827,7 +971,7 @@ pub(crate) fn walked(journal: &str, outcome: &str, written: &str, began_ms: Opti
         let d = &e["data"];
         match e["kind"].as_str() {
             Some("agent.turn") => {
-                turns += 1;
+                turns += u64::from(d["replayed"] != true);
                 for k in ["input_tokens", "output_tokens", "cache_read", "cache_write"] {
                     *tokens.entry(k).or_default() += d[k].as_u64().unwrap_or(0);
                 }
@@ -885,6 +1029,123 @@ fn label(v: &str) -> String {
     v.replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('\n', "\\n")
+}
+
+/// The most counts one counter is kept in, told apart by their labels: a
+/// label that is another text each time (an id) would grow for ever.
+const MOST_COUNTS: usize = 1000;
+
+/// `call count(name: "refusals", labels: Map { "reason": why })`: adds to a
+/// counter of the program. What cannot be a counter's name is refused, in a
+/// test too, where nothing is counted.
+pub(crate) fn count(
+    name: &str,
+    by: i64,
+    labels: &Value,
+    help: Option<&str>,
+    really: bool,
+) -> Result<(), String> {
+    let word = |t: &str| {
+        t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    if !word(name) || name.starts_with("leash_") {
+        return Err(format!(
+            "a counter's name is letters, digits and `_`, and does not begin with `leash_`, which are the engine's: not `{name}`"
+        ));
+    }
+    let Ok(by) = u64::try_from(by) else {
+        return Err(format!("a counter only goes up: `{name}` by {by}"));
+    };
+    let mut told = vec![];
+    for (k, v) in labels.as_object().into_iter().flatten() {
+        if !word(k) || k.starts_with("__") {
+            return Err(format!(
+                "a label's name is letters, digits and `_`: not `{k}`, of `{name}`"
+            ));
+        }
+        let v: String = v.as_str().unwrap_or("").chars().take(200).collect();
+        told.push(format!("{k}=\"{}\"", label(&v)));
+    }
+    if really {
+        let mut told = told.join(",");
+        with(|r| {
+            // (Names an agent makes up are held to as many.)
+            if r.counters.len() >= MOST_COUNTS && !r.counters.contains_key(name) {
+                return;
+            }
+            if let Some(help) = help.map(str::trim).filter(|h| !h.is_empty()) {
+                let help: String = help.chars().take(500).collect();
+                r.counted.insert(name.to_string(), help);
+            }
+            let of = r.counters.entry(name.to_string()).or_default();
+            if of.len() >= MOST_COUNTS && !of.contains_key(&told) {
+                told = "leash_more=\"true\"".into();
+            }
+            *of.entry(told).or_default() += by;
+        });
+    }
+    Ok(())
+}
+
+/// The figures of a team, read from its board whenever the page is.
+pub(crate) fn show_figures(member: &str, board: std::path::PathBuf, team: &crate::ast::Team) {
+    let counted = |v: &Value| v.is_i64() || v.is_u64() || v.is_boolean();
+    let of: Vec<(String, Value)> = (team.metrics.iter())
+        .filter(|m| counted(&m.start))
+        .map(|m| (m.name.clone(), m.start.clone()))
+        .collect();
+    if !of.is_empty() {
+        with(|r| {
+            r.figures.retain(|f| f.member != member || f.board != board);
+            let member = member.to_string();
+            r.figures.push(Figures { member, board, of });
+        });
+    }
+}
+
+/// The program's own part of the page: its counters, and its team's figures
+/// as they stand.
+fn own_metrics(
+    counters: &BTreeMap<String, BTreeMap<String, u64>>,
+    counted: &BTreeMap<String, String>,
+    figures: &[Figures],
+) -> String {
+    let mut out = String::new();
+    for (name, of) in counters {
+        let help = (counted.get(name)).map_or("Counted by the program.".to_string(), |h| {
+            h.replace('\\', "\\\\").replace('\n', "\\n")
+        });
+        out.push_str(&format!("# HELP {name} {help}\n# TYPE {name} counter\n"));
+        for (told, n) in of {
+            match told.as_str() {
+                "" => out.push_str(&format!("{name} {n}\n")),
+                _ => out.push_str(&format!("{name}{{{told}}} {n}\n")),
+            }
+        }
+    }
+    if !figures.is_empty() {
+        out.push_str("# HELP leash_figure The figures of the program's team, as they stand (a Bool is 0 or 1).\n# TYPE leash_figure gauge\n");
+    }
+    for Figures { member, board, of } in figures {
+        use crate::board::Board;
+        let now = crate::board::FileBoard(board.clone())
+            .read()
+            .unwrap_or_default();
+        for (name, start) in of {
+            let v = now.get(name).unwrap_or(start);
+            let n = v.as_bool().map(i64::from).or(v.as_i64()).unwrap_or(0);
+            let of = match member.as_str() {
+                "" => String::new(),
+                m => format!(",member=\"{}\"", label(m)),
+            };
+            out.push_str(&format!(
+                "leash_figure{{name=\"{}\"{of}}} {n}\n",
+                label(name)
+            ));
+        }
+    }
+    out
 }
 
 /// Everything measured, in the Prometheus text format (version 0.0.4).
@@ -984,7 +1245,15 @@ pub fn metrics_text() -> String {
         for s in r.states.values() {
             *by.entry(s.as_str()).or_default() += 1;
         }
-        for s in ["running", "waiting", "held", "done", "failed", "cancelled"] {
+        for s in [
+            "running",
+            "waiting",
+            "paused",
+            "held",
+            "done",
+            "failed",
+            "cancelled",
+        ] {
             by.entry(s).or_default();
         }
         for (s, n) in by {
@@ -1112,7 +1381,10 @@ pub fn metrics_text() -> String {
             ));
         }
     });
-    out
+    // (A board is read with nobody waiting on the registry.)
+    let (counters, counted, figures) =
+        with(|r| (r.counters.clone(), r.counted.clone(), r.figures.clone()));
+    out + &own_metrics(&counters, &counted, &figures)
 }
 
 // ---- logs ----

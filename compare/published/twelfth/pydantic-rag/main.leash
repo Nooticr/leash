@@ -1,0 +1,199 @@
+// Questions answered from the Logfire documentation: `build` prepares the search database,
+// `search` answers from it.
+//
+//   leash run . build
+//   leash run . search question="How do I configure logfire to work with FastAPI?"
+
+use roles { owner }
+
+agent reader {
+  provider:  openai
+  url:       OPENAI_URL
+  key:       OPENAI_API_KEY
+  model:     "gpt-5.2"
+  max_turns: 50
+}
+
+type Section { id: Int, parent: Int?, path: Text, level: Int, title: Text, content: Text }
+type Found { url: Text, title: Text, content: Text }
+
+api docs {
+  url: DOCS_URL
+  tool sections() -> Json get "/samuelcolvin/4b5bb9bb163b1122ff17e29e48c10992/raw/80c5925c42f1442c24963aaf5eb1a324d47afe95/logfire_docs.json" "The sections of the documentation, October 2024."
+}
+
+api openai {
+  url: OPENAI_URL
+  key: OPENAI_API_KEY
+  tool embeddings(input: Text, model: Text) -> Json reads post "/embeddings" "Turns words into numbers."
+}
+
+tools db { allow: [psql]  root: "."  paths: any  timeout: 60s }
+
+fn server() -> Text = "postgresql://postgres:postgres@localhost:54320"
+fn database() -> Text = "pydantic_ai_rag"
+
+/// With no command: how it is used.
+main {
+  fail "usage: leash run . build | leash run . search question=\"...\""
+}
+
+/// The numbers for some words, written as PostgreSQL reads them.
+workflow embed(words: Text) -> Text {
+  call embeddings(input: words, model: "text-embedding-3-small") -> r: Json
+  let data = r.at("data")?.items ?? []
+  ensure data.len == 1 else "Expected 1 embedding, got {data.len}"
+  return data.first?.at("embedding")?.to_json ?? "[]"
+}
+
+/// One of the files of sql/, played with the values it names.
+workflow sql(file: Text, values: List<Text>) -> Text {
+  let given = values.flat_map(v => ["-v", v])
+  call psql(args: ["{server()}/{database()}", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"] + given + ["-f", "sql/{file}.sql"]) -> out: Text
+  return out.trim
+}
+
+/// The end of an address made of a title: `Žlutý kůň!` is `zluty-kun`.
+workflow slugify(title: Text) -> Text {
+  plain = if title.matches(r"[^\x00-\x7F]") {
+    run sql(file: "nfkd", values: ["words={title}"]) -> taken_apart
+    yield taken_apart
+  } else { yield title }
+  return plain.replace_all(r"[^\x00-\x7F]", "").replace_all(r"[^\w\s-]", "").trim.lower.replace_all(r"[-\s]+", "-")
+}
+
+/// Puts one section in the table, unless it is there.
+workflow add_section(section: Section) -> Text {
+  run slugify(title: section.title) -> slug
+  let url = "https://logfire.pydantic.dev/docs/{section.path.replace_all(r"\.md$", "")}/#{slug}"
+  run sql(file: "exists", values: ["url={url}"]) -> there
+  if there != "" {
+    say "Skipping url={url}"
+    return "there already"
+  }
+  run embed(words: "path: {section.path}\n\ntitle: {section.title}\n\n{section.content}") -> numbers
+  run sql(file: "insert", values: ["url={url}", "title={section.title}", "content={section.content}", "embedding={numbers}"]) -> done
+  return "added"
+}
+
+/// Builds the search database.
+workflow build() -> Text {
+  call sections() -> file: Json
+  ensure file.items.all(s => s.keys.contains("parent")) else "a section does not say its parent"
+  let all = List<Section>.from_json(file.to_json)
+  call psql(args: ["{server()}/postgres", "-X", "-At", "-c", "SELECT 1 FROM pg_database WHERE datname = '{database()}'"]) -> there: Text
+  if there.trim == "" {
+    call psql(args: ["{server()}/postgres", "-X", "-q", "-c", "CREATE DATABASE {database()}"]) -> made: Text
+  }
+  call psql(args: ["{server()}/{database()}", "-X", "-q", "-1", "-v", "ON_ERROR_STOP=1", "-f", "sql/schema.sql"]) -> schema: Text
+  for s in all parallel 10 {
+    run add_section(s) -> what
+    yield what
+  }
+  return "{all.len} sections"
+}
+
+/// Retrieve documentation sections based on a search query.
+workflow retrieve(search_query: Text) -> Text {
+  run embed(words: search_query) -> numbers
+  run sql(file: "nearest", values: ["embedding={numbers}"]) -> rows
+  return List<Found>.from_json(rows).map(f => "# {f.title}\nDocumentation URL:{f.url}\n\n{f.content}\n").join("\n\n")
+}
+
+/// Answers a question from the documentation.
+workflow search(question: Text = "How do I configure logfire to work with FastAPI?") -> Text {
+  agent: reader
+  task answer -> words: Text {
+    prompt: "{question}"
+    tools:  [retrieve]
+    ensure words.exists
+  }
+  return words
+}
+
+// ---- tests ----
+
+fn a_section(id: Int, title: Text) -> Section {
+  Section { id: id, parent: none, path: "guides/web.md", level: 2, title: title, content: "Words on {title}." }
+}
+
+fn one_embedding() -> Json { { data: [{ index: 0, embedding: [0.25, -0.5] }] } }
+
+test "no command: a usage line" {
+  run main() as owner
+  expect failed "usage"
+}
+
+test "build: the new sections are embedded and stored, the known one is skipped" {
+  run build() as owner
+  tool sections returns [a_section(1, "Fast API"), a_section(2, "Known")]
+  tool psql when args.any(a => a.contains("pg_database")) returns "\n"
+  tool psql when args.last == "sql/exists.sql" && args.contains("url=https://logfire.pydantic.dev/docs/guides/web/#known") returns "1\n"
+  tool psql returns ""
+  tool embeddings returns one_embedding()
+  expect result == "2 sections"
+  expect said "Skipping url=https://logfire.pydantic.dev/docs/guides/web/#known"
+  expect called embeddings 1 time
+  expect called embeddings(input: "path: guides/web.md\n\ntitle: Fast API\n\nWords on Fast API.", model: "text-embedding-3-small")
+  expect called psql(args: ["postgresql://postgres:postgres@localhost:54320/postgres", "-X", "-q", "-c", "CREATE DATABASE pydantic_ai_rag"])
+  expect called psql(args: ["postgresql://postgres:postgres@localhost:54320/pydantic_ai_rag", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-v", "url=https://logfire.pydantic.dev/docs/guides/web/#fast-api", "-v", "title=Fast API", "-v", "content=Words on Fast API.", "-v", "embedding=[\n  0.25,\n  -0.5\n]", "-f", "sql/insert.sql"])
+}
+
+test "build: a download that fails leaves the database alone" {
+  run build() as owner
+  tool sections fails "404 not found"
+  expect failed "404"
+  expect !called psql
+}
+
+test "build: a file of another shape leaves the database alone" {
+  run build() as owner
+  tool sections returns [{ id: 1, parent: none, title: "No path" }]
+  expect failed "path"
+  expect !called psql
+}
+
+test "build: two embeddings where one is expected" {
+  run build() as owner
+  tool sections returns [a_section(1, "Fast API")]
+  tool psql returns ""
+  tool embeddings returns { data: [{ embedding: [1] }, { embedding: [2] }] }
+  expect failed "Expected 1 embedding, got 2"
+}
+
+test "the end of an address" {
+  run slugify(title: "  Žlutý -- kůň, (v2.0)!  ") as owner
+  tool psql returns "  Žlutý -- kůň, (v2.0)!  \n"
+  expect result == "zluty-kun-v20"
+}
+
+test "search: the model looks things up in its own words, and answers" {
+  run search() as owner
+  tool embeddings returns one_embedding()
+  tool psql returns "[\{\"url\":\"https://a/#b\",\"title\":\"FastAPI\",\"content\":\"Call it.\"}, \{\"url\":\"https://c/#d\",\"title\":\"Two\",\"content\":\"More.\"}]"
+  task answer calls retrieve(search_query: "fastapi logfire") then returns "Call `instrument_fastapi`."
+  expect result == "Call `instrument_fastapi`."
+  expect told answer "How do I configure logfire to work with FastAPI?"
+  expect called embeddings(input: "fastapi logfire")
+}
+
+test "search: the model may answer without looking" {
+  run search(question: "Hello?") as owner
+  task answer returns "Hello."
+  expect result == "Hello."
+  expect !called psql
+}
+
+test "what the model is handed for its words" {
+  run retrieve(search_query: "fastapi logfire") as owner
+  tool embeddings returns one_embedding()
+  tool psql returns "[\{\"url\":\"https://a/#b\",\"title\":\"FastAPI\",\"content\":\"Call it.\"}, \{\"url\":\"https://c/#d\",\"title\":\"Two\",\"content\":\"More.\"}]"
+  expect result == "# FastAPI\nDocumentation URL:https://a/#b\n\nCall it.\n\n\n# Two\nDocumentation URL:https://c/#d\n\nMore.\n"
+}
+
+test "build: a section that says no parent is another shape too" {
+  run build() as owner
+  tool sections returns [{ id: 1, path: "a.md", level: 1, title: "A", content: "B" }]
+  expect failed "parent"
+  expect !called psql
+}

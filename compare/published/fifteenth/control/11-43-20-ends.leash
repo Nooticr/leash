@@ -1,0 +1,117 @@
+// WCP 11 Implicit Termination, 43 Explicit Termination, 20 Cancel Case
+use roles { owner, clerk, adjuster }
+
+signal expired: Text
+
+api office {
+  url: "https://office.example/api"
+  tool book(what: Text) -> Text once post "/book" "Books something."
+  tool unbook(what: Text) -> Text once post "/unbook" "Lets go of it."
+}
+
+// 11: three ends, none of them named; the run is over when nothing is left in it
+main(id: Text) {
+  parallel letter {
+    ask clerk -> written: Text { label: "Write the letter"  show: id }
+    if written == "" { say "no letter" } else { say "letter sent" }
+  } and archive {
+    ask clerk -> filed: Text { label: "File it"  show: id }
+  } and later_on after archive if id.starts_with("L") {
+    wait 2d
+    say "reminder"
+  }
+}
+
+test "11 one end is reached: the run is not over" {
+  run main(id: "L-1") as owner
+  answer written with provide "Dear"
+  answer filed with provide "shelf 3"
+  expect waiting
+  expect said "letter sent"
+}
+
+test "11 nothing is left to do now or later: it is done by itself" {
+  run main(id: "L-1") as owner
+  answer written with provide "Dear"
+  answer filed with provide "shelf 3"
+  later 2d
+  expect done
+  expect said "reminder"
+}
+
+// 43: a named end, wherever it stands, ends all of it, and well
+workflow named_end(id: Text) -> Text {
+  parallel {
+    ask clerk -> written: Text { label: "Write the letter"  show: id }
+    ask clerk -> sent: Text { label: "Send it"  show: id }
+  } and {
+    for n in range(1, 3) parallel 3 { ask clerk -> copy: Text { label: "Make a copy"  show: n } }
+  } and {
+    ask owner -> settled: Bool { label: "Is it settled?"  show: id }
+    if settled { return "settled" }
+  }
+  return "all of it was done"
+}
+
+test "43 the end is reached: what is left is cancelled, and the run is done" {
+  run named_end(id: "C-1") as owner
+  answer copy when n == 1 with provide "one"
+  answer settled with provide true
+  expect done
+  expect result == "settled"
+  expect event ask.done 2 times
+}
+
+// 20: the case is given up, from inside (`fail`) or from outside (`leash cancel`, `cancel claim(id)`)
+workflow visit(id: Text) -> Text {
+  on cancel { notify clerk "the visit for {id} is off" }
+  call book(what: "expert for {id}") -> v: Text
+    undo { call unbook(what: "expert for {id}") }
+  ask adjuster -> seen: Text { label: "What did you see?"  show: id }
+  return seen
+}
+
+workflow claim(id: Text) -> Text {
+  parallel {
+    run visit(id: id) -> seen
+  } and {
+    ask clerk -> papers: Text { label: "Are the papers there?"  show: id }
+  } and {
+    wait for signal expired where e == id timeout 60d -> e
+    if e != none { fail "the policy has expired" }
+  }
+  ask owner -> pay: Approval { label: "Pay it?"  show: seen }
+  return "paid"
+}
+
+test "20 cancelled from outside: all its tasks, the workflow inside it too" {
+  run claim(id: "K-1") as owner
+  tool book returns "v1"
+  tool unbook returns "off"
+  cancel as owner "the customer withdrew"
+  expect cancelled
+  expect called unbook
+  expect notified clerk "the visit for K-1 is off"
+}
+
+test "20 given up from inside: unsuccessful, and nothing is left open" {
+  run claim(id: "K-1") as owner
+  tool book returns "v1"
+  tool unbook returns "off"
+  signal expired("K-1")
+  expect failed "the policy has expired"
+  expect event ask.done 0 times
+}
+
+// 20: by another run
+workflow close_claim(id: Text) -> Text {
+  cancel claim(id) "the policy has expired" -> stopped
+  return if stopped { "stopped" } else { "nothing to stop" }
+}
+
+test "20 another run cancels it" {
+  given claim("run-7") waiting
+  run close_claim(id: "run-7") as owner
+  expect cancelled claim("run-7") "expired"
+  expect result == "stopped"
+}

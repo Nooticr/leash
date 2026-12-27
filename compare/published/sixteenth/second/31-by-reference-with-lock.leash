@@ -1,0 +1,52 @@
+// Data 31: Allocate Client Number passes where the client is kept to Prepare Insurance Document, which has it to itself.
+use roles { owner, clerk }
+type Client { number: Text, name: Text, state: Text }
+memory clients: Client by number { keep 3650d }
+lock client(number: Text) guards clients
+
+// The receiver says what access comes with the reference it is given.
+workflow prepare_insurance_document(number: Text) -> Text {
+  holds client(number)
+  recall clients(number) -> c
+  ask clerk -> cover: Text { label: "The cover"  show: c }
+  remember clients(number) { state: "insured for {cover}" }
+  return "{c?.name ?? "?"}: {cover}"
+}
+// One that only reads.
+workflow look(number: Text) -> Text {
+  holds client(number) shared within 30m
+  recall clients(number) -> c
+  return c?.state ?? "none"
+}
+// The giver holds it, and hands its hold on with the reference.
+workflow allocate_client_number(number: Text, name: Text) -> Text {
+  let doc = hold client(number) {
+    remember clients(number) { name: name, state: "new" }
+    run prepare_insurance_document(number) -> d
+    yield d
+  }
+  return doc
+}
+
+test "the document is prepared with the client to itself, on the hold it was handed" {
+  run allocate_client_number(number: "C-9", name: "Ana") as owner
+  answer cover with provide "fire" as clerk
+  expect !event lock.waiting
+  expect clients.first.state == "insured for fire"
+  expect result == "Ana: fire"
+}
+test "another run, that would only read, has to wait" {
+  run allocate_client_number(number: "C-9", name: "Ana") as owner
+  expect waiting
+  run look(number: "C-9") as clerk
+  expect waiting
+  expect event lock.waiting
+}
+test "somebody else has it: the receiver waits before it reads" {
+  given client("C-9") held for 5m
+  run prepare_insurance_document(number: "C-9") as owner
+  later 5m
+  answer cover with provide "fire" as clerk
+  expect event lock.waiting
+  expect result == "?: fire"
+}

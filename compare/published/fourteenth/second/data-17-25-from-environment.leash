@@ -1,0 +1,45 @@
+use roles { owner, sensor }
+
+type Reading { car: Text, rpm: Int }
+signal telemetry: Reading
+
+type Permit { id: Text, holder: Text }
+notes mining {
+  permits: List<Permit> = []
+}
+
+// 17: the review is under way and takes the readings that come, whenever they come, until the reviewer has judged.
+workflow review_performance(car: Text) -> Text {
+  notes { peaks: List<Int> = [] }
+  parallel judged {
+    ask owner -> verdict: Text { label: "How does it run?"  show: car }
+  } and readings while judged {
+    repeat until false {
+      wait for signal telemetry where n.car == car -> n
+      note peaks += n.rpm
+    }
+  }
+  return "{verdict}: {peaks.len} readings, at most {peaks.max ?? 0}"
+}
+
+test "readings come in while the review is under way" {
+  run review_performance(car: "7") as owner
+  signal telemetry({ car: "7", rpm: 9000 })
+  signal telemetry({ car: "8", rpm: 99999 })
+  signal telemetry({ car: "7", rpm: 11000 })
+  answer verdict with provide "well"
+  expect result == "well: 2 readings, at most 11000"
+}
+
+// 25: what the environment keeps in the program's shared notes, read by every case.
+workflow develop_leases(area: Text) -> Text {
+  let before = mining.permits.len
+  wait until mining.permits.len > before timeout 1h -> came
+  return "{area}: {mining.permits.len} permit(s), {mining.permits.map(p => p.holder).join(", ")}"
+}
+test "reads the permits there are" {
+  run develop_leases(area: "north") as owner
+  given mining.permits = [Permit { id: "p1", holder: "Ore Ltd" }]
+  later 1h
+  expect result == "north: 1 permit(s), Ore Ltd"
+}

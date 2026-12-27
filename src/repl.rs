@@ -42,20 +42,22 @@ Nothing here reaches a model, a tool or a person: a task, a workflow, an
 
 /// Words that begin a declaration at the top of a file, when a name (or a
 /// brace) follows them.
-const DECLARES: [&str; 20] = [
+const DECLARES: [&str; 27] = [
     "fn", "type", "enum", "trait", "impl", "public", "rule", "rules", "rubric", "workflow", "task",
-    "agent", "signal", "notes", "queue", "lock", "use", "test", "eval", "team",
+    "agent", "signal", "notes", "queue", "lock", "use", "test", "eval", "team", "failures",
+    "oauth", "basic", "digest", "aws", "oci", "around",
 ];
 
 /// Steps that reach outside: a model, a tool, a person, another run.
-const REACHES: [&str; 12] = [
+const REACHES: [&str; 15] = [
     "run", "call", "ask", "task", "follow", "emit", "wait", "post", "spawn", "start", "await",
-    "hold",
+    "hold", "undo", "listen", "stages",
 ];
 
 /// Steps that only mean something inside a workflow.
-const STEPS: [&str; 10] = [
+const STEPS: [&str; 12] = [
     "say", "return", "yield", "fail", "ensure", "for", "repeat", "break", "continue", "parallel",
+    "race", "stop",
 ];
 
 /// The program a session was started on.
@@ -162,7 +164,10 @@ fn reaching(word: &str) -> String {
         "ask" => "`ask` puts a question to a person".into(),
         "task" => "a `task` is done by a model".into(),
         "wait" => "`wait` waits on time or a signal".into(),
+        "listen" => "`listen` waits for signals".into(),
+        "stages" => "`stages` are played one after the other".into(),
         "hold" => "`hold` waits for a lock that other runs take".into(),
+        "undo" => "`undo` is played when a workflow fails".into(),
         _ => format!("`{word}` reaches outside the engine"),
     }
 }
@@ -573,7 +578,7 @@ impl Session {
         for step in &wf.body.steps {
             match step {
                 Step::Let(name, e, _, ty) => {
-                    let v = crate::testing::eval_with(
+                    let mut v = crate::testing::eval_with(
                         &program.file,
                         e,
                         &Value::Object(vars.clone()),
@@ -584,7 +589,7 @@ impl Session {
                         None => why,
                     })?;
                     if let Some(t) = ty {
-                        crate::expr::conform(&v, t, &program.file)?;
+                        crate::expr::fit(&mut v, t, &program.file)?;
                     }
                     vars.insert(name.clone(), v.clone());
                     last = v;

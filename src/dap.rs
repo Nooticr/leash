@@ -339,7 +339,7 @@ fn type_of(v: &Value) -> &'static str {
         Value::Null => "none",
         Value::Bool(_) => "Bool",
         Value::Number(n) if n.is_i64() || n.is_u64() => "Int",
-        Value::Number(_) => "Float",
+        Value::Number(_) => "Number",
         Value::String(_) => "Text",
         Value::Array(_) => "List",
         Value::Object(_) => "Record",
@@ -426,28 +426,11 @@ fn full(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
-/// Where the protocol is written: the standard output as it was. What the
-/// engine itself prints from here on goes to the error output, so that a
-/// line printed by a run cannot break a message.
-fn protocol_out() -> Box<dyn Write + Send> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::io::FromRawFd;
-        // SAFETY: plain descriptor calls; the new descriptor is owned by the
-        // file made from it and by nothing else.
-        let fd = unsafe { libc::dup(1) };
-        if fd >= 0 {
-            unsafe { libc::dup2(2, 1) };
-            return Box::new(unsafe { std::fs::File::from_raw_fd(fd) });
-        }
-    }
-    Box::new(std::io::stdout())
-}
-
 /// The debugger, until the editor goes.
 pub fn serve() -> Result<(), String> {
+    let crate::stdio::Messages { input, output } = crate::stdio::messages();
     let out = Arc::new(Out {
-        w: Mutex::new((protocol_out(), 0)),
+        w: Mutex::new((output, 0)),
     });
     let session = Arc::new(Session {
         st: Mutex::new(State::default()),
@@ -457,7 +440,7 @@ pub fn serve() -> Result<(), String> {
         files: Mutex::new(vec![]),
     });
     let mut mode: Option<Mode> = None;
-    let mut input = std::io::BufReader::new(std::io::stdin());
+    let mut input = std::io::BufReader::new(input);
     while let Some(req) = read_message(&mut input) {
         if req["type"] != "request" {
             continue;
@@ -836,8 +819,16 @@ fn evaluate(session: &Session, text: &str) -> Result<Value, String> {
             .map(|c| c.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
         let value_of = |v: &str| serde_json::from_str(v).unwrap_or_else(|_| json!(v));
+        // `answer ecology What of the reeds?`, where words go with a choice.
+        let with_words = || {
+            let (word, words) = rest.split_once(' ')?;
+            let may = d["context"]["says"] == true && choices.contains(&word);
+            may.then(|| (word.to_string(), Some(json!(words.trim()))))
+        };
         let (choice, value) = if choices.contains(&rest) {
             (rest.to_string(), None)
+        } else if let Some(said) = with_words() {
+            said
         } else if let Some(v) = rest.strip_prefix("provide ") {
             ("provide".to_string(), Some(value_of(v.trim())))
         } else if choices.contains(&"provide") {
@@ -902,8 +893,9 @@ fn play(session: Arc<Session>, program: Arc<Program>, mode: Mode) {
                 "test \"{name}\": played with its script, no model"
             ));
             let hook: Arc<dyn Debugger> = session.clone();
-            let report =
-                crate::testing::run_test_debugged(&program.file, &program.plan, test, Some(hook));
+            let spelled = crate::whole::of_test(&program.file, test);
+            let on = spelled.as_ref().unwrap_or(&program.file);
+            let report = crate::testing::run_test_debugged(on, &program.plan, test, Some(hook));
             if report.failures.is_empty() {
                 out.say(&format!("test \"{name}\" passed"));
                 0
@@ -988,6 +980,8 @@ fn run(
         // Played again after an answer: with the inputs it began with.
         let given = if first { inputs.clone() } else { json!({}) };
         let ran = crate::Engine::live(program)
+            // Played by hand: it is no customer's, and draws nothing.
+            .trials(Default::default())
             .journal(&journal)
             .debugger(hook)
             .run(Some(&wf.name), &given, &json!({}), &role)?;

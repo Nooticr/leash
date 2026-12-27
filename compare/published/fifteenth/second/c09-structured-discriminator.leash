@@ -1,0 +1,55 @@
+// WCP9: check_breathing and check_pulse in parallel; triage once the first has ended; the other is let finish.
+use roles { nurse }
+
+main() -> Text {
+  rounds = repeat until n == 2 {
+    let n = round
+    parallel breathing {
+      ask nurse -> breath: Text { label: "Check breathing" }
+    } and pulse {
+      ask nurse -> beat: Text { label: "Check pulse" }
+    } and triage after 1 of breathing, pulse {
+      ask nurse -> level: Text { label: "Triage"  show: "{breath ?? "-"}/{beat ?? "-"}" }
+    }
+    yield "{breath}/{beat}/{level}"
+  }
+  return rounds
+}
+
+test "triage begins as soon as the first has ended, and the other is still to be done" {
+  run main() as nurse
+  answer beat with provide "weak"
+  expect waiting
+  expect event ask.waiting in level 1 times
+  expect event ask.answered in breath 0 times
+  expect event branch.stopped 0 times
+}
+
+test "the second one ends and begins no second triage" {
+  run main() as nurse
+  answer beat with provide "weak"
+  answer breath with provide "none"
+  expect waiting
+  expect event ask.waiting in level 1 times
+}
+
+test "not reset before both have ended: triage is done, the other check is not" {
+  run main() as nurse
+  answer beat with provide "weak"
+  answer level with provide "red"
+  expect waiting
+  expect event ask.waiting in beat 1 times
+  expect event repeat.round 0 times
+}
+
+test "reset once both have ended: it fires again, on the other one first" {
+  run main() as nurse
+  answer beat with provide "weak"
+  answer level with provide "red"
+  answer breath with provide "none"
+  answer breath with provide "fine"
+  answer level with provide "green"
+  answer beat with provide "strong"
+  expect result == "fine/strong/green"
+  expect event ask.waiting in level 2 times
+}

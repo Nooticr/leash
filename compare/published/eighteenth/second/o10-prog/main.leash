@@ -1,0 +1,43 @@
+// O10 Call OpenAPI: `api pets` in pets.leash is written by `leash tools add prog <address> --from openapi --as pets`
+use roles { owner }
+
+/// the same operations where more than the content is wanted (written by hand beside the generated ones)
+api pets_whole {
+  url: "http://127.0.0.1:22514/api"
+  key: PETS_KEY
+  tool add_whole(pet: Json) -> HttpReply post "/pet" body pet "The whole answer."
+  tool old_whole(petId: Int) -> HttpReply get "/old/{petId}" "The redirect itself."
+  tool raw_pet(petId: Int) -> Text get "/pet/{petId}" "The body as it came."
+}
+
+workflow main() -> List<Text> {
+  call get_pet_by_id(petId: 7, fields: ["name", "kind"], x_trace: "t-1") -> p: Pet
+  call search_pets(tags: "a,b", filter_color: "red") -> all: List<Pet>
+  call add_pet(name: "Mia", kind: "cat") -> made: Pet
+  call add_pet(name: "bad", kind: "cat") -> not_made: Pet? { on fail { notify owner "{failure_reason}"  skip } }
+  call delete_pet(petId: 7) -> gone: Text
+  call get_photo(petId: 7) -> photo: Image
+  call old_pet(petId: 7) -> old: Pet? { on fail { notify owner "{failure_reason}"  skip } }
+  call add_whole(pet: { name: "Zoe", kind: "cat" }) -> whole: HttpReply
+  call old_whole(petId: 7) -> moved: HttpReply
+  call raw_pet(petId: 7) -> raw: Text
+  return ["{p.id} {p.name} {p.kind}", "{all.len}", "{made.id}", "{work(not_made).failure?.status ?? 0} {work(not_made).failure?.code ?? ""}",
+    "gone[{gone}]", "{photo}", "{old?.name ?? "not followed: {work(old).failed ?? ""}"}",
+    "{whole.status} {whole.headers?.get("x-rate") ?? "?"} {whole.body}", "{moved.status} {moved.location ?? ""}", raw]
+}
+
+test "held to the document's types" {
+  run main() as owner
+  tool get_pet_by_id returns { id: 7, name: "Rex", kind: "dog" }
+  tool search_pets returns []
+  tool add_pet when name == "Mia" returns { id: 8, name: "Mia", kind: "cat" }
+  tool add_pet when name == "bad" fails "422 \{\"error\":\{\"code\":\"name_taken\"\}\}"
+  tool delete_pet returns ""
+  tool get_photo returns "a.png"
+  tool old_pet returns { id: 7, name: "Rex", kind: "dog" }
+  tool add_whole returns { status: 201, body: "x" }
+  tool old_whole returns { status: 302, body: "", location: "/api/pet/7" }
+  tool raw_pet returns "raw"
+  expect result.at(4) == "422 name_taken"
+  expect called get_pet_by_id(petId: 7, x_trace: "t-1")
+}

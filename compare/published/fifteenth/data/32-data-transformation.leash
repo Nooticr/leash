@@ -1,0 +1,49 @@
+// Patterns 32 and 33: a function applied to a value on its way into a component, and on its way out.
+use roles { owner }
+
+agent planner { provider: http  url: "http://agent.invalid" }
+
+type Voltage { value: Number, unit: Text }
+type Sample { at: Int, x: Int }
+type Summary { samples: Int, last: Int }
+
+fn to_iso(v: Voltage) -> Voltage = if v.unit == "kV" { Voltage { value: v.value * 1000, unit: "V" } } else { v }
+fn summarise(samples: List<Sample>) -> Summary = Summary { samples: samples.len, last: samples.last?.x ?? 0 }
+
+api satellite {
+  url: "http://world.invalid"
+  tool download(orbit: Int) -> List<Sample>  get "/orbits/{orbit}"  "Spatial telemetry of an orbit."
+  tool archive(summary: Summary) -> Text once post "/archive" body summary "Keep a summary."
+}
+
+workflow project_demand(voltage: Voltage) -> Text { return "{voltage.value} {voltage.unit}" }
+
+workflow satellite_download(orbit: Int) -> Summary {               // output: summarised just before it leaves
+  call download(orbit: orbit) -> samples: List<Sample>
+  return summarise(samples)
+}
+
+workflow plan(v: Voltage, orbit: Int) -> Text {
+  agent: planner
+  on fail { retry 1  notify owner "no plan"  abort }
+  run project_demand(to_iso(v)) -> demand                          // input of a sub-workflow
+  run satellite_download(orbit) -> seen
+  call archive(summary: Summary { ...seen, last: max(seen.last, 0) })   // input of a tool
+  task headline -> line: Text {
+    goal: "A headline for {to_iso(v).value} {to_iso(v).unit} and {seen.samples} samples"   // input of a task
+    fix: line.trim                                                 // output of a task, before it is checked and passed on
+    fix: line.upper
+    ensure line.contains("SAMPLES")
+  }
+  return "{demand}; {line}"
+}
+
+test "converted on the way in, summarised on the way out" {
+  run plan(v: Voltage { value: 1.5, unit: "kV" }, orbit: 3) as owner
+  tool download returns [Sample { at: 1, x: 4 }, Sample { at: 2, x: 8 }]
+  tool archive returns "ok"
+  task headline returns "  two samples "
+  expect told headline "1500 V and 2 samples"
+  expect called archive(summary: Summary { samples: 2, last: 8 })
+  expect result == "1500 V; TWO SAMPLES"
+}

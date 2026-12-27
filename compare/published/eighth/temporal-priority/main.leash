@@ -1,0 +1,193 @@
+// One queue, one pool of workers, five priorities: 1 is served first, 5 last, and within one the oldest first.
+
+use roles { caller, ops }
+
+/// How many workers there are, for all priorities together.
+lock worker_slot at most 2
+
+type Kind = "payment" | "routine" | "report"
+type Step { id: Text, asked_by: Text, order: Text, work: Text, priority: Int }
+type Over { id: Text, asked_by: Text, answer: Text?, error: Text? }
+
+queue steps: Step by id
+signal step_over: Over
+
+api downstream {
+  url: DOWNSTREAM_URL
+  tool perform(order: Text, work: Text, priority: Int) -> Text once post "/work" "Do one step of an order."
+}
+
+rule is_priority(n: Int) = n >= 1 && n <= 5
+
+// The queue knows four priorities. It serves the earliest due first, then the oldest: five days far away are five levels.
+fn place_of(priority: Int) -> Text = "9999-01-0{priority}"
+
+/// One step of an order: it waits in the queue for a worker, at its priority. `start_within` is in seconds, 0 for no limit.
+workflow step(order: Text, work: Text, priority: Int = 3, start_within: Int = 0) -> Text {
+  ensure is_priority(priority) else "a priority is from 1 (first) to 5 (last), not {priority}"
+  let me = run_id()
+  let item = Step { id: "{order}/{work}", asked_by: me, order, work, priority }
+  add steps item replacing "asked by {order}" due place_of(priority)
+  spawn worker()
+  let first_wait = if start_within > 0 { start_within } else { 30 * 86400 }
+  wait for signal step_over where done.id == item.id && done.asked_by == me timeout first_wait * 1s -> done
+  let place = steps.status(item.id)
+  if done == none && place.state == "ready" {
+    close steps item blocked "not started within {first_wait} s"
+    fail "{item.id}: not started within {first_wait} s (schedule to start)"
+  }
+  let answer = if done != none { yield done } else {
+    wait for signal step_over where late.id == item.id && late.asked_by == me timeout 30d -> late
+    yield late
+  }
+  if answer == none { fail "{item.id}: no answer in thirty days" }
+  if answer.error != none { fail "{item.id}: {answer.error}" }
+  return answer.answer ?? ""
+}
+
+/// Takes the first step there is, does it, and takes the next, until none is left.
+workflow work_through() -> Int {
+  rounds = repeat until taken.is_empty {
+    taken = for s in steps.ready limit 1 {
+      let asker = order.status(s.order)
+      if !asker.alive {
+        close steps s blocked "its order is {asker.state}"
+      } else {
+        answers = for one in [s] isolated as lost {
+          call perform(order: one.order, work: one.work, priority: one.priority) -> said: Text
+          yield said
+        }
+        close steps s done
+        emit step_over(Over { id: s.id, asked_by: s.asked_by, answer: answers.first, error: lost.first?.1 })
+      }
+      yield s.id
+    }
+    yield taken.len
+  }
+  return rounds
+}
+
+/// One is begun for each step put in the queue; where every slot is held it goes away, for those who hold them go on.
+workflow worker() -> Text {
+  hold worker_slot within 0s { run work_through() } else { say "every worker is busy: one of them will come to it" }
+  return "nothing left"
+}
+
+/// The one the server begins while something is ready: it waits its turn, so there is one of it and not one a second.
+workflow spare_worker() -> Text {
+  on ready steps as ops
+  hold worker_slot within 1h { run work_through() } else { say "an hour, and every worker is still busy" }
+  return "nothing left"
+}
+
+/// A child of the order, at the order's priority.
+workflow receipt(order: Text, priority: Int = 3) -> Text {
+  run step(order: order, work: "receipt", priority: priority) -> sent
+  return sent
+}
+
+workflow order(id: Text, kind: Kind = "routine", priority: Int = 3) -> List<Text> {
+  one per id
+  ensure is_priority(priority) else "a priority is from 1 (first) to 5 (last), not {priority}"
+  run step(order: id, work: "{kind}", priority: priority, start_within: if priority == 5 { 6 * 3600 } else { 0 }) -> done
+  run receipt(order: id, priority: priority) -> sent
+  run step(order: id, work: "archive", priority: 5) -> kept          // its own priority, whatever the order's
+  return [done, sent, kept]
+}
+
+workflow nightly() -> Text {
+  schedule cron "0 2 * * *" as ops
+  spawn order(id: "report-{today}", kind: "report", priority: 5) -> _run
+  return "the report of {today} is asked for"
+}
+
+/// An order that waits is not moved: it is cancelled and started again.
+workflow reprioritise(id: Text, kind: Kind, priority: Int) -> Text {
+  access { run: [ops] }
+  ensure is_priority(priority) else "a priority is from 1 (first) to 5 (last), not {priority}"
+  cancel order(id) "asked again at priority {priority}" -> stopped
+  spawn order(id: id, kind: kind, priority: priority) -> again
+  return if stopped { "cancelled, and asked again as {again}" } else { "it was over; asked again as {again}" }
+}
+
+/// How an order stands.
+workflow how_is(id: Text) -> Text {
+  let o = order.status(id)
+  return "{o.state} {(o.result ?? []).join(", ")} {o.error ?? ""}"
+}
+
+test "a payment goes before the reports that came first, and a level is served in order" {
+  given order("r1") running
+  given order("r2") running
+  given order("n1") running
+  given order("p1") running
+  given queue steps has [
+    { id: "r1/report", asked_by: "a", order: "r1", work: "report", priority: 5, due: "9999-01-05" },
+    { id: "r2/report", asked_by: "b", order: "r2", work: "report", priority: 5, due: "9999-01-05" },
+    { id: "n1/routine", asked_by: "c", order: "n1", work: "routine", priority: 3, due: "9999-01-03" },
+    { id: "p1/payment", asked_by: "d", order: "p1", work: "payment", priority: 1, due: "9999-01-01" },
+  ]
+  run worker() as ops
+  tool perform returns "ok"
+  expect done
+  expect called perform(order: "p1") then perform(order: "n1") then perform(order: "r1") then perform(order: "r2")
+  expect steps.all(s => s.state == "done")
+}
+
+test "the steps and the child of an order take its priority, but one that has its own" {
+  run order(id: "p1", kind: "payment", priority: 1) as caller
+  expect waiting
+  run worker() as ops
+  tool perform returns "ok"
+  expect called perform(work: "payment", priority: 1)
+  run worker() as ops
+  expect called perform(work: "receipt", priority: 1)
+  run worker() as ops
+  expect called perform(work: "archive", priority: 5)
+  run how_is(id: "p1") as ops
+  expect result == "done ok, ok, ok "
+}
+
+test "with no priority it is 3" {
+  run order(id: "x") as caller
+  expect waiting
+  expect steps.first.priority == 3
+}
+
+test "a priority outside 1 to 5 is refused" {
+  run order(id: "x", priority: 6) as caller
+  expect failed "not 6"
+  expect steps.len == 0
+}
+
+test "a report no worker comes to fails, and says so" {
+  run order(id: "r9", kind: "report", priority: 5) as caller
+  later 6h
+  expect failed "schedule to start"
+  expect steps.first.state == "blocked"
+}
+
+test "a step that fails, fails its order" {
+  run order(id: "p2", kind: "payment", priority: 1) as caller
+  expect waiting
+  run worker() as ops
+  tool perform fails "422 card refused"
+  run how_is(id: "p2") as ops
+  expect result.contains("p2/payment")
+  expect result.contains("card refused")
+}
+
+test "a cancelled order is not worked on" {
+  given queue steps has [{ id: "g/report", asked_by: "a", order: "g", work: "report", priority: 5, due: "9999-01-05" }]
+  given order("g") cancelled "asked again"
+  run worker() as ops
+  expect !called perform
+  expect steps.first.state == "blocked"
+}
+
+test "to change a priority is to cancel and ask again" {
+  given order("r1") running
+  run reprioritise(id: "r1", kind: "report", priority: 1) as ops
+  expect cancelled order("r1") "priority 1"
+  expect begun order(id: "r1", priority: 1)
+}

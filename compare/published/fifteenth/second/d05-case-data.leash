@@ -1,0 +1,41 @@
+// WDP5: one insurance claim is one case; every part of it uses its own piece of the case's data.
+use roles { clerk, manager }
+use context { office: Text }
+
+type Claim { id: Text, holder: Text, cents: Int }
+
+main(claim: Claim) -> Text {
+  ask clerk -> reserve: Int { label: "How much is to be put aside?"  show: claim }
+
+  // a workflow declared inside reads the case's data by name: nothing is handed to it
+  workflow assess() -> verdict: Text {
+    ask manager -> yes: Bool { label: "Pay it?"  show: "{claim.holder}: {claim.cents} cents, {reserve} put aside" }
+    let verdict = if yes { "pay {claim.id}" } else { "refuse {claim.id}" }
+  }
+
+  // one declared outside does not: it is given what it needs
+  run letter(holder: claim.holder, verdict: verdict) -> text
+  return text
+}
+
+workflow letter(holder: Text, verdict: Text) -> Text {
+  return "{office}: {holder}, {verdict}"       // `office` is the case's too: given as it began, read everywhere
+}
+
+test "a nested part reads the case's data, and what a step before it gave" {
+  given office = "Lyon"
+  run main(claim: Claim { id: "C-1", holder: "Ana", cents: 500 }) as clerk
+  answer reserve with provide 300
+  answer yes when claim.holder == "Ana" && reserve == 300 with provide true
+  expect result == "Lyon: Ana, pay C-1"
+}
+
+test "each case has its own" {
+  given office = "Lyon"
+  run main(claim: Claim { id: "C-1", holder: "Ana", cents: 500 }) as clerk
+  answer reserve with provide 300
+  run main(claim: Claim { id: "C-2", holder: "Bo", cents: 900 }) as clerk
+  answer reserve with provide 700
+  answer yes when claim.holder == "Bo" && reserve == 700 with provide false
+  expect result == "Lyon: Bo, refuse C-2"
+}

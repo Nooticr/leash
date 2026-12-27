@@ -1,0 +1,56 @@
+// G1: one agent, its tools, its system prompt. It plans its own steps to answer a customer.
+use roles { owner, customer }
+type Order { id: Text, state: Text, shipped: Text? }
+
+api orders {
+  url: "http://127.0.0.1:21601"
+  tool find_order(id: Text) -> Order? reads get "/orders/{id}" "Finds an order. Use it before you say anything about an order."
+  tool orders_of(email: Text) -> List<Order> reads get "/orders" "The orders of a customer. Only when the customer gives no number."
+  tool open_claim(id: Text, why: Text) -> Text acts post "/claims" "Opens a claim. Only for an order that was shipped."
+    require id.starts_with("A-") else "an order number begins with A-"
+}
+
+agent support {
+  provider: http
+  url: "http://127.0.0.1:21602/turn"
+  system: "You are Mia of the support desk. You are brief and friendly. You find out where orders are and open claims. Never promise a refund."
+  max_turns: 6
+  on fail { retry 1  notify owner "A customer has no answer"  abort }
+}
+
+workflow answer(question: Text) -> Text {
+  agent: support
+  task help -> reply: Text {
+    goal:  "Answer the customer: {question}"
+    tools: [find_order, orders_of, open_claim]
+    requires: [find_order]
+    ensure reply.words <= 60 else "at most sixty words"
+    ensure !reply.lower.contains("refund") else "promise no refund"
+  }
+  return reply
+}
+
+test "it plans and calls on its own, several steps, and answers from them" {
+  run answer(question: "Where is my lamp? me@x.org") as customer
+  task help calls orders_of(email: "me@x.org") calls find_order(id: "A-7") calls open_claim(id: "A-7", why: "ten days late") returns "Order A-7 left ten days ago; I opened a claim."
+  tool orders_of returns [{ id: "A-7", state: "shipped", shipped: "2026-12-14" }]
+  tool find_order returns { id: "A-7", state: "shipped", shipped: "2026-12-14" }
+  tool open_claim returns "C-1"
+  expect called orders_of then find_order
+  expect called open_claim(id: "A-7")
+  expect result.contains("A-7")
+}
+test "a promise it may not make, and a call that is not allowed" {
+  run answer(question: "Money back for B-1!") as customer
+  task help calls find_order(id: "A-1") calls open_claim(id: "B-1", why: "x") returns "You get a refund." then calls find_order(id: "A-1") returns "I cannot do that, but I can open a claim."
+  tool find_order returns none
+  expect !called open_claim
+  expect event ensure.failed in help
+  expect result.contains("claim")
+}
+test "it answers without looking: refused twice, the owner hears of it" {
+  run answer(question: "Where is A-7?") as customer
+  task help returns "On its way."
+  expect failed
+  expect notified owner "no answer"
+}

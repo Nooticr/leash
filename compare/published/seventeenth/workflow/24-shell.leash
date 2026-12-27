@@ -1,0 +1,48 @@
+use roles { owner }
+use tools { run_shell }
+tools cli { allow: [ls, wc, python3, bash]  root: "scripts"  env: [GREETING]  timeout: 20s }
+sandbox { root: "work"  timeout: 10s }
+/// The page's own words: a command and its arguments, in a directory
+workflow list() -> Text {
+  call ls(args: ["-1"]) -> out: Text
+  return out.trim
+}
+/// stdin, by a here-document of my own; environment, by a line of my own
+workflow piped(words: Text = "a b c") -> Text {
+  call run_shell(script: "export WHO=ana\nwc -w <<'END'\n{words}\nEND\necho $WHO; pwd") -> out: Text
+  return out.trim
+}
+/// what is written on the error output, when the command succeeds
+workflow errors() -> Text {
+  call bash(args: ["-c", "echo out; echo err >&2"]) -> out: Text
+  return out.trim
+}
+workflow errors_sh() -> Text {
+  call run_shell(script: "echo out; echo err >&2") -> out: Text
+  return out.trim
+}
+/// the exit code
+workflow code() -> Text {
+  call bash(args: ["-c", "echo out; echo err >&2; exit 3"]) -> out: Text? { on fail { skip } }
+  return "{out ?? "none"} | {work(out).failed ?? ""}"
+}
+/// the exit code and both outputs, apart: rebuilt in the script and read back
+workflow all() -> Text {
+  call bash(args: ["-c", "o=$(sh -c 'echo out; echo err >&2; exit 3' 2>/tmp/e$$); c=$?; python3 -c 'import json,sys; print(json.dumps(\{\"code\":int(sys.argv[1]),\"stdout\":sys.argv[2],\"stderr\":sys.argv[3]\}))' $c \"$o\" \"$(cat /tmp/e$$)\"; rm /tmp/e$$"]) -> out: Text
+  let r = Json.from_json(out)
+  return "{r.at("code")?.int ?? -1} {r.at("stdout")?.text ?? ""} {r.at("stderr")?.text ?? ""}"
+}
+workflow env_() -> Text {
+  call bash(args: ["-c", "echo $GREETING"]) -> out: Text
+  return out.trim
+}
+test "the command" {
+  run list() as owner
+  tool ls when args == ["-1"] returns "a\nb\n"
+  expect result == "a\nb"
+}
+test "a command that ends with an error fails" {
+  run list() as owner
+  tool ls fails "ended with code 2"
+  expect failed
+}

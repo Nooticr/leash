@@ -1,0 +1,54 @@
+// G3: one piece of feedback goes to four specialists at the same time; a fifth agent puts their four answers together.
+use roles { owner }
+
+agent sentiment { provider: http  url: MODEL_URL  system: "You judge the mood of customer feedback." }
+agent keywords  { provider: http  url: MODEL_URL  system: "You pull out the words that matter." }
+agent sorter    { provider: http  url: MODEL_URL  system: "You sort feedback into categories." }
+agent urgency   { provider: http  url: MODEL_URL  system: "You say how soon somebody must act." }
+agent editor    { provider: http  url: MODEL_URL  system: "You put analyses together, and say where they disagree." }
+
+type Mood     = "good" | "bad" | "mixed"
+type Category = "delivery" | "product" | "price" | "other"
+type Haste    = "now" | "this week" | "never"
+
+main(feedback: Text) -> Text {
+  agents: [editor, sentiment, keywords, sorter, urgency]
+  on fail { retry 1  notify owner "a piece of feedback was not analysed"  abort }
+  parallel {
+    task feel  -> mood: Mood         { by: sentiment  goal: "The mood of: {feedback}"  unchecked: ok }
+    task words -> found: List<Text>  { by: keywords   goal: "Up to five keywords of: {feedback}"  ensure found.len <= 5 }
+    task sort  -> kind: Category     { by: sorter     goal: "The category of: {feedback}"  unchecked: ok }
+    task haste -> soon: Haste        { by: urgency    goal: "How urgent is: {feedback}"  unchecked: ok }
+  }
+  task gather -> report: Text {
+    goal: "One analysis of this feedback: {feedback}\nMood {mood}; keywords {found.join(", ")}; category {kind}; urgency {soon}. Where two of these disagree, say so."
+    ensure report.contains(kind) else "it names the category"
+    ensure report.words >= 6 && report.words <= 80
+  }
+  return report
+}
+
+test "four at once, then one" {
+  run main(feedback: "The lamp is lovely but came broken, twice.") as owner
+  task feel  takes 10s returns "mixed"
+  task words takes 10s returns ["lamp", "broken", "twice"]
+  task sort  takes 10s returns "delivery"
+  task haste takes 10s returns "now"
+  task gather returns "A mixed review about delivery: a lovely lamp came broken twice, answer now."
+  later 10s
+  expect done
+  expect told gather "lamp, broken, twice"
+  expect told gather "Mood mixed"
+}
+
+test "ten seconds, and not forty" {
+  run main(feedback: "The lamp is lovely but came broken, twice.") as owner
+  task feel  takes 10s returns "mixed"
+  task words takes 10s returns ["lamp"]
+  task sort  takes 10s returns "delivery"
+  task haste takes 11s returns "now"
+  later 10s
+  expect waiting
+  expect !asked editor
+  expect event task.done 3 times
+}

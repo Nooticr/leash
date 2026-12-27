@@ -15,6 +15,14 @@ The engine runs where keys are, and its journals hold customers' words
 - **Journals are private, and as short-lived as the policy says.** Created
   `0600`; `policy { keep journals 90d  redact emails, cards after 7d }` and
   `leash prune` delete finished runs and take personal data out of them.
+- **A person who signed in reaches what is theirs.** At a door that is `signed_in`, who is calling comes from a token
+  that their sign-in signed, not from what they say; the inputs that `claims` names cannot be given, by the caller or by an agent; and a run
+  is there for the person who began it and for no other caller ([Callers who signed in](ch15-02-serving.md#callers-who-signed-in-signed_in)).
+- **No stranger names a file of yours.** A caller of an exposed workflow sends the
+  file itself; a path is refused, whether or not it is there. What an agent hands in is a
+  file of the program or one it was given. A server shows a model no file from elsewhere,
+  whatever text names it, and gives a caller only what the engine made and what is in the
+  folders the endpoint names ([Files, sent and given](ch15-02-serving.md#files-sent-and-given)).
 - **The server is not a page's to use.** Without a `LEASH_TOKEN` it answers
   the programs of this machine and no browser page, and it will not listen
   beyond this machine without one (`--open yes` says it is meant).
@@ -71,21 +79,31 @@ words. What it does with the network and the disk is written down, and held.
   remembered). A model that the lock does not name was let in after it was
   written, and the run does not begin. Commit the lock with the program.
 
+**What it does not read.** The rules on data (`mask`, `deny … to`) are held to words: what is in the bytes of a picture, a PDF or
+any other file that is sent is not looked at. Decide by the tool or the agent which files go where.
+
 **What it sends.** A request that carries a key goes to `https://` or to this
 machine; to plain `http://` on another machine it does not go (the error
 says so, without the key; `LEASH_PLAIN_HTTP=allow` says a private network is
 meant). A redirect is never followed by the engine's own requests: a 3xx
 answer is the tool's failure, with where it pointed, since a key sent to the
-address the program wrote is not meant for the one a service names. The one
+address the program wrote is not meant for the one a service names; a tool `-> HttpReply`, or one that says `fails 302 as ok`, has it for its answer, and it is not followed there either. The one
 exception is the web's `fetch_page` and `download_file`, which carry no key:
-they follow five redirects at most, each held to the policy (*The web*, [§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)). The host
+they follow five redirects at most, each held to the policy (*The web*, [§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)), and so does a `get` whose whole address comes with
+the call, which carries none either. The host
 of an address is read as a server reads it (`http://127.0.0.1@evil.example/`
 is `evil.example`). What a service says is read through the keys of the
 machine: a value that a program names as a key (`key: NAME`, or a model's),
 or that a variable of the machine called `*_API_KEY`, `*_TOKEN`, `*_SECRET`
 or `*_PASSWORD` holds, is replaced by `[secret:NAME]` in an error before an
 agent or a person reads it, and an address in an error is shown without its
-name and password or its query.
+name and password or its query. In a tool's answer, what opened its own
+service is replaced the same way before the program has it, so that a service
+that says a request back shows a model no key: its `key:`, its password and
+the tokens of its sign-in, a header that holds a key, a secret given to the
+run, and a variable named `*KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD` that a
+program of the machine or an MCP server is given. Other words of an answer
+stay as they are, one that happens to be the key of another service too.
 
 **What it starts.** The model servers the engine builds are told to listen on
 `127.0.0.1`, on a port the system picks for each run, whatever their defaults
@@ -99,7 +117,12 @@ and the processes they start have only the environment they are given.
 model server are created for their owner alone (`0600` in a folder `0700`)
 where the system has such things; a file that exists keeps its mode. No key
 is ever written to a journal: the values of the keys of the machine, as
-above, are replaced by `[secret:NAME]` in every event before it is written. A
+above, are replaced by `[secret:NAME]` in every event before it is written, and
+in what a person writes beside it (a word to an agent, the reason of a stop).
+Where each stood is written with the event (`keys`), so a run that goes on from
+its journal has the value it had, with the key this machine has now: the words
+`[secret:NAME]` in what somebody sent stay words. If nothing holds that key any
+more, the run stops where it is, names the variable, and goes on once it is set. A
 `.env` that other accounts can read is said so, at the start of a run.
 
 Personal data is what a program says it is, in the policy:
@@ -118,9 +141,18 @@ from each event's `data` (inputs, prompts, answers, tool arguments and
 results) and becomes a mark (`[email]`); the events, their order and their
 addresses stay, so that the run still reads as the run it was. `after` is
 required: a run's result is read from its journal, and whoever began the run
-needs the time to read it. Only a run that has ended is touched; one that
+needs the time to read it. `leash serve` looks when it starts and then once an
+hour, and `leash prune` when it is run. Only a run that has ended is touched; one that
 waits for a person is read again when they answer. A run scrubbed can still
-be read, audited and forked from, with what is left.
+be read, audited and forked from, with what is left. What is beside the journal
+goes the same way: the words said to its agents (`.told`) and the logs of a run
+played in the background lose these data too, and the pieces of the models'
+answers (`.stream`) are deleted, because a value is cut across them. A journal
+deleted takes all of these with it.
+
+The engine does not encrypt what it keeps. The runs folder holds what your
+customers wrote, in plain text: put it on an encrypted disk or volume, which
+covers every file in it, whoever writes it.
 
 `leash prune <program> [--runs DIR] [--dry-run yes]` carries it out on the
 journals in `runs/` and in `.leash/`; `leash serve` does it when it starts and
@@ -149,12 +181,27 @@ policy for support { egress allow [api.crm.example] }  // narrower, for one agen
   engine starts is on this machine and is not), and every argument a tool's
   contract types `Url`: `tool fetch(url: Url) -> Text`, and so the `url` of
   the engine's `fetch_page` and `download_file` (held harder: *The web*, [§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)),
-  and the service of `web_search`. A model's default
+  and the service of `web_search` (a search that the model's own provider makes,
+  `protocol: anthropic`, is held by the block's `allow` and `deny`). A model's default
   provider address (`api.anthropic.com`) is not an address the program wrote,
   and is not held to the list; an agent that names a `url` is. A host is a
   name (`api.crm.example`, or `"*.shop.example"` for every name below it, not
-  the name itself); a scheme, a path, a port or a name and password is not a
-  host and is refused.
+  the name itself). `"http://a.example"` is that host over plain http too, and
+  `"http://*"` any host over it, for a program that reads the pages people name.
+- *A part of a service.* `"https://api.crm.example/orders/"` lets what is below
+  that address and nothing else of the host: the scheme, the host (which may
+  begin with `*.`), the port (443 or 80 where none is written) and the
+  beginning of the path are held to. `/orders/` is what comes after that slash;
+  `/orders` is that address and what is below it, never `/orders-of-others`;
+  `"https://api.crm.example"` is the whole of it, over https alone. The path of
+  a request is read as a server reads it, so `/orders/../customers`,
+  `/orders/%2e%2e/customers` and `/orders/..%2Fcustomers` are not below
+  `/orders/`, and each redirect that is followed is held to the entry again.
+  A tool of an `api` is held to it with its path filled in; an MCP server, an
+  agent and handlers with their `url`, below which they are asked. Code in the
+  sandbox and programs in a container are let to a host, by its name: such an
+  entry lets them nothing, unless it is a whole service. An entry with a
+  query, or with a name and password, is refused.
 - *A list and a rule.* A host must be on every `egress allow` that holds for
   the call: the program's and, for an agent, its own (and its base's). An
   agent's list narrows the program's and cannot widen it. `egress deny
@@ -187,9 +234,10 @@ policy for support { egress allow [api.crm.example] }  // narrower, for one agen
   hook's `handler.failed`), and of a call the engine itself makes with `call`
   or `check`. A run played again reads those lines and looks nothing up.
 - *What it does not do.* It holds the engine's own requests: not what a tool
-  does on the other side, nor the code a model writes (`run_python`,
-  `run_shell` and `run_js` have no network at all), nor a `cli` program of
-  the machine or a process it starts.
+  does on the other side, nor a `cli` program of the machine or a process it
+  starts. The code a model writes (`run_python`, `run_shell`, `run_js`) has no
+  network, or speaks to the hosts of `sandbox { network }` alone, which are
+  held to the policy like the engine's own.
 
 <!-- spec:end -->
 

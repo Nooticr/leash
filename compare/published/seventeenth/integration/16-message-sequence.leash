@@ -1,0 +1,48 @@
+// E16 Message Sequence: a large text in chunks, each with sequence id, position and size; put together at the other end.
+use roles { owner, link }
+
+type Chunk { seq: Text, position: Int, size: Int, text: Text }
+signal chunk: Chunk
+
+workflow send(doc: Text, piece: Int = 1000) -> Text {
+  let seq = uuid()
+  let parts = doc.to_chars.chunks(piece).map(cs => cs.join(""))
+  for (i, part) in parts.enumerate {
+    emit chunk(Chunk { seq: seq, position: i, size: parts.len, text: part })
+  }
+  return "{parts.len} chunks"
+}
+
+// one run for each sequence: the first chunk to come begins it, the others are heard by it, in any order
+workflow assemble(c: Chunk) -> Text {
+  on signal chunk as link
+  one per c.seq
+  parts = for i in range(1, c.size) {
+    if i == c.position { yield c.text } else {
+      wait for signal chunk where p.seq == c.seq && p.position == i timeout 1h -> p
+      ensure p != none else "chunk {i} of {c.size} of {c.seq} is missing"
+      yield p.text
+    }
+  }
+  return parts.join("")
+}
+
+test "cut, and each marked" {
+  given seq = "s-1"
+  run send(doc: "abcdefgh", piece: 3) as owner
+  expect emitted chunk(seq: "s-1", position: 1, size: 3, text: "abc") 1 times
+  expect emitted chunk(seq: "s-1", position: 3, size: 3, text: "gh") 1 times
+}
+test "out of order, one of another sequence between, one twice" {
+  run assemble(c: Chunk { seq: "s-1", position: 3, size: 3, text: "gh" }) as link
+  signal chunk(Chunk { seq: "s-1", position: 2, size: 3, text: "def" })
+  signal chunk(Chunk { seq: "s-9", position: 1, size: 3, text: "zzz" })
+  signal chunk(Chunk { seq: "s-1", position: 2, size: 3, text: "def" })
+  signal chunk(Chunk { seq: "s-1", position: 1, size: 3, text: "abc" })
+  expect result == "abcdefgh"
+}
+test "one never comes" {
+  run assemble(c: Chunk { seq: "s-1", position: 1, size: 2, text: "abc" }) as link
+  later 1h
+  expect failed "chunk 2 of 2 of s-1 is missing"
+}

@@ -1,0 +1,86 @@
+// S29 How many failures a map tolerates (states-language.txt 1758-1765)
+use roles { owner }
+
+tools lambda { tool work_on(n: Int) -> Int reads "One item." }
+
+// a number: with `most` failures it goes on, with one more it fails
+workflow by_count(items: List<Int>, most: Int = 0) -> Text {
+  done = for n in items isolated as lost trip (most + 1) in all { call work_on(n: n) -> x: Int  yield x }
+  return "{done.len} done, {lost.len} lost"
+}
+// a percentage, as the page means it: it fails when MORE than p% failed. The number has to be worked out by hand
+workflow by_share(items: List<Int>, p: Int = 0) -> Text {
+  done = for n in items isolated as lost trip (items.len * p / 100 + 1) in all { call work_on(n: n) -> x: Int  yield x }
+  return "{done.len} done, {lost.len} lost"
+}
+// both: either threshold
+workflow by_both(items: List<Int>, most: Int, p: Int) -> Text {
+  done = for n in items isolated as lost trip (min(most, items.len * p / 100) + 1) in all { call work_on(n: n) -> x: Int  yield x }
+  return "{done.len} done, {lost.len} lost"
+}
+// what the language has for a share says another thing: it stops AT p%
+workflow as_written(items: List<Int>, p: Int) -> Text {
+  done = for n in items isolated as lost trip p% of all { call work_on(n: n) -> x: Int  yield x }
+  return "{done.len} done, {lost.len} lost"
+}
+
+// Changed since: the message said "1 items failed".
+test "0 by default: one failure fails the map" {
+  tool work_on when n == 2 fails "422 no"
+  tool work_on returns 1
+  run by_count(items: [1, 2, 3]) as owner
+  expect failed "1 item failed"
+  run by_share(items: [1, 2, 3]) as owner
+  expect failed "1 item failed"
+}
+test "two are put up with, three are not" {
+  tool work_on when n <= 2 fails "422 no"
+  tool work_on returns 1
+  run by_count(items: range(1, 10), most: 2) as owner
+  expect result == "8 done, 2 lost"
+}
+test "the third fails it, and what is behind is not begun" {
+  tool work_on when n <= 3 fails "422 no"
+  run by_count(items: range(1, 10), most: 2) as owner
+  expect failed "3 items failed"
+  expect called work_on 3 times
+}
+test "20% of ten are two, a third is more" {
+  tool work_on when n <= 2 fails "422 no"
+  tool work_on returns 1
+  run by_share(items: range(1, 10), p: 20) as owner
+  expect result == "8 done, 2 lost"
+}
+test "three of ten are more than 20%" {
+  tool work_on when n <= 3 fails "422 no"
+  run by_share(items: range(1, 10), p: 20) as owner
+  expect failed
+}
+test "100%: all may fail" {
+  tool work_on fails "422 no"
+  run by_share(items: [1, 2], p: 100) as owner
+  expect result == "0 done, 2 lost"
+}
+test "either of the two" {
+  tool work_on when n <= 2 fails "422 no"
+  run by_both(items: range(1, 10), most: 5, p: 10) as owner
+  expect failed "2 items failed"
+  run by_both(items: range(1, 10), most: 1, p: 90) as owner
+  expect failed "2 items failed"
+}
+// the three values of the page that `trip p% of all` takes otherwise
+test "trip 20% of all does not put up with 20%" {
+  tool work_on when n <= 2 fails "422 no"
+  run as_written(items: range(1, 10), p: 20) as owner
+  expect failed "2 of all 10"
+}
+test "trip 100% of all does not put up with 100%" {
+  tool work_on fails "422 no"
+  run as_written(items: [1, 2], p: 100) as owner
+  expect failed "2 of all 2"
+}
+test "0% is refused, though nothing failed" {
+  tool work_on returns 1
+  run as_written(items: [1, 2], p: 0) as owner
+  expect failed "more than 0%"
+}

@@ -1,0 +1,18 @@
+use roles { owner, member }
+api cc_json   { url: API  oauth { token: IDP_TOKEN_URL client: DESK_ID secret: DESK_SECRET secret_in: form body: json audience: ["a1", "a2"] scopes: ["read"] }  tool js1() -> Text get "/token/json" "x" }
+api per_person { url: API  oauth { account: per person issuer: IDP client: DESK_ID secret: DESK_SECRET scopes: ["read"] }  tool me() -> Text get "/token/person" "x" }
+api given_key  { url: API  key: per run  tool g1() -> Text get "/token/given" "x" }
+api given_name { url: API  basic { user: per run password: per run }  tool g2() -> Text get "/basic" "x" }
+api given_digest { url: API  digest { user: per run password: per run }  tool g3() -> Text get "/digest" "x" }
+workflow json() -> Text { access { run: [owner] } call js1() -> a: Text return a }
+workflow person(who: Text) -> Text { access { run: [owner] } connect per_person for who "To read" timeout 1d  call me() -> a: Text return a }
+workflow given(token: Secret, both: Secret, dig: Secret) -> List<Text> {
+  access { run: [owner] }
+  connect given_key with token
+  connect given_name with both
+  connect given_digest with dig
+  call g1() -> a: Text
+  call g2() -> b: Text
+  call g3() -> c: Text
+  return [a, b, c]
+}

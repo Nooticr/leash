@@ -1,0 +1,208 @@
+// A conversation with work in the background, after CrewAI's conversational flows. One run per
+// session takes what happens to it one thing at a time: a line of the user, a step of a job.
+
+use roles { owner, user }
+
+agent talker { provider: http  url: MODEL_URL  max_turns: 8 }
+
+type Route  = "order" | "report" | "status" | "cart" | "close" | "goodbye" | "help"
+type Kind   = "line" | "stage" | "completed" | "failed"
+type Status = "queued" | "running" | "completed" | "failed" | "closed"
+type Msg    { role: Text, content: Text untrusted }
+type Job    { id: Text, question: Text untrusted, status: Status, done: List<Text>, notes: List<Text>, answer: Text?, error: Text? }
+type Chat   { messages: List<Msg>, jobs: List<Job>, cart: List<Text>, discount: Int }
+type Event  {
+  session: Text, kind: Kind, id: Text
+  text: Text? untrusted, cart: List<Text>?                          // a line: `id` is the turn
+  stage: Text?, notes: List<Text>?, answer: Text?, error: Text?     // a job: `id` is the job
+}
+
+signal event:   Event
+signal closing: Text                                              // a session whose jobs stop
+
+api ui {
+  url: UI_URL
+  tool post_message(session: Text, about: Text, text: Text) -> Text  once post "/sessions/{session}/messages" "Shows a message to the user."
+}
+api library {
+  url: UI_URL
+  tool look_up(query: Text) -> Text untrusted  reads get "/library" "Looks facts up."
+}
+
+fn route(line: Text) -> Route =
+  if line.contains("report") && !line.contains("status") { "report" }
+  else if line.contains("status")  { "status" }
+  else if line.contains("order")   { "order" }
+  else if line.contains("cart")    { "cart" }
+  else if line.contains("stop")    { "close" }
+  else if line.contains("bye")     { "goodbye" }
+  else { "help" }
+
+fn state_of(j: Job) -> Text = "{j.id}: {j.status}, stages done: {j.done.join(", ")}{if j.error == none { "" } else { ", " + j.error }}"
+
+fn moved(j: Job, e: Event) -> Job =
+  if j.id != e.id || j.status == "completed" || j.status == "failed" || j.status == "closed" { j }
+  else if e.kind == "stage" { Job { ...j, status: "running", done: j.done + [e.stage].filter(x => x != none), notes: j.notes + (e.notes ?? []) } }
+  else if e.kind == "completed" { Job { ...j, status: "completed", answer: e.answer } }
+  else { Job { ...j, status: "failed", error: e.error } }
+
+workflow conversation(session: Text, chat: Chat = Chat { messages: [], jobs: [], cart: [], discount: 0 }, rounds: Int = 300) -> Chat {
+  access { run: [owner, user]  decide: [owner] }
+  agent: talker
+  lived = repeat until now_.quiet || round == rounds {
+    let before = previous(now_)?.chat ?? chat
+    wait for signal event where e.session == session timeout 30d -> e
+    after = if e == none { yield before } else if e.kind == "line" {
+      let c = Chat { ...before, cart: e.cart ?? before.cart, messages: before.messages + [Msg { role: "user", content: e.text ?? "" }] }
+      reply = match route((e.text ?? "").lower) {
+        "order"   => { yield (c.jobs, "Your order is on the way.") }
+        "cart"    => { yield (c.jobs, "Your cart: {if c.cart.is_empty { "empty" } else { c.cart.join(", ") }}, discount {c.discount} %") }
+        "goodbye" => { yield (c.jobs, "Goodbye!") }
+        "status"  => { yield (c.jobs, if c.jobs.is_empty { "No job." } else { c.jobs.map(j => state_of(j)).join("; ") }) }
+        "close"   => {
+          emit closing(session)
+          yield (c.jobs.map(j => if j.status == "queued" || j.status == "running" { Job { ...j, status: "closed" } } else { j }), "Stopped.")
+        }
+        "report"  => {
+          let id = "job-{e.id}"
+          jobs = if c.jobs.any(j => j.id == id) { yield c.jobs } else {
+            spawn report(session: session, job: id, question: e.text ?? "") -> begun
+            yield c.jobs + [Job { id: id, question: e.text ?? "", status: "queued", done: [], notes: [], answer: none, error: none }]
+          }
+          yield (jobs, "I am working on it ({id}).")
+        }
+        "help"    => {
+          said: Text? = task converse {
+            on fail { retry 1  skip }
+            goal: "Answer the last message of this conversation.\n{c.messages}\nJobs: {c.jobs.map(j => state_of(j))}"
+            ensure (said?.words ?? 0) >= 1 && (said?.words ?? 0) <= 200
+          }
+          yield (c.jobs, said ?? "How can I help?")
+        }
+      }
+      let (jobs, text) = reply
+      call post_message(session: session, about: e.id, text: text.vouch("shown to the user who asked, in their own session")) -> shown: Text
+      yield Chat { ...c, jobs: jobs, messages: c.messages + [Msg { role: "assistant", content: text }] }
+    } else {
+      let jobs = before.jobs.map(j => moved(j, e))
+      // An answer is announced once: when its job becomes `completed`, between two turns.
+      let news = jobs.filter(j => j.id == e.id && j.status == "completed" && before.jobs.any(b => b.id == j.id && b.status != "completed"))
+      told = if news.is_empty { yield before.messages } else {
+        let text = (news.first?.answer ?? "").vouch("written from the notes, for the user who asked")
+        call post_message(session: session, about: e.id, text: text) -> shown: Text
+        yield before.messages + [Msg { role: "assistant", content: text }]
+      }
+      yield Chat { ...before, jobs: jobs, messages: told }
+    }
+    let now_ = Turned { chat: after, quiet: e == none }
+    yield now_
+  }
+  if lived.quiet { return lived.chat }
+  begin again(chat: lived.chat)
+}
+type Turned { chat: Chat, quiet: Bool }
+
+workflow report(session: Text, job: Text, question: Text untrusted) -> Text {
+  access { run: [owner, user]  decide: [owner] }
+  answer = race {
+    // A loop of one: it is what lets the failure of `work` be told rather than fail this run.
+    let done = for q in [question] isolated as lost {
+      run work(session: session, job: job, question: q) -> a
+      yield a
+    }
+    if done.is_empty { emit event(Event { session: session, kind: "failed", id: job, error: "{lost.map(l => l.1).join("; ")}" }) }
+    yield done.first ?? "failed"
+  } or {
+    wait for signal closing where c == session timeout 1d -> c
+    yield "closed"
+  }
+  return answer
+}
+
+workflow work(session: Text, job: Text, question: Text untrusted) -> Text {
+  access { run: [owner, user]  decide: [owner] }
+  agent: talker
+  on fail { retry 2  notify owner "{job} failed"  abort }
+  emit event(Event { session: session, kind: "stage", id: job })
+  notes: List<Text> = task collect {
+    goal:  "Collect facts for: {question}"
+    tools: [look_up]
+    ensure notes.len >= 1 && notes.len <= 10
+  }
+  emit event(Event { session: session, kind: "stage", id: job, stage: "collect", notes: notes })
+  answer: Text = task write {
+    goal: "Answer from these notes only.\n{question}\n{notes}"
+    ensure answer.words >= 1 && answer.words <= 300
+  }
+  emit event(Event { session: session, kind: "completed", id: job, stage: "write", answer: answer })
+  return answer
+}
+
+fn line(id: Text, text: Text) -> Event = Event { session: "s1", kind: "line", id: id, text: text }
+fn step(kind: Kind, stage: Text?, answer: Text?) -> Event = Event { session: "s1", kind: kind, id: "job-t1", stage: stage, notes: if (stage ?? "") == "collect" { ["a fact"] } else { none }, answer: answer, error: if kind == "failed" { "no library" } else { none } }
+
+test "two turns of one session, routed by their words" {
+  run conversation(session: "s1") as user
+  tool post_message returns "ok"
+  signal event(line("t1", "Where is my ORDER?"))
+  signal event(Event { session: "s2", kind: "line", id: "x", text: "bye" })
+  task converse returns "How can I help?"
+  signal event(line("t2", "What about returns?"))
+  later 31d
+  expect result.messages.map(m => m.content) == ["Where is my ORDER?", "Your order is on the way.", "What about returns?", "How can I help?"]
+}
+
+test "the caller may set the cart, and nothing else" {
+  run conversation(session: "s1") as user
+  tool post_message returns "ok"
+  signal event(Event { session: "s1", kind: "line", id: "t1", text: "What is in my cart?", cart: ["apples"] })
+  signal event(line("t2", "And the cart now?"))
+  later 31d
+  expect result.cart == ["apples"]
+  expect called post_message(text: "Your cart: apples, discount 0 %") 2 times
+}
+
+test "a job over several turns: seen by a turn, announced once" {
+  run conversation(session: "s1") as user
+  tool post_message returns "ok"
+  signal event(line("t1", "Write me a report on whales"))
+  signal event(line("t1", "Write me a report on whales"))
+  signal event(step("stage", none, none))
+  signal event(step("stage", "collect", none))
+  signal event(line("t2", "status?"))
+  signal event(step("completed", "write", "Whales are large."))
+  signal event(step("completed", "write", "Whales are large."))
+  signal event(step("failed", none, none))
+  later 31d
+  expect begun report(job: "job-t1")
+  expect called post_message(about: "t2", text: "job-t1: running, stages done: collect") 1 times
+  expect called post_message(text: "Whales are large.") 1 times
+  expect result.jobs.len == 1 && result.jobs.at(1).status == "completed"
+}
+
+test "a job that fails keeps what it had" {
+  run conversation(session: "s1") as user
+  tool post_message returns "ok"
+  signal event(line("t1", "Write me a report on whales"))
+  signal event(step("stage", "collect", none))
+  signal event(step("failed", none, none))
+  later 31d
+  expect result.jobs.at(1).status == "failed" && result.jobs.at(1).notes == ["a fact"] && result.jobs.at(1).error == "no library"
+}
+
+test "the work: two stages" {
+  run report(session: "s1", job: "job-t1", question: "whales") as user
+  task collect calls look_up(query: "whales") returns ["large"]
+  tool look_up returns "large"
+  task write returns "Whales are large."
+  expect result == "Whales are large."
+  expect emitted event
+}
+
+test "the work fails: the conversation is told" {
+  run report(session: "s1", job: "job-t1", question: "whales") as user
+  task collect fails "400 no"
+  expect done
+  expect result == "failed"
+  expect emitted event
+}

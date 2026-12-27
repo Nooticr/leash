@@ -1,0 +1,172 @@
+// CWC, RCC, RAC (the case), NIL, RBK, COM (the recovery).
+use roles { office, clerk, manager }
+
+signal flood: Text
+notes log { lines: List<Text> = [] }
+api hotel {
+  url: "https://hotel.example"
+  tool book(key: Text) -> Text post "/b/{key}" "Books."
+  tool cancel_it(key: Text) -> Text post "/c/{key}" "Cancels."
+}
+
+// CWC-NIL: one item fails, the others of the case go on, nothing is put right
+workflow goes_on(rooms: List<Text>) -> Text {
+  done = for r in rooms parallel 5 isolated as lost {
+    ask clerk -> said: Text { label: "Tidy it"  show: r  timeout 1d then abort }
+    yield "{r} {said}"
+  }
+  return "{done.join(", ")}; {lost.len} lost"
+}
+test "CWC, NIL: one fails, the others go on" {
+  run goes_on(rooms: ["a", "b"]) as office
+  answer said when r == "b" with provide "tidy" as clerk who ana
+  later 1d
+  expect result == "b tidy; 1 lost"
+}
+test "CWC: one is failed by a clerk while the other is still open, and stays open" {
+  run goes_on(rooms: ["a", "b"]) as office
+  answer said when r == "a" with reject "locked" as clerk who bo
+  answer said when r == "b" with provide "tidy" as clerk who ana
+  expect result == "b tidy; 1 lost"
+}
+
+// RCC: the failure of one takes the rest of the case with it
+workflow all_or_none(id: Text) -> Text {
+  parallel {
+    ask clerk -> transport: Text { label: "Confirm the transport"  show: id  timeout 1d then abort }
+  } and {
+    ask manager -> stock: Text { label: "Confirm the stock"  show: id }
+  }
+  return "{transport} {stock}"
+}
+test "RCC: the others are withdrawn" {
+  run all_or_none(id: "1") as office
+  expect event ask.waiting 2 times
+  later 1d
+  expect failed "no answer after 1d"
+}
+
+// RCC, a selection: some of what is under way, and the rest goes on
+workflow some(id: Text) -> Text {
+  parallel a { ask clerk -> x: Text { label: "A"  show: id } }
+  and b { ask clerk -> y: Text { label: "B"  show: id } }
+  and c { ask manager -> z: Text { label: "C"  show: id } }
+  and watch while a, b {
+    wait for signal flood -> f
+    stop a, b
+  }
+  return "{x ?? "-"} {y ?? "-"} {z}"
+}
+test "RCC, a selection" {
+  run some(id: "1") as office
+  signal flood("cellar")
+  answer z with provide "done" as manager who mo
+  expect result == "- - done"
+}
+
+// RAC: every case of the same kind, this one with them
+workflow claim(id: Text) -> Text {
+  access { run: [office] }
+  on cancel { notify manager "{id} stopped: {failure_reason}" }
+  ask clerk -> fine: Bool { label: "Is it in order?"  show: id }
+  if !fine {
+    cancel every claim "the river is in the cellar" -> n
+    return "{n} stopped"
+  }
+  return "{id}: {fine}"
+}
+test "RAC" {
+  given claim("c-1") waiting
+  given claim("c-2") running
+  run claim(id: "c-0") as office
+  answer fine with provide false as clerk who ana
+  expect cancelled claim("c-1") "river"
+  expect cancelled claim("c-2") "river"
+}
+
+// COM: what was done is put right, the last first
+workflow trip(id: Text) -> Text {
+  call book(key: "{id}-out") -> a: Text
+  undo { call cancel_it(key: "{id}-out") -> _: Text }
+  call book(key: "{id}-back") -> b: Text
+  undo { call cancel_it(key: "{id}-back") -> _: Text }
+  ask clerk -> ok: Approval { label: "Go?"  show: id  timeout 1d then abort }
+  return "gone"
+}
+test "COM" {
+  run trip(id: "T") as office
+  tool book returns "ok"
+  tool cancel_it returns "ok"
+  later 1d
+  expect failed
+  expect called cancel_it(key: "T-back") then cancel_it(key: "T-out")
+}
+
+// RBK: is what a run wrote taken back when it fails?
+workflow writes(id: Text) -> Text {
+  note log.lines += [id]
+  ask clerk -> ok: Approval { label: "Go?"  show: id  timeout 1d then abort }
+  return "gone"
+}
+test "RBK: a note written before the failure is NOT taken back by itself" {
+  run writes(id: "T") as office
+  later 1d
+  expect failed
+  expect log.lines == ["T"]
+}
+// By hand: back to a point, with what came after it undone
+workflow order(id: Text) -> Text {
+  access { run: [office]  fork: [clerk] }
+  call book(key: "{id}-out") -> a: Text
+  undo { call cancel_it(key: "{id}-out") -> _: Text }
+  ask clerk -> address: Text { label: "Where to?"  show: id }
+  note log.lines += ["label {address}"]
+  undo { note log.lines += ["void {address}"] }
+  ask clerk -> sent: Bool { label: "Is it on its way?"  show: address }
+  return "{address}: {sent}"
+}
+
+test "RBK by hand: back to before `address`, what came after it undone, the booking before it kept" {
+  run order(id: "O") as office
+  tool book returns "ok"
+  tool cancel_it returns "ok"
+  answer address with provide "Paris" as clerk who ana
+  expect waiting
+  fork before address
+  answer address with provide "Oslo" as clerk who ana
+  answer sent with provide true as clerk who ana
+  expect called book 1 times
+  expect !called cancel_it
+  expect result == "Oslo: true"
+}
+
+// By the program: a stretch of work in a workflow of its own is undone whole when it fails, and played again
+workflow stretch(id: Text, n: Int) -> Text {
+  call book(key: "{id}{n}") -> a: Text
+  undo { call cancel_it(key: "{id}{n}") -> _: Text }
+  let said = race {
+    ask clerk -> good: Text { label: "All well?"  show: "{id}{n}" }
+    yield good
+  } or {
+    wait 1d
+    fail "nobody said so in a day"
+  }
+  return said
+}
+workflow back_to_start(id: Text) -> Text {
+  last = repeat up to 3 until r != none {
+    run stretch(id, round) -> r { on fail { skip } }
+    yield r ?? "gave up"
+  }
+  return last
+}
+test "RBK by the program: back to the beginning of the stretch" {
+  run back_to_start(id: "S") as office
+  tool book returns "ok"
+  tool cancel_it returns "ok"
+  later 1d
+  answer good with provide "yes" as clerk who ana
+  expect called book(key: "S1") then cancel_it(key: "S1") then book(key: "S2")
+  expect !called cancel_it(key: "S2")
+  expect result == "yes"
+}

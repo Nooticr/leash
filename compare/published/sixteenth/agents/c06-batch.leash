@@ -1,0 +1,56 @@
+// C6: every ten minutes the marketplace's orders are fetched as a batch; each becomes a process of its own in the ERP.
+use roles { clock, stock, owner }
+type Order { id: Text, item: Text, count: Int, buyer: Text }
+type Page { orders: List<Order>, next: Text? }
+api market { url: MARKET_URL  key: MARKET_KEY  tool fetch(after: Text) -> Page get "/orders?after={after}" "The orders after a mark." }
+api erp { url: ERP_URL
+  tool enter(id: Text, item: Text, count: Int) -> Text once by id post "/orders" "Enters an order."
+  tool ship(id: Text) -> Text once by id post "/orders/{id}/ship" "Ships an order." }
+
+notes import_state { mark: Text = "" }
+type Seen { id: Text, run: Text }
+memory seen: Seen by id { keep 90d }
+
+workflow import_orders() -> Int {
+  schedule every 10m as clock
+  access { run: [clock, owner] }
+  last = repeat up to 50 until page.next == none untold {
+    call fetch(after: previous(page)?.next ?? import_state.mark) -> page: Page
+    for o in page.orders {
+      recall seen(o.id) -> known
+      if known == none {
+        spawn erp_order(o: o) -> run_no                          // one import, n processes: each lives by itself
+        remember seen(o.id) { run: run_no }
+      }
+    }
+    let end = page.next ?? page.orders.last()?.id
+    if end != none { note import_state.mark = end anyway }
+    yield page
+  }
+  return last.orders.len
+}
+workflow erp_order(o: Order) -> Text {
+  access { run: [clock, owner]  decide: [stock] }
+  call enter(id: o.id, item: o.item, count: o.count) -> _n: Text
+  ask stock -> _picked: Approval { label: "Is it packed?"  show: o }
+  call ship(id: o.id) -> s: Text
+  return s
+}
+test "a batch of two pages, one order known already" {
+  given seen("7") = Seen { id: "7", run: "r" }
+  run import_orders() as clock
+  tool fetch when after == "" returns { orders: [{ id: "7", item: "a", count: 1, buyer: "x" }, { id: "8", item: "b", count: 1, buyer: "y" }], next: "8" }
+  tool fetch when after == "8" returns { orders: [{ id: "9", item: "c", count: 2, buyer: "z" }], next: none }
+  expect begun erp_order(o: Order { id: "8", item: "b", count: 1, buyer: "y" })
+  expect begun erp_order(o: Order { id: "9", item: "c", count: 2, buyer: "z" })
+  expect !begun erp_order(o: Order { id: "7", item: "a", count: 1, buyer: "x" })
+  expect import_state.mark == "9"
+  expect seen.len == 3
+}
+test "each by itself" {
+  run erp_order(o: Order { id: "8", item: "b", count: 1, buyer: "y" }) as clock
+  tool enter returns "ok"
+  answer _picked with approve as stock
+  tool ship returns "gone"
+  expect result == "gone"
+}

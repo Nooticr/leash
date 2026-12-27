@@ -208,11 +208,11 @@ fn what_may_be_none_is_not_read_as_if_it_were_there() {
         ("  let w = note + \"x\"", "the left of `+` may be none"),
         (
             "  let w = n ?? 2",
-            "the left of `??` is an Int, which is never none",
+            "the left of `n ??` is an Int, which is never none",
         ),
         (
             "  let w = n?.len",
-            "`?.` is asked of an Int, which is never none",
+            "`n?.` is asked of an Int, which is never none",
         ),
         (
             "  let w: Text = note",
@@ -1070,7 +1070,7 @@ fn what_is_given_from_outside_is_held_to_the_types() {
 fn an_endpoint_says_what_shapes_it_takes() {
     let p = accepted(DESK);
     let wf = p.workflow(None).unwrap();
-    let schema = leash::endpoint::inputs_schema(&p.file, wf);
+    let schema = leash::endpoint::inputs_schema(&p.file, wf, &wf.body.exposes[0]);
     let shapes = schema["properties"]["o"]["anyOf"].as_array().unwrap();
     let names: Vec<&str> = shapes
         .iter()

@@ -1,0 +1,48 @@
+use roles { owner }
+
+type Details { name: Text, city: Text }
+notes clients {
+  next:    Int = 1
+  details: Map<Text, Text> = {}
+}
+lock client(id: Int)
+
+// The number is passed, the details stay where they are; the lock is taken beside it, by whoever remembers to.
+workflow prepare_document(id: Int) -> Text {
+  hold client(id) {
+    let text = "policy {id} for {clients.details.get("{id}") ?? "?"}"
+    wait 1h
+  }
+  return text
+}
+workflow allocate(name: Text) -> Text {
+  let id = clients.next
+  note clients.next += 1
+  note clients.details = clients.details.with("{id}", name)
+  run prepare_document(id: id) -> doc
+  return doc
+}
+// Nothing asks for the lock here: the compiler does not know that `client` guards `clients.details`.
+workflow rename(id: Int, name: Text) -> Text {
+  note clients.details = clients.details.with("{id}", name) anyway
+  return "renamed"
+}
+
+test "the document is made under the lock" {
+  run allocate(name: "Ana") as owner
+  later 1h
+  expect result == "policy 1 for Ana"
+  expect event lock.taken
+}
+test "another that holds it is waited for" {
+  run allocate(name: "Ana") as owner
+  given client(1) held for 5m
+  later 2h
+  expect event lock.waiting
+  expect result == "policy 1 for Ana"
+}
+test "one that forgets the lock writes all the same" {
+  run rename(id: 1, name: "Bo") as owner
+  given client(1) held
+  expect result == "renamed"
+}

@@ -1,0 +1,8 @@
+// The namespace `customers`, with its workflow `register`, version 0.2.0
+use roles { owner }
+public type Customer { name: Text, email: Text }
+public workflow register(customer: Customer) -> Text {
+  require customer.email.contains("@") else "an email has an @"
+  wait 1s
+  return "0.2.0 registered {customer.name}"
+}

@@ -1,0 +1,35 @@
+// O38 External resources and endpoints: an address with its authentication, a file, addresses with parts to fill in.
+use roles { owner }
+
+import "docs/welcome.md" as welcome(name: Text)              // a file, with parts to fill in
+import "docs/count.json" as counted: Json                    // a file, read as data
+
+// endpoint { uri, authentication }: fixed, or in a variable of the machine
+api docs {
+  url: DOCS_URL
+  key: DOCS_KEY
+  tool page(section: Text, name: Text, lang: Text? = none, tags: List<Text> = []) -> Json  get "/v1/{section}/{name}" "A page."
+  tool raw(path: Text, version: Int) -> Json  get "/files/{+path}?v={version}" "A file, by its whole path."
+}
+
+// an address that the run works out: it takes no key
+policy { egress allow ["http://127.0.0.1"] }
+api anywhere { tool fetch(at: Url) -> Json  get "{at}" "What stands at an address." }
+
+main(host: Text = "127.0.0.1:22200", later: Text = "docs/count.json") -> Text {
+  call page(section: "how to", name: "a/b", lang: "fr", tags: ["x", "y"]) -> p: Json
+  call raw(path: "deep/er/x.txt", version: 2) -> r: Json
+  let where: Url = "http://{host}/worked/out"
+  call fetch(at: where) -> f: Json
+  let text = read(later)                                      // a file named by the run
+  return "{p.at("path")?.text ?? ""} | {r.at("path")?.text ?? ""} | {f.at("path")?.text ?? ""} | {welcome("Ana").trim} {counted.at("pets")?.int ?? 0} {text.trim}"
+}
+
+test "parts are filled in" {
+  run main() as owner
+  tool page returns { path: "a" }
+  tool raw returns { path: "b" }
+  tool fetch returns { path: "c" }
+  expect called fetch(at: "http://127.0.0.1:22200/worked/out")
+  expect result == "a | b | c | Be kind to Ana. 3 \{\"pets\": 3\}"
+}

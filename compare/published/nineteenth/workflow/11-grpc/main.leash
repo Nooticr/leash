@@ -1,0 +1,38 @@
+// O11: a gRPC call, by the .proto of the service (the home page's SayHello).
+use roles { owner }
+type Tone = "TONE_UNSPECIFIED" | "TONE_WARM"
+type Reply { message: Text, count: Int }
+type Inner { x: Number }
+
+api greeter {
+  url: "http://127.0.0.1:22020"
+  key: GREETER_KEY
+  tries: 1
+  proto: "greet.proto"
+  tool hello(name: Text, tone: Tone = "TONE_WARM", titles: List<Text> = [], age: Int? = none, inner: Inner? = none, marks: Map<Text, Int> = Map {}, trace: Text as header "x-trace" = "t1") -> Reply reads rpc "GreeterApi.Greeter/SayHello" "Greets."
+  tool maybe(name: Text) -> Reply? reads rpc "GreeterApi.Greeter/SayHello" "Greets, if there is somebody."
+  tool many(name: Text) -> List<Reply> reads rpc "GreeterApi.Greeter/SayMany" "Greets again and again."
+  tool all(names: List<Json>) -> Reply rpc "GreeterApi.Greeter/SayAll" body names "Greets them all."
+}
+
+main(name: Text = "Ana") -> Text {
+  call hello(name: name, titles: ["Dr", "é"], age: 40, inner: Inner { x: 1.5 }, marks: Map { "a": 1 }) -> r: Reply
+  call many(name: name) -> m: List<Reply>
+  call all(names: [{ name: "a" }, { name: "b" }]) -> a: Reply
+  call maybe(name: "nobody") -> n: Reply?
+  call hello(name: "bad") -> bad: Reply? { on fail { skip } }
+  call hello(name: "slow") -> slow: Reply? { within: 1s  on fail { skip } }
+  let f = work(bad).failure
+  return "{r.message} | {m.len} {m.last?.count ?? 0} | {a.message} {a.count} | {n.exists} | {f?.kind ?? "other"} {f?.status ?? 0} {f?.code ?? "-"} {f?.reason ?? "-"} | {work(slow).failed ?? "-"}"
+}
+
+test "hello" {
+  run main() as owner
+  tool hello when name == "Ana" returns Reply { message: "Hello Ana", count: 1 }
+  tool hello when name == "bad" fails "400 INVALID_ARGUMENT a bad name"
+  tool hello when name == "slow" fails "DEADLINE_EXCEEDED"
+  tool many returns [Reply { message: "x", count: 3 }]
+  tool all returns Reply { message: "a+b", count: 2 }
+  tool maybe returns none
+  expect result.starts_with("Hello Ana | 1 3 | a+b 2 | false | validation")
+}

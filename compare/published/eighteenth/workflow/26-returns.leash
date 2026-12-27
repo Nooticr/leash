@@ -1,0 +1,35 @@
+// O26 What a run gives back: stdout, stderr, code, all, none; waited for or not.
+use roles { owner }
+use tools { run_shell }
+tools machine { allow: [bash] }
+
+fn noisy() -> Text = "echo said; echo wrong >&2; exit 4"
+
+workflow stdout() -> Text { call bash(args: ["-c", "echo said; echo wrong >&2"]) -> out: Text  return out }
+workflow stderr() -> Text { call bash(args: ["-c", noisy()]) -> r: ProcessReply  return r.errors }
+workflow code() -> Int { call run_shell(script: noisy()) -> r: ProcessReply  return r.code }
+workflow all() -> ProcessReply { call bash(args: ["-c", noisy()]) -> r: ProcessReply  return r }
+workflow nothing() -> Text { call bash(args: ["-c", "echo said"])  return "went on" }
+workflow job() -> ProcessReply { call bash(args: ["-c", "sleep 1; echo late > /dev/null; exit 2"]) -> r: ProcessReply  return r }
+workflow not_awaited() -> Text { spawn job() -> id  return id }
+workflow awaited_later() -> Text { start job() -> j  say "meanwhile"  await j -> r  return "code {r.code}" }
+
+main() -> Text {
+  run stdout() -> a
+  run stderr() -> b
+  run code() -> c
+  run all() -> d
+  run nothing() -> e
+  run awaited_later() -> f
+  return "stdout={a.trim} stderr={b.trim} code={c} all={d.code}/{d.output.trim}/{d.errors.trim} none={e} later={f}"
+}
+
+test "each" {
+  run main() as owner
+  tool bash when args.at(2).contains("sleep") returns ProcessReply { code: 2, output: "", errors: "" }
+  tool bash when args.at(2).contains("exit 4") returns ProcessReply { code: 4, output: "said", errors: "wrong" }
+  tool bash returns "said"
+  tool run_shell returns ProcessReply { code: 4, output: "said", errors: "wrong" }
+  expect result == "stdout=said stderr=wrong code=4 all=4/said/wrong none=went on later=code 2"
+}
+test "not waited for" { run not_awaited() as owner  expect begun job }

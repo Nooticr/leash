@@ -1,0 +1,114 @@
+// WCP36: shipments of a rig; more can be added while they are under way; at 90 % done the invoice goes out;
+// none can be added any more; the rest are finished.
+use roles { yard, clerk }
+
+type Load { rig: Text, what: Text }
+signal more: Load
+
+notes gate { closed: Bool = false }
+// the completion condition goes by a number, fixed by whoever begins it
+workflow ship(rig: Text, first: List<Text>, enough: Int) -> Text {
+  shipped = for l in first.map(w => Load { rig: rig, what: w }) and each signal more where l.rig == rig until once parallel 50 {
+    ask yard -> there: Text { label: "Ship it"  show: l.what }
+    yield l.what
+  } once early.len >= enough as early {
+    ask clerk -> invoice: Text { label: "Invoice the transport"  show: early }
+  }
+  return shipped.join("+")
+}
+
+// closed when somebody says so, whatever is under way
+workflow ship_until_closed(rig: Text, first: List<Text>) -> Text {
+  parallel {
+    shipped = for l in first.map(w => Load { rig: rig, what: w }) and each signal more where l.rig == rig until gate.closed parallel 50 {
+      ask yard -> there: Text { label: "Ship it"  show: l.what }
+      yield l.what
+    }
+  } and {
+    ask clerk -> no_more: Bool { label: "No more loads for this rig?" }
+    note gate.closed = no_more
+  }
+  return shipped.join("+")
+}
+
+// 90 % of all that were begun, those added since included: the condition reads a figure, which is read as it stands
+team {
+  goal: "The rig on its site"
+  metric begun: Int = 0
+}
+
+workflow ship_share(rig: Text, first: List<Text>, share: Int = 90) -> Text {
+  shipped = for l in first.map(w => Load { rig: rig, what: w }) and each signal more where l.rig == rig until once parallel 50 {
+    post begun += 1
+    ask yard -> there: Text { label: "Ship it"  show: l.what }
+    yield l.what
+  } once early.len * 100 >= begun * share as early {
+    ask clerk -> invoice: Text { label: "Invoice the transport"  show: early }
+  }
+  return shipped.join("+")
+}
+
+test "one is added; before enough are there, no invoice" {
+  run ship(rig: "R1", first: ["deck", "crane"], enough: 2) as clerk
+  answer there when l.what == "deck" with provide "ok"
+  signal more(Load { rig: "R1", what: "drill" })
+  expect waiting
+  expect event ask.waiting in there 3 times
+  expect event ask.waiting in invoice 0 times
+}
+
+test "the added one counts; the invoice goes out while one is still under way" {
+  run ship(rig: "R1", first: ["deck", "crane"], enough: 2) as clerk
+  answer there when l.what == "deck" with provide "ok"
+  signal more(Load { rig: "R1", what: "drill" })
+  answer there when l.what == "drill" with provide "ok"
+  expect waiting
+  expect event ask.waiting in invoice 1 times
+  expect event ask.answered in there 2 times
+}
+
+test "after that none is taken, and the rest are finished" {
+  run ship(rig: "R1", first: ["deck", "crane"], enough: 2) as clerk
+  answer there when l.what == "deck" with provide "ok"
+  signal more(Load { rig: "R1", what: "drill" })
+  answer there when l.what == "drill" with provide "ok"
+  signal more(Load { rig: "R1", what: "late" })
+  answer there when l.what == "crane" with provide "ok"
+  answer invoice with provide "sent"
+  expect result == "deck+crane+drill"
+  expect event ask.waiting in there 3 times
+  expect event ask.waiting in invoice 1 times
+}
+
+test "closed by hand while three are under way: the fourth is not taken" {
+  run ship_until_closed(rig: "R1", first: ["deck", "crane"]) as clerk
+  signal more(Load { rig: "R1", what: "drill" })
+  answer no_more with provide true
+  signal more(Load { rig: "R1", what: "late" })
+  answer there when l.what == "deck" with provide "ok"
+  answer there when l.what == "crane" with provide "ok"
+  answer there when l.what == "drill" with provide "ok"
+  expect result == "deck+crane+drill"
+  expect event ask.waiting in there 3 times
+}
+
+test "60 % of two would be two; two were added, so two of four are not enough" {
+  run ship_share(rig: "R1", first: ["deck", "crane"], share: 60) as clerk
+  signal more(Load { rig: "R1", what: "drill" })
+  signal more(Load { rig: "R1", what: "mast" })
+  answer there when l.what == "deck" with provide "ok"
+  answer there when l.what == "drill" with provide "ok"
+  expect waiting
+  expect event ask.waiting in invoice 0 times
+}
+
+test "three of four are" {
+  run ship_share(rig: "R1", first: ["deck", "crane"], share: 60) as clerk
+  signal more(Load { rig: "R1", what: "drill" })
+  signal more(Load { rig: "R1", what: "mast" })
+  answer there when l.what == "deck" with provide "ok"
+  answer there when l.what == "drill" with provide "ok"
+  answer there when l.what == "mast" with provide "ok"
+  expect waiting
+  expect event ask.waiting in invoice 1 times
+}

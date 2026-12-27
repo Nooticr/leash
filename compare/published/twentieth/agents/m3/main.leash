@@ -1,0 +1,147 @@
+// M3 Group chat: the park proposal of the page, with its variants.
+use roles { owner, employee }
+
+agent chair { provider: openai  url: LLM_URL  model: "chair"  key: R2_KEY
+  system: "You lead a talk between city agents. You say who speaks next and what about, let them contest each other, and close when they agree." }
+agent community { provider: openai  url: LLM_URL  model: "community"  key: R2_KEY  can: ["access", "what residents will say"]
+  system: "You speak for the people who will use the park."  knows: [civic top 2] }
+agent nature { provider: openai  url: LLM_URL  model: "nature"  key: R2_KEY  can: ["ecology", "environmental rules"]
+  system: "You speak for what lives there."  knows: [local_nature top 2]  tools: [species] }
+agent budget { provider: openai  url: LLM_URL  model: "budget"  key: R2_KEY  can: ["costs", "upkeep", "staff"]
+  system: "You speak for the city's money."  knows: [city top 2] }
+
+knowledge civic { from: "civic/*.md"  index: bm25 }
+knowledge local_nature { from: "nature/*.md"  index: bm25 }
+knowledge city { from: "city/*.md"  index: bm25 }
+api register {
+  url: "http://127.0.0.1:23160"
+  tool species(place: Text) -> Text reads get "/species/{place}" "What lives at a place, from the city's register."
+}
+
+type Consensus { proposal: Text, agreed: Bool, open: List<Text> }
+
+// The worked example. The employee is in the talk, updates the proposal, and it is talked over again.
+workflow park(proposal: Text) -> Consensus {
+  access { run: [owner]  watch: [owner, employee]  decide: [owner, employee] }
+  out = repeat up to 3 until settled {
+    let draft = previous(next) ?? proposal
+    task talk -> c: Consensus {
+      by:       chair
+      goal:     "Weigh this park proposal from every side, and find what all can live with: {draft}"
+      speakers: [community, nature, budget, employee] up to 8 timeout 1d
+      ensure c.agreed || c.open.len >= 1  else "say what is still open"
+      ensure c.proposal.words >= 3
+    }
+    ask employee -> next: Text { label: "The proposal as it stands: change what you wish, or send it back as it is"  show: "{c.proposal}\n\nStill open: {c.open.join("; ")}" }
+    let settled = c.agreed && next == c.proposal
+    say work(talk).log
+    yield { proposal: next, agreed: c.agreed, open: c.open }
+  }
+  return out
+}
+
+test "three agents and the employee debate, and agree at the second go" {
+  run park(proposal: "A lawn on the west bank.") as owner
+  task talk
+  hands over to nature "What of the west bank?"
+    then calls species(place: "west") then says "Reeds and kingfishers: keep off it."
+    then hands over to budget "Nature wants a meadow on the east. The money?"
+    then says "A meadow is cheaper than a lawn. I need to know whether the staff can mow it."
+    then hands over to employee "Budget asks: can your staff mow a meadow?"
+    then hands over to community "Is that fine for residents?"
+    then says "Only with a ramp of 6 percent."
+    then returns Consensus { proposal: "A meadow on the east bank.", agreed: false, open: ["the ramp"] }
+  task talk when round == 2 returns Consensus { proposal: "A meadow on the east bank, with a ramp.", agreed: true, open: [] }
+  tool species returns "kingfisher"
+  answer talk with provide "Twice a year, yes." as employee who eli
+  answer next with provide "A meadow on the east bank, with a ramp." as employee who eli
+  answer next with provide "A meadow on the east bank, with a ramp." as employee who eli
+  expect result.agreed
+  expect result.proposal == "A meadow on the east bank, with a ramp."
+  expect said "(nature) Reeds and kingfishers"
+  expect said "(eli, employee) Twice a year, yes."
+}
+
+// A person as the manager of the talk.
+workflow led(proposal: Text) -> Text {
+  access { run: [owner]  watch: [owner, employee]  decide: [owner, employee] }
+  task meeting -> minutes: Text {
+    by: chair
+    goal: "Talk over this proposal, and write down what was agreed: {proposal}"
+    speakers: [community, nature, budget] up to 6 led by employee timeout 1d
+    ensure minutes.words <= 60
+  }
+  return minutes
+}
+test "the employee leads" {
+  run led(proposal: "A lawn.") as owner
+  answer meeting with nature "What lives there?" as employee who eli
+  task meeting says "Reeds." then says "9000 a year." then returns "No lawn."
+  answer meeting with budget "And what does it cost?" as employee who eli
+  answer meeting with finish "Leave the lawn out." as employee who eli
+  expect result == "No lawn."
+}
+
+// Maker and checker, with what it takes to pass, a cap, and what happens then: (a) the best there is, with a warning; (b) a person.
+agent maker from community { system: "You write the notice to the residents." }
+agent checker from budget { system: "You hold a notice against the criteria, one after the other." }
+rubric notice {
+  must "no word a child of twelve does not know"
+  must "it says what, where, and until when"
+}
+type Verdict { score: Int, faults: List<Text> }
+type Notice { text: Text, score: Int }
+
+workflow quality(about: Text) -> Text {
+  rounds = repeat up to 3 until v.score >= 8 || round == 3 {
+    task make -> text: Text { by: maker  goal: "Write the notice about {about}. What was wrong with the last: {previous(v)?.faults ?? []}"  ensure text.words <= 80 }
+    task check -> v: Verdict { by: checker  goal: "Mark it from 0 to 10: no hard word; what, where and until when. {text}"  ensure v.score >= 0 && v.score <= 10  ensure v.score >= 8 || v.faults.len > 0 else "say what is wrong" }
+    let best = if v.score > (previous(best)?.score ?? -1) { Notice { text: text, score: v.score } } else { previous(best) ?? Notice { text: text, score: v.score } }
+    yield best
+  }
+  return if rounds.score >= 8 { rounds.text } else { "NOT UP TO STANDARD ({rounds.score}/10): {rounds.text}" }
+}
+test "it passes at the second round" {
+  run quality(about: "the park") as owner
+  task make when round == 1 returns "first"
+  task make when round == 2 returns "second"
+  task check when round == 1 returns Verdict { score: 4, faults: ["no date"] }
+  task check when round == 2 returns Verdict { score: 9, faults: [] }
+  expect result == "second"
+  expect told make "no date"
+}
+test "at the cap: the best of the three, with a warning" {
+  run quality(about: "the park") as owner
+  task make when round == 1 returns "first"
+  task make when round == 2 returns "second"
+  task make when round == 3 returns "third"
+  task check when round == 1 returns Verdict { score: 4, faults: ["a"] }
+  task check when round == 2 returns Verdict { score: 6, faults: ["b"] }
+  task check when round == 3 returns Verdict { score: 5, faults: ["c"] }
+  expect result == "NOT UP TO STANDARD (6/10): second"
+}
+
+workflow gated(about: Text) -> Text {
+  task make -> text: Text {
+    by: maker
+    goal: "Write the notice about {about}."
+    ensure text.words <= 80
+    ensure judge by checker rubric notice
+    on fail { retry 2  ask employee "The notice does not pass: write it yourself, or let it try again" { retry | provide | abort } }
+  }
+  return text
+}
+test "the gate: said what is wrong, tried again, and then a person" {
+  run gated(about: "the park") as owner
+  task make returns "first" then returns "second" then returns "third"
+  judge make returns false "no date"          // two criteria, three attempts
+  judge make returns true
+  judge make returns false "no place"
+  judge make returns true
+  judge make returns true
+  judge make returns false "too long"
+  judge make returns true
+  answer make with provide "The park opens on May 2, by the river." as employee
+  expect result == "The park opens on May 2, by the river."
+  expect told make "no date"
+}

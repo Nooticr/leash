@@ -6,9 +6,8 @@
 //   leash check examples/toolbox
 //   leash test  examples/toolbox
 //
-// What a workflow offered as a tool is, to the agent: a tool named
-// `workflow_<name>` (`workflow_make_banner`), the words of its `///` lines
-// and a sentence saying it starts a workflow that may take a while and may
+// What a workflow offered as a tool is, to the agent: a tool of its name
+// (`make_banner`), the words of its `///` lines and a sentence saying it starts a workflow that may take a while and may
 // wait for a person's approval, its inputs for arguments, its result for an
 // answer. To the policy: a tool named `workflow.<name>`, held like any
 // other. To find a call again: `leash status` draws it under the task,

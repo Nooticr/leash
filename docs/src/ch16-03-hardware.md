@@ -223,9 +223,9 @@ agent small {
   when `max_tokens` is not given; a result cut short says so and is not
   read.
 - **What the engine does not need.** A server that ignores
-  `response_format` is asked in words, as one that refuses it is.
-  `chat_template_kwargs` (how `thinking: off` is said) is honoured by vLLM
-  and harmlessly ignored by others.
+  `response_format` is asked in words, as one that refuses every form of it is.
+  `chat_template_kwargs` (how `thinking: off` is said, with tool calls and without) is honoured by vLLM
+  and harmlessly ignored by most others; where a server refuses it, the request goes again without.
 - **Readiness.** The server is ready when `GET /v1/models` answers; a
   request made while it is loading is tried again a few times, then fails
   the attempt.
@@ -245,7 +245,6 @@ leash doctor .
 ```
 
 ```text
-agent gpu                OPENAI_API_KEY             not set (a local model may not need it)
 agent gpu (its address)  VLLM_URL                   MISSING
 agent here               local models/qwen3-1.7b-q8_0.gguf, answers in words; served by `llama-server`: not on this machine: the engine builds it at the first run (minutes, once)
 agent gpu                openai Qwen/Qwen3-8B at $VLLM_URL
@@ -255,7 +254,6 @@ It exits with 1, since `VLLM_URL` is missing. With a model named from the
 catalogue and an address written out, as on an `inf2` machine:
 
 ```text
-agent inf2               OPENAI_API_KEY             not set (a local model may not need it)
 agent here               local Qwen/Qwen3-1.7B-GGUF (Q8_0), answers in words; served by `llama-server`: not on this machine: the engine builds it at the first run (minutes, once)
 agent inf2               openai Qwen/Qwen3-4B at http://127.0.0.1:8000/v1
 host 127.0.0.1                          agent inf2
@@ -300,7 +298,6 @@ leash deploy . --target kubernetes --check yes
 ```text
 compiled 1 member(s); 0 test(s), 0 failed
 no --runs-snapshot: the migration of waiting runs is not held to the new version
-warning: member `desk` can use OPENAI_API_KEY (agent gpu) and is not given it
 ./deploy/kubernetes versus what is there:
   + new file Dockerfile (26 lines)
   + new file Dockerfile.dockerignore (14 lines)

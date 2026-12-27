@@ -1,0 +1,31 @@
+// MCP over stdio, SSE and streamable HTTP, plain and with certificates of both sides.
+use roles { owner }
+
+tls house { hosts: ["127.0.0.1"]  cert: MCP_CERT  key: MCP_CERT_KEY  ca: MCP_CA }
+
+tools by_stdio {
+  command: "python3"  args: ["-I", "../standin/mcp_stdio.py"]
+  env: [STAND_IN_TOKEN]
+  timeout: 5s
+  tool add as add_stdio(a: Int, b: Int) -> Json reads "Adds."
+}
+tools by_http { url: "http://localhost:30203/mcp"  headers { "X-Team": "growth"  "X-Secret": MCP_SECRET }  timeout: 5s  tool add as add_http(a: Int, b: Int) -> Json reads "Adds." }
+tools by_sse { url: "http://localhost:30203/sse"  timeout: 5s  tool add as add_sse(a: Int, b: Int) -> Json reads "Adds." }
+tools by_https { url: "https://127.0.0.1:30204/mcp"  client: { name: "round21" version: "1.0" }  tool add as add_https(a: Int, b: Int) -> Json reads "Adds." }
+tools by_sses { url: "https://127.0.0.1:30204/sse"  tool add as add_sses(a: Int, b: Int) -> Json reads "Adds." }
+
+main() -> List<Json> {
+  call add_stdio(a: 1, b: 1) -> a: Json
+  call add_http(a: 2, b: 2) -> b: Json
+  call add_sse(a: 3, b: 3) -> c: Json
+  call add_https(a: 4, b: 4) -> d: Json
+  call add_sses(a: 5, b: 5) -> e: Json
+  return [a, b, c, d, e]
+}
+test "all five" { run main() as owner
+  tool add_stdio returns { sum: 1 }
+  tool add_http returns { sum: 2 }
+  tool add_sse returns { sum: 3 }
+  tool add_https returns { sum: 4 }
+  tool add_sses returns { sum: 5 }
+   expect result.len == 5 }

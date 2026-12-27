@@ -1,0 +1,232 @@
+// Human feedback in flows: https://docs.crewai.com/en/learn/human-feedback-in-flows
+//
+// A draft goes to an editor, who writes what they think in their own words. A
+// small model says which of three outcomes it is; the draft goes round until
+// it is approved or rejected. A second person then says publish or hold.
+// Every word is kept with its date, and what was asked for becomes lessons
+// that the next draft is held to before anybody sees it.
+
+use roles { author, editor, publisher }
+
+agent writer {
+  provider: openai
+  model:    "gpt-5.2"
+  key:      OPENAI_API_KEY
+}
+
+agent sorter {
+  provider: openai
+  model:    "gpt-4o-mini"
+  key:      OPENAI_API_KEY
+}
+
+type Review = "approved" | "rejected" | "needs_revision"
+type Final = "publish" | "hold"
+type Status = "published" | "held" | "rejected" | "pending"
+
+type Feedback { step: Text, output: Text, words: Text, outcome: Text, at: Text }
+type Round { draft: Text, review: Review, history: List<Feedback> }
+type Content { status: Status, draft: Text, reviews: Int, history: List<Feedback> }
+
+// What reviewers asked for before, under the name of its source.
+type Learnt { source: Text, lessons: List<Text> }
+memory learnt: Learnt by source { keep 365d }
+
+api slack {
+  url: "https://slack.com/api"
+  key: SLACK_TOKEN
+  tool tell_channel(channel: Text, text: Text) -> Text post "/chat.postMessage" "Say something in a channel."
+}
+
+// `some`: beside a `none`, the compiler takes "approved" for any text.
+fn some_review(r: Review) -> Review? = r
+fn some_final(f: Final) -> Final? = f
+fn review_of(words: Text) -> Review? = match words.trim {
+  "approved" => some_review("approved")
+  "rejected" => some_review("rejected")
+  "needs_revision" => some_review("needs_revision")
+  "" => some_review("needs_revision")      // Enter alone: the default outcome
+  _ => none
+}
+fn final_of(words: Text) -> Final? = match words.trim {
+  "publish" => some_final("publish")
+  "hold" => some_final("hold")
+  "" => some_final("hold")
+  _ => none
+}
+
+workflow review(step: Text, draft: Text) -> (Review, Text, Text) {
+  agent: sorter
+  call tell_channel(channel: "#reviews", text: "A draft waits for you") -> told: Text
+  ask editor -> words: Text {
+    label: "Please review this draft. Approve, reject, or describe what needs changing"
+    show:  draft
+    timeout 72h then notify author "The editor has not answered for three days"
+  }
+  let at = now()
+  let known = review_of(words)
+  outcome = if known != none {
+    yield known
+  } else {
+    task sort_review -> sorted: Review {
+      goal: "What does the reviewer decide about the draft? Their words: {words}"
+      unchecked: ok
+    }
+    yield sorted
+  }
+  return (outcome, words, at)
+}
+
+main(topic: Text = "AI safety") -> Content {
+  agent: writer
+  access { run: [author]  decide: [editor, publisher] }
+  on fail { retry 1  notify author "The review of {topic} stopped"  abort }
+
+  task write -> first: Text {
+    goal: "A short draft about {topic}, in Markdown"
+    ensure first.words >= 5
+  }
+
+  rounds = for n in range(1, 50) {
+    let last = previous(done) ?? Round { draft: first, review: "needs_revision", history: [] }
+    let asked = if last.history.is_empty { "" } else { (last.history.last ?? Feedback { step: "", output: "", words: "", outcome: "", at: "" }).words }
+    revised = if asked.is_blank { yield last.draft } else {
+      task revise -> better: Text {
+        goal: "Rewrite this draft as the reviewer asks.\nThe reviewer: {asked}\nThe draft: {last.draft}"
+        ensure better.words >= 5
+      }
+      yield better
+    }
+    // What reviewers asked for on earlier flows, before a person looks at it.
+    // Should that fail, the draft goes as it is.
+    shaped = for d in [revised] isolated as _lost {
+      task pre_review -> held: Text {
+        goal:  "Apply the lessons to the draft; with no lesson, hand it back as it is.\nThe draft: {d}\nThe lessons: {learnt.lessons}"
+        reads: [learnt("hitl")]
+        ensure held.words >= 5
+      }
+      yield held
+    }
+    let draft = shaped.first ?? revised
+    run review("review_draft", draft) -> said
+    let (verdict, words, at) = said
+    let done = Round { draft: draft, review: verdict, history: last.history + [Feedback { step: "review_draft", output: draft, words: words, outcome: verdict, at: at }] }
+    if !words.is_blank {
+      learnt_now = for w in [words] isolated as _missed {
+        task distill -> lessons: List<Text> {
+          goal:  "What does this feedback teach about every draft to come? General lessons only, or none.\nThe draft: {draft}\nThe feedback: {w}\nKnown already: {learnt.lessons}"
+          reads: [learnt("hitl")]
+          remembers: learnt("hitl") { lessons: (learnt.lessons + lessons).unique }
+          ensure lessons.all(l => l.words <= 40)
+        }
+        yield lessons
+      }
+    }
+    yield done
+    if verdict != "needs_revision" { break }
+  }
+  let end = rounds.last ?? Round { draft: first, review: "needs_revision", history: [] }
+
+  result = match end.review {
+    "approved" => {
+      ask publisher -> final_words: Text { label: "Final review: publish or hold?"  show: end.draft }
+      let said_at = now()
+      let known = final_of(final_words)
+      decided = if known != none { yield known } else {
+        task sort_final -> sorted: Final {
+          by: sorter
+          goal: "Does the publisher want to publish it, or to hold it? Their words: {final_words}"
+          unchecked: ok
+        }
+        yield sorted
+      }
+      let entry = Feedback { step: "final_review", output: end.draft, words: final_words, outcome: decided, at: said_at }
+      yield Content { status: if decided == "publish" { "published" } else { "held" }, draft: end.draft, reviews: rounds.len, history: end.history + [entry] }
+    }
+    "rejected" => { yield Content { status: "rejected", draft: end.draft, reviews: rounds.len, history: end.history } }
+    "needs_revision" => { yield Content { status: "pending", draft: end.draft, reviews: rounds.len, history: end.history } }
+  }
+  for (i, f) in result.history.enumerate { say "{i}. {f.step}: {f.outcome}" }
+  return result
+}
+
+test "approved word for word, then published: no model reads the answers" {
+  run main() as author
+  task write returns "A short draft about AI safety."
+  task pre_review returns "A short draft about AI safety."
+  task distill returns []
+  tool tell_channel returns "ok"
+  answer words with provide " approved "
+  answer final_words with provide "publish"
+  expect done
+  expect result.status == "published"
+  expect result.reviews == 1
+  expect result.history.len == 2
+}
+
+test "two rounds in the reviewer's own words, and a lesson is kept" {
+  run main() as author
+  task write returns "A short draft about AI safety."
+  task pre_review when n == 1 returns "A short draft about AI safety."
+  task pre_review when n == 2 && learnt.lessons.len == 1 returns "A longer draft about AI safety and alignment."
+  task sort_review when words.contains("detail") returns "needs_revision"
+  task sort_review returns "approved"
+  task distill when words.contains("detail") returns ["Say more on alignment research"]
+  task distill returns []
+  task revise when asked.contains("alignment") returns "A longer draft about AI safety and alignment."
+  tool tell_channel returns "ok"
+  answer words with provide "Needs more detail on alignment research"
+  answer words with provide "Looks good, ship it"
+  answer final_words with provide ""
+  expect done
+  expect result.status == "held"
+  expect result.reviews == 2
+  expect result.history.map(h => h.outcome) == ["needs_revision", "approved", "hold"]
+  expect learnt.first.lessons == ["Say more on alignment research"]
+}
+
+test "Enter alone asks for a revision, and Approved with a capital goes to the model" {
+  run main() as author
+  task write returns "A short draft about AI safety."
+  task pre_review returns "A short draft about AI safety."
+  task sort_review when words == "Approved" returns "approved"
+  task distill returns []
+  tool tell_channel returns "ok"
+  answer words with provide ""
+  answer words with provide "Approved"
+  answer final_words with provide "hold"
+  expect result.reviews == 2
+}
+
+test "rejected: nobody asks the publisher" {
+  run main() as author
+  task write returns "A short draft about AI safety."
+  task pre_review returns "A short draft about AI safety."
+  task distill returns []
+  tool tell_channel returns "ok"
+  answer words with provide "rejected"
+  expect result.status == "rejected"
+}
+
+test "the lessons cannot be applied: the draft goes as it was" {
+  run main() as author
+  given learnt("hitl") = Learnt { source: "hitl", lessons: ["Cite sources"] }
+  task write returns "A short draft about AI safety."
+  task pre_review fails "500 internal error"
+  task distill fails "500 internal error"
+  tool tell_channel returns "ok"
+  answer words with provide "rejected"
+  expect done
+  expect result.draft == "A short draft about AI safety."
+  expect learnt.first.lessons == ["Cite sources"]
+}
+
+test "nobody answers for three days: the author is told, and it still waits" {
+  run main() as author
+  task write returns "A short draft about AI safety."
+  task pre_review returns "A short draft about AI safety."
+  tool tell_channel returns "ok"
+  later 73h
+  expect waiting
+  expect event notify.sent
+}

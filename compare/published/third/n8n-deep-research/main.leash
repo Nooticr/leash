@@ -1,0 +1,365 @@
+// A deep research agent: a form, clarifying questions, a recursive search of the web, a report in Notion.
+use roles { owner, visitor }
+
+agent thinker(day: Text) {
+  provider: openai
+  url:      MODEL_URL
+  model:    "gpt-5.6-sol"
+  system:   """
+You are an expert researcher. Today is {day}. Follow these instructions when responding:
+  - You may be asked to research subjects that is after your knowledge cutoff, assume the user is right when presented with news.
+  - The user is a highly experienced analyst, no need to simplify it, be as detailed as possible and make sure your response is correct.
+  - Be highly organized.
+  - Mistakes erode my trust, so be accurate and thorough.
+"""
+}
+agent blocks_writer { provider: openai  url: MODEL_URL  model: "gemini-3.6-flash" }
+
+// ---- Apify ----
+type Crawl { requestStatus: Text? }
+type Found { url: Text? }
+type Page { crawl: Crawl?, searchResult: Found?, markdown: Text? }
+
+api apify {
+  url: APIFY_URL
+  key: APIFY_TOKEN
+  timeout: 200s
+  tool rag_web_browser(query: Text) -> List<Page> reads
+  post "/v2/acts/apify~rag-web-browser/run-sync-get-dataset-items?memory=4096&timeout=180"  "Searches the web and reads the pages."
+}
+
+// ---- Notion ----
+type TextBody { content: Text }
+type Rich { type: Text, text: TextBody }
+type Named { name: Text }
+type Day { start: Text }
+type Prop { title: List<Rich>?, rich_text: List<Rich>?, status: Named?, date: Day? }
+type Parent { database_id: Text }
+type Row { id: Text, url: Text? }
+type Rows { results: List<Row> }
+type Equals { equals: Text }
+type Filter { property: Text, rich_text: Equals }
+
+type Body { rich_text: List<Rich> }
+type Cells { cells: List<List<Rich>> }
+type TableRow { type: Text, table_row: Cells }
+type Appended { object: Text }
+type Table { table_width: Int, has_column_header: Bool, children: List<TableRow> }
+type BlockType = "heading_1" | "heading_2" | "heading_3" | "paragraph" | "bulleted_list_item" | "numbered_list_item" | "table"
+type Block {
+  object: Text
+  type: BlockType
+  heading_1: Body?
+  heading_2: Body?
+  heading_3: Body?
+  paragraph: Body?
+  bulleted_list_item: Body?
+  numbered_list_item: Body?
+  table: Table?
+}
+
+api notion {
+  url: NOTION_URL
+  key: NOTION_TOKEN
+  timeout: 60s
+  tries: 1
+  tool create_row(parent: Parent, properties: Map<Text, Prop>) -> Row once    post  "/v1/pages"                        "Creates a row."
+  tool find_rows(database: Text, filter: Filter, page_size: Int) -> Rows reads  post  "/v1/databases/{database}/query"   "Finds rows."
+  tool update_row(page: Text, properties: Map<Text, Prop>) -> Row             patch "/v1/pages/{page}"                 "Updates a row."
+  tool append_blocks(page: Text, children: List<Block>) -> Appended once          patch "/v1/blocks/{page}/children"       "Adds blocks to a page."
+}
+
+fn database() -> Text = "19486dd6-0c0c-80da-9cb7-eb1468ea9afd"
+fn rich(t: Text) -> List<Rich> = [Rich { type: "text", text: TextBody { content: t } }]
+fn status(s: Text) -> Prop = Prop { status: Named { name: s } }
+
+// ---- The form ----
+type Level = "1" | "2" | "3" | "4" | "5"
+type Title { title: Text, description: Text }
+type Confirmation { message: Text, name: Text, description: Text, url: Text }
+
+workflow deep_research(
+  /// What would you like to research?
+  prompt: Text,
+  /// Enter research depth (1 to 5). Deeper takes longer and costs more.
+  depth: Level = "1",
+  /// Enter research breadth (1 to 5): how many searches at each step.
+  breadth: Level = "2"
+) -> Confirmation {
+  label: "DeepResearcher"
+  expose "/deep_research" as visitor {
+    describe: "DeepResearcher is a multi-step, recursive approach using the internet to solve complex research tasks."
+    open: yes
+    limit: 60 per hour
+    page: yes
+  }
+  access { run: [visitor, owner]  decide: [visitor, owner] }
+  agent: thinker(day: today)
+  on fail { retry 2  notify owner "No research was begun: {failure_reason}"  abort }
+  let request_id = uuid()
+
+  task clarify -> questions: List<Text> {
+    goal: "Given the following query from the user, ask some follow up questions to clarify the research direction. Return a maximum of 3 questions, but feel free to return less if the original query is clear: <query>{prompt}</query>"
+    tools: []
+    ensure questions.len <= 3 else "a maximum of 3 questions"
+    ensure questions.all(q => q.exists)
+  }
+  answers = for q in questions {
+    ask visitor -> a: Text { label: "Answer this question to clarify the research"  show: q }
+    yield "question: {q}\nanswer: {a}"
+  }
+  let query = "Initial query: {prompt}\nFollow-up Questions and Answers:\n{answers.join("\n")}"
+
+  task name_page -> t: Title {
+    goal: "Create a suitable title for the research report which will be created from the user's query.\n<query>{query}</query>"
+    tools: []
+    ensure t.title.words <= 20
+    ensure t.description.words <= 80
+  }
+  call create_row(
+    parent: Parent { database_id: database() },
+    properties: Map {
+      "Name": Prop { title: rich(t.title) },
+      "Description": Prop { rich_text: rich(t.description) },
+      "Status": status("Not started"),
+      "Request ID": Prop { rich_text: rich(request_id) }
+  }) -> row: Row
+  spawn research(request_id, query, depth.to_int ?? 1, breadth.to_int ?? 1) -> job
+  return Confirmation {
+    message: "Your Report Is On Its Way! Thank you for using DeepResearcher. You may now close this window."
+    name: t.title, description: t.description, url: row.url ?? ""
+  }
+}
+
+// ---- The recursive search ----
+type Learned { goal: Text, learnings: List<Text>, follow_ups: List<Text>, urls: List<Text> }
+
+workflow research(request_id: Text, query: Text, depth: Int, breadth: Int) -> Text {
+  access { run: [visitor, owner]  decide: [owner] }
+  on fail { retry 2  notify owner "Research {request_id} failed: {failure_reason}"  abort }
+  call find_rows(database: database(), filter: Filter { property: "Request ID", rich_text: Equals { equals: request_id } }, page_size: 1) -> rows: Rows
+  let page = rows.results.at(1)
+  call update_row(page: page.id, properties: Map { "Status": status("In progress") }) -> begun: Row
+
+  // Rounds 0 to depth; each result of a round is a query of the next.
+  rounds = for n in range(0, depth) {
+    let known: List<Learned> = previous(all) ?? []
+    let queries = if n == 0 { [query] } else { (previous(found) ?? []).flatten.map(l => next_query(l)) }
+    found = for q in queries {
+      run learn(q, known.flat_map(l => l.learnings), breadth) -> l
+      yield l
+    }
+    let all = known + found.flatten
+    yield all
+  }
+  let all = rounds.last ?? []
+  spawn write_report(request_id, query, all.flat_map(l => l.learnings), all.flat_map(l => l.urls).unique) -> job
+  return "{all.len} searches"
+}
+
+fn next_query(l: Learned) -> Text = "Previous research goal: {l.goal}\nFollow-up research directions: \n{l.follow_ups.join("\n")}"
+
+// ---- One search ----
+type Serp { query: Text, researchGoal: Text }
+type Notes { learnings: List<Text>, followUpQuestions: List<Text> }
+
+workflow learn(query: Text, known: List<Text>, breadth: Int) -> List<Learned> {
+  agent: thinker(day: today)
+  on fail { retry 2  notify owner "A search failed: {failure_reason}"  abort }
+  let before = if known.is_empty { "" } else { "Here are some learnings from previous research, use them to generate more specific queries:\n{known.map(k => "* {k}").join("\n")}" }
+  task serp -> queries: List<Serp> {
+    goal: """
+Given the following prompt from the user, generate a list of SERP queries to research the topic.
+Reduce the number of words in each query to its keywords only.
+Return a maximum of {breadth} queries, but feel free to return less if the original prompt is clear. Make sure each query is unique and not similar to each other: <prompt>{query.trim}</prompt>
+
+{before}
+"""
+    tools: []
+    ensure queries.len <= breadth else "at most {breadth} queries"
+    ensure queries.unique_by(q => q.query.lower).len == queries.len else "each query is unique"
+  }
+  learned = for q in queries {
+    call rag_web_browser(query: "{q.query} -filetype:pdf (-site:tiktok.com OR -site:instagram.com OR -site:youtube.com OR -site:linkedin.com OR -site:reddit.com)") -> pages: List<Page>? {
+      on fail auth when failure_status == "401" {
+        notify owner "Apify Auth Error! Check your API token is valid and make sure you put \"Bearer <api_key>\" if using HeaderAuth."
+        abort
+      }
+      on fail { skip }
+    }
+    let read = (pages ?? []).filter(p => (p.crawl?.requestStatus ?? "") == "handled" && (p.markdown ?? "").exists)
+    if read.is_empty {
+      yield Learned { goal: q.researchGoal, learnings: [], follow_ups: [], urls: [] }
+    } else {
+      let contents = read.map(p => "<content>\n{(p.markdown ?? "").to_chars.take(25000).join("")}\n</content>").join("\n")
+      task digest -> notes: Notes {
+        goal: """
+Given the following contents from a SERP search for the query <query>{q.query}</query>, generate a list of learnings from the contents. Return a maximum of 3 learnings, but feel free to return less if the contents are clear. Make sure each learning is unique and not similar to each other. The learnings should be concise and to the point, as detailed and information dense as possible. Make sure to include any entities like people, places, companies, products, things, etc in the learnings, as well as any exact metrics, numbers, or dates. The learnings will be used to research the topic further.
+
+<contents>
+{contents}
+</contents>
+"""
+        tools: []
+        ensure notes.learnings.len <= 3 && notes.followUpQuestions.len <= 3 else "a maximum of 3 of each"
+      }
+      yield Learned { goal: q.researchGoal, learnings: notes.learnings, follow_ups: notes.followUpQuestions, urls: read.filter_map(p => p.searchResult?.url) }
+    }
+  }
+  return learned
+}
+
+// ---- The report ----
+// The parts of a markdown text: each heading alone, each paragraph, list or table whole.
+fn parts(md: Text) -> List<Text> = md.paragraphs.flat_map(p => apart(p.lines))
+fn apart(lines: List<Text>) -> List<Text> {
+  if lines.is_empty { [] }
+  else if lines.at(1).starts_with("#") { [lines.at(1)] + apart(lines.skip(1)) }
+  else { [lines.take_while(l => !l.starts_with("#")).join("\n")] + apart(lines.skip_while(l => !l.starts_with("#"))) }
+}
+
+// A page has a title already: each heading goes one level up (heading_1 stays).
+fn raised(b: Block) -> Block {
+  match b.type {
+    "heading_2" => Block { object: "block", type: "heading_1", heading_1: b.heading_2 }
+    "heading_3" => Block { object: "block", type: "heading_2", heading_2: b.heading_3 }
+    _ => b
+  }
+}
+
+fn whole(b: Block) -> Bool {
+  match b.type {
+    "heading_1" => b.heading_1 != none
+    "heading_2" => b.heading_2 != none
+    "heading_3" => b.heading_3 != none
+    "paragraph" => b.paragraph != none
+    "bulleted_list_item" => b.bulleted_list_item != none
+    "numbered_list_item" => b.numbered_list_item != none
+    "table" => b.table != none
+  }
+}
+
+workflow write_report(request_id: Text, query: Text, learnings: List<Text>, urls: List<Text>) -> Text {
+  access { run: [visitor, owner]  decide: [owner] }
+  agent: thinker(day: today)
+  on fail { retry 2  notify owner "Report {request_id} failed: {failure_reason}"  abort }
+  call find_rows(database: database(), filter: Filter { property: "Request ID", rich_text: Equals { equals: request_id } }, page_size: 1) -> rows: Rows
+  let page = rows.results.at(1)
+
+  task report -> md: Text {
+    goal: """
+You are are an expert and insightful researcher.
+* Given the following prompt from the user, write a final report on the topic using the learnings from research.
+* Make it as as detailed as possible, aim for 3 or more pages, include ALL the learnings from research.
+* Format the report in markdown. Use headings, lists and tables only and where appropriate.
+
+<prompt>{query}</prompt>
+
+Here are all the learnings from previous research:
+
+<learnings>
+{learnings.map(l => "<learning>{l}</learning>").join("\n")}
+</learnings>
+"""
+    tools: []
+    ensure md.headings.len >= 1 else "it has headings"
+    should md.words >= 900 else "three pages or more"
+  }
+
+  // Each part becomes blocks; a part that cannot be written as blocks is left out.
+  groups = for part in parts(md) isolated as _lost {
+    task to_blocks -> blocks: List<Block> {
+      by: blocks_writer
+      goal: """
+Convert the following markdown into its equivalent Notion Block as per Notion's API schema.
+* Ensure the content is always included and remains the same.
+* Generate child-level blocks.
+* Strongly prefer headings, paragraphs, tables and lists type blocks.
+* available headings are heading_1, heading_2 and heading_3; deeper ones use heading_3.
+* ensure lists blocks include all list items.
+
+{part}
+"""
+      tools: []
+      ensure blocks.all(b => whole(b)) else "each block carries the body its type names"
+    }
+    yield blocks.map(b => raised(b))
+  }
+  let sources = [Block { object: "block", type: "heading_2", heading_2: Body { rich_text: rich("Sources") } }]
+  let links = urls.unique.map(u => Block { object: "block", type: "bulleted_list_item", bulleted_list_item: Body { rich_text: rich(u) } }).chunks(50)
+
+  for group in groups + [sources] + links {
+    call append_blocks(page: page.id, children: group) -> sent: Appended? {
+      on fail { retry 1  skip }
+    }
+  }
+  let at = now()
+  call update_row(page: page.id, properties: Map { "Status": status("Done"), "Last Updated": Prop { date: Day { start: at } } }) -> done: Row
+  return md
+}
+
+fn para(t: Text) -> Block = Block { object: "block", type: "paragraph", paragraph: Body { rich_text: rich(t) } }
+
+test "the form, its questions, the page in Notion, and the research goes on alone" {
+  run deep_research(prompt: "Electric bikes in Europe", depth: "1", breadth: "2") as visitor
+  task clarify returns ["Which years?", "Which countries?"]
+  answer a with provide "2020 to 2026"
+  answer a with provide "France"
+  task name_page returns Title { title: "Electric bikes in Europe", description: "Sales and makers." }
+  tool create_row returns { id: "p1", url: "https://notion.so/p1", object: "page" }
+  expect done
+  expect result.url == "https://notion.so/p1"
+  expect result.message.contains("On Its Way")
+  expect begun research(depth: 1, breadth: 2)
+}
+
+test "each round searches from what the last one found, over all branches" {
+  run research(request_id: "r1", query: "bikes", depth: 1, breadth: 2) as visitor
+  tool find_rows returns { results: [{ id: "p1", url: "u" }] }
+  tool update_row returns { id: "p1", url: "u" }
+  task serp returns [Serp { query: "a", researchGoal: "ga" }, Serp { query: "b", researchGoal: "gb" }]
+  tool rag_web_browser returns [{ crawl: { requestStatus: "handled" }, searchResult: { url: "https://x.example" }, markdown: "text" }]
+  task digest returns Notes { learnings: ["one fact"], followUpQuestions: ["what next?"] }
+  expect done
+  expect result == "6 searches"
+  expect called rag_web_browser 6 times
+  expect told serp "Previous research goal: ga"
+  expect told serp "* one fact"
+  expect begun write_report(urls: ["https://x.example"], learnings: ["one fact", "one fact", "one fact", "one fact", "one fact", "one fact"])
+}
+
+test "a search that fails gives nothing, and the others go on" {
+  run learn(query: "bikes", known: [], breadth: 3) as visitor
+  task serp returns [Serp { query: "a", researchGoal: "ga" }, Serp { query: "b", researchGoal: "gb" }, Serp { query: "c", researchGoal: "gc" }]
+  tool rag_web_browser when query.starts_with("a ") fails "500 broken"
+  tool rag_web_browser when query.starts_with("b ") returns [{ crawl: { requestStatus: "failed" }, markdown: "x" }, { crawl: { requestStatus: "handled" }, markdown: "" }]
+  tool rag_web_browser when query.starts_with("c ") returns [{ crawl: { requestStatus: "handled" }, searchResult: { url: "https://x.example" }, markdown: "text" }]
+  task digest returns Notes { learnings: ["one fact"], followUpQuestions: ["what next?"] }
+  expect done
+  expect result.map(l => l.learnings.len) == [0, 0, 1]
+}
+
+test "a bad Apify key stops everything" {
+  run learn(query: "bikes", known: [], breadth: 3) as visitor
+  task serp returns [Serp { query: "a", researchGoal: "ga" }]
+  tool rag_web_browser fails "401 bad token"
+  expect failed
+  expect notified owner "Apify Auth Error!"
+}
+
+test "the report goes to Notion part by part, and one that cannot be written is left out" {
+  run write_report(request_id: "r1", query: "bikes", learnings: ["one fact"], urls: ["https://x.example", "https://x.example", "https://y.example"]) as visitor
+  tool find_rows returns { results: [{ id: "p1", url: "u" }] }
+  task report returns "# Bikes\n## Sales\nThey rise.\n\n- one\n- two"
+  task to_blocks when part == "# Bikes" returns [Block { object: "block", type: "heading_1", heading_1: Body { rich_text: rich("Bikes") } }]
+  task to_blocks when part == "## Sales" returns [Block { object: "block", type: "heading_2", heading_2: Body { rich_text: rich("Sales") } }]
+  task to_blocks when part == "They rise." returns "not json"
+  task to_blocks when part.starts_with("- ") returns [para("one"), para("two")]
+  tool append_blocks returns { object: "list" }
+  tool update_row returns { id: "p1", url: "u" }
+  expect done
+  expect called append_blocks 5 times
+  expect called append_blocks(children: [Block { object: "block", type: "heading_1", heading_1: Body { rich_text: rich("Sales") } }])
+  expect called append_blocks(children: [para("one"), para("two")])
+  expect called update_row
+}

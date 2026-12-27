@@ -1,0 +1,128 @@
+// O16 Do: tasks one after the other. O17 Fork: together, or in competition.
+use roles { owner }
+
+type Said { who: Text }
+
+api hospital {
+  url: "http://127.0.0.1:22201"
+  tries: 1
+  tool nurse(patient: Text, room: Int, slow: Int) -> Said put "/slow/{slow}/nurse" "Alerts the nurses."
+  tool doctor(patient: Text, room: Int, slow: Int) -> Said put "/slow/{slow}/doctor" "Alerts the doctors."
+  tool look_nurse(slow: Int) -> Said get "/slow/{slow}/nurse" "Asks for a nurse."
+  tool look_doctor(slow: Int) -> Said get "/slow/{slow}/doctor" "Asks for a doctor."
+  tool broken() -> Said get "/fail/404" "Is not there."
+}
+
+// O16: each step after the one before, and a group of them under a name with its own input, output and end
+workflow visit(patient: Text) -> Text {
+  access { run: [owner] }
+  say "one"
+  workflow reception(p: Text = patient) -> card: Text {
+    say "two"
+    let card = "card of {p}"
+    say "three"
+  }
+  say "four"
+  return card
+}
+
+test "in the order they are written" {
+  run visit(patient: "Ana") as owner
+  expect event said 4 times
+  expect result == "card of Ana"
+}
+
+// O17, the page's example: the first to answer is the output
+workflow raise_alarm(patient: Text = "Ana", room: Int = 4, n: Int = 3, d: Int = 0) -> Said {
+  access { run: [owner] }
+  first = race {
+    call nurse(patient: patient, room: room, slow: n) -> a: Said
+    yield a
+  } or {
+    call doctor(patient: patient, room: room, slow: d) -> b: Said
+    yield b
+  }
+  say "goes on"
+  return first
+}
+
+test "the doctor is faster" {
+  run raise_alarm() as owner
+  tool nurse takes 30s returns { who: "nurse" }
+  tool doctor takes 2s returns { who: "doctor" }
+  later 1m
+  expect result.who == "doctor"
+}
+
+// the same where the calls only read: the loser is let go of
+workflow who_is_free(n: Int = 3, d: Int = 0) -> Said {
+  access { run: [owner] }
+  first = race {
+    call look_nurse(slow: n) -> a: Said
+    yield a
+  } or {
+    call look_doctor(slow: d) -> b: Said
+    yield b
+  }
+  return first
+}
+
+// goes on with the first, and lets the other end beside it
+workflow goes_on_at_once(n: Int = 3, d: Int = 0) -> Text {
+  access { run: [owner] }
+  parallel a { call nurse(patient: "Ana", room: 4, slow: n) -> x: Said }
+  and b { call doctor(patient: "Ana", room: 4, slow: d) -> y: Said }
+  and next after 1 of a, b { let first = (x ?? y)?.who ?? "" say "goes on with {first}" }
+  return first
+}
+
+// all of them, and what each gave
+workflow both() -> List<Text> {
+  access { run: [owner] }
+  parallel {
+    call nurse(patient: "Ana", room: 4, slow: 1) -> a: Said
+    call doctor(patient: "Ana", room: 4, slow: 1) -> b: Said
+  }
+  return [a.who, b.who]
+}
+
+test "both, side by side" {
+  run both() as owner
+  tool nurse takes 10s returns { who: "nurse" }
+  tool doctor takes 10s returns { who: "doctor" }
+  later 10s
+  expect result == ["nurse", "doctor"]
+}
+
+// a branch that fails: it fails the fork, unless it says otherwise
+workflow one_fails() -> Text {
+  access { run: [owner] }
+  parallel { call broken() -> a: Said } and { call look_doctor(slow: 5) -> b: Said }
+  return b.who
+}
+
+workflow one_way_fails() -> Text {
+  access { run: [owner] }
+  first = race isolated as lost {
+    call broken() -> a: Said
+    yield a.who
+  } or {
+    call look_doctor(slow: 1) -> b: Said
+    yield b.who
+  }
+  return "{first} {lost.len}"
+}
+
+test "one branch fails, and the fork with it" {
+  run one_fails() as owner
+  tool broken fails "404 not found"
+  tool look_doctor returns { who: "doctor" }
+  expect failed "404"
+}
+
+test "one way fails, and the other wins" {
+  run one_way_fails() as owner
+  tool broken fails "404 not found"
+  tool look_doctor returns { who: "doctor" }
+  expect result == "doctor 1"
+}

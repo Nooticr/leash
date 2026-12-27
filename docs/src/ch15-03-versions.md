@@ -15,7 +15,7 @@ itself when the program's policy says so.
 
 ## Every run keeps its version
 
-*Listing 15-5: a refund that waits ninety days for the parcel (refunds/main.leash)*
+*Listing 15-8: a refund that waits ninety days for the parcel (refunds/main.leash)*
 
 ```leash
 use roles { owner, support }
@@ -106,13 +106,16 @@ the run is on:
    values and inside the same blocks: a loop that has begun, the branch an
    `if` took, a workflow `ensure` that passed, the type of an output, the
    settings and hooks of every workflow it has entered, and everything
-   declared outside workflows (agents, tools, types). Everything not reached
-   yet is free to change.
+   declared outside workflows (agents, tools, types). A `let` that stands
+   before a step the run has played, or before the one it waits at, is the
+   same too: the steps after it are to read the value the run went on with.
+   What was said (`say`, `notify`) and a `wait` that is over may be worded
+   anew. Everything not reached yet is free to change.
 2. **What it waits for is there, and compatible.** At the same address, the
    same kind of step. For a question: the same role, the same name for the
    answer, the same kind of answer and, for a value, the same type down to
    its fields. For a `wait`: nothing more; its moment is on record and
-   stays.
+   stays. For a `wait for signal`: the same step, written the same way.
 3. **Whoever asks may.** With `--as`, the rule for stopping a run applies:
    whoever began it, a role that may run the workflow, or one that decides
    in it.
@@ -196,7 +199,7 @@ about, not left.
 The program says, in its `policy`, what is done with waiting runs when a new
 version is deployed:
 
-*Listing 15-6: waiting runs move by themselves, and the owner is told (refunds/main.leash)*
+*Listing 15-9: waiting runs move by themselves, and the owner is told (refunds/main.leash)*
 
 ```leash
 use roles { owner, support }
@@ -240,8 +243,8 @@ policy {
   the most cautious holds.
 
 The proof is the one `leash migrate` makes, and nothing weaker. A run moves
-by itself only if it waits at a question or a `wait` (a run cut short goes
-on from where it is) and only if its own version was kept. The policy line
+by itself only if it waits at a question, a `wait` or a signal (a run cut
+short goes on from where it is) and only if its own version was kept. The policy line
 itself is not part of what a run is compared on, so a program can adopt it
 and move its runs in the same deployment.
 
@@ -266,7 +269,7 @@ Runs are moved:
   from;
 - **when `leash versions migrate` is run.**
 
-Start the server on Listing 15-6:
+Start the server on Listing 15-9:
 
 ```bash
 leash serve . --port 7744 --runs runs
@@ -304,7 +307,7 @@ type VersionDeployed {
 
 `moved` counts the runs this deployment moved, `stayed` those still on an
 earlier version, `proposed` those waiting for the owner, and `reasons` says
-why each run stayed (twenty lines at most). `tell_the_owner` in Listing 15-6
+why each run stayed (twenty lines at most). `tell_the_owner` in Listing 15-9
 listens to it. The run it began said:
 
 ```text
@@ -348,6 +351,151 @@ moved b2: 0 step(s) already played are kept as they are, and everything it waits
 
 `--approve yes` approves every run that can move; `--run ID` one of them.
 Both work whatever the policy says: they are the owner moving the runs.
+
+## What a program says it is
+
+The plan is a fingerprint, made by the compiler: it says whether two programs do
+the same, and nothing a person could remember. The number you give a release is
+yours to write, with whatever else you want to find a run by later:
+
+*Listing 15-10: a program with a name, a version and tags (orders/main.leash)*
+
+```leash
+program shop.orders {
+  version:  "1.4.0"
+  title:    "Orders of the shop"
+  summary:  "What is ordered, paid and sent."
+  tags:     ["orders", "eu"]
+  metadata: { team: "payments", desk: 12, contacts: ["ana", "bo"] }
+}
+
+use roles { owner }
+
+workflow refund(order: Text) -> Text {
+  label: "Give the money back"
+  tags: ["money"]
+  metadata: { team: "refunds" }
+  return "refunded {order}"
+}
+
+test "it is refunded" {
+  run refund(order: "A7") as owner
+  expect result == "refunded A7"
+}
+```
+
+A run keeps these words as it began:
+
+```bash
+leash runs --tag money
+```
+
+`GET /runs?tag=money` does the same on a server. The run's trace has them as
+attributes (`leash.program.version`, `leash.tags`, `leash.metadata.team`), so
+that the tool you send traces to can add up what a team's runs cost. A `task`, a
+`call` and a `run` may say `metadata: { ... }` too, for a span of their own:
+`call charge(order: id) -> r: Receipt { metadata: { cost: "card fees" } }`.
+What `metadata` holds may be a list or a map in its turn. `leash doc` begins with the name,
+the version and the summary, and the description of an exposed workflow
+(OpenAPI, A2A, MCP) says the version, the title and the tags. `metadata` is for
+you: callers are not told it.
+
+None of it is in the plan. A run that waits goes on when only the version is
+new.
+
+A tag may have a key. A workflow's then stands in the place of the program's
+with the same one, and runs are found by the key alone too:
+
+*Listing 15-11: tags with keys, and a run that reads what it is (region/main.leash)*
+
+```leash
+program shop.orders {
+  leash:   "2.8"
+  version: "1.4.0"
+  tags:    { region: "eu", tier: "gold" }
+}
+
+use roles { owner }
+
+workflow ship(order: Text) -> Text {
+  tags: { region: "us" }
+  let me = this_run()
+  return "{order}, sent by {me.program ?? "nobody"} {me.version ?? ""} ({me.tags.join(", ")})"
+}
+
+test "it says who sent it" {
+  run ship(order: "A7") as owner
+  expect result == "A7, sent by shop.orders 1.4.0 (tier=gold, region=us)"
+}
+```
+
+```bash
+leash runs --tag region=us
+```
+
+`--tag region` lists the runs that have a region, whichever it is. `this_run()`
+gives the run's `id`, `workflow`, `started`, `program`, `version`, `tags`,
+`metadata`, `plan` and `leash`, as they were when it began: what to print at the
+foot of a report, or to send with a request.
+
+### What one step is for
+
+A task, a call and a run hold their `metadata:` in their own braces. Any other
+step has it said before it, with `with metadata { ... }`:
+
+*Listing 15-12: steps that say what they cost (desk/main.leash)*
+
+```leash
+use roles { owner, manager }
+
+workflow refund(order: Text, total: Int) -> Text {
+  access { run: [owner] }
+  with metadata { cost: "manager", rule: "R-7" }
+  ask manager -> ok: Bool { label: "Give it back?"  show: total }
+  if !ok { return "kept" }
+  with metadata { cost: "card fees" } for part in [1, 2] {
+    run transfer(order: order, part: part) -> sent
+    say "{sent}"
+  }
+  return "refunded {order}"
+}
+
+workflow transfer(order: Text, part: Int) -> Text {
+  access { run: [owner] }
+  return "{order}/{part}"
+}
+
+test "what it cost is on record" {
+  run refund(order: "A7", total: 40) as owner
+  answer ok with provide true as manager
+  expect event step.marked 2 times
+  expect result == "refunded A7"
+}
+```
+
+The question's facts are on the question's own span in the trace. Those of the
+loop are on the span of each `transfer` in it, as if every `run` said them: add
+up `leash.metadata.cost` in the tool you send traces to, and you know what a
+person's time cost and what the bank took. What a step says itself, nearer,
+wins over what the block around it says.
+
+The facts are written out: none is a value of the run. Like the rest of
+`metadata`, they are in no plan, so you can add them to a program whose runs
+are under way.
+
+### Which Leash it is written for
+
+`leash: "2.8"` says the version of Leash the program needs. A later one takes it,
+2.9 or 2.12 (what a later version refuses that an earlier one let pass is at the top of its part of the
+[changelog](https://github.com/nooticr/leash/blob/main/CHANGELOG.md)), and an earlier one refuses it in one line instead of twenty errors
+about words it does not know:
+
+```text
+main.leash:2: this program is written for Leash 2.9 or later, and this is Leash 2.8.0: `leash --version` says which is installed, and a later one is to be put in its place
+```
+
+Leash 3 will refuse it too, for what the program says may mean something else
+there. Run its tests with the new version, then write `leash: "3"`.
 
 ## Pruning versions
 

@@ -182,6 +182,29 @@ fn table() -> Vec<Entry> {
             vec![("text", text()), ("part", text())],
             Type::Bool,
         ),
+        // For a browser that follows a run it has no key to.
+        (
+            "pass",
+            "Make a pass to one run: a key that lets whoever has it look at the run for a few minutes, and nothing else. Give the run's id and the path of the endpoint it is looked at.",
+            vec![
+                ("run", text()),
+                ("at", text()),
+                ("minutes", opt(Type::Int)),
+            ],
+            Type::Text,
+        ),
+        // For whoever watches the server, not for a run.
+        (
+            "count",
+            "Add to a counter of the program, which the server shows on its metrics page. Give the counter's name, how much to add if it is not 1, and labels to tell one count from another.",
+            vec![
+                ("name", text()),
+                ("by", opt(Type::Int)),
+                ("labels", opt(Type::Map(Box::new(Type::Text)))),
+                ("describe", opt(Type::Text)),
+            ],
+            Type::Int,
+        ),
     ];
     // The web: `fetch_page`, `web_search`, `download_file` (`web.rs`).
     all.extend(crate::web::table());
@@ -261,9 +284,30 @@ pub fn endpoint(asked: &[String], line: usize) -> Result<Endpoint, String> {
             ..Default::default()
         };
         crate::code::refine(&mut c);
+        // Where what it names begins, and what it cannot leave: said by the
+        // program (`edit_file(folder: "work/{id}")`), never by an agent.
+        if in_a_folder(name) {
+            let folder = "folder".to_string();
+            let of = Type::Optional(Box::new(Type::Text));
+            c.inputs.push((folder.clone(), of));
+            c.optional.push(folder.clone());
+            c.own.push(folder);
+        }
+        if crate::code::NAMES.contains(&name.as_str()) {
+            use crate::reply::{ARGS, ENV, STDIN};
+            crate::reply::add(&mut c, &[ARGS, STDIN, ENV]);
+        }
+        if name == "start_process" {
+            crate::reply::add(&mut c, &[crate::reply::ENV]);
+        }
         e.contracts.push(c);
     }
     Ok(e)
+}
+
+/// Whether a tool works on files the program can keep to one folder.
+fn in_a_folder(name: &str) -> bool {
+    crate::files::NAMES.contains(&name) || crate::code::NAMES.contains(&name)
 }
 
 /// The answer of one of these tools, or None for a tool that is not one.
@@ -295,7 +339,16 @@ pub fn call_reading_in(
     sandbox: Option<&crate::ast::Sandbox>,
 ) -> Option<Result<Value, String>> {
     let name = full.strip_prefix(SET)?.strip_prefix('.')?;
-    if let Some(answer) = crate::files::call(name, args, root, writes) {
+    let folder = args["folder"].as_str().filter(|_| in_a_folder(name));
+    let within = match folder.map(|f| crate::files::folder(root, f, writes)) {
+        None => None,
+        Some(Ok(dir)) => Some(dir),
+        // In a test, what is not there is not made.
+        Some(Err(_)) if !writes && name == "file_exists" => return Some(Ok(json!(false))),
+        Some(Err(why)) => return Some(Err(why)),
+    };
+    let base = within.as_deref().or(root);
+    if let Some(answer) = crate::files::call(name, args, base, writes) {
         return Some(answer);
     }
     if let Some(answer) = crate::code::call(name, args, reads, root, writes, sandbox) {
@@ -335,6 +388,17 @@ pub fn call_reading_in(
             Ok(json!(kept.join(" ")))
         }
         "contains" => Ok(json!(text("text").contains(&text("part")))),
+        "pass" => {
+            let minutes = args["minutes"].as_i64();
+            crate::pass::call(&text("run"), &text("at"), minutes, writes).map(|p| json!(p))
+        }
+        // (A test counts in no server's name.)
+        "count" => {
+            let by = args["by"].as_i64().unwrap_or(1);
+            let help = args["describe"].as_str();
+            crate::serve_ops::count(&text("name"), by, &args["labels"], help, writes)
+                .map(|_| json!(by))
+        }
         _ => return None,
     })
 }

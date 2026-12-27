@@ -1,0 +1,45 @@
+// C5: somebody fills a form in the portal; if something is missing afterwards, it is asked of another person (1) or of a service (2).
+use roles { owner, applicant, specialist }
+type Claim { name: Text, iban: Text, amount: Money, doctor: Text? }
+type Known { doctor: Text }
+api registry { url: "http://127.0.0.1:21601"  tool doctor_of(name: Text) -> Known reads get "/doctors" "Who their doctor is." }
+
+workflow claim(by_service: Bool = false) -> Text {
+  expose "/claim" as applicant { open: yes  page: yes  limit: 60 per hour  wait: 10s }
+  access { run: [applicant, owner] }
+  ask applicant -> form: Claim { label: "Your claim"  ensure form.iban.is_iban else "that is no IBAN" }
+  // is more needed? that shows only now
+  let doctor = form.doctor
+  who = if doctor != none { yield doctor } else {
+    if by_service {
+      call doctor_of(name: form.name) -> k: Known? { within: 10s  on fail { skip } }
+      if k != none { yield k.doctor } else { ask specialist -> d1: Text { label: "Who is the doctor?"  show: form.name }  yield d1 }
+    } else {
+      ask specialist -> d2: Text { label: "Who is the doctor?"  show: form.name  else owner after 1d }
+      yield d2
+    }
+  }
+  return "{form.name}: {form.amount}, seen by {who}"
+}
+test "nothing is missing: nobody else is asked" {
+  run claim() as applicant
+  answer form with provide { name: "Ana", iban: "FR7630006000011234567890189", amount: 50 EUR, doctor: "Dr B" } as applicant
+  expect result == "Ana: 50.00 EUR, seen by Dr B"
+}
+test "1: another person" {
+  run claim() as applicant
+  answer form with provide { name: "Ana", iban: "FR7630006000011234567890189", amount: 50 EUR, doctor: none } as applicant
+  answer d2 with provide "Dr C" as specialist
+  expect result == "Ana: 50.00 EUR, seen by Dr C"
+}
+test "2: a service, and a person when it does not know" {
+  run claim(by_service: true) as applicant
+  answer form with provide { name: "Ana", iban: "FR7630006000011234567890189", amount: 50 EUR, doctor: none } as applicant
+  tool doctor_of returns { doctor: "Dr S" }
+  expect result.ends_with("Dr S")
+  run claim(by_service: true) as applicant
+  answer form with provide { name: "Bo", iban: "FR7630006000011234567890189", amount: 50 EUR, doctor: none } as applicant
+  tool doctor_of fails "404 not known"
+  answer d1 with provide "Dr P" as specialist
+  expect result.ends_with("Dr P")
+}

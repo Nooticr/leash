@@ -366,6 +366,27 @@ fn status_says_the_kind_of_each_failure_and_what_a_batch_gathered() {
         "{said}"
     );
     assert!(!said.contains("from run  at step"), "{said}");
+    // One that was asked for at an endpoint says which, and how.
+    for (more, line) in [
+        (json!({}), "begun by: a call of the endpoint /desk\n"),
+        (
+            json!({"mcp": {"client": "desktop"}}),
+            "begun by: a call of the endpoint /desk, over MCP (desktop)\n",
+        ),
+        (
+            json!({"a2a": {"message": "m1"}}),
+            "begun by: a call of the endpoint /desk, by another agent (A2A)\n",
+        ),
+    ] {
+        let mut first: Value = serde_json::from_str(&lines[0]).unwrap();
+        let mut origin = json!({"endpoint": "/desk"});
+        let more = more.as_object().unwrap().clone();
+        origin.as_object_mut().unwrap().extend(more);
+        first["data"]["origin"] = origin;
+        std::fs::write(d.join("e.jsonl"), format!("{first}\n")).unwrap();
+        let (_, said) = leash_in(&d, &["status", "e.jsonl", "--view", "lines"]);
+        assert!(said.contains(line), "{said}");
+    }
     assert!(
         said.contains("3 attempt(s) refused (2 auth, 1 output)"),
         "{said}"
@@ -714,4 +735,159 @@ eval "side by side" {{
         9,
         "{said}"
     );
+}
+
+/// A run played while a signal its `where` refuses lies in the inbox says
+/// what it waits for, and ends: it was played for that signal for ever.
+#[test]
+fn a_signal_that_is_refused_is_not_played_for_again() {
+    let d = scratch("refused-signal");
+    let src = r#"
+use roles { owner }
+signal esc: Text
+main() -> Text {
+  wait for signal esc where e == "right" timeout 1h -> e
+  return e ?? "none"
+}
+"#;
+    std::fs::write(d.join("main.leash"), src).unwrap();
+    let run = [
+        "run",
+        "main.leash",
+        "--as",
+        "owner",
+        "--journal",
+        "runs/a.jsonl",
+    ];
+    std::fs::create_dir_all(d.join("runs")).unwrap();
+    assert_eq!(leash_in(&d, &run).0, 2);
+    let before = events(&d.join("runs/a.jsonl")).len();
+    let sent = r#"{"id": "esc-1", "signal": "esc", "value": "wrong", "at": NOW, "by": "owner"}"#;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    std::fs::create_dir_all(d.join("runs/signals")).unwrap();
+    std::fs::write(
+        d.join("runs/signals/esc-1.json"),
+        sent.replace("NOW", &now.to_string()),
+    )
+    .unwrap();
+    let (code, said) = leash_in(&d, &run);
+    assert_eq!(code, 2, "{said}");
+    assert!(said.contains("waiting for signal esc"), "{said}");
+    assert_eq!(events(&d.join("runs/a.jsonl")).len(), before);
+}
+
+/// Every event is one line of the plain view, whatever was said in it, and a
+/// workflow is found by its name as other systems would write it.
+#[test]
+fn the_plain_view_is_a_line_for_each_event() {
+    let dir = scratch("lines");
+    std::fs::write(
+        dir.join("main.leash"),
+        r#"
+use roles { owner }
+workflow send_reminder() -> Text {
+  say "one\ntwo\r\nthree"
+  return "four\nfive"
+}
+"#,
+    )
+    .unwrap();
+    let args = ["run", ".", "--view", "lines", "--workflow", "send-reminder"];
+    let (code, said) = leash_in(&dir, &args);
+    assert_eq!(code, 0, "{said}");
+    let (events, result) = said.split_once("-- done").unwrap();
+    assert!(events.lines().all(|l| l.starts_with('#')), "{said}");
+    assert!(events.contains("one two  three"), "{said}");
+    assert!(result.contains(r#""four\nfive""#), "{said}");
+    let (code, said) = leash_in(&dir, &["run", ".", "--workflow", "send-remainder"]);
+    assert_eq!(code, 1, "{said}");
+    assert!(
+        said.contains("no workflow `send-remainder`. This program has: send_reminder"),
+        "{said}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A run that begins another and waits says that the other goes on by itself.
+#[test]
+fn a_run_that_waits_names_the_run_it_began() {
+    let dir = scratch("gone-off");
+    std::fs::write(
+        dir.join("main.leash"),
+        r#"
+use roles { owner }
+workflow other() -> Text {
+  ask owner -> ok: Approval { label: "Other?" }
+  return "x"
+}
+main() {
+  spawn other() -> began
+  ask owner -> ok: Approval { label: "Go on?" }
+}
+"#,
+    )
+    .unwrap();
+    let (code, said) = leash_in(&dir, &["run", ".", "--journal", "runs/a.jsonl"]);
+    assert_eq!(code, 2, "{said}");
+    assert!(
+        said.contains("goes on by itself, in a program of its own: `leash runs runs` shows it"),
+        "{said}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_step_that_is_a_workflow_goes_by_its_label() {
+    let d = scratch("label");
+    let src = r#"use roles { owner }
+workflow main() -> Text {
+  workflow clean_data(word: Text = "x") -> cleaned: Text {
+    label: "Clean data"
+    return word.upper
+  }
+  return cleaned
+}
+"#;
+    std::fs::write(d.join("main.leash"), src).unwrap();
+    let (code, said) = leash_in(&d, &["run", ".", "--journal", "r.jsonl"]);
+    assert_eq!(code, 0, "{said}");
+    let status = leash::status(&d.join("r.jsonl").to_string_lossy()).unwrap();
+    let steps = status["steps"].as_array().unwrap();
+    let labels: Vec<(&str, &Value)> = steps
+        .iter()
+        .map(|s| (s["path"].as_str().unwrap(), &s["label"]))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            ("main", &Value::Null),
+            ("main/clean_data", &json!("Clean data"))
+        ]
+    );
+}
+
+/// A `leash run .` that names no folder keeps what is between its runs here:
+/// the commands that show it look here too, unless there is a `runs`.
+#[test]
+fn what_a_plain_run_keeps_is_found_by_the_commands_that_show_it() {
+    let d = scratch("kept-here");
+    let src = r#"
+use roles { owner }
+notes desk { seen: Int = 0 }
+main() -> Int { note desk.seen += 1  return desk.seen }
+"#;
+    std::fs::write(d.join("main.leash"), src).unwrap();
+    let (code, said) = leash_in(&d, &["run", ".", "--quiet", "yes"]);
+    assert_eq!((code, said.trim()), (0, "1"), "{said}");
+    let (code, said) = leash_in(&d, &["notes", "."]);
+    assert!(code == 0 && said.contains("seen"), "{said}");
+    // With a folder of runs that keeps something, that one is meant.
+    let (code, said) = leash_in(&d, &["run", ".", "--runs", "runs", "--quiet", "yes"]);
+    assert_eq!((code, said.trim()), (0, "1"), "{said}");
+    std::fs::write(d.join("board.json"), "{}").unwrap();
+    let (code, said) = leash_in(&d, &["notes", "."]);
+    assert!(code == 0 && said.contains("seen"), "{said}");
 }

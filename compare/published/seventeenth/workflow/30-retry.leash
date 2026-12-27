@@ -1,0 +1,52 @@
+use roles { owner }
+api shop {
+  url: "http://127.0.0.1:21301"
+  tries: 1
+  tool get_it() -> Json get "/flaky" "Something that fails now and then."
+}
+/// exponential, with a ceiling, jitter, a count, a time for each try, and a condition
+workflow expo() -> Json {
+  call get_it() -> x: Json {
+    within: 5s
+    on fail when failure_status == "503" { retry 4 backoff 1s by 3 up to 5s jitter }
+    on fail { abort }
+  }
+  return x
+}
+/// constant
+workflow constant() -> Json {
+  call get_it() -> x: Json { on fail { retry 4 backoff 1s by 1 } }
+  return x
+}
+/// a limit for all the tries together: a race
+workflow limited() -> Json {
+  x = race {
+    call get_it() -> y: Json { on fail transient { retry unlimited backoff 1s by 1 } }
+    yield y
+  } or {
+    wait 10s
+    fail "no answer in 10 seconds"
+  }
+  return x
+}
+test "the third time" {
+  run expo() as owner
+  tool get_it fails "503 busy" then fails "503 busy" then returns { n: 3 }
+  expect result == { n: 3 }
+}
+test "five tries, and no more" {
+  run expo() as owner
+  tool get_it fails "503 busy" then fails "503 busy" then fails "503 busy" then fails "503 busy" then fails "503 busy" then returns { n: 3 }
+  expect failed
+}
+test "another error is not tried again" {
+  run expo() as owner
+  tool get_it fails "404 none" then returns { n: 3 }
+  expect failed "404"
+}
+test "ten seconds in all" {
+  run limited() as owner
+  tool get_it fails "503 busy"
+  later 11s
+  expect failed "no answer in 10 seconds"
+}

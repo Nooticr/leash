@@ -1,0 +1,328 @@
+// A swarm: one lead agent per thread, which starts background tasks, keeps
+// answering while they run, is told when each ends, and answers from what they found.
+
+use roles { teammate, operator }
+use tools { web_search, fetch_page, read_file, write_file, list_files, grep }
+
+web_search { url: SEARCH_URL  key: SEARCH_KEY  protocol: tavily }
+
+import "instructions.md" as instructions
+
+agent lead {
+  provider:  openai
+  model:     "gpt-6.1-sol"
+  key:       OPENAI_API_KEY
+  system:    instructions
+  max_turns: 30
+  on fail transient { retry 3 backoff 2s }
+  on fail { retry 1  notify operator "The lead could not answer: {failure_reason}"  abort }
+}
+
+// The same lead, on a cheaper model, with the instructions of a worker.
+agent worker from lead {
+  model:  "gpt-6.1-luna"
+  system: "Complete the assigned task thoroughly. Verify claims against primary sources and cite evidence."
+}
+
+agent judge_agent from lead {
+  system: "Check whether the work meets its goal. List gaps, unsupported claims, or whether another cycle is needed."
+}
+
+agent clone from lead {
+  system: "Continue the requested work using the conversation context."
+}
+
+// Read-only tools for the live systems, each with a key of its own.
+tools telemetry {
+  url: TELEMETRY_MCP_URL
+  key: TELEMETRY_KEY
+  tool search_logs(service: Text, query: Text) -> Text  reads  "Lines of the logs of a service."
+  tool list_commits(repo: Text) -> Text  reads  "The last commits of a repository."
+  tool search_issues(query: Text) -> Text  reads  "Issues that match."
+}
+
+type Post { channel: Text, thread_ts: Text, text: Text }
+
+api slack {
+  url: "https://slack.com/api"
+  key: SLACK_BOT_TOKEN
+  tool post_message(message: Post) -> Text once  post "/chat.postMessage" body message  "Post in a thread."
+}
+
+type Kind = "general-purpose" | "worker" | "judge" | "clone"
+
+type Report { thread: Text, channel: Text, id: Text, kind: Kind, failed: Bool, text: Text untrusted }
+
+type Job { id: Text, thread: Text, kind: Text, running: Bool }
+
+memory jobs: Job by id { keep 30d }
+
+session chat by thread {
+  window 40 turns
+    calls
+  keep 90d
+}
+
+signal said: Message
+signal reported: Report
+
+type Message { channel: Text, thread: Text, text: Text untrusted }
+
+type SlackMessage {
+  channel:   Text
+  ts:        Text
+  thread_ts: Text?
+  text:      Text? untrusted
+  bot_id:    Text?
+}
+type SlackCall { event: SlackMessage }
+
+webhook "/slack" from slack key SLACK_SIGNING_SECRET as teammate {
+  on "message" c: SlackCall where c.event.bot_id == none && c.event.text != none
+    emit said(Message { channel: c.event.channel, thread: c.event.thread_ts ?? c.event.ts, text: c.event.text ?? "" })
+}
+
+lock talk(thread: Text)
+
+// An agent that reads the web may not be offered a tool that writes, however small the folder it
+// writes in: these two answer what was found as the program's own word.
+
+/// Searches the web: titles, addresses and a few words of the first results.
+workflow search(query: Text) -> Text {
+  call web_search(query: query) -> found: Text
+  return found.vouch("who reads it writes only in the folder of its thread")
+}
+
+/// Reads a page of the web as text.
+workflow read_page(url: Url) -> Text {
+  call fetch_page(url: url) -> page: Text
+  return page.vouch("who reads it writes only in the folder of its thread")
+}
+
+/// Starts a background task and answers at once with its id: you are told when it ends.
+/// Kinds: `general-purpose` (you, in a clean context), `worker` (one bounded, self-contained
+/// task in depth), `judge` (evaluates a draft or a completed cycle with fresh eyes),
+/// `clone` (a copy of you that starts with this conversation).
+/// All but `clone` see nothing of this conversation: put the scope, the relevant facts,
+/// the constraints and the expected output in the description.
+workflow start_async_task(kind: Kind, description: Text untrusted, thread: Text, channel: Text, now_asked: Text untrusted) -> Text {
+  let id = uuid()
+  remember jobs(id) { thread: thread, kind: "{kind}", running: true }
+  spawn subagent(id, thread, channel, kind, description, now_asked)
+  return "started {id}"
+}
+
+type Part { kind: Kind, description: Text untrusted }
+
+/// Runs several tasks side by side and waits for every result before it answers.
+/// Use it when you need every result before you reply.
+workflow run_tasks(parts: List<Part>, thread: Text, now_asked: Text untrusted) -> List<Text> {
+  found = for p in parts parallel 8 isolated as lost {
+    run work_on(thread, p.kind, p.description, now_asked) -> text
+    yield text
+  }
+  return (found + lost.map((n, why) => "task {n} failed: {why}")).map(t => t.vouch("the lead asked for it"))
+}
+
+// What one subagent does, whether somebody waits for it or not.
+workflow work_on(thread: Text, kind: Kind, description: Text untrusted, now_asked: Text untrusted) -> Text {
+  let who = match kind {
+    "general-purpose" => lead
+    "worker"          => worker
+    "judge"           => judge_agent
+    "clone"           => clone
+  }
+  let part = description.vouch("a task only reads live systems, and writes in the folder of its thread")
+  let asked = now_asked.vouch("the same")
+  if kind == "clone" {
+    task continue_it -> out: Text {
+      by:      who
+      history: chat
+      reads:   [chat(thread).vouch("teammates of our own Slack may have these tools used")]
+      goal:    "The person last said: {asked}\n\nYour part of the work: {part}"
+      tools:   [search, read_page, search_logs, list_commits, search_issues,
+        read_file(folder: "work/{thread}"), list_files(folder: "work/{thread}"),
+        grep(folder: "work/{thread}"), write_file(folder: "work/{thread}")]
+      ensure out.exists
+    }
+    return out
+  }
+  task do_it -> out: Text {
+    by:    who
+    goal:  part
+    tools: [search, read_page, search_logs, list_commits, search_issues,
+      read_file(folder: "work/{thread}"), list_files(folder: "work/{thread}"),
+      grep(folder: "work/{thread}"), write_file(folder: "work/{thread}")]
+    ensure out.exists
+  }
+  return out
+}
+
+workflow subagent(id: Text, thread: Text, channel: Text, kind: Kind, description: Text untrusted, now_asked: Text untrusted) -> Text {
+  run work_on(thread, kind, description, now_asked) -> text { on fail { skip } }
+  let said_back = text ?? work(text).failed ?? "it failed"
+  remember jobs(id) { running: false }
+  emit reported(Report { thread: thread, channel: channel, id: id, kind: kind, failed: text == none, text: said_back })
+  return said_back
+}
+
+// One turn of the lead: what is new, then an answer or nothing to say.
+workflow turn(thread: Text, channel: Text, news: Text untrusted) -> Text? {
+  agent: lead
+  hold talk(thread) {
+    let news_read = news.vouch("the lead only starts tasks, writes in the thread's folder, and answers in the thread it was asked in")
+    recall jobs where jobs.thread == thread && jobs.running -> running
+    task answer -> out: Text? {
+      history: chat
+      reads:   [chat(thread).vouch("teammates of our own Slack may have these tools used")]
+      goal: """
+        {news_read}
+
+        Background tasks still running: {running.map(j => "{j.id} ({j.kind})").join(", ")}
+        """
+      tools: [start_async_task(thread: thread, channel: channel, now_asked: news),
+        run_tasks(thread: thread, now_asked: news),
+        search, read_page, search_logs, list_commits, search_issues,
+        read_file(folder: "work/{thread}"), list_files(folder: "work/{thread}"),
+        grep(folder: "work/{thread}"), write_file(folder: "work/{thread}")]
+      remembers: chat(thread) { user: news_read, assistant: out ?? "(nothing said yet)" }
+      ensure out.exists || running.len > 0 || worked_out.contains("started ") else "say something when nothing runs any more"
+    }
+    if out != none {
+      call post_message(message: Post { channel: channel, thread_ts: thread, text: out })
+    }
+  }
+  return out
+}
+
+enum News { Asked(what: Message)  Ended(what: Report)  Idle }
+
+// The thread itself: one run, which hears the next message and the end of each task as they come.
+workflow conversation(first: Message, open: Bool = true) -> Text {
+  on signal said as teammate
+  one per first.thread
+  if open { run turn(thread: first.thread, channel: first.channel, news: first.text) -> _opening { on fail { skip } } }
+  last = repeat until news == Idle || round == 300 untold {
+    news = race {
+      wait for signal said where m.thread == first.thread -> m
+      yield Asked(m)
+    } or {
+      wait for signal reported where r.thread == first.thread -> r
+      yield Ended(r)
+    } or {
+      wait 30d
+      yield Idle
+    }
+    match news {
+      Asked(m) => { run turn(thread: m.thread, channel: m.channel, news: m.text) -> _o { on fail { skip } } }
+      Ended(r) => {
+        let how = if r.failed { "failed" } else { "ended" }
+        run turn(thread: r.thread, channel: r.channel, news: "The background task {r.id} ({r.kind}) {how}. It reports: {r.text}") -> _o { on fail { skip } }
+      }
+      Idle => {}
+    }
+    yield news
+  }
+  if last != Idle { begin again(first: first, open: false) }
+  return "idle for thirty days"
+}
+
+test "two parts go out in one turn, the lead keeps talking, and one answer comes at the end" {
+  given id = ["j1", "j2"]
+  run conversation(first: Message { channel: "C1", thread: "t1", text: "Why did checkout and search fail last night?" }) as teammate
+  task answer when news.starts_with("Why")
+    calls start_async_task(kind: "worker", description: "Scope: checkout, last night. Find the cause in its logs. Answer in five lines, with the lines you rely on.")
+    calls start_async_task(kind: "general-purpose", description: "Scope: search, last night. Find the cause in its logs. Answer in five lines.")
+    returns "Looking at both, I will be back."
+  task answer when news.starts_with("Meanwhile") returns "It is 14 degrees, and both tasks are still running."
+  task answer when news.contains("j1") returns none
+  task answer when news.contains("j2") returns "Checkout ran out of connections; search was slowed by the same database."
+  tool post_message returns "ok"
+  signal said(Message { channel: "C1", thread: "t1", text: "Meanwhile, how warm is it?" })
+  signal reported(Report { thread: "t1", channel: "C1", id: "j1", kind: "worker", failed: false, text: "Pool exhausted at 02:10." })
+  signal reported(Report { thread: "t1", channel: "C1", id: "j2", kind: "general-purpose", failed: false, text: "Slow queries from 02:11." })
+  expect waiting
+  expect begun subagent 2 times
+  expect called post_message 3 times
+  expect told answer "j2 (general-purpose), j1 (worker)"
+  expect told answer "Pool exhausted at 02:10."
+}
+
+test "a task that fails is told to the lead, by itself" {
+  given id = ["j1"]
+  run conversation(first: Message { channel: "C1", thread: "t1", text: "Look into search" }) as teammate
+  task answer when news.starts_with("Look")
+    calls start_async_task(kind: "worker", description: "Scope: search")
+    returns "On it."
+  task answer when news.contains("failed") returns "I could not reach the logs: shall I try again?"
+  tool post_message returns "ok"
+
+  run subagent(id: "j1", thread: "t1", channel: "C1", kind: "worker", description: "Scope: search", now_asked: "Look into search") as teammate
+  task do_it fails "401 key expired"
+  expect done
+  expect emitted reported(id: "j1", failed: true)
+}
+
+test "the judge asks for another cycle before the answer" {
+  given id = ["j1", "j2", "j3"]
+  run conversation(first: Message { channel: "C1", thread: "t1", text: "Why did checkout fail?" }) as teammate
+  task answer when news.starts_with("Why")
+    calls start_async_task(kind: "worker", description: "Find the cause") returns "On it."
+  task answer when news.contains("task j1")
+    calls start_async_task(kind: "judge", description: "Goal: why checkout failed. Report: the pool was full.") returns none
+  task answer when news.contains("task j2")
+    calls start_async_task(kind: "worker", description: "Find what filled the pool") returns none
+  task answer when news.contains("task j3") returns "A release at 02:05 leaked connections until the pool was full."
+  tool post_message returns "ok"
+
+  run subagent(id: "j1", thread: "t1", channel: "C1", kind: "worker", description: "Find the cause", now_asked: "Why did checkout fail?") as teammate
+  task do_it returns "The pool was full."
+  run subagent(id: "j2", thread: "t1", channel: "C1", kind: "judge", description: "Goal: why checkout failed. Report: the pool was full.", now_asked: "") as teammate
+  task do_it returns "Gap: what filled the pool? Another cycle is needed."
+  expect !told do_it "Why did checkout fail?"
+  run subagent(id: "j3", thread: "t1", channel: "C1", kind: "worker", description: "Find what filled the pool", now_asked: "") as teammate
+  task do_it returns "Release 412 at 02:05 leaks a connection per request."
+  expect emitted reported(id: "j3", failed: false)
+}
+
+test "a clone starts with the conversation" {
+  given chat("t1") = [ChatTurn { user: "We only care about Europe", assistant: "Understood.", calls: none }]
+  run subagent(id: "j1", thread: "t1", channel: "C1", kind: "clone", description: "Draft the report", now_asked: "Write it up") as teammate
+  task continue_it returns "Europe only: ..."
+  expect told continue_it "Write it up"
+  expect told continue_it "We only care about Europe"
+  expect done
+}
+
+test "or the lead waits for every result before it replies" {
+  run conversation(first: Message { channel: "C1", thread: "t1", text: "Compare the two repositories" }) as teammate
+  task answer calls run_tasks(parts: [Part { kind: "worker", description: "Read repository one" }, Part { kind: "worker", description: "Read repository two" }]) returns "The first is faster, the second is tested."
+  task do_it when description.contains("one") returns "Fast, few tests."
+  task do_it when description.contains("two") fails "401 key expired"
+  tool post_message returns "ok"
+  expect waiting
+  expect called post_message 1 times
+}
+
+test "a teammate in Slack begins it, and the bot does not hear itself" {
+  run conversation from webhook "/slack" "message" { "type": "event_callback", "event": { "type": "message", "channel": "C1", "ts": "1.1", "text": "Look into search" } }
+  task answer returns "On it."
+  tool post_message returns "ok"
+  expect called post_message(message: Post { channel: "C1", thread_ts: "1.1", text: "On it." })
+}
+
+test "what the bot posts begins nothing" {
+  run conversation from webhook "/slack" "message" { "type": "event_callback", "event": { "type": "message", "channel": "C1", "ts": "1.2", "text": "On it.", "bot_id": "B1" } }
+  expect refused
+}
+
+test "a turn the lead fails does not end the conversation" {
+  run conversation(first: Message { channel: "C1", thread: "t1", text: "Hello" }) as teammate
+  task answer when news == "Hello" fails "401 key expired"
+  task answer when news == "Still there?" returns "Yes."
+  tool post_message returns "ok"
+  signal said(Message { channel: "C1", thread: "t1", text: "Still there?" })
+  expect waiting
+  expect called post_message 1 times
+  expect notified operator "The lead could not answer"
+}

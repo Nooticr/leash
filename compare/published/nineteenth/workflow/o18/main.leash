@@ -1,0 +1,44 @@
+// O18: events said to other programs, with all that CloudEvents says of one.
+use roles { owner, robot }
+
+type Client { firstName: Text, lastName: Text }
+type Item { breed: Text, quantity: Int }
+type Placed { client: Client, items: List<Item> }
+
+signal order_placed: Placed
+signal label_made: Text
+signal parcel_seen: Text
+
+events petstore {                                   // over HTTP
+  url:    "http://127.0.0.1:22202"
+  key:    BUS_KEY
+  source: "https://petstore.com"
+  ids:    own
+  send order_placed as "com.petstore.order.placed.v1" to "/events"
+  send label_made as "com.petstore.label.v1" to "/events"
+}
+
+
+workflow place(lastName: Text = "de Vil", again: Bool = false) -> Text {
+  access { run: [owner] }
+  let o = Placed { client: { firstName: "Cruella", lastName: lastName }, items: [{ breed: "dalmatian", quantity: 101 }] }
+  emit order_placed(o)
+  // every attribute of the event, worked out by the run
+  emit order_placed(o) {
+    id:      "order-{o.items.first?.quantity}"
+    type:    "com.petstore.order.placed.v2"
+    subject: "orders/{lastName}"
+    source:  "https://petstore.com/{lastName.lower.replace(" ", "-")}"
+    time:    "2027-01-04T09:00:00Z"
+    attributes: Map { "dataschema": "https://petstore.com/order.json", "region": "eu" }
+  }
+  emit label_made("<label/>") { attributes: Map { "datacontenttype": "application/xml" } }
+  return "said"
+}
+
+test "both are said" {
+  run place() as owner
+  expect emitted order_placed 2 times
+  expect emitted label_made
+  expect done
+}

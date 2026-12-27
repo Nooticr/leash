@@ -1,0 +1,48 @@
+// The page's datastore: a collection `user_profiles` with a schema, in Postgres over TLS with certificates of
+// both sides, in SQLite for development, or in the engine's own memory, which needs no database.
+use roles { owner }
+
+type Theme = "dark" | "light"
+type Preferences { theme: Theme, language: Text }
+type UserProfile { user_id: Int, name: Text, email: Text, preferences: Preferences }
+
+db profiles {
+  url: PROFILES_DB
+  kind: sqlite
+  tenant: none
+  timeout: 5s
+  tool by_language(language: Text) -> List<UserProfile>
+    sql "select user_id, name, email, preferences from user_profiles where preferences->>'language' = {language} order by user_id limit 100"
+    "The users of a language"
+  tool get(id: Int) -> UserProfile? sql "select user_id, name, email, preferences from user_profiles where user_id = {id}" "One user"
+  tool add(id: Int, name: Text, email: Text, preferences: Json) -> Int once by id
+    sql "insert into user_profiles (user_id, name, email, preferences) values ({id}, {name}, {email}, {preferences})" "Adds a user"
+  tool drop_user(id: Int) -> Int acts sql "delete from user_profiles where user_id = {id}" "Removes a user"
+}
+
+// InMemoryCollectionDatastore: the engine's own store, held to the type
+type Kept { user_id: Int, name: Text, email: Text, theme: Theme?, language: Text }
+memory profile: Kept by user_id { keep 30d }
+
+main(id: Int = 1) -> List<UserProfile> {
+  access { run: [owner] }
+  call add(id: id, name: "Ana", email: "ana@example.com", preferences: { theme: "dark", language: "fr" }) -> n: Int
+  call by_language(language: "fr") -> found: List<UserProfile>
+  return found
+}
+workflow broken() -> UserProfile? { call get(id: 99) -> p: UserProfile?  return p }
+
+workflow in_memory(id: Int = 1) -> List<Kept> {
+  access { run: [owner] }
+  remember profile(id) { name: "Ana", email: "ana@example.com", theme: "dark", language: "fr" }
+  recall profile where profile.language == "fr" top 50 -> all
+  return all
+}
+
+test "the schema holds what comes back" {
+  run main() as owner
+  tool add returns 1
+  tool by_language returns [UserProfile { user_id: 1, name: "Ana", email: "a@b.c", preferences: Preferences { theme: "dark", language: "fr" } }]
+  expect result.first?.preferences.theme == "dark"
+}
+test "in memory" { run in_memory() as owner  expect result.len == 1 }

@@ -1,0 +1,41 @@
+// A3, the tool server: a program of its own, with its runtime, its subagent, its tools, its retries.
+use roles { caller, owner }
+use tools { run_python }
+
+agent analyst {
+  provider: anthropic  model: "claude-sonnet-5-5"  key: ANTHROPIC_API_KEY
+  on fail { retry 2  notify owner "An analysis failed"  abort }
+}
+
+type Done { job: Text, mean: Number, says: Text }
+
+policy { egress allow ["http://127.0.0.1"] }
+
+api callbacks { tool give_back(to: Url, d: Done) -> Text once post "{to}" body d "Tells whoever asked that it is done." }
+
+/// Computes over a list of figures, in a sandbox, and says what they show.
+workflow analyse(job: Text, figures: List<Number>, question: Text, tell: Url?) -> Done {
+  expose "/analyse" as caller { key: ANALYST_KEY  wait: 1m  limit: 100 per hour  mcp: yes }
+  access { run: [caller, owner]  decide: [owner] }
+  agent: analyst
+  let mean = figures.sum / figures.len
+  task compute -> d: Done {
+    goal: "With run_python, work out what answers \"{question}\" from the figures {figures.join(", ")}. The job is {job}."
+    tools: [run_python]
+    ensure d.job == job
+    ensure (d.mean - mean).abs < 0.01  else "the mean is not that of the figures"
+    ensure d.says.words <= 60
+  }
+  if tell != none { call give_back(to: tell, d: d) -> heard: Text { on fail transient { retry 8 backoff 2s  notify owner "{job}: nobody answers"  abort } } }
+  return d
+}
+
+test "the subagent computes, is refused a wrong mean, and tells who asked" {
+  run analyse(job: "j-1", figures: [1.0, 2.0, 6.0], question: "What is typical?", tell: "http://127.0.0.1/done") as caller
+  task compute calls run_python(code: "print((1+2+6)/3)") returns { job: "j-1", mean: 4.0, says: "Four a day." }
+    then returns { job: "j-1", mean: 3.0, says: "Three a day." }
+  tool run_python returns "3.0"
+  tool give_back returns "ok"
+  expect event ensure.failed in compute
+  expect called give_back(d: { job: "j-1", mean: 3.0, says: "Three a day." })
+}

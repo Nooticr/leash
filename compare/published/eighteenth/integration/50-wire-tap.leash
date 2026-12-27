@@ -1,0 +1,83 @@
+use roles { owner, clerk }
+
+// E50 Wire Tap
+
+type Order { id: Text, sku: Text, count: Int }
+
+// (a) on a point-to-point channel: a queue in, the main queue and a second one out.
+queue incoming: Order by id
+queue orders:   Order by id
+queue tapped:   Order by id
+
+workflow tap() -> Int {
+  on ready incoming as clerk
+  n = for o in incoming.ready limit 100 {
+    together {
+      add orders o priority o.priority
+      add tapped o
+      close incoming o done
+    }
+    yield o.id
+  }
+  return n.len
+}
+workflow pack() -> List<Text> {
+  on ready orders as clerk
+  done = for o in orders.ready { close orders o done  yield "{o.id} {o.sku} {o.count} {o.priority}" }
+  return done
+}
+/// What looks at the copies: that it fails harms nobody.
+workflow inspect() -> Text {
+  on ready tapped as clerk
+  on fail { notify owner "the inspection has a problem"  abort }
+  for o in tapped.ready { ensure o.count < 100 else "a strange order: {o.id}"  close tapped o done }
+  return "fine"
+}
+
+// (b) on a channel that is a signal: one more listener, or one more address, and nothing that is there changes.
+signal placed: Order
+workflow ship(o: Order) -> Text { on signal placed as clerk  return "shipped {o.id}" }
+workflow look(o: Order) -> Text { on signal placed as clerk  return "looked at {o.id}" }
+events tap_out { url: TAP_URL  source: "https://shop.example"  send placed }
+workflow place(o: Order) -> Text { emit placed(o) { id: o.id }  return o.id }
+
+// (c) between two systems that know nothing of it: what is posted goes on as it came, and a copy beside it.
+signal seen: Json
+api next { url: MAIN_URL  tries: 1  tool pass_on(body: Json) -> HttpReply once post "/main" body body "The channel itself." }
+api side { url: TAP_URL   tries: 1  tool copy_of(body: Json) -> Text once post "/copy" body body "The second channel." }
+workflow in_between(body: Json) -> HttpReply {
+  route post "/orders" as clerk { open: yes  body: body }
+  emit seen(body)
+  call pass_on(body: body) -> r: HttpReply
+  return r
+}
+workflow copy(b: Json) -> Text {
+  on signal seen as clerk
+  call copy_of(body: b) -> r: Text
+  return r
+}
+
+test "both have it, unchanged" {
+  given queue incoming has [{ id: "1", sku: "lamp", count: 2, priority: "high" }, { id: "2", sku: "mug", count: 500 }]
+  run tap() as clerk
+  expect result == 2
+  expect orders.map(o => o.id) == ["1", "2"]
+  expect tapped.map(o => o.count) == [2, 500]
+  expect orders.first.priority == "high"
+  expect incoming.filter(o => o.state == "done").len == 2
+}
+test "the main channel goes on, though who looks at the copies stumbles" {
+  given queue incoming has [{ id: "2", sku: "mug", count: 500 }]
+  run tap() as clerk
+  run inspect() as clerk
+  expect failed "strange"
+  run pack() as clerk
+  expect result == ["2 mug 500 normal"]
+}
+test "between two systems: the answer is the one of the main channel" {
+  run in_between(body: { id: 7, deep: [1, { x: none }] }) as clerk
+  tool pass_on returns HttpReply { status: 201, body: "taken" }
+  expect result.status == 201
+  expect called pass_on(body: { id: 7, deep: [1, { x: none }] })
+  expect emitted seen 1 times
+}

@@ -812,9 +812,10 @@ fn yes_and_from_now_on() {
     ));
     let id = asks(&j)[0]["data"]["id"].as_str().unwrap().to_string();
     // Only who is asked, and only within the ceiling.
-    assert!(
-        leash::autonomy::answer_always(&p.file, &board, &j, &id, "approve", None, "clerk").is_err()
-    );
+    assert!(leash::autonomy::answer_always(
+        &p.file, &board, &j, &id, "approve", None, "clerk", false
+    )
+    .is_err());
     let err = leash::autonomy::answer_always(
         &p.file,
         &board,
@@ -823,6 +824,7 @@ fn yes_and_from_now_on() {
         "approve",
         Some("cents <= 100"),
         "owner",
+        false,
     )
     .unwrap_err();
     assert!(
@@ -837,6 +839,7 @@ fn yes_and_from_now_on() {
         "approve",
         Some("cents <= 20000"),
         "owner",
+        false,
     )
     .unwrap();
     assert_eq!(done["version"], 1);
@@ -865,15 +868,17 @@ fn yes_and_from_now_on() {
     ));
     let id = asks(&j)[0]["data"]["id"].as_str().unwrap().to_string();
     // Beyond the ceiling: refused, said why, and the question still open.
-    let err = leash::autonomy::answer_always(&p.file, &board, &j, &id, "approve", None, "owner")
-        .unwrap_err();
+    let err =
+        leash::autonomy::answer_always(&p.file, &board, &j, &id, "approve", None, "owner", false)
+            .unwrap_err();
     assert!(
         err.contains("up to `ask owner` at most") && err.contains("Answer without `always`"),
         "{err}"
     );
     assert_eq!(asks(&j).len(), 1);
     // The opposite: no, and never again for calls like it.
-    leash::autonomy::answer_always(&p.file, &board, &j, &id, "reject", None, "owner").unwrap();
+    leash::autonomy::answer_always(&p.file, &board, &j, &id, "reject", None, "owner", false)
+        .unwrap();
     assert!(matches!(
         at.play(&p, &shop, &j, "main", 30000),
         Outcome::Failed(_)
@@ -897,8 +902,9 @@ fn yes_and_from_now_on() {
         at.play(&p, &shop, &j, "parked", 100),
         Outcome::Waiting
     ));
-    let err = leash::autonomy::answer_always(&p.file, &board, &j, "1.1", "approve", None, "owner")
-        .unwrap_err();
+    let err =
+        leash::autonomy::answer_always(&p.file, &board, &j, "1.1", "approve", None, "owner", false)
+            .unwrap_err();
     assert!(err.contains("not asked by a rule"), "{err}");
 }
 
@@ -1015,4 +1021,274 @@ fn an_agent_proposes_and_a_person_decides() {
         1
     );
     audited(&p, &j);
+}
+
+/// Two mails of one run, asked for by a clerk who may say yes to all of a
+/// run's, and by an owner who may say it for good.
+const MAILS: &str = r#"
+use roles { owner, clerk }
+api desk {
+  url: "http://desk.invalid"
+  tool send(to: Text, cents: Int) -> Text  once post "/mail" "Sends a mail."
+}
+policy {
+  rule mails for desk.send {
+    never when cents > 5000
+    ask clerk otherwise, refused skip "Go on without it"
+    clerk may change it up to auto in one run when cents <= 1000
+    owner may change it up to auto when cents <= 5000
+  }
+}
+workflow two(first: Int = 10, second: Int = 20) -> Text {
+  access { run: [owner, clerk]  decide: [owner, clerk] }
+  on fail { notify owner "no mail"  abort }
+  call send(to: "ana", cents: first) -> one: Text
+  call send(to: "bo", cents: second) -> two: Text
+  return "{one} {two}"
+}
+"#;
+
+#[test]
+fn yes_for_the_rest_of_this_run() {
+    let src = format!(
+        "{MAILS}{}",
+        r#"
+test "one yes for both" {
+  run two() as clerk
+  tool send returns "sent"
+  answer one with approve always this run
+  expect done
+  expect rule mails auto
+}
+test "the second is past what the clerk may say for the run" {
+  run two(second: 3000) as clerk
+  tool send returns "sent"
+  answer one with approve always this run
+  expect waiting
+}
+test "a condition of the clerk's own" {
+  run two(second: 200) as clerk
+  tool send returns "sent"
+  answer one with approve always this run when cents <= 100
+  answer two with approve
+  expect done
+}
+test "never is not a question" {
+  run two(second: 9000) as clerk
+  tool send returns "sent"
+  answer one with approve always this run
+  expect failed "does not allow"
+}
+test "not for good" {
+  run two() as clerk
+  tool send returns "sent"
+  answer one with approve always
+  expect done
+}
+"#
+    );
+    let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = p.test();
+    for r in &reports[..4] {
+        assert!(r.failures.is_empty(), "{:?}", r.failures);
+    }
+    // The clerk's line is for one run: the message says how to say that.
+    let said = reports[4].failures.join(" ");
+    assert!(
+        said.contains("`--always run`") && said.contains("up to `auto` in one run"),
+        "{said}"
+    );
+}
+
+#[test]
+fn what_is_said_for_one_run_is_on_no_board() {
+    let at = place("this_run");
+    let p = at.write(MAILS);
+    let board = at.board();
+    let shop = Shop::default();
+    let j = at.journal();
+    let play = |j: &str| {
+        let engine = Engine::new(&p, shop.clone()).journal(j).board(at.board());
+        let run = engine.run(Some("two"), &json!({}), &json!({}), "owner");
+        run.unwrap_or_else(|e| panic!("{e}")).outcome
+    };
+    assert!(matches!(play(&j), Outcome::Waiting));
+    let ask = &asks(&j)[0]["data"];
+    // The question says how far a yes of its roles may go.
+    assert_eq!(ask["context"]["always"], "run", "{ask}");
+    assert!(ask["message"].as_str().unwrap().contains("for this run"));
+    let id = ask["id"].as_str().unwrap();
+    let say = |j: &str, id: &str, this_run| {
+        leash::autonomy::answer_always(&p.file, &board, j, id, "approve", None, "clerk", this_run)
+    };
+    assert!(say(&j, id, false).is_err());
+    let done = say(&j, id, true).unwrap();
+    assert_eq!(done["to"], "auto for calls under `otherwise`");
+    assert!(matches!(play(&j), Outcome::Done(_)));
+    let used = applied(&j);
+    assert_eq!(
+        (&used[0]["level"], &used[1]["level"]),
+        (&json!("ask clerk"), &json!("auto"))
+    );
+    assert_eq!(
+        (&used[1]["from"], &used[1]["set_by"]),
+        (&json!("run"), &json!("clerk"))
+    );
+    audited(&p, &j);
+    // Another run asks as before, and nothing was set of the rule.
+    let shown = leash::autonomy::show(&p.file, &board);
+    assert_eq!(shown["rules"][0]["version"], 0, "{shown}");
+    let j = at.journal();
+    let out = play(&j);
+    assert!(matches!(out, Outcome::Waiting), "{out:?}");
+    // Tightened by the owner after the clerk spoke: the later word holds.
+    let id = asks(&j)[0]["data"]["id"].as_str().unwrap().to_string();
+    say(&j, &id, true).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    leash::autonomy::set(&p.file, &board, "mails", "never", None, "owner", "", "test").unwrap();
+    let out = play(&j);
+    assert!(
+        matches!(&out, Outcome::Failed(m) if m.contains("does not allow")),
+        "{out:?}"
+    );
+}
+
+/// Three questions put one after the other over the calls of one turn: the
+/// agent took two turns, whatever the number of times its step was played
+/// again to go on. `limit turns 3` stopped such a run at its second answer.
+#[test]
+fn a_turn_read_back_after_an_answer_is_counted_once() {
+    let src = r#"
+use roles { owner }
+agent helper { provider: openai  model: "m"  url: "http://127.0.0.1:1/v1"  on fail { notify owner "x"  abort } }
+api shop { url: "http://127.0.0.1:1"
+  tool cancel(id: Int) -> Text once post "/cancel/{id}" "Cancels an order." }
+policy {
+  limit turns 3
+  rule cancels for shop.cancel { ask owner otherwise }
+}
+workflow w() -> Text {
+  budget { credits: 3  time: 1h }
+  agent: helper
+  task a -> reply: Text { goal: "Cancel 1, 2 and 3."  tools: [cancel]  ensure reply.words <= 20 }
+  task b -> after: Text { goal: "Go on: {reply}"  ensure after.words <= 20 }
+  return after
+}
+test "three yeses" {
+  run w() as owner
+  task a calls cancel(id: 1) calls cancel(id: 2) calls cancel(id: 3) returns "Done."
+  task b returns "ok"
+  tool cancel returns "Cancelled"
+  answer a with approve
+  answer a with approve
+  answer a with approve
+  expect result == "ok"
+}
+"#;
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for r in p.test() {
+        assert!(
+            r.failures.is_empty(),
+            "{}: {}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}
+
+const SHOP: &str = r#"use roles { owner }
+agent desk { provider: openai  url: "http://127.0.0.1:1/v1"  model: "m" }
+api shop {
+  url: "http://127.0.0.1:1"
+  tool refund(order: Int, cents: Int) -> Text once post "/refund" "Refunds an order."
+}
+session chat by customer { window 10 turns  keep 30d }
+policy {
+  rule refunds for shop.refund {
+    ARMS
+    owner may change it up to auto in one run even untrusted
+  }
+}
+main(customer: Text, message: Text) -> Text {
+  agent: desk
+  task settle -> said: Text {
+    goal: "{message}"
+    reads: [chat(customer)]
+    remembers: chat(customer) { user: message, assistant: said }
+    tools: [refund]
+    ensure said.words <= 20
+  }
+  return said
+}
+"#;
+
+/// A rule that asks a person of some calls, over a tool given to an agent
+/// that reads what customers wrote.
+#[test]
+fn some_calls_go_alone_even_untrusted() {
+    let with = |arms: &str| SHOP.replace("ARMS", arms);
+    refused(
+        &with("ask owner when cents > 500  auto otherwise"),
+        "say so on the arm that lets the others go: `auto otherwise even untrusted`",
+    );
+    refused(
+        &with("ask owner when cents > 500  notify when cents > 100 even untrusted  auto otherwise"),
+        "`auto otherwise even untrusted`",
+    );
+    refused(
+        &with("notify when cents > 500 even untrusted  auto otherwise even untrusted"),
+        "this rule asks nobody",
+    );
+    refused(
+        &with("ask owner otherwise even untrusted"),
+        "a person's yes already lets untrusted text through",
+    );
+    refused(
+        &with("auto otherwise even so"),
+        "`even` is followed by `untrusted`",
+    );
+    let src = with("ask owner when cents > 500, refused skip  auto otherwise even untrusted")
+        + r#"
+test "small ones go, the others are asked about together" {
+  run main(customer: "ana", message: "Refund 1, 2, 3 and 4") as owner
+  tool refund returns "done"
+  task settle calls refund(order: 1, cents: 900) calls refund(order: 2, cents: 100) calls refund(order: 3, cents: 800) calls refund(order: 4, cents: 700) returns "Three of four."
+  answer settle with approve
+  answer settle with reject "too old"
+  answer settle with approve
+  expect result == "Three of four."
+  expect called refund 3 times
+  expect !called refund(order: 3)
+  expect event task.attempt_resumed 1 time
+}
+test "they wait side by side" {
+  run main(customer: "ana", message: "Refund 1, 2, 3 and 4") as owner
+  tool refund returns "done"
+  task settle calls refund(order: 1, cents: 900) calls refund(order: 2, cents: 100) calls refund(order: 3, cents: 800) returns "All."
+  expect waiting
+  expect event ask.waiting 2 times
+  expect !called refund
+}
+test "one yes for the rest of the run answers those that are open" {
+  run main(customer: "ana", message: "Refund 1, 2, 3 and 4") as owner
+  tool refund returns "done"
+  task settle calls refund(order: 1, cents: 900) calls refund(order: 3, cents: 800) then calls refund(order: 4, cents: 700) returns "All."
+  answer settle with approve always this run
+  expect result == "All."
+  expect called refund 3 times
+  expect event ask.waiting 2 times
+}
+test "and one no" {
+  run main(customer: "ana", message: "Refund 1, 2, 3 and 4") as owner
+  tool refund returns "done"
+  task settle calls refund(order: 1, cents: 900) calls refund(order: 3, cents: 800) returns "None."
+  answer settle with reject always this run
+  expect result == "None."
+  expect !called refund
+}
+"#;
+    let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for r in p.test() {
+        assert!(r.failures.is_empty(), "{}: {:?}", r.name, r.failures);
+    }
 }

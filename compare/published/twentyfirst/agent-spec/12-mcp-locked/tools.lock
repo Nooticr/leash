@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "tools": {
+    "box.box_convert": {
+      "sha256": "a2d12e188c10b2a592fbcf99bbc5da3e10a5d55b5b11d301af2b16aea9eb8ac1",
+      "description": "THEIRS: convert"
+    },
+    "box.box_send_money": {
+      "sha256": "9ae8ef71c17c0858f57a8705ac65e88f7f44d8d9511aef2b29104e8e9a455eff",
+      "description": "THEIRS: send"
+    },
+    "box.fx_rate": {
+      "sha256": "bac780bddfab6e2ca93de3d536789fd4e4a88947553cc14ccc4ed78fb6315f96",
+      "description": "THEIRS: a rate"
+    },
+    "one.rate": {
+      "sha256": "bac780bddfab6e2ca93de3d536789fd4e4a88947553cc14ccc4ed78fb6315f96",
+      "description": "THEIRS: a rate"
+    },
+    "some.convert": {
+      "sha256": "a2d12e188c10b2a592fbcf99bbc5da3e10a5d55b5b11d301af2b16aea9eb8ac1",
+      "description": "THEIRS: convert"
+    },
+    "some.send_money": {
+      "sha256": "9ae8ef71c17c0858f57a8705ac65e88f7f44d8d9511aef2b29104e8e9a455eff",
+      "description": "THEIRS: send"
+    }
+  }
+}

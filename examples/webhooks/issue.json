@@ -1,0 +1,12 @@
+{
+  "action": "opened",
+  "issue": {
+    "number": 7,
+    "title": "It crashes when the cart is empty",
+    "body": "Open the cart with nothing in it.",
+    "user": { "login": "octocat" },
+    "labels": []
+  },
+  "repository": { "full_name": "acme/shop", "private": true },
+  "sender": { "login": "octocat" }
+}

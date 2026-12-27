@@ -176,7 +176,7 @@ main {
 ```
 
 ```text
-main.leash:1:1: at the top of a file, `let` names a model: `let shipping_cents = await hub::text::qwen_0_5b`, or `hub::text("owner/name", "q4_k_m")` for any model of the hub; other values are named inside a workflow
+main.leash:1:1: a value every workflow reads is an `fn` that takes nothing: `fn shipping_cents() -> Int = ...`, read as `shipping_cents()`; at the top of a file, `let` names a model (`let shipping_cents = await hub::text::qwen_0_5b`)
        1 | let shipping_cents = 500
          | ^^^
 not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
@@ -252,8 +252,9 @@ main {
 Ana
 ```
 
-- **Whole numbers**: `42`, `-7`. They are of type `Int`, 64 bits. There are
-  no decimal numbers in Leash (see [Types](ch03-02-types.md#numbers-are-whole)).
+- **Whole numbers**: `42`, `-7`. They are of type `Int`, 64 bits.
+- **Numbers that are not whole**: `0.87`, `-2.5`, `6.02e23`. They are of type `Number`
+  (see [Types](ch03-02-types.md#numbers)).
 - **Texts**: between double quotes, `"Ana"`. A text of several lines is
   written between three double quotes, [below](#texts-of-several-lines).
 - **Booleans**: `true` and `false`.
@@ -309,9 +310,9 @@ The rules, line by line:
 - An expression inside braces may hold a text of its own:
   `{note ?? "none given"}`. A value that may be none and is none is written
   `none`; `??` gives a value to write in its place.
-- Six escapes are recognised: `\{` and `\}` for literal braces, `\"` for a
-  quote, `\\` for a backslash, `\n` for a new line and `\t` for a tab. Any
-  other backslash is refused (`\d`, for instance), so a typo does not slip
+- Eight escapes are recognised: `\{` and `\}` for literal braces, `\"` for a
+  quote, `\\` for a backslash, `\n` for a new line, `\t` for a tab, `\r` for
+  a carriage return, and `\u{E9}` for a character by its number (é). Any other backslash is refused (`\d`, for instance), so a typo does not slip
   into a goal unseen.
 - A brace that cannot start a value is a plain brace, which makes JSON simple
   to write: a `{` followed by a quoted key, or a `{}`, is left as it is.
@@ -462,6 +463,7 @@ main(a: Int = 7, b: Int = 2) {
 #3    1             main             workflow.failed     this `say` holds a value that cannot be worked out: 7 / 0: nothing can be divided by zero
 #4    1             main             run.failed          this `say` holds a value that cannot be worked out: 7 / 0: nothing can be divided by zero
 -- failed: this `say` holds a value that cannot be worked out: 7 / 0: nothing can be divided by zero
+   at main.leash:2, in main/say
 ```
 
 `leash run` exits with status 1. A number that grows past the largest `Int`

@@ -1,0 +1,13 @@
+use roles { owner }
+agent chair { provider: anthropic  model: "claude-haiku-5-5" }
+agent a { provider: anthropic  model: "claude-haiku-5-5" }
+workflow talk() -> Text {
+  on fail { notify owner "x"  abort }
+  task t -> f: Text { by: chair  goal: "Go"  speakers: [a] up to 2  ensure f.words >= 2 }
+  return f
+}
+test "the cap" {
+  run talk() as owner
+  task t hands over to a "1" then says "x y" then hands over to a "2" then says "x y" then hands over to a "3"
+  expect failed "There is no tool `hand_over`"
+}

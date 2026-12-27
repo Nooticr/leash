@@ -260,6 +260,14 @@ fn score_run(
         let began = std::time::Instant::now();
         let said = judge.judge(agent, &ev.name, &c.criterion, &run.digest);
         let ms = began.elapsed().as_millis() as i64;
+        // Nobody answered: nothing is known of the run, and it is asked of
+        // again the next time.
+        if let (None, Some(why)) = (said, judge.judge_silent()) {
+            return Err(format!(
+                "eval live \"{}\": the judge `{}` did not answer: {why}",
+                ev.name, ev.judge
+            ));
+        }
         let (input, output) = judge.judge_tokens();
         j.emit(
             "1",
@@ -379,6 +387,8 @@ pub fn report(program: &Program, runs: &Path) -> Value {
                 let rate = (held > 0).then(|| *yes as f64 / held as f64);
                 let ok = match (rate, c.at_least) {
                     (Some(r), Some(min)) => r * 100.0 + 1e-9 >= min,
+                    // Runs were read, and the judge said nothing of any.
+                    (None, Some(_)) => *none == 0,
                     _ => true,
                 };
                 met &= ok;
@@ -448,8 +458,12 @@ pub fn text(r: &Value) -> String {
                 s["scored"],
                 match s["at_least"].as_f64() {
                     Some(m) => format!(
-                        "  (at least {m}%: {})",
-                        if s["met"] == true { "held" } else { "NOT HELD" }
+                        "  (at least {m}%{})",
+                        match (s["met"] == true, s["scored"].as_u64()) {
+                            (true, Some(0)) => "",
+                            (true, _) => ": held",
+                            _ => ": NOT HELD",
+                        }
                     ),
                     None => String::new(),
                 },

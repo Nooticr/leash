@@ -33,6 +33,13 @@ function draw(model) {
     watch: '<path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>',
     parallel: '<path d="M4 2v12M8 2v12M12 2v12"/>',
     start: '<path d="M4 2v12M12 2v12M4 8h8"/>',
+    race: '<path d="M4 14V2.5M4 3h8.5l-2 3 2 3H4"/>',
+    listen: '<path d="M3 9.5a5 5 0 0 1 10 0M5.5 9.5a2.5 2.5 0 0 1 5 0"/><circle cx="8" cy="11.5" r="1.2"/>',
+    stages: '<circle cx="4" cy="4" r="2"/><circle cx="12" cy="12" r="2"/><path d="M6 4h4.5a1.5 1.5 0 0 1 1.5 1.5V10M10 12H5.5a1.5 1.5 0 0 1-1.5-1.5V6"/>',
+    go: '<path d="M3 3v5.5h9M9 5.5l3 3-3 3"/>',
+    together: '<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5.5 8.2l1.8 1.8 3.4-3.8"/>',
+    hold: '<rect x="3" y="7" width="10" height="7" rx="1"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/>',
+    now: '<circle cx="8" cy="8" r="5.5"/><path d="M8 4.5V8l2.5 1.5"/>',
     say: '<path d="M2 3h12v7H6l-3 3v-3H2z"/>',
     notify: '<path d="M8 2a4 4 0 0 0-4 4v3l-1.5 2.5h11L12 9V6a4 4 0 0 0-4-4zM6.5 13.5a1.5 1.5 0 0 0 3 0"/>',
     wait: '<path d="M4 1.5h8M4 14.5h8M5 1.5c0 4 6 4 6 6.5S5 10.5 5 14.5M11 1.5c0 2-1 3-3 4"/>',
@@ -195,27 +202,46 @@ function draw(model) {
       }
       case "branch":
         return flow(kids);
+      case "way":
+      case "stage":
+        return flow(kids);
+      case "race":
+      case "listen":
+      case "stages":
       case "parallel":
       case "start": {
+        // The ways of a race have `or` between them; the others all end.
         const head = `<div class="group-head"${where(n)}>${icon(n.kind)}<span class="name">${esc(n.name)}</span></div>`;
+        const label = (k) =>
+          k.kind === "way" || k.kind === "branch" || k.kind === "stage"
+            ? `<div class="arm-label"${where(k)}>${esc(k.name)}</div>`
+            : "";
         return `<div class="node group side s-${state}">${head}<div class="arms">${kids
-          .map((k) => `<div class="arm">${flow([k])}</div>`)
+          .map((k) => `<div class="arm${k.kind === "way" ? ` s-${stateOf(k)}` : ""}">${label(k)}${flow([k])}</div>`)
           .join("")}</div></div>`;
       }
       case "for":
       case "repeat":
+      case "hold":
+      case "together":
       case "follow":
       case "workflow":
       case "run": {
         const loop = n.kind === "for" || n.kind === "repeat";
         const title =
           n.kind === "for"
-            ? `for each ${n.var}${n.parallel ? `, ${n.parallel} at a time` : ""}`
+            ? `for each ${n.var}${n.parallel ? `, ${n.parallel} at a time` : ""}${n.first ? `, the first ${n.first}` : ""}`
             : n.kind === "follow"
             ? `follow: ${n.note || ""}`
             : n.name;
         const top = loop ? `<div class="group-head"${where(n)}>${icon(n.kind)}<span class="name">${esc(title)}</span></div>` : card(n);
-        return `<div class="node group ${loop ? "loop" : "nested"} s-${state}">${top}${kids.length ? flow(kids) : ""}</div>`;
+        // A `hold` may say what is played when its locks cannot be had.
+        const held = kids.filter((k) => n.kind !== "hold" || k.kind !== "branch");
+        const without = kids
+          .filter((k) => !held.includes(k))
+          .map((k) => `<div class="arm s-${stateOf(k)}"><div class="arm-label"${where(k)}>${esc(k.name)}</div>${flow(kidsOf(k))}</div>`)
+          .join("");
+        return `<div class="node group ${loop ? "loop" : "nested"} s-${state}">${top}${held.length ? flow(held) : ""}${without}</div>`;
       }
       default:
         return `<div class="node">${card(n)}</div>`;

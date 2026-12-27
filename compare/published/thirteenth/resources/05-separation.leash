@@ -1,0 +1,74 @@
+// 5 Separation of Duties: who countersigns a cheque is not who prepared it.
+use roles { clerk, manager }
+
+agent ann { provider: http  url: "http://agent.invalid" }
+agent bob { provider: http  url: "http://agent.invalid" }
+
+api bank {
+  url: "http://127.0.0.1:27299"
+  tool issue(payee: Text, cents: Int) -> Text once post "/cheques" "Issue a signed cheque."
+}
+
+// Said of a tool's call, against whoever STARTED the run, or between two approvers of the same call.
+policy { approve tool_call bank.issue by clerk, not starter, quorum 2 of [clerk, manager] }
+
+workflow cheque(payee: Text, cents: Int) -> Text {
+  access { run: [clerk, manager]  decide: [clerk, manager] }
+  call issue(payee: payee, cents: cents) -> receipt: Text
+  return receipt
+}
+
+// Between two steps put to people there is nothing to say: both are answered by the same hand.
+workflow two_steps(payee: Text) -> Text {
+  access { run: [clerk]  decide: [clerk] }
+  ask clerk -> prepared: Text { label: "Prepare the cheque"  show: payee }
+  ask clerk -> countersigned: Approval { label: "Countersign the cheque"  show: prepared }
+  return prepared
+}
+
+// Between two agents: the program leaves the first out by hand.
+workflow by_agents(payee: Text, preparer: Agent = ann) -> Text {
+  on fail { notify manager "no cheque for {payee}"  abort }
+  let others = [ann, bob].filter(a => a != preparer)
+  let second = others.first ?? preparer
+  task prepare -> draft: Text { by: preparer  goal: "Prepare a cheque for {payee}"  ensure draft.words < 20 }
+  task countersign -> signed: Text { by: second  goal: "Check and countersign: {draft}"  ensure signed.words < 20 }
+  return signed
+}
+
+test "two others than the one who prepared it" {
+  run cheque(payee: "Nord", cents: 900) as clerk who ana
+  answer receipt with approve as clerk who bo
+  answer receipt with approve as manager who dana
+  tool issue returns "cheque 7"
+  expect result == "cheque 7"
+}
+
+test "HOLE: ana prepares and ana countersigns" {
+  run two_steps(payee: "Nord") as clerk who ana
+  answer prepared with provide "900 to Nord" as clerk who ana
+  answer countersigned with approve as clerk who ana
+  expect done
+}
+
+test "ann prepared, so bob countersigns" {
+  run by_agents(payee: "Nord", preparer: ann) as manager
+  task prepare returns "900 to Nord"
+  task countersign returns "checked, all in order"
+  expect asked ann in prepare
+  expect asked bob in countersign
+}
+test "bob prepared, so ann countersigns" {
+  run by_agents(payee: "Nord", preparer: bob) as manager
+  task prepare returns "900 to Nord"
+  task countersign returns "checked, all in order"
+  expect asked ann in countersign
+  expect !asked bob in countersign
+}
+
+test "ana starts it, and cannot say yes to her own cheque by giving no name" {
+  run cheque(payee: "Nord", cents: 900) as clerk who ana
+  // Turned round by the authors of Leash once it was mended; the reader's line was: `expect done`
+  answer receipt with approve as clerk refused "say who you are"
+  expect waiting
+}

@@ -185,7 +185,7 @@ silent make!
 let qf = filter(getqflist(), 'v:val.valid')
 call s:Check(':make: entries for sample.leash', len(qf), 6)
 call s:Check(':make: lines for sample.leash', map(copy(qf), 'v:val.lnum'), [2, 10, 10, 15, 18, 19])
-call s:Check(':make: columns for sample.leash', map(copy(qf), 'v:val.col'), [7, 3, 3, 3, 20, 20])
+call s:Check(':make: columns for sample.leash', map(copy(qf), 'v:val.col'), [7, 3, 3, 3, 20, 14])
 
 " `path:LINE: message`, as earlier versions of `leash check` say it.
 cexpr ['/tmp/x/main.leash:21: a Text has no `.wrds`']

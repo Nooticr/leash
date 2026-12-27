@@ -1,0 +1,51 @@
+// E25: parts of one series come in any order, and go out in theirs. What is ahead of its turn is kept until it is.
+use roles { owner, line }
+
+type Part { series: Text, n: Int, of: Int, what: Text }
+signal part_in: Part
+signal part_out: Part
+
+workflow resequence(first: Part) -> Text {
+  on signal part_in as line
+  one per first.series
+  // the inbox is the buffer: a wait takes the part whose turn it is, and the others stay
+  gone = for n in range(1, first.of) {
+    if n == first.n { emit part_out(first)  yield first.what }
+    else {
+      wait for signal part_in where p.series == first.series && p.n == n timeout 1h -> p
+      if p == none { notify owner "{first.series}: part {n} never came"  fail "part {n} is missing" }
+      emit part_out(p)
+      yield p.what
+    }
+  }
+  return gone.join(" ")
+}
+
+test "3 1 4 2 goes out as 1 2 3 4" {
+  run resequence(first: { series: "s", n: 3, of: 4, what: "c" }) as line
+  signal part_in({ series: "s", n: 1, of: 4, what: "a" })
+  signal part_in({ series: "t", n: 2, of: 2, what: "of another series" })
+  signal part_in({ series: "s", n: 4, of: 4, what: "d" })
+  expect waiting
+  signal part_in({ series: "s", n: 2, of: 4, what: "b" })
+  expect result == "a b c d"
+}
+test "nothing leaves before its turn" {
+  run resequence(first: { series: "s", n: 2, of: 2, what: "b" }) as line
+  expect !emitted part_out
+  expect waiting
+}
+test "one that never comes" {
+  run resequence(first: { series: "s", n: 1, of: 2, what: "a" }) as line
+  later 1h
+  expect failed "part 2 is missing"
+  expect notified owner "part 2 never came"
+}
+test "the same part twice" {
+  run resequence(first: { series: "s", n: 1, of: 3, what: "a" }) as line
+  signal part_in({ series: "s", n: 1, of: 3, what: "a" })
+  signal part_in({ series: "s", n: 3, of: 3, what: "c" })
+  signal part_in({ series: "s", n: 3, of: 3, what: "c" })
+  signal part_in({ series: "s", n: 2, of: 3, what: "b" })
+  expect result == "a b c"
+}

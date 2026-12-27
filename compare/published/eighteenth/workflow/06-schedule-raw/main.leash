@@ -1,0 +1,7 @@
+use roles { robot }
+signal raw: Text
+signal tree: Json
+webhook "/text" from cloudevents key EVENTS_KEY as robot { on any t: Text emit raw(t) }
+webhook "/json" from cloudevents key EVENTS_KEY as robot { on any t: Json emit tree(t) }
+workflow w(t: Text) -> Text { on signal raw as robot  return "[{t}] {received(t)?.attributes?.to_json ?? "-"}" }
+workflow v(t: Json) -> Text { on signal tree as robot  return "[{t.kind}: {t.to_json}] {received(t)?.attributes?.to_json ?? "-"}" }

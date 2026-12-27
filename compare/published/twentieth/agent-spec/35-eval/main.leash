@@ -1,0 +1,62 @@
+// P35: the page's data set; exact and relaxed matches; a semantic match by a judge, repeated, and by three judges together.
+use roles { owner }
+
+agent judge_a { provider: http  url: "http://127.0.0.1:23300/a"  key: MADE_UP_KEY }
+agent judge_b { provider: http  url: "http://127.0.0.1:23300/b"  key: MADE_UP_KEY }
+agent judge_c { provider: http  url: "http://127.0.0.1:23300/c"  key: MADE_UP_KEY }
+agent answerer { provider: http  url: "http://127.0.0.1:23300/answerer"  key: MADE_UP_KEY }
+
+type Sample { id: Text, query: Text, reference: Text, response: Text }
+type Vote   { same: Bool, why: Text }
+type Row    { id: Text, exact: Int, repeated: Number?, ensemble: Number?, votes: Int, why: List<Text> }
+
+// one metric: 1 or 0, tried three times; it is none when it cannot be had (`set_none`)
+workflow semantic(sample: Sample, by_whom: Agent, round: Int) -> Vote? {
+  access { run: [owner] }
+  task compare -> v: Vote? {
+    by: by_whom
+    goal: "Round {round}. Do `{sample.reference}` and `{sample.response}` name the same thing?"
+    ensure v.exists && v.why.len > 0 else "say why"
+    on fail { retry 2  notify owner "no vote on {sample.id}"  skip }
+  }
+  return v
+}
+fn mean(votes: List<Vote>) -> Number? { if votes.len == 0 { none } else { 1.0 * votes.filter(v => v.same).len / votes.len } }
+
+// the evaluator: samples side by side, at most two at a time
+workflow measure(samples: List<Sample>) -> List<Row> {
+  access { run: [owner] }
+  let rows = for s in samples parallel 2 {
+    let again = for n in [1, 2, 3] { run semantic(s, judge_a, n) -> v  yield v }
+    let all   = for j in [judge_a, judge_b, judge_c] parallel 3 { run semantic(s, j, 0) -> v  yield v }
+    let r = again.flat_map(v => if v.exists { [v] } else { [] })
+    let e = all.flat_map(v => if v.exists { [v] } else { [] })
+    yield Row { id: s.id, exact: if s.reference == s.response { 1 } else { 0 }, repeated: mean(r), ensemble: mean(e), votes: r.len + e.len, why: e.map(v => v.why) }
+  }
+  return rows
+}
+workflow asked(query: Text) -> Text {
+  task reply -> answer: Text { by: answerer  goal: "{query}"  ensure answer.words <= 5  on fail { retry 1  notify owner "no answer"  abort } }
+  return answer
+}
+
+eval "the answers are right" {
+  cases from "data.json"
+  run asked(query: case.query) as owner
+  times 2
+  score "exact": result == case.reference at least 60%
+  score "short": result.words <= 2
+}
+test "each metric of each sample; a judge that fails gives none, and is left out" {
+  run measure(samples: [Sample { id: "ch", query: "q", reference: "Zürich", response: "Zurich" }]) as owner
+  task compare when round == 1 returns Vote { same: true, why: "a name" }
+  task compare when round == 2 returns Vote { same: false, why: "no umlaut" }
+  task compare when round == 3 fails "503"
+  task compare when by_whom == judge_a && round == 0 returns Vote { same: true, why: "a" }
+  task compare when by_whom == judge_b && round == 0 returns Vote { same: true, why: "b" }
+  task compare when by_whom == judge_c && round == 0 returns Vote { same: false, why: "c" }
+  expect result.first.exact == 0
+  expect result.first.repeated == 0.5
+  expect result.first.votes == 5
+  expect result.first.why == ["a", "b", "c"]
+}

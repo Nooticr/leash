@@ -1,0 +1,47 @@
+// O21 Raise: an error written where it happens, or kept once under a name.
+use roles { owner }
+
+// kept once, named, for the whole program
+fn not_implemented(name: Text, version: Text) -> Failure {
+  Failure {
+    kind:   "capability"
+    status: 501
+    code:   "https://open-workflow-specification.org/errors/not-implemented"
+    title:  "Not Implemented"
+    step:   "/do/0/notImplemented"
+    reason: "The workflow '{name}:{version}' is a work in progress and cannot be run yet"
+  }
+}
+
+workflow not_yet() -> Text {
+  access { run: [owner] }
+  if true { fail not_implemented("raise-not-implemented", "0.1.0") }
+  return "never"
+}
+
+workflow plain(n: Int = 3) -> Text {
+  access { run: [owner] }
+  if n > 2 { fail "{n} is too many" as validation code "too-many" }
+  return "ok"
+}
+
+// whoever runs it sees every part of it, and may act on them
+workflow caller() -> Text {
+  access { run: [owner] }
+  x = try {
+    run not_yet() -> v
+    yield v
+  } on fail capability when failure_code.ends_with("not-implemented") { skip }
+  let f = work(x).failure
+  return "{f?.kind} | {f?.status} | {f?.code} | {f?.title} | {f?.step} | {f?.reason}"
+}
+
+test "raised" {
+  run not_yet() as owner
+  expect failed "raise-not-implemented:0.1.0"
+}
+test "each part goes up" {
+  run caller() as owner
+  expect result == "capability | 501 | https://open-workflow-specification.org/errors/not-implemented | Not Implemented | /do/0/notImplemented | The workflow 'raise-not-implemented:0.1.0' is a work in progress and cannot be run yet"
+}
+test "a short one" { run plain() as owner  expect failed "3 is too many" }

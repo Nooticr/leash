@@ -429,3 +429,210 @@ api crm {
           (string_content))
         (string
           (string_content))))))
+
+==================
+What the service calls an input
+==================
+
+api shop {
+  tool orders(size: Int as "page[size]" = 20, dry: Bool as query "dry_run") -> Json get "/orders" "Orders."
+}
+
+---
+
+(source_file
+  (clause
+    (identifier)
+    (identifier)
+    (block
+      (tool_declaration
+        (identifier)
+        (parameters
+          (parameter
+            (identifier)
+            (type_identifier)
+            (string
+              (string_content))
+            (integer))
+          (parameter
+            (identifier)
+            (type_identifier)
+            (string
+              (string_content))))
+        (type_identifier)
+        (identifier)
+        (string
+          (string_content))
+        (string
+          (string_content))))))
+
+================================================================================
+A type that holds to something, and one kept in a schema
+================================================================================
+
+type Pet {
+  name: Text
+  age: Int
+  require: Bool
+  require age >= 0 && age < 200 else "an age is from 0 to 199"
+}
+public type Order from "schemas/order.json#/$defs/Order"
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (field_declaration_list
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier))
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier))
+      (field_declaration
+        (field_name)
+        (type_identifier))
+      (requirement
+        (binary_expression
+          (binary_expression
+            (identifier)
+            (integer))
+          (binary_expression
+            (identifier)
+            (integer)))
+        (string
+          (string_content)))))
+  (type_declaration
+    (visibility)
+    (type_identifier)
+    (identifier)
+    (string
+      (string_content))))
+
+================================================================================
+A closed type, and a schema that stands in the program
+================================================================================
+
+type Item {
+  name: Text
+  require no other field else "an item has a name"
+}
+type Small { a: Int  require a > 0 else "over 0"  require no other field }
+type Note from r"""
+  type: object
+  """
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (field_declaration_list
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier))
+      (closing
+        (identifier)
+        (identifier)
+        (identifier)
+        (string
+          (string_content)))))
+  (type_declaration
+    (type_identifier)
+    (field_declaration_list
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier))
+      (requirement
+        (binary_expression
+          (identifier)
+          (integer))
+        (string
+          (string_content)))
+      (closing
+        (identifier)
+        (identifier)
+        (identifier))))
+  (type_declaration
+    (type_identifier)
+    (identifier)
+    (raw_string)))
+
+================================================================================
+A type that is another held to more, and names in quotes
+================================================================================
+
+type Percent = Int { require it <= 100 else "at most 100" }
+type Person { "first-name": Text  require it."first-name" != "" else "a name" }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (union_type
+      (type_identifier))
+    (requirement_list
+      (requirement
+        (binary_expression
+          (identifier)
+          (integer))
+        (string
+          (string_content)))))
+  (type_declaration
+    (type_identifier)
+    (field_declaration_list
+      (field_declaration
+        (string
+          (string_content))
+        (type_identifier))
+      (requirement
+        (binary_expression
+          (field_expression
+            (identifier)
+            (string
+              (string_content)))
+          (string))
+        (string
+          (string_content))))))
+
+================================================================================
+A field with a default, and the defaults of a schema
+================================================================================
+
+type Order {
+  gift: Bool = false
+  note: Text untrusted = "none"
+}
+
+type Item from "item.json" with defaults
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (field_declaration_list
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier)
+        (boolean))
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier)
+        (identifier)
+        (string
+          (string_content)))))
+  (type_declaration
+    (type_identifier)
+    (identifier)
+    (string
+      (string_content))
+    (identifier)))

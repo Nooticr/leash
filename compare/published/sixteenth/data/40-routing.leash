@@ -1,0 +1,66 @@
+// 40, Data-Based Routing: "If alert is red then execute the Inform Fire Crew task after the Handle Alert task
+// otherwise run the Identify False Trigger task." One way (exclusive choice), or as many as hold (multi-choice).
+use roles { owner, crew }
+
+agent watcher { provider: anthropic  model: "claude-haiku-5-5" }
+
+type Colour = "red" | "amber" | "green"
+type Alert { colour: Colour, heat: Int, people: Int }
+
+notes site per run { drills: Int = 0 }
+
+workflow inform_fire_crew(a: Alert) -> Text { ask crew -> eta: Text { label: "Coming in?"  show: a }  return "crew in {eta}" }
+workflow identify_false_trigger(a: Alert) -> Text { return "false trigger at {a.heat}" }
+workflow call_ambulance(n: Int) -> Text { return "ambulance for {n}" }
+workflow close_doors() -> Text { return "doors" }
+
+// exclusive: one of the two; on a field of what a task gave, and on the case's data
+workflow on_alert(camera: Text) -> Text {
+  agent: watcher
+  task handle_alert -> a: Alert { goal: "What does {camera} show?"  ensure a.heat >= 0 && a.people >= 0 }
+  told = if a.colour == "red" && site.drills == 0 {
+    run inform_fire_crew(a) -> r
+    yield r
+  } else {
+    run identify_false_trigger(a) -> r
+    yield r
+  }
+  return told
+}
+
+// several: each way with its own condition
+workflow on_alert_all(a: Alert) -> Text {
+  parallel fire if a.colour == "red" {
+    run inform_fire_crew(a) -> x
+  } and doors if a.heat > 60 {
+    run close_doors() -> y
+  } and ambulance if a.people > 0 && a.colour != "green" {
+    run call_ambulance(a.people) -> z
+  }
+  return [x, y, z].map(t => t ?? "-").join("; ")
+}
+
+test "red goes to the crew" {
+  run on_alert(camera: "door 4") as owner
+  task handle_alert returns Alert { colour: "red", heat: 90, people: 2 }
+  answer eta with provide "5m" as crew
+  expect result == "crew in 5m"
+}
+test "amber goes to the other" {
+  run on_alert(camera: "door 4") as owner
+  task handle_alert returns Alert { colour: "amber", heat: 20, people: 2 }
+  expect result == "false trigger at 20"
+}
+test "all three" {
+  run on_alert_all(a: Alert { colour: "red", heat: 90, people: 2 }) as owner
+  answer eta with provide "5m" as crew
+  expect result == "crew in 5m; doors; ambulance for 2"
+}
+test "two of three" {
+  run on_alert_all(a: Alert { colour: "amber", heat: 90, people: 2 }) as owner
+  expect result == "-; doors; ambulance for 2"
+}
+test "none" {
+  run on_alert_all(a: Alert { colour: "green", heat: 9, people: 0 }) as owner
+  expect result == "-; -; -"
+}

@@ -1,0 +1,30 @@
+// 26 Selection Autonomy, 40/41 who sees what, 42 several at once: work given to people as questions.
+use roles { gardener, head, visitor }
+
+type Job { id: Text, tree: Text, day: Text }
+
+workflow prune(job: Job) -> Text {
+  access { run: [head] watch: [head] decide: [gardener] }
+  ask gardener -> done: Text { label: "Pruned?"  show: job }
+  return "{job.id}: {done}"
+}
+
+workflow plan_day() -> Text {
+  access { run: [head] decide: [head, gardener] }
+  parallel {
+    ask gardener -> hedge: Text { label: "Hedge cut?" }
+  } and {
+    ask gardener -> lawn: Text { label: "Lawn mown?" }
+  } and {
+    ask head -> budget: Text { label: "Budget for the day?" }
+  }
+  return "{hedge} {lawn} {budget}"
+}
+
+test "26/42: three questions stand at the same time and are answered in any order" {
+  run plan_day() as head
+  answer lawn with provide "mown" as gardener who "gus"
+  answer budget with provide "100" as head
+  answer hedge with provide "cut" as gardener who "gus"
+  expect result == "cut mown 100"
+}

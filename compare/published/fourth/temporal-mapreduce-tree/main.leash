@@ -1,0 +1,150 @@
+/// MapReduce Tree: a record set is split in a tree of nodes, every leaf is worked on at once,
+/// and the results are handed back up, node by node, to the root.
+///
+/// A workflow cannot begin itself here, so a node does not begin its two halves:
+/// it asks for them with the signal `grow`, and `tree` (the root's gardener) begins them.
+
+use roles { owner }
+
+type Chunk  { id: Text, parent: Text, depth: Int, records: List<Text> }
+type Report { to: Text, from: Text, results: List<Text> }
+
+signal grow: Chunk
+signal handed_up: Report
+
+fn leaf_threshold() -> Int = 3
+fn max_depth() -> Int = 10
+
+/// How many nodes a large slice is split in.
+fn ways() -> Int = 2
+
+fn split(c: Chunk) -> List<Chunk> =
+  c.records.chunks((c.records.len + ways() - 1) / ways()).enumerate.map((i, part) =>
+    Chunk { id: "{c.id}/node-d{c.depth + 1}-{i}", parent: c.id, depth: c.depth + 1, records: part })
+
+api work {
+  url: WORK_URL
+  timeout: 30s
+  tool process_leaf(record: Text) -> Text  once post "/leaf" "Works on one record."
+}
+
+/// One record: its own run, its own journal, stopped on its own.
+workflow leaf(record: Text, parent: Text) -> Text {
+  call process_leaf(record: record) -> done: Text {
+    within: 30s
+    on fail transient { retry 5 backoff 2s up to 60s }
+    on fail { notify owner "leaf {record} of {parent} failed: {failure_reason}"  abort }
+  }
+  emit handed_up(Report { to: parent, from: "{parent}/leaf-{record}", results: [done] })
+  return done
+}
+
+/// One node: leaves under it if its slice is small, two more nodes if not.
+workflow node(chunk: Chunk) -> List<Text> {
+  if chunk.depth > max_depth() { fail "Tree depth exceeded {max_depth()}" }
+  let small = chunk.records.len <= leaf_threshold()
+  let parts = if small { [] } else { split(chunk) }
+  let expected = if small { chunk.records.len } else { parts.len }
+
+  if small {
+    for record in chunk.records parallel 100 { spawn leaf(record: record, parent: chunk.id) -> begun }
+  } else {
+    for part in parts { emit grow(part) }
+  }
+
+  collected = for part in range(1, expected) {
+    wait for signal handed_up where r.to == chunk.id timeout 90d -> r
+    if r == none { fail "{chunk.id}: a child never reported" }
+    yield r.results
+  }
+  let all = collected.flatten
+  emit handed_up(Report { to: chunk.parent, from: chunk.id, results: all })
+  return all
+}
+
+enum News { Grow(chunk: Chunk)  Root(results: List<Text>) }
+
+/// Begins the root, then every node a node asks for, until the root has reported.
+workflow tree(id: Text, records: List<Text>) -> List<Text> {
+  one per id
+  spawn node(chunk: Chunk { id: id, parent: "tree:{id}", depth: 0, records: records }) -> root
+  all = repeat until all != none {
+    news = race {
+      wait for signal grow where c.id.starts_with(id) -> c
+      yield Grow(c)
+    } or {
+      wait for signal handed_up where r.to == "tree:{id}" -> r
+      yield Root(r.results)
+    } or {
+      wait 90d
+      fail "the root never reported"
+    }
+    all = match news {
+      Grow(chunk) => { spawn node(chunk: chunk) -> begun  yield none }
+      Root(results) => { yield results }
+    }
+    yield all
+  }
+  return all ?? []
+}
+
+test "four records: root, two nodes, four leaves, and all of it back at the root" {
+  run tree(id: "t", records: ["a", "b", "c", "d"]) as owner
+  expect begun node(chunk: Chunk { id: "t", parent: "tree:t", depth: 0, records: ["a", "b", "c", "d"] })
+  run node(chunk: Chunk { id: "t", parent: "tree:t", depth: 0, records: ["a", "b", "c", "d"] }) as owner
+  expect emitted grow(id: "t/node-d1-1", records: ["a", "b"])
+  expect emitted grow(id: "t/node-d1-2", records: ["c", "d"])
+  expect begun node 2 times
+
+  run node(chunk: Chunk { id: "t/node-d1-1", parent: "t", depth: 1, records: ["a", "b"] }) as owner
+  expect begun leaf(record: "a", parent: "t/node-d1-1")
+  run node(chunk: Chunk { id: "t/node-d1-2", parent: "t", depth: 1, records: ["c", "d"] }) as owner
+
+  run leaf(record: "d", parent: "t/node-d1-2") as owner
+  tool process_leaf returns "D"
+  run leaf(record: "a", parent: "t/node-d1-1") as owner
+  tool process_leaf returns "A"
+  run leaf(record: "b", parent: "t/node-d1-1") as owner
+  tool process_leaf returns "B"
+  expect emitted handed_up(to: "t", results: ["A", "B"])
+  run leaf(record: "c", parent: "t/node-d1-2") as owner
+  tool process_leaf returns "C"
+  expect emitted handed_up(to: "t", results: ["D", "C"])
+  expect emitted handed_up(to: "tree:t", results: ["A", "B", "D", "C"])
+}
+
+test "the root's report is what the tree gives" {
+  run tree(id: "t", records: ["a"]) as owner
+  signal handed_up(Report { to: "tree:t", from: "t", results: ["A"] })
+  expect result == ["A"]
+}
+
+test "a small slice begins one leaf for each record and splits no more" {
+  run node(chunk: Chunk { id: "n", parent: "p", depth: 1, records: ["a", "b", "c"] }) as owner
+  signal handed_up(Report { to: "n", from: "n/leaf-b", results: ["B"] })
+  signal handed_up(Report { to: "n", from: "n/leaf-c", results: ["C"] })
+  signal handed_up(Report { to: "other", from: "x", results: ["X"] })
+  signal handed_up(Report { to: "n", from: "n/leaf-a", results: ["A"] })
+  expect begun leaf 3 times
+  expect !emitted grow
+  expect result == ["B", "C", "A"]
+}
+
+test "too deep a tree is refused at once" {
+  run node(chunk: Chunk { id: "n", parent: "p", depth: 11, records: ["a"] }) as owner
+  expect failed "Tree depth exceeded 10"
+  expect !begun leaf
+}
+
+test "a leaf whose record is refused reports nothing, and its owner is told" {
+  run leaf(record: "a", parent: "n") as owner
+  tool process_leaf fails "422 bad record"
+  expect failed
+  expect !emitted handed_up
+  expect notified owner "leaf a of n failed"
+}
+
+test "nothing to do" {
+  run node(chunk: Chunk { id: "n", parent: "p", depth: 0, records: [] }) as owner
+  expect result == []
+}

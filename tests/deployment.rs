@@ -4,6 +4,8 @@
 //! test --test deployment` writes them again); every YAML file must parse,
 //! and what it says is held to what Kubernetes needs of it.
 
+mod support_port;
+
 use leash::deployment::{self as dep, Plan, Target};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -352,11 +354,7 @@ fn a_server_says_it_is_alive_and_ready_without_a_token() {
     )
     .unwrap();
     let program = leash::Program::load(&dir.to_string_lossy()).unwrap();
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let runs = dir.join("runs").to_string_lossy().to_string();
     std::thread::spawn(move || {
         leash::serve::serve(program, &runs, &format!("127.0.0.1:{port}")).unwrap();

@@ -1,0 +1,57 @@
+use roles { secretary, adviser }
+
+type Staff { name: Text, role: Text }
+import "law.json" as staff: List<Staff>
+people: staff
+
+// Pattern 6: all the work of a case of Prepare Defence goes to one legal adviser, named as the case begins
+workflow prepare_defence(case: Text, adviser_of: Text) -> Text {
+  access { run: [secretary] }
+  person: adviser(adviser_of)
+  ask adviser -> facts: Text { label: "Read the file"  show: case }
+  ask adviser -> plea: Text { label: "Write the plea"  show: facts }
+  run closing(case: case, adviser_of: adviser_of) -> last
+  return "{work(facts).who} {work(plea).who} {last}"
+}
+
+// a workflow run inside the case does not inherit `person:`: it says its own (without this line any adviser is taken, see bug-person-nested.leash)
+workflow closing(case: Text, adviser_of: Text) -> Text {
+  access { run: [secretary] }
+  person: adviser(adviser_of)
+  ask adviser -> speech: Text { label: "Write the closing speech"  show: case }
+  return work(speech).who
+}
+
+test "one adviser for the whole case" {
+  run prepare_defence(case: "C-1", adviser_of: "ada") as secretary who sec
+  answer facts with provide "f" as adviser who ben refused "ada"
+  answer facts with provide "f" as adviser who ada
+  answer plea with provide "p" as adviser who ben refused "ada"
+  answer plea with provide "p" as adviser who ada
+  answer speech with provide "s" as adviser who ben refused "ada"
+  answer speech with provide "s" as adviser who ada
+  expect result == "ada ada ada"
+}
+
+// the adviser is picked by the engine as the case begins, not by whoever begins it
+workflow allotted(case: Text) -> Text {
+  access { run: [secretary] }
+  let who = in_turn(staff.filter(p => p.role == "adviser").map(p => p.name))
+  person: adviser(who)
+  ask adviser -> facts: Text { label: "Read the file"  show: case }
+  ask adviser -> plea: Text { label: "Write the plea"  show: facts }
+  return "{work(facts).who} {work(plea).who}"
+}
+
+test "case by case, each adviser in turn" {
+  run allotted(case: "C-1") as secretary who sec
+  answer facts with provide "f" as adviser who ada
+  answer plea with provide "p" as adviser who ben refused "ada"
+  answer plea with provide "p" as adviser who ada
+  expect result == "ada ada"
+  run allotted(case: "C-2") as secretary who sec
+  answer facts with provide "f" as adviser who ada refused "ben"
+  answer facts with provide "f" as adviser who ben
+  answer plea with provide "p" as adviser who ben
+  expect result == "ben ben"
+}

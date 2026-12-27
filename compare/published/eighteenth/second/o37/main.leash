@@ -1,0 +1,46 @@
+// O37 Extensions: what a hook can do around every task, every call, and under a condition
+use roles { owner, robot }
+type Seen { what: Text }
+signal call_seen: Seen
+signal task_begins: Seen
+agent pricing(item: Text) { provider: remote  url: PRICER_URL  key: PRICING_KEY  timeout: 8s }
+api shop { url: SHOP_URL
+  tool stock(sku: Text) -> Int get "/stock/{sku}" "How many."
+  tool reserve(sku: Text) -> Text post "/reserve" "Sets one aside."
+  tool audit(what: Text) -> Text once post "/audit" "Writes it down."
+}
+handlers app { url: APP_URL  use: [begins, ends] }
+
+/// tasks of its own before a call and after it, where a condition holds: written round each one by hand
+workflow stock_audited(sku: Text, on: Bool) -> Int {
+  if on { call audit(what: "before {sku}") -> a: Text }
+  call stock(sku: sku) -> n: Int
+  if on { call audit(what: "after {sku}: {n}") -> b: Text }
+  return n
+}
+
+workflow main_work(sku: Text) -> Text {
+  access { run: [owner] }
+  before task { log begins  call begins  emit task_begins({ what: "a task" }) }
+  after task  { log ends    call ends }
+  on event tool.called { emit call_seen({ what: "a call" }) }
+  run stock_audited(sku, true) -> left
+  call reserve(sku: sku) -> held: Text
+  text_out: Text = task quote { by: pricing(sku)  goal: "A price for {sku}, in one line"  ensure text_out.len > 0 }
+  return "{left} {held} {text_out}"
+}
+workflow note_it(s: Seen) -> Text { on signal call_seen as robot  access { run: [robot] }  call audit(what: "seen {s.what}") -> a: Text  return a }
+
+test "around a task, and after a call" {
+  run main_work(sku: "lamp") as owner
+  tool stock returns 3
+  tool reserve returns "R"
+  tool audit returns "ok"
+  task quote returns "12 EUR"
+  expect done
+  expect called begins 1 times
+  expect called ends 1 times
+  expect emitted task_begins 1 times
+  expect emitted call_seen 4 times
+  expect called audit(what: "before lamp") 1 times
+}

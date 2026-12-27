@@ -1,0 +1,138 @@
+// O29 Try and catch (workflow.yaml 1026, 1441)
+use roles { owner }
+
+api pets {
+  url: PETS_URL
+  tries: 1
+  tool pet(id: Int) -> Text reads get "/pet/{id}" "One pet."
+  tool book(id: Int) -> Text once by id post "/book/{id}" "Books it."
+}
+
+// what a catch filters by, said once and used by name: type, status, title, instance, detail, and a condition; all but some
+failures gone { on fail when failure_code == "https://pets.example/errors/not-found" && failure_status == "404" { skip } }
+
+workflow by_type_and_status(id: Int) -> Text {
+  got = try { call pet(id: id) -> p: Text  yield p } on fail as gone
+  if got == none { return "none: {work(got).failure?.title ?? "?"}" }
+  return got
+}
+workflow by_title_detail_instance(id: Int) -> Text {
+  got = try { call pet(id: id) -> p: Text  yield p }
+    on fail when failure_title == "Closed" && failure_reason.contains("\"instance\": \"/pets/7\"") && failure_reason.contains("for the winter") { skip }
+  return got ?? "closed"
+}
+// `when` reads what the workflow has besides, `exceptWhen` is its opposite
+workflow all_but(id: Int, strict: Bool) -> Text {
+  got = try { call pet(id: id) -> p: Text  yield p } on fail when !strict && !(failure_status == "401") { skip }
+  return got ?? "caught {work(got).failure?.status ?? 0}"
+}
+// the error under a name; a retry, then what to do instead, of several steps; then on
+workflow all_of_it(id: Int) -> Text {
+  let seen = "before"
+  done = try {
+    call pet(id: id) -> p: Text
+    call book(id: id) -> b: Text
+    yield "{p} {b}"
+  } on fail transient { retry 2 backoff 1s skip }
+    on fail { skip }
+  if done == none {
+    let error = work(done).failure
+    notify owner "pet {id}: {error?.kind ?? "other"}"
+    call pet(id: 0) -> other: Text
+    say "instead of {id}: {other}"
+    return "{seen}, instead {other} ({error?.status ?? 0}, {error?.tool ?? "-"}, {work(done).attempts})"
+  }
+  return done
+}
+// where to go on: another task by its name (then: refund), to the end, or simply on
+workflow then_where(id: Int) -> Text {
+  ended = stages {
+    first {
+      got = try { call pet(id: id) -> p: Text  yield p } on fail { skip }
+      if got == none {
+        if (work(got).failure?.status ?? 0) == 404 { go to missing }
+        if (work(got).failure?.status ?? 0) == 410 { return "ended" }
+      }
+      go to last(what: got ?? "continued")
+    }
+    missing { say "nobody has {id}"  go to last(what: "from missing") }
+    last(what: Text) { yield "last: {what}" }
+  }
+  return ended
+}
+// what is raised by a task inside is caught by its type as well, with its status, title and place
+workflow strict(n: Int) -> Int {
+  if n > 3 { fail Failure { kind: "validation", reason: "{n} is too many", status: 400, code: "https://pets.example/errors/too-many", title: "Too many" } }
+  return n
+}
+workflow raised(n: Int) -> Json {
+  got = try { run strict(n) -> x  yield x } on fail when failure_code == "https://pets.example/errors/too-many" { skip }
+  let e = work(got).failure
+  return { n: got, status: e?.status, title: e?.title, detail: e?.reason, instance: e?.path }
+}
+
+test "caught by type and status" {
+  tool pet fails "404 \{\"type\": \"https://pets.example/errors/not-found\", \"title\": \"Not found\"\}"
+  run by_type_and_status(id: 7) as owner
+  expect result == "none: Not found"
+}
+test "another type, or another status, is not caught" {
+  tool pet when id == 7 fails "404 \{\"type\": \"https://pets.example/errors/other\"\}"
+  tool pet when id == 8 fails "410 \{\"type\": \"https://pets.example/errors/not-found\"\}"
+  run by_type_and_status(id: 7) as owner
+  expect failed "errors/other"
+  run by_type_and_status(id: 8) as owner
+  expect failed "410"
+}
+test "caught by title, detail and instance" {
+  tool pet when id == 7 fails "423 \{\"title\": \"Closed\", \"detail\": \"for the winter\", \"instance\": \"/pets/7\"\}"
+  tool pet when id == 8 fails "423 \{\"title\": \"Closed\", \"detail\": \"for the winter\", \"instance\": \"/pets/8\"\}"
+  run by_title_detail_instance(id: 7) as owner
+  expect result == "closed"
+  run by_title_detail_instance(id: 8) as owner
+  expect failed "423"
+}
+test "all but a 401, and not where it is strict" {
+  tool pet when id == 1 fails "401 no key"
+  tool pet when id == 2 fails "409 conflict"
+  run all_but(id: 1, strict: false) as owner
+  expect failed "401"
+  run all_but(id: 2, strict: false) as owner
+  expect result == "caught 409"
+  run all_but(id: 2, strict: true) as owner
+  expect failed "409"
+}
+test "tried again, then the steps of the catch" {
+  tool pet when id == 7 fails "503 busy" then fails "503 busy" then fails "503 busy"
+  tool pet when id == 0 returns "Rex"
+  run all_of_it(id: 7) as owner
+  later 3s
+  expect result == "before, instead Rex (503, pets.pet, 3)"
+  expect notified owner "pet 7: transient"
+}
+test "tried again, and it went well" {
+  tool pet fails "503 busy" then returns "Milou"
+  tool book returns "B1"
+  run all_of_it(id: 7) as owner
+  later 1s
+  expect result == "Milou B1"
+  expect !event notify.sent
+}
+test "on at another task, to the end, or on" {
+  tool pet when id == 1 fails "404 no"
+  tool pet when id == 2 fails "410 gone"
+  tool pet when id == 3 fails "422 no"
+  run then_where(id: 1) as owner
+  expect result == "last: from missing"
+  expect said "nobody has 1"
+  run then_where(id: 2) as owner
+  expect result == "ended"
+  run then_where(id: 3) as owner
+  expect result == "last: continued"
+}
+test "an error the program raised" {
+  run raised(n: 4) as owner
+  expect result.at("status")?.int == 400
+  expect result.at("title")?.text == "Too many"
+  expect result.at("detail")?.text == "4 is too many"
+}

@@ -1,0 +1,60 @@
+// 23 Resource-Initiated Execution, 24 the system's order, 25 the resource's order.
+use roles { driver, office }
+
+type Delivery { id: Text, street: Text }
+
+queue deliveries: Delivery by id
+
+// A driver asks for work: the item is allocated and started in one step.
+workflow take_one() -> Text {
+  access { run: [driver] decide: [driver] }
+  let said = for d in deliveries.ready limit 1 {
+    ask driver -> how: Text { label: "How did the delivery end?" show: d }
+    close deliveries d done "{how}"
+    yield "{d.id}: {how}"
+  }
+  return said.join(", ")
+}
+
+// What each run takes, in the order the engine gives it.
+workflow order_of_day() -> Text {
+  access { run: [driver, office] decide: [driver] }
+  let said = for d in deliveries.ready {
+    close deliveries d done
+    yield d.id
+  }
+  return said.join(" ")
+}
+
+test "23: a driver takes a delivery, and it is off the list of the other" {
+  given queue deliveries has [{ id: "a", street: "Elm" }]
+  run take_one() as driver who "ana"
+  expect waiting
+  expect deliveries.first.state == "taken"
+  run take_one() as driver who "ben"
+  expect done
+  expect result == ""
+  expect deliveries.first.state == "taken"
+}
+
+test "23: two drivers each get their own" {
+  given queue deliveries has [{ id: "a", street: "Elm" }, { id: "b", street: "Oak" }]
+  run take_one() as driver who "ana"
+  answer how with provide "left at the door" as driver who "ana"
+  expect result == "a: left at the door"
+  run take_one() as driver who "ben"
+  answer how with provide "signed" as driver who "ben"
+  expect result == "b: signed"
+}
+
+test "24: urgent first, then the first due, then the oldest" {
+  given queue deliveries has [
+    { id: "old", street: "Elm" },
+    { id: "due", street: "Oak", due: "2026-12-26" },
+    { id: "soon", street: "Oak", due: "2026-12-25" },
+    { id: "urgent", street: "Ash", priority: "urgent" },
+    { id: "low", street: "Ash", priority: "low" }
+  ]
+  run order_of_day() as driver
+  expect result == "urgent soon due old low"
+}

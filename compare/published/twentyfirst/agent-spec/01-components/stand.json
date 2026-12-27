@@ -1,0 +1,5 @@
+{"rules":[
+ {"path":"/weather/","replies":[{"json":"sunny"}]},
+ {"path":"/chat/completions","has":"\"tool\"","replies":[{"json":{"id":"x","object":"chat.completion","model":"m","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"c2","type":"function","function":{"name":"submit","arguments":"{\"said\":\"It is sunny.\"}"}}]}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}}]},
+ {"path":"/chat/completions","replies":[{"json":{"id":"x","object":"chat.completion","model":"m","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"get_weather","arguments":"{\"city_name\":\"zurich\"}"}}]}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}}]}
+]}

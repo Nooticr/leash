@@ -1,0 +1,82 @@
+// 27 Delegation, 28 Escalation, 29 Deallocation, 30/31 Reallocation: a queue whose items people work on.
+use roles { consultant, assistant, lead }
+
+type Call { id: Text, problem: Text }
+type Choice = "solved" | "give back" | "pass on" | "delegate"
+
+queue calls: Call by id
+queue assistants: Call by id
+queue engineers: Call by id
+
+// A consultant takes the next call and works on it in two steps.
+workflow handle() -> Text {
+  access { run: [consultant, assistant] decide: [consultant, assistant] }
+  let said = for c in calls.ready limit 1 {
+    ask consultant -> found: Text { label: "What did you find?" show: c }
+    mark calls c stage "looked at" next "{found}"
+    ask consultant -> choice: Choice { label: "What now?" show: c }
+    if choice == "solved" { close calls c done "{found}" }
+    // 29: put back for anyone
+    if choice == "give back" { defer calls c for 1s "not mine: {found}" }
+    // 27/30: given to a named group, with terms
+    if choice == "pass on" {
+      hand calls c to engineers within 1h done within 1d else notify lead "nobody took {c.id}"
+    }
+    if choice == "delegate" { hand calls c to assistants within 1h done within 1d else notify lead "nobody took {c.id}" }
+    yield "{c.id}: {choice}"
+  }
+  return said.join(", ")
+}
+
+workflow engineer() -> Text {
+  access { run: [consultant] decide: [consultant] }
+  let said = for c in engineers.ready limit 1 {
+    close engineers c done "fixed"
+    yield "{c.id} {c.problem} stage={c.stage} next={c.next}"
+  }
+  return said.join(", ")
+}
+
+// Takes one, and tells what it knows of it.
+workflow second() -> Text {
+  access { run: [consultant] decide: [consultant] }
+  let said = for c in calls.ready limit 1 {
+    close calls c done "by the second"
+    yield "{c.id} attempts={c.attempts} stage={c.stage} next={c.next}"
+  }
+  return said.join(", ")
+}
+
+test "27/30: the consultant passes the call to the engineers, who find what was learnt" {
+  given queue calls has [{ id: "c1", problem: "no network" }]
+  run handle() as consultant who "carl"
+  answer found with provide "cable cut" as consultant who "carl"
+  answer choice with provide "pass on" as consultant who "carl"
+  expect result == "c1: pass on"
+  expect calls.first.state == "done"
+  expect engineers.first.state == "ready"
+  run engineer() as consultant who "eva"
+  // Turned round by the authors of Leash once it was mended; the reader's line was: `expect result == "c1 no network stage= next="`
+  expect result == "c1 no network stage=looked at next=cable cut"
+}
+
+test "28: nobody takes it in an hour, and the lead is told, once" {
+  given queue calls has [{ id: "c1", problem: "no network" }]
+  run handle() as consultant who "carl"
+  answer found with provide "cable cut" as consultant who "carl"
+  answer choice with provide "pass on" as consultant who "carl"
+  later 2h
+  expect engineers.first.escalated
+  expect engineers.first.priority == "urgent"
+}
+
+test "29/31: given back, another run takes the same call with what is on the item" {
+  given queue calls has [{ id: "c1", problem: "no network" }]
+  run handle() as consultant who "carl"
+  answer found with provide "cable cut" as consultant who "carl"
+  answer choice with provide "give back" as consultant who "carl"
+  expect result == "c1: give back"
+  later 1m
+  run second() as consultant who "dora"
+  expect result == "c1 attempts=2 stage=looked at next=cable cut"
+}

@@ -1,0 +1,18 @@
+openapi: 3.1.0
+info: { title: S, version: "1" }
+servers: [{ url: "http://{h}:{p}/", variables: { h: { default: "127.0.0.1" }, p: { default: "22000", enum: ["22000"] } } }]
+paths:
+  /echo:
+    get:
+      operationId: styles
+      parameters:
+        - { name: csv, in: query, explode: false, schema: { type: array, items: { type: string } } }
+        - { name: pipe, in: query, style: pipeDelimited, explode: false, schema: { type: array, items: { type: string } } }
+        - { name: filter, in: query, style: deepObject, explode: true, schema: { type: object, properties: { a: { type: string }, b: { type: integer } } } }
+        - { name: obj, in: query, schema: { type: object, properties: { x: { type: string } } } }
+        - { name: ses, in: cookie, schema: { type: string } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: object } } } } }
+    post:
+      operationId: xmlin
+      requestBody: { content: { application/xml: { schema: { type: object, xml: { name: order }, properties: { id: { type: string } } } } } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: object } } } } }

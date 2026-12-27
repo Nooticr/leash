@@ -1,0 +1,61 @@
+// O22: a container of an image: command, arguments, ports, volumes, environment, input; its name; what becomes of it.
+use roles { owner }
+use tools { start_process, process_output, wait_process, stop_process }
+
+api inside { url: "http://127.0.0.1:22220"  tries: 6  tool index() -> Text reads get "/note.txt" "What the container serves." }
+
+// the image's own command (busybox has `sh`, which ends at once)
+tools box { image: "busybox:1.37"  pull: never  timeout: 20s }
+
+// one command of it, with all that may be said
+tools bb {
+  image: "busybox:1.37"
+  allow: [sh, cat, sleep, httpd]
+  root: "work"
+  volumes: { "refs": "/refs" read only }
+  env: { PLACE: "attic", TOKEN: SHOP_TOKEN }
+  ports: { 22220: 80 }
+  network: any
+  pull: missing
+  cleanup: after 5s
+  memory: 64 MB
+  timeout: 20s
+}
+
+tools kept { image: "busybox:1.37"  allow: [echo as say_it]  cleanup: never }
+
+workflow whole(text: Text = "one two") -> Text {
+  access { run: [owner] }
+  let id = run_id()
+  let n = id.replace(".", "-").lower
+  call sh(args: ["-c", "cat; echo $PLACE $TOKEN $MORE $1; cat /refs/note.txt; pwd; echo out > made.txt; echo to-the-error-stream >&2; exit 3", "sh", "an argument"],
+          stdin: text, env: Map { "MORE": "more" }, name: "r2-{n}") -> r: ProcessReply
+  call box() -> nothing: ProcessReply
+  call say_it(args: ["kept"], name: "r2-kept-{n}") -> k: Text
+  return "{r.code} | {r.output} | {r.errors} | {nothing.code} | {k}"
+}
+
+// await: false. It goes on beside the run, and serves what it holds
+workflow beside() -> Text {
+  access { run: [owner] }
+  call start_process(program: "httpd", args: ["-f", "-p", "80", "-h", "/refs"]) -> p: Text
+  wait 2s
+  call index() -> page: Text
+  call process_output(id: p) -> o: Text
+  call stop_process(id: p) -> s: Text
+  return "{page} | {o} | {s}"
+}
+
+workflow too_long() -> Text {
+  access { run: [owner] }
+  call sleep(args: ["60"]) -> x: Text? { within: 3s  on fail { skip } }
+  return work(x).failed ?? "?"
+}
+
+test "each of the parts" {
+  run whole() as owner
+  tool sh returns ProcessReply { code: 3, output: "one two\n", errors: "x" }
+  tool box returns ""
+  tool say_it returns "kept"
+  expect result.starts_with("3 | one two")
+}

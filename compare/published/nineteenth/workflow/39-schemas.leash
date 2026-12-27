@@ -1,0 +1,21 @@
+// O39 Schemas: written here or kept elsewhere, in JSON Schema or another format.
+use roles { owner }
+
+type Pay from r"""{"type":"object","required":["amount","by"],"properties":{"amount":{"type":"number","exclusiveMinimum":0},"by":{"enum":["card","bank"]},"iban":{"type":"string"}},
+  "if":{"properties":{"by":{"const":"bank"}}},"then":{"required":["iban"]}}"""
+type Order from "order.schema.json#/$defs/Order"
+type Pet from "pet.proto#Pet"
+
+tools t { tool stock(id: Text) -> Order acts "What the service says of an order." }
+
+workflow pay(p: Pay) -> Text { access { run: [owner] } return "{p.amount} by {p.by}" }
+workflow order(o: Order) -> Text { access { run: [owner] } return "{o.id} {o.n ?? 0}" }
+workflow pet(p: Pet) -> Text { access { run: [owner] } return "{p.id} {p.age} {p.tags.len}" }
+workflow asked(id: Text) -> Text { access { run: [owner] } call stock(id: id) -> o: Order  return o.id }
+
+test "written here" { run pay(p: Pay { amount: 3, by: "card" }) as owner  expect result == "3 by card" }
+test "written here, and broken" { run pay(p: Pay { amount: 3, by: "bank" }) as owner  expect refused "iban" }
+test "in a file" { run order(o: Order { id: "A-1", n: 2 }) as owner  expect result == "A-1 2" }
+test "in a file, and broken" { run order(o: Order { id: "A-1", n: 0 }) as owner  expect refused }
+test "in protobuf" { run pet(p: Pet { id: "p", age: 3, tags: ["a"] }) as owner  expect result == "p 3 1" }
+test "what a service answers is held to it" { run asked(id: "x") as owner  tool stock returns { id: "zz" }  expect failed "has the form" }

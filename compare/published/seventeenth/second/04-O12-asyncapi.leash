@@ -1,0 +1,83 @@
+// O12: publish through a broker, subscribe for a time / a number / while or until something holds.
+// Leash speaks no broker's protocol to others: here a bridge over HTTP stands between (it posts to /signals).
+use roles { owner, device }
+
+type Reading { room: Text, degrees: Int, correlation: Text? }
+
+signal reading: Reading
+notes got per run { all: List<Int> = [] }
+
+api broker {
+  url: "http://127.0.0.1:21610"
+  key: BROKER_KEY
+  tool publish(topic: Text, body: Json) -> Text once post "/topics/{topic}" body body "Publishes a message."
+}
+
+workflow publish_one(room: Text) -> Text {
+  access { run: [owner, device] }
+  call publish(topic: "readings", body: { room: room, degrees: 20 }) -> r: Text
+  return r
+}
+
+// consume.amount: 3 of them, filtered, each with its index
+workflow three(room: Text) -> List<Text> {
+  access { run: [owner, device] }
+  got = for i in range(1, 3) {
+    wait for signal reading where r.room == room timeout 1h -> r
+    yield "{i}: {r?.degrees ?? 0}"
+  }
+  return got
+}
+
+// consume.for: as many as come within ten minutes
+workflow for_a_time(room: Text) -> List<Int> {
+  access { run: [owner, device] }
+  race {
+    repeat until false {
+      wait for signal reading where r.room == room -> r
+      note got.all += r.degrees
+    }
+  } or { wait 10m }
+  return got.all
+}
+
+// consume.while / until: the loop ends with the first that is too hot
+workflow until_hot(room: Text) -> Text {
+  access { run: [owner, device] }
+  let last = repeat until (r?.degrees ?? 99) > 30 {
+    wait for signal reading where r.room == room timeout 1h -> r
+    yield r?.degrees ?? 0
+  }
+  return "hot: {last}"
+}
+
+test "a message is published" {
+  run publish_one(room: "k") as owner
+  tool publish returns "stored"
+  expect called publish(topic: "readings")
+  expect result == "stored"
+}
+test "three, and not those of another room" {
+  run three(room: "k") as owner
+  signal reading({ room: "k", degrees: 1 })
+  signal reading({ room: "z", degrees: 9 })
+  signal reading({ room: "k", degrees: 2 })
+  expect waiting
+  signal reading({ room: "k", degrees: 3 })
+  expect result == ["1: 1", "2: 2", "3: 3"]
+}
+test "for ten minutes" {
+  run for_a_time(room: "k") as owner
+  signal reading({ room: "k", degrees: 1 })
+  later 5m
+  signal reading({ room: "k", degrees: 2 })
+  expect waiting
+  later 5m
+  expect result == [1, 2]
+}
+test "until it is hot" {
+  run until_hot(room: "k") as owner
+  signal reading({ room: "k", degrees: 20 })
+  signal reading({ room: "k", degrees: 31 })
+  expect result == "hot: 31"
+}

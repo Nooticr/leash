@@ -1,0 +1,41 @@
+use roles { owner }
+
+api shop { url: "http://127.0.0.1:23130" tool ask(what: Text) -> Text get "/{what}" "x" }
+
+// errors to use again, by name
+fn sold_out() -> Failure = Failure { kind: "validation", code: "https://desk.example/errors/sold-out", status: 409, title: "Sold out", reason: "none is left" }
+fn too_dear(cents: Int) -> Failure { Failure { kind: "quota", code: "https://desk.example/errors/too-dear", status: 402, title: "Too dear", reason: "{cents} is over the limit" } }
+
+workflow order(what: Text, cents: Int = 0) -> Text {
+  access { run: [owner] }
+  if what == "sold"  { fail sold_out() }
+  if what == "dear"  { fail too_dear(cents) }
+  if what == "words" { fail "no {what}" as unavailable code "https://desk.example/errors/words" title "Only words" }
+  call ask(what: what) -> a: Text
+  return a
+}
+
+// each field of the filter
+workflow filters(what: Text, cents: Int = 0) -> Text {
+  access { run: [owner] }
+  got = try { run order(what, cents) -> done  yield done }
+  on fail when failure_code == "https://desk.example/errors/sold-out" && failure_status == "409" { notify owner "by type and status" skip }
+  on fail when failure_title == "Too dear" && failure_reason.contains("900") { notify owner "by title and detail" skip }
+  on fail when failure_path.contains("order") && failure_step == "a" { notify owner "by instance {failure_path} {failure_at}" skip }
+  on fail { notify owner "any" skip }
+  return "{work(got).failure}"
+}
+
+workflow all() -> List<Text> {
+  access { run: [owner] }
+  out = for w in ["sold", "dear", "words", "problem", "typeonly", "code", "blank"] { run filters(w, 900) -> a yield a }
+  return out
+}
+
+main(what: Text) -> Text { access { run: [owner] } run order(what, 900) -> a return a }
+
+test "type and status" { run filters(what: "sold") as owner  expect notified owner "by type and status" }
+test "title and detail" { run filters(what: "dear", cents: 900) as owner  expect notified owner "by title and detail" }
+test "title, another detail" { run filters(what: "dear", cents: 800) as owner  expect notified owner "any" }
+test "instance" { run filters(what: "x") as owner tool ask fails "409 no"  expect notified owner "by instance" }
+test "not caught, as raised" { run order(what: "sold") as owner  expect failed "none is left" }

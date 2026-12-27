@@ -113,7 +113,7 @@ settings:
   `retry 2` tries twice more (three attempts in all); then `notify owner`
   sends that message to whoever has the role `owner`; then `abort` stops the
   run, failed. A failure in Leash always ends with a person told or asked:
-  the compiler refuses an `on fail` that tells nobody.
+  the compiler refuses an `on fail` that ends the run and tells nobody.
 
 Agents, providers and models are [Chapter 5](ch05-00-agents.md); `on fail`
 is [Chapter 10](ch10-00-failures.md).
@@ -329,7 +329,7 @@ to `"Hi!"` and run the tests again:
 ```text
 FAIL  a note that is too long is refused, then accepted
         ./main.leash:41: expected done, the run is failed (main/greet/greet: ensure failed: note.contains(name) (name is "Ana", text is matched exactly, capital letters included): the note names the person; ensure failed: note.words >= 4 (note.words is 1): a sentence, not a word)
-        ./main.leash:42: expected result == "Welcome to the team, Ana!": one side of the comparison has no value (a field that does not exist?)
+        ./main.leash:42: expected result == "Welcome to the team, Ana!": one side of the comparison has no value (a field that does not exist? one that is none? `x.f == none` asks for that, and `(x.f ?? "")` says what stands for it)
 1 test(s), 1 failed
 ```
 

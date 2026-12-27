@@ -1,0 +1,149 @@
+// Temporal, "Event Accumulator": https://docs.temporal.io/design-patterns/event-accumulator
+// Items of an order arrive one by one, from anywhere, some twice. One run per
+// order gathers them; each item gives the order ten more seconds; when nothing
+// came for ten seconds, or on a flush, the batch is processed. An item that comes
+// while the batch is processed is not lost: it opens the next bucket of its order.
+use roles { owner }
+
+type Item { order: Text, item_id: Text, name: Text }
+
+// One signal for the two things a bucket hears: two waits in one `race` may both
+// take their signal, and what the slower one took is lost.
+type Heard { order: Text, item: Item?, flush: Bool }
+
+type Bucket { items: List<Item>, closing: Bool }
+
+type Accepted { key: Text }
+
+signal order_item: Item
+signal order_flush: Text
+signal bucket_heard: Heard
+
+lock bucket(order: Text)
+
+// every item a run has taken in, so that the run its own signal began can tell
+queue accepted: Accepted by key
+
+api warehouse {
+  url: "https://warehouse.example/api"
+  key: WAREHOUSE_TOKEN
+  tool process_items(order: Text, items: List<Item>) -> Text once post "/orders/{order}/batch" "Fulfil the items of an order, together."
+}
+
+policy { limit rounds unlimited }
+
+fn key(i: Item) -> Text = "{i.order}/{i.item_id}"
+
+workflow take_in(item: Item) -> Bool {
+  let known = accepted.status(key(item))
+  if known.state == "none" {
+    add accepted Accepted { key: key(item) }
+    close accepted Accepted { key: key(item) } done
+  }
+  return known.state == "none"
+}
+
+workflow collect(first: Item) -> Text {
+  run take_in(first) -> is_new
+  last = repeat until next.closing {
+    let so_far = previous(next)?.items ?? (if is_new { [first] } else { [] })
+    heard = race {
+      wait for signal bucket_heard where h.order == first.order timeout 1d -> h
+      yield h
+    } or {
+      wait 10s
+      yield none
+    }
+    let item = heard?.item
+    fresh = if item != none {
+      run take_in(item) -> ok
+      yield if ok { [item] } else { [] }
+    } else { yield [] }
+    let next = Bucket { items: so_far + fresh, closing: heard == none || heard.flush }
+    yield next
+  }
+  out = if last.items.is_empty { yield "nothing new for {first.order}" } else {
+    call process_items(order: first.order, items: last.items) -> said: Text
+    yield said
+  }
+  return out
+}
+
+// There is no "send this to the run of its order, or begin one": every item begins
+// a run. The first holds the bucket; the others hand it their item, wait until it
+// is done, and begin a bucket of their own if their item was not taken.
+workflow accumulate(first: Item) -> Text {
+  on signal order_item as owner
+  tried = hold bucket(first.order) within 0s {
+    run collect(first) -> r
+    yield r
+  } else {
+    emit bucket_heard(Heard { order: first.order, item: first, flush: false })
+    yield ""
+  }
+  out = if tried != "" { yield tried } else {
+    late = hold bucket(first.order) within 1d {
+      let mine = accepted.status(key(first))
+      got = if mine.state != "none" { yield "{key(first)}: taken by the run of its order" } else {
+        run collect(first) -> r
+        yield r
+      }
+      yield got
+    }
+    yield late
+  }
+  return out
+}
+
+workflow flush(order: Text) -> Text {
+  on signal order_flush as owner
+  emit bucket_heard(Heard { order: order, item: none, flush: true })
+  return order
+}
+
+fn it(o: Text, id: Text) -> Item = Item { order: o, item_id: id, name: "a {id}" }
+
+fn adds(i: Item) -> Heard = Heard { order: i.order, item: i, flush: false }
+
+test "two items, one of them twice, then ten quiet seconds" {
+  run accumulate(first: it("A", "item-1")) as owner
+  signal bucket_heard(adds(it("A", "item-2")))
+  signal bucket_heard(adds(it("A", "item-1")))
+  signal bucket_heard(adds(it("B", "item-9")))
+  later 11s
+  tool process_items when items.len == 2 returns "Order A: 2 items fulfilled"
+  expect done
+  expect result == "Order A: 2 items fulfilled"
+}
+
+test "a flush does not wait for the window" {
+  run accumulate(first: it("A", "item-1")) as owner
+  signal bucket_heard(adds(it("A", "item-2")))
+  signal bucket_heard(Heard { order: "A", item: none, flush: true })
+  tool process_items when items.len == 2 returns "2"
+  expect result == "2"
+}
+
+test "each item gives ten seconds more" {
+  run accumulate(first: it("A", "item-1")) as owner
+  later 8s
+  signal bucket_heard(adds(it("A", "item-2")))
+  later 8s
+  expect waiting
+}
+
+test "the warehouse says no: the run fails" {
+  run accumulate(first: it("A", "item-1")) as owner
+  later 11s
+  tool process_items fails "422 no such order"
+  expect failed
+}
+
+test "the bucket is held: the item is handed to its run, and taken there" {
+  run accumulate(first: it("A", "item-1")) as owner
+  given bucket("A") held for 5s
+  given queue accepted has [Accepted { key: "A/item-1", state: "done" }]
+  later 10s
+  expect emitted bucket_heard
+  expect result.contains("taken")
+}

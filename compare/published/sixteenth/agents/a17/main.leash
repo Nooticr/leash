@@ -1,0 +1,102 @@
+// A17, first half: an order goes from hand to hand by events; nobody coordinates. What a later step cannot do, the earlier undo.
+use roles { shop, stock, till, dock, desk, owner }
+
+agent clerk { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY  on fail { retry 1  notify owner "A step was not reasoned out"  abort } }
+agent packer from clerk { system: "You choose how a parcel is packed and who carries it." }
+
+/// What goes with every event: the case, what was said so far and by whom.
+type Case { order: Text, item: Text, cents: Int, address: Text, trail: List<Text> }
+type Failed { case: Case, step: Text, why: Text untrusted }
+
+signal placed: Case   signal reserved: Case   signal paid: Case   signal shipped: Case
+signal step_failed: Failed   signal payment_cancelled: Case   signal closed: Case
+
+api house { url: HOUSE_URL
+  tool reserve(order: Text, item: Text) -> Text once by order post "/reserve" "Reserves an item."
+  tool release(order: Text) -> Text once by order post "/release" "Releases what was reserved."
+  tool authorize(order: Text, cents: Int) -> Text once by order post "/pay" "Authorizes a payment."
+  tool cancel_payment(order: Text) -> Text once by order post "/cancel" "Cancels a payment."
+  tool ship(order: Text, address: Text, carrier: Text) -> Text once by order post "/ship" "Creates a shipment." }
+
+type Stand = "reserved" | "paid" | "shipped" | "undone"
+type Ledger { order: Text, stand: Stand? , notes: List<Text> }
+memory ledger: Ledger by order { keep 365d }
+
+fn go(c: Case, what: Text) -> Case { Case { ...c, trail: c.trail + [what] } }
+
+workflow reserve_it(c: Case) -> Text {
+  on signal placed as stock
+  on fail { notify owner "{c.order}: not reserved"  abort }
+  call reserve(order: c.order, item: c.item) -> r: Text
+  remember ledger(c.order) { stand: "reserved" }
+  emit reserved(go(c, "stock: {r}"))
+  return r
+}
+workflow pay_for(c: Case) -> Text {
+  on signal reserved as till
+  call authorize(order: c.order, cents: c.cents) -> r: Text? { on fail { notify owner "{c.order}: payment refused"  skip } }
+  if r == none { emit step_failed(Failed { case: c, step: "payment", why: "the card was refused" })  return "refused" }
+  remember ledger(c.order) { stand: "paid" }
+  emit paid(go(c, "till: {r}"))
+  return r
+}
+type Carrier = "bike" | "post" | "freight"
+workflow ship_it(c: Case) -> Text {
+  on signal paid as dock
+  agent: packer
+  task choose -> how: Carrier { goal: "Which carrier for {c.item} to {c.address}? So far: {c.trail}"  unchecked: ok }
+  call ship(order: c.order, address: c.address, carrier: how) -> r: Text? { on fail { retry 2  notify owner "{c.order}: not shipped"  skip } }
+  if r == none { emit step_failed(Failed { case: c, step: "shipping", why: "no carrier took it" })  return "failed" }
+  remember ledger(c.order) { stand: "shipped" }
+  emit shipped(go(c, "dock: {r}"))
+  return r
+}
+// the way back: each undoes its own, when it hears that a later one failed
+workflow take_back_payment(f: Failed) -> Text {
+  on signal step_failed as till skip x when x.step == "payment"
+  call cancel_payment(order: f.case.order) -> r: Text { on fail transient { retry 5 backoff 2s  notify owner "{f.case.order}: payment not cancelled"  abort } }
+  emit payment_cancelled(go(f.case, "till: {r}"))
+  return r
+}
+workflow take_back_stock(f: Failed) -> Text {
+  on signal step_failed as stock skip x when x.step != "payment"
+  run put_back(c: f.case) -> r
+  return r
+}
+workflow after_cancel(c: Case) -> Text {
+  on signal payment_cancelled as stock
+  run put_back(c: c) -> r
+  return r
+}
+workflow put_back(c: Case) -> Text {
+  call release(order: c.order) -> r: Text { on fail transient { retry 5 backoff 2s  notify owner "{c.order}: stock not released"  abort } }
+  remember ledger(c.order) { stand: "undone", notes: c.trail + ["stock: {r}"] }
+  emit closed(go(c, "stock: {r}"))
+  return r
+}
+
+test "a step that works hands on, with all that was said before" {
+  run pay_for(c: Case { order: "o-1", item: "lamp", cents: 900, address: "Bonn", trail: ["stock: r-1"] }) as till
+  tool authorize returns "p-1"
+  expect emitted paid(trail: ["stock: r-1", "till: p-1"])
+  expect begun ship_it
+}
+test "shipping fails: the event says so, and the till listens" {
+  run ship_it(c: Case { order: "o-1", item: "lamp", cents: 900, address: "Bonn", trail: [] }) as dock
+  task choose returns "bike"
+  tool ship fails "422 nobody goes there"
+  expect emitted step_failed(step: "shipping")
+  expect begun take_back_payment
+  expect !begun take_back_stock
+  expect !emitted shipped
+}
+test "the payment is cancelled first, then the stock released" {
+  run take_back_payment(f: Failed { case: Case { order: "o-1", item: "lamp", cents: 900, address: "Bonn", trail: [] }, step: "shipping", why: "x" }) as till
+  tool cancel_payment returns "gone"
+  expect emitted payment_cancelled
+  expect begun after_cancel
+  run after_cancel(c: Case { order: "o-1", item: "lamp", cents: 900, address: "Bonn", trail: [] }) as stock
+  tool release returns "back"
+  expect ledger.first.stand == "undone"
+  expect emitted closed
+}

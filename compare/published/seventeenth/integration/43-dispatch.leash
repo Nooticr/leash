@@ -1,0 +1,41 @@
+// E43 Message Dispatcher.
+use roles { system, owner }
+policy { egress allow ["http://127.0.0.1"] }
+type Job { id: Text, kind: Text, ms: Int }
+queue jobs: Job by id
+lock performer(name: Text)                      // the pool: each is at one message at a time
+fn pool() -> List<Text> = ["p1", "p2", "p3"]
+api out { url: "http://127.0.0.1:21510"  tries: 1  tool work(who: Text, ms: Int, id: Text) -> Text once post "/slow/{who}/{ms}" "Does the work of one message." }
+workflow put(js: List<Job>) -> Int { for j in js { add jobs j }  return js.len }
+
+// the performers of a special kind, begun for a message
+workflow letters(j: Job) -> Text { call work(who: "letters", ms: j.ms, id: j.id) -> ok: Text  return "letters" }
+workflow parcels(j: Job) -> Text { call work(who: "parcels", ms: j.ms, id: j.id) -> ok: Text  return "parcels" }
+
+// the one consumer of the channel: it takes the messages and gives each to a performer
+workflow dispatch() -> List<Text> {
+  on ready jobs as system
+  by = for j in jobs.ready limit 50 parallel 10 isolated as lost {
+    let m = Job { ...j }
+    who = match j.kind {
+      "letter" => { run letters(j: m) -> r  yield r }
+      "parcel" => { run parcels(j: m) -> r  yield r }
+      _ => {
+        hold performer(one of pool()) -> free { call work(who: free, ms: j.ms, id: j.id) -> ok: Text  yield free }
+      }
+    }
+    close jobs j done "{who}"
+    yield "{j.id} {who}"
+  }
+  return by
+}
+test "each to a performer of its kind, the rest to whoever is free" {
+  run put(js: [Job { id: "1", kind: "letter", ms: 0 }, Job { id: "2", kind: "parcel", ms: 0 }, Job { id: "3", kind: "x", ms: 0 }]) as system
+  run dispatch() as system
+  tool work when id == "2" fails "422 no"
+  tool work returns "ok"
+  expect called work(who: "letters", id: "1")
+  expect called work(who: "parcels", id: "2")
+  expect result.len == 2
+  expect jobs.filter(j => j.state == "done").len == 2
+}

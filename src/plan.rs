@@ -207,16 +207,158 @@ fn letter(addr: &str, idx: &str) -> char {
     (b'i' + (addr.matches('[').count() + idx.matches('[').count()) as u8) as char
 }
 
+/// `race { ... } or { ... }`: its ways, each with the steps it would play.
+fn race(f: &File, r: &Race, addr: &str, depth: usize, idx: &str, agent: Option<&str>) -> Node {
+    if let Some(limit) = &r.limit {
+        let mut n = Node::new(
+            format!("{addr}{idx}"),
+            &format!("within {limit}"),
+            "race",
+            "",
+            String::new(),
+            depth,
+            r.line,
+        )
+        .with("seq", json!(r.seq));
+        n.children = steps(f, &r.ways[0], addr, depth + 1, &format!("{idx}[0]"), agent);
+        return n;
+    }
+    let mut n = Node::new(
+        format!("{addr}{idx}"),
+        "race, the first to end counts",
+        "race",
+        "",
+        String::new(),
+        depth,
+        r.line,
+    )
+    .with("seq", json!(r.seq));
+    for (k, way) in r.ways.iter().enumerate() {
+        let mut side = Node::new(
+            format!("{addr}{idx}[{k}]"),
+            if k == 0 { "way 1" } else { "or" },
+            "way",
+            "",
+            String::new(),
+            depth,
+            r.lines[k],
+        );
+        // The first is under the word `race` itself.
+        side.shown = k > 0;
+        side.children = steps(f, way, addr, depth + 1, &format!("{idx}[{k}]"), agent);
+        n.children.push(side);
+    }
+    n
+}
+
+/// `parallel { ... } and { ... }`: a block of steps for each branch, which has
+/// no address of its own.
+fn branches(
+    f: &File,
+    list: &[Step],
+    addr: &str,
+    depth: usize,
+    idx: &str,
+    agent: Option<&str>,
+) -> Vec<Node> {
+    let draw = |(k, branch): (usize, &Step)| {
+        let mut side = Node::new(
+            format!("{addr}{idx}"),
+            if k == 0 { "branch 1" } else { "and" },
+            "branch",
+            "",
+            String::new(),
+            depth,
+            branch.line(),
+        );
+        // The first is under the word `parallel` itself.
+        side.shown = k > 0;
+        side.children = steps(f, std::slice::from_ref(branch), addr, depth + 1, idx, agent);
+        side
+    };
+    list.iter().enumerate().map(draw).collect()
+}
+
+/// `parallel news { ... } and report after news { ... }`: the same, each
+/// under its head, and with what makes of the results where it is left out.
+fn headed(
+    f: &File,
+    b: &Branches,
+    addr: &str,
+    depth: usize,
+    idx: &str,
+    agent: Option<&str>,
+) -> Node {
+    let mut n = Node::new(
+        format!("{addr}{idx}"),
+        "parallel",
+        "parallel",
+        "parallel",
+        String::new(),
+        depth,
+        b.line,
+    );
+    for (k, one) in b.list.iter().enumerate() {
+        let head = one.head(&b.list);
+        let title = match (head.is_empty(), k) {
+            (true, 0) => "branch 1".to_string(),
+            (true, _) => "and".to_string(),
+            (false, 0) => head,
+            (false, _) if matches!(one.after, After::Items { .. }) => head,
+            (false, _) => format!("and {head}"),
+        };
+        let mut side = Node::new(
+            format!("{addr}{idx}"),
+            &title,
+            "branch",
+            "",
+            String::new(),
+            depth,
+            one.line,
+        );
+        // The first is under the word `parallel` itself, unless it says more.
+        side.shown = k > 0 || title != "branch 1";
+        side.children = steps(
+            f,
+            &one.steps,
+            addr,
+            depth + 1,
+            &format!("{idx}[{k}]"),
+            agent,
+        );
+        n.children.push(side);
+    }
+    n
+}
+
 /// `hold account(id) { ... } else { ... }`: what is played while the locks
 /// are held, and what is instead when they cannot be had in time.
 fn hold(f: &File, h: &Hold, addr: &str, depth: usize, idx: &str, agent: Option<&str>) -> Node {
-    let within = h.within.as_deref().unwrap_or(crate::lock::PATIENCE);
+    let within = h.patience();
+    if h.whole {
+        let mut n = Node::new(
+            format!("{addr}.{}{idx}", h.num),
+            "together",
+            "together",
+            "together",
+            "all of it is kept and said, or none".into(),
+            depth,
+            h.line,
+        );
+        n.children = steps(f, &h.steps, addr, depth + 1, idx, agent);
+        return n;
+    }
     let mut n = Node::new(
         format!("{addr}.{}{idx}", h.num),
-        &format!("hold {}", h.names()),
+        &h.called(),
         "hold",
         "hold    ",
-        format!("waits for it at most {within}"),
+        match &h.who {
+            Some(who) => {
+                format!("`{who}` is whichever has the least to do; waits for one at most {within}")
+            }
+            None => format!("waits for it at most {within}"),
+        },
         depth,
         h.line,
     )
@@ -257,8 +399,30 @@ fn steps(
             Step::Task(t) => {
                 let mut extra =
                     format!("tools=[{}] ensure x{}", t.tools.join(", "), t.ensures.len());
+                if let Some(h) = &t.hands {
+                    let word = crate::desks::word(h);
+                    let to = crate::desks::all(h).join(", ");
+                    extra.push_str(&format!(" {word}=[{to}] up to {}", h.most));
+                    if let Some((role, people)) = &h.leader {
+                        let who = crate::desks::spelled(role, people);
+                        extra.push_str(&format!(" led by {who}"));
+                    }
+                    if let Some(long) = &h.timeout {
+                        extra.push_str(&format!(" timeout {long}"));
+                    }
+                }
                 if let Some(a) = t.autonomy {
                     extra.push_str(&format!(" autonomy={}", a.name()));
+                }
+                for u in &t.unless {
+                    extra.push_str(&format!(" skipped unless {}", u.src));
+                }
+                for s in &t.needs {
+                    extra.push_str(&match s {
+                        Step::Ensure(e, ..) => format!(" require {}", e.src()),
+                        Step::WaitHeld(w) => format!(" waits until {}", w.cond_src),
+                        _ => String::new(),
+                    });
                 }
                 let mut n = Node::new(at(t.num), &t.name, "task", "task    ", extra, depth, t.line)
                     .with(
@@ -302,6 +466,19 @@ fn steps(
                 )
                 .with("workflow", json!(r.target)),
             ),
+            // What it is made of is drawn above it, where it stands.
+            Step::Run(r) if r.deeper => {
+                let most = f.workflow(&r.target).and_then(|w| w.body.depth);
+                let what = match most {
+                    Some((n, _)) => format!("the same again, {n} deep at most"),
+                    None => "the same again".into(),
+                };
+                out.push(
+                    Node::new(at(r.num), &r.target, "run", "again   ", what, depth, r.line)
+                        .with("workflow", json!(r.target))
+                        .with("deeper", json!(true)),
+                )
+            }
             Step::Run(r) => {
                 if let Some(target) = f.workflow(&r.target) {
                     let mut n =
@@ -320,11 +497,15 @@ fn steps(
                     &a.out_name,
                     "ask",
                     "ask     ",
-                    format!("{} decides", a.role),
+                    {
+                        let one = |(role, people)| crate::desks::spelled(role, people);
+                        let all: Vec<String> = a.asked().map(one).collect();
+                        format!("{} decides", all.join(" or "))
+                    },
                     depth,
                     a.line,
                 )
-                .with("role", json!(a.role))
+                .with("role", json!(a.roles()))
                 .with("type", json!(crate::expr::type_name(&a.out_type)));
                 if let Some(l) = &a.label {
                     n = n.with("label", json!(l));
@@ -332,7 +513,7 @@ fn steps(
                 out.push(n);
             }
             // `start` … `await`: the started workflow, beside what follows it.
-            Step::Parallel(list, l) if matches!(list.last(), Some(Step::Seq(_))) => {
+            Step::Parallel(list, l) if matches!(list.as_slice(), [Step::Run(_), Step::Seq(_)]) => {
                 let mut n = Node::new(
                     format!("{addr}{idx}"),
                     "start, until its await",
@@ -355,27 +536,95 @@ fn steps(
                     depth,
                     *l,
                 );
-                n.children = steps(f, list, addr, depth + 1, idx, agent);
+                n.children = if list.iter().all(|s| matches!(s, Step::Seq(_))) {
+                    branches(f, list, addr, depth, idx, agent)
+                } else {
+                    steps(f, list, addr, depth + 1, idx, agent)
+                };
                 out.push(n);
             }
+            Step::Race(r) => out.push(race(f, r, addr, depth, idx, agent)),
+            Step::Branches(b) => out.push(headed(f, b, addr, depth, idx, agent)),
             Step::Seq(list) => out.extend(steps(f, list, addr, depth, idx, agent)),
             Step::Hold(h) => out.push(hold(f, h, addr, depth, idx, agent)),
-            Step::Uuid(u) => out.push(Node::new(
+            Step::Undo(u) => {
+                let mut n = Node::new(
+                    at(u.num),
+                    "undo",
+                    "undo",
+                    "undo    ",
+                    match u.back.is_empty() {
+                        true => "if the workflow fails or is stopped".into(),
+                        false => "puts it back if the workflow fails or is stopped".into(),
+                    },
+                    depth,
+                    u.line,
+                );
+                n.children = steps(f, &u.steps, addr, depth + 1, idx, agent);
+                out.push(n);
+            }
+            Step::Made(u) => out.push(Node::new(
                 at(u.num),
                 &u.name,
-                "uuid",
-                "uuid    ",
-                "a name nothing else has, made once".into(),
+                u.what.word(),
+                match u.what {
+                    Making::Id => "uuid    ",
+                    Making::Moment => "now     ",
+                    Making::Length => "events  ",
+                    Making::Chance | Making::Seeded => "random  ",
+                    Making::Turn => "in_turn ",
+                    Making::Least => "least   ",
+                    Making::Worked => "worked  ",
+                    Making::Present => "present ",
+                    Making::Run => "run_id  ",
+                    Making::Version => "version ",
+                    Making::This => "this_run",
+                    Making::Setting => "env     ",
+                    Making::Seal => "seal    ",
+                    Making::Unseal => "unseal  ",
+                    Making::Sign => "sign    ",
+                    Making::Signed => "signed  ",
+                    Making::Talk => "talk    ",
+                },
+                match u.what {
+                    Making::Id => "a name nothing else has, made once",
+                    Making::Moment => "the moment it is reached, read once",
+                    Making::Length => "how much the run has on its record so far",
+                    Making::Chance if u.of_list().is_some() => "one of a list, drawn once",
+                    Making::Chance => "a whole number, drawn once",
+                    Making::Seeded if u.of_list().is_some() => {
+                        "one of a list, the same for the same seed"
+                    }
+                    Making::Seeded => "a whole number, the same for the same seed",
+                    Making::Turn => "one of a list: the one it gave longest ago",
+                    Making::Least => "one of a list: the one who has the least open now",
+                    Making::Worked => "how much each of a list has open, and has done",
+                    Making::Present => "those of a list who are not away",
+                    Making::Run => "the name the run goes by",
+                    Making::Version => "the plan of the program it is of",
+                    Making::This => "what the run knows of itself",
+                    Making::Setting => "a setting of the machine, read once",
+                    Making::Seal => "a text only who holds the key can read",
+                    Making::Unseal => "what was sealed, read again, or none",
+                    Making::Sign => "a mark only who holds the key can make",
+                    Making::Signed => "whether it is the mark of the text",
+                    Making::Talk => "",
+                }
+                .to_string()
+                    + &crate::talk::shown(u).unwrap_or_default(),
                 depth,
                 u.line,
             )),
             Step::Let(..) | Step::Fail(..) => {}
             Step::Say(say) => out.push(Node::new(
                 at(say.num),
+                say.word(),
                 "say",
-                "say",
-                "say     ",
-                String::new(),
+                match say.to {
+                    Some(_) => "notify  ",
+                    None => "say     ",
+                },
+                say.to.clone().unwrap_or_default(),
                 depth,
                 say.line,
             )),
@@ -391,13 +640,32 @@ fn steps(
                 )
                 .with("time", json!(w.time)),
             ),
+            Step::WaitHeld(w) => out.push(
+                Node::new(
+                    at(w.num),
+                    w.out_name.as_deref().unwrap_or("wait"),
+                    "wait",
+                    "wait    ",
+                    match w.open {
+                        true => w.awaited(),
+                        false => format!("{}, at most {}", w.awaited(), w.timeout),
+                    },
+                    depth,
+                    w.line,
+                )
+                .with("until", json!(w.cond_src))
+                .with("timeout", json!(w.timeout)),
+            ),
             Step::WaitSignal(w) => out.push(
                 Node::new(
                     at(w.num),
-                    &w.out_name,
+                    w.called(),
                     "wait",
                     "wait    ",
-                    format!("for signal {}, at most {}", w.signal, w.timeout),
+                    match w.open {
+                        true => format!("for signal {}", w.signals()),
+                        false => format!("for signal {}, at most {}", w.signals(), w.timeout),
+                    },
                     depth,
                     w.line,
                 )
@@ -446,7 +714,7 @@ fn steps(
             Step::Call(c) => out.push(
                 Node::new(
                     at(c.num),
-                    &c.out_name,
+                    c.shown(),
                     "call",
                     "call    ",
                     format!("{}, by the engine itself", c.tool),
@@ -454,7 +722,13 @@ fn steps(
                     c.line,
                 )
                 .with("tool", json!(c.tool))
-                .with("type", json!(crate::expr::type_name(&c.out_type))),
+                .with(
+                    "type",
+                    match c.unread() {
+                        true => Value::Null,
+                        false => json!(crate::expr::type_name(&c.out_type)),
+                    },
+                ),
             ),
             Step::Emit(e) => {
                 let who: Vec<&str> = f
@@ -468,10 +742,15 @@ fn steps(
                         &e.signal,
                         "emit",
                         "emit    ",
-                        if who.is_empty() {
-                            "nobody listens".to_string()
-                        } else {
-                            format!("begins {}", who.join(", "))
+                        {
+                            let mut says = match who.is_empty() {
+                                true => "nobody listens".to_string(),
+                                false => format!("begins {}", who.join(", ")),
+                            };
+                            if let Some(w) = &e.sent {
+                                says += &format!(", sent within {}", w.time);
+                            }
+                            says
                         },
                         depth,
                         e.line,
@@ -488,6 +767,19 @@ fn steps(
                 k.says().to_string(),
                 depth,
                 k.line,
+            )),
+            Step::Stop(s) => out.push(Node::new(
+                at(s.num),
+                s.said().trim_start_matches("stop "),
+                "stop",
+                "stop    ",
+                match s.names.len() {
+                    1 => "that branch goes no further",
+                    _ => "those branches go no further",
+                }
+                .to_string(),
+                depth,
+                s.line,
             )),
             Step::Post(po) => out.push(
                 Node::new(
@@ -549,6 +841,92 @@ fn steps(
                 }
                 out.push(n);
             }
+            Step::Stages(g) => {
+                let letter = letter(addr, idx);
+                let begins = &g.list[g.first()].name;
+                let says = match &g.most {
+                    Some((_, n)) => format!("begins with {begins}, at most {n}"),
+                    None => format!("begins with {begins}"),
+                };
+                let mut n = Node::new(
+                    format!("{addr}{idx}"),
+                    &g.called(),
+                    "stages",
+                    "",
+                    says,
+                    depth,
+                    g.line,
+                )
+                .with("begins", json!(begins))
+                .with("seq", json!(g.seq));
+                for (k, s) in g.list.iter().enumerate() {
+                    let at = format!("{idx}[{letter}][{k}]");
+                    let mut to: Vec<&str> = vec![];
+                    for go in crate::ast::goes(&s.steps) {
+                        if !to.contains(&go.to.as_str()) {
+                            to.push(&go.to);
+                        }
+                    }
+                    let says = match to.is_empty() {
+                        true => String::new(),
+                        false => format!("goes to {}", to.join(", ")),
+                    };
+                    let mut one = Node::new(
+                        format!("{addr}{at}"),
+                        &format!("stage {}", s.name),
+                        "stage",
+                        "",
+                        says,
+                        depth + 1,
+                        s.line,
+                    )
+                    .with("to", json!(to));
+                    one.children = steps(f, &s.steps, addr, depth + 2, &at, agent);
+                    n.children.push(one);
+                }
+                out.push(n);
+            }
+            Step::Go(g) => out.push(Node::new(
+                format!("{addr}{idx}"),
+                &format!("go to {}", g.to),
+                "go",
+                "",
+                String::new(),
+                depth,
+                g.line,
+            )),
+            Step::Listen(l) => {
+                let letter = letter(addr, idx);
+                let mut n = Node::new(
+                    format!("{addr}{idx}"),
+                    &l.called(),
+                    "listen",
+                    "",
+                    l.ends_on(),
+                    depth,
+                    l.line,
+                )
+                .with("until", json!(l.ends_on()))
+                .with("seq", json!(l.seq));
+                for (k, ear) in l.ears.iter().enumerate() {
+                    let at = format!("{idx}[{letter}][{k}]");
+                    let (signal, line) =
+                        (ear.wait()).map_or((String::new(), l.line), |w| (w.signals(), w.line));
+                    let word = if ear.ends { "until" } else { "on" };
+                    let mut way = Node::new(
+                        format!("{addr}{at}"),
+                        &format!("{word} {signal}"),
+                        "way",
+                        "",
+                        String::new(),
+                        depth + 1,
+                        line,
+                    );
+                    way.children = steps(f, &ear.steps, addr, depth + 2, &at, agent);
+                    n.children.push(way);
+                }
+                out.push(n);
+            }
             Step::Repeat(r) => {
                 let letter = letter(addr, idx);
                 let mut n = Node::new(
@@ -567,7 +945,10 @@ fn steps(
                 .with("until", json!(r.src))
                 .with("seq", json!(r.seq));
                 if !r.unbounded {
-                    n = n.with("max", json!(r.max));
+                    n = match &r.max {
+                        Width::Fixed(most) => n.with("max", json!(most)),
+                        Width::Of(_, src) => n.with("max", json!(src)),
+                    };
                 }
                 n.children = steps(
                     f,
@@ -585,7 +966,7 @@ fn steps(
                 let letter = letter(addr, idx);
                 let mut n = Node::new(
                     format!("{addr}{idx}[{letter}]"),
-                    &format!("for {}", l.var),
+                    &s.label(),
                     "for",
                     "",
                     String::new(),
@@ -594,8 +975,19 @@ fn steps(
                 )
                 .with("var", json!(l.var))
                 .with("seq", json!(l.seq));
-                if let Some(p) = l.parallel {
-                    n = n.with("parallel", json!(p));
+                match &l.parallel {
+                    Some(Width::Fixed(p)) => n = n.with("parallel", json!(p)),
+                    Some(Width::Of(_, src)) => n = n.with("parallel", json!(src)),
+                    None => {}
+                }
+                if l.coming {
+                    n = n.with("coming", json!(true));
+                }
+                if l.first.is_some() {
+                    n = n.with("first", json!(l.first_src));
+                }
+                if let Some(m) = &l.more {
+                    n = n.with("more", json!(m.signal));
                 }
                 n.shown = false;
                 n.children = steps(f, &l.steps, addr, depth, &format!("{idx}[{letter}]"), agent);
@@ -659,13 +1051,19 @@ pub fn same_place(plan: &str, played: &str) -> bool {
 /// with a state: a `call`, a `say`, an `emit`, a `wait`...
 fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
     let mut out: Vec<(String, &'static str)> = vec![];
+    let behind = crate::race::Behind::of(events);
     for e in events {
         let state = match e["kind"].as_str().unwrap_or("") {
-            "wait.started" | "lock.waiting" => "waiting",
+            "wait.started" | "lock.waiting" | "until.waiting" => "waiting",
             "follow.started" | "watch.looked" | "follow.looked" | "lock.taken" => "running",
-            "call.done" | "said" | "signal.emitted" | "wait.done" | "run.spawned"
-            | "metric.posted" | "note.written" | "follow.done" | "watch.done" | "lock.released"
-            | "lock.timeout" | "uuid.made" => "done",
+            "undo.ready" | "call.done" | "said" | "signal.emitted" | "signal.sent"
+            | "wait.done" | "run.spawned" | "metric.posted" | "note.written" | "follow.done"
+            | "watch.done" | "lock.released" | "lock.timeout" | "until.held" | "until.timeout"
+            | "uuid.made" | "now.read" | "events.counted" | "random.drawn" | "turn.given"
+            | "least.given" | "worked.counted" | "run.named" | "version.read"
+            | "branch.stopped" | "env.read" | "text.sealed" | "text.unsealed" | "text.signed"
+            | "mark.checked" | "run.shown" | "run.looked" | "run.stopped" | "runs.stopped"
+            | "run.spoken" => "done",
             k if k.starts_with("queue.") => "done",
             _ => continue,
         };
@@ -675,6 +1073,12 @@ fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
             Some((_, s)) if *s != "done" => *s = state,
             Some(_) => {}
             None => out.push((addr, state)),
+        }
+    }
+    // What a way that lost its race waited for is waited for no more.
+    for (addr, state) in &mut out {
+        if *state != "done" && behind.has(addr) {
+            *state = "cancelled";
         }
     }
     out
@@ -787,7 +1191,13 @@ fn mark(
             | "branch"
             | "for"
             | "repeat"
+            | "listen"
+            | "stages"
+            | "stage"
+            | "go"
             | "parallel"
+            | "race"
+            | "way"
             | "start"
             | "break"
             | "continue"

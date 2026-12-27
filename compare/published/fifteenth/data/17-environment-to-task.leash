@@ -1,0 +1,42 @@
+// Patterns 17, 18, 21, 22: a task and a case that are given data from outside while they go on, and are asked for theirs.
+// The outside: `POST /runs/{id}/tell` (a word to the agent of a task), `POST /signals` (typed data for a case),
+// `GET /runs/{id}?values=yes` (what each step was given and gave; what the case shows).
+use roles { owner, sensors }
+
+agent reviewer { provider: http  url: "http://127.0.0.1:18321/agent" }
+
+type Measure { athlete: Text, pulse: Int }
+type Shown { athlete: Text, pulses: List<Int>, doing: Text }
+signal measured: Measure
+
+workflow evaluate_fitness(athlete: Text, base: Int = 60) -> Text {
+  one per athlete
+  shows Shown
+  notes { pulses: List<Int> = [] }
+  agent: reviewer
+  on fail { retry 1  notify owner "no review"  abort }
+  let target = base * 2
+  show Shown { athlete, pulses: [], doing: "reviewing" }
+  parallel work {
+    task review_performance -> review: Text { goal: "Review {athlete}, target {target}"  ensure review.exists }
+    wait 3s
+  } and biometry while work {
+    repeat until m.pulse > 200 {                                // more data, any time, on no schedule
+      wait for signal measured where m.athlete == athlete -> m
+      note pulses += m.pulse                                    // the case's own data, changed while the task works
+      show Shown { athlete, pulses, doing: "heard {pulses.len}" }
+    }
+  }
+  return "{review} {pulses.map(p => "{p}").join(",")}"
+}
+
+test "measurements come while the task goes on" {
+  run evaluate_fitness(athlete: "ana") as owner
+  task review_performance takes 1h returns "fit"
+  signal measured(Measure { athlete: "bo", pulse: 90 })
+  signal measured(Measure { athlete: "ana", pulse: 71 })
+  signal measured(Measure { athlete: "ana", pulse: 72 })
+  later 2h
+  expect event signal.received 2 times
+  expect result == "fit 71,72"
+}

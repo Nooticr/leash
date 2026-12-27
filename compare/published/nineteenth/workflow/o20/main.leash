@@ -1,0 +1,169 @@
+// O20 Listen: one, any of several, all of them; filters, correlations, until, foreach, envelope and raw.
+use roles { owner, ward }
+
+type Temperature { patient: Text, celsius: Number }
+type Bpm { patient: Text, bpm: Int }
+
+signal temperature: Temperature
+signal bpm: Bpm
+signal discharged: Text
+signal moved: Text
+signal raw_reading: Text
+
+webhook "/events" from cloudevents key EVENTS_KEY as ward {
+  on "com.fake-hospital.vitals.measurements.temperature" t: Temperature emit temperature(t)
+  on "com.fake-hospital.vitals.measurements.bpm" b: Bpm emit bpm(b)
+  on "com.fake-hospital.discharged" d: Text emit discharged(d)
+  on "com.fake-hospital.raw" r: Text emit raw_reading(r)
+}
+
+// the page's example: all of them, each held to its data, and both of one patient (whoever comes first)
+workflow call_doctor() -> Text {
+  access { run: [owner] }
+  wait for signal temperature and bpm
+    where t.celsius > 38 && (b.bpm < 60 || b.bpm > 100) && t.patient == b.patient
+    timeout 1h -> t, b
+  if t == none || b == none { return "nobody" }
+  return "{t.patient}: {t.celsius} and {b.bpm}"
+}
+
+test "all: the two that belong together" {
+  run call_doctor() as owner
+  signal temperature({ patient: "Ana", celsius: 37.0 })
+  signal bpm({ patient: "Bo", bpm: 120 })
+  signal temperature({ patient: "Ana", celsius: 39.5 })
+  expect waiting
+  signal bpm({ patient: "Ana", bpm: 130 })
+  expect result == "Ana: 39.5 and 130"
+}
+
+test "all: one is missing" {
+  run call_doctor() as owner
+  signal bpm({ patient: "Bo", bpm: 120 })
+  later 1h
+  expect result == "nobody"
+}
+
+// one, by what the event says of itself, and the whole of it kept
+workflow one_event() -> Text {
+  access { run: [owner] }
+  wait for signal temperature
+    where (received(t).source ?? "") == "https://ward.example/3" && (received(t).subject ?? "").starts_with("bed/")
+    timeout 1h -> t
+  if t == none { return "none" }
+  let e = received(t)
+  return "{e.id} {e.type} {e.source} {e.subject} {e.time} {e.attributes.get("datacontenttype") ?? "-"} {e.attributes.get("ward") ?? "-"} {t.celsius}"
+}
+
+// raw: the data as they came
+workflow raw_event() -> Text {
+  access { run: [owner] }
+  wait for signal raw_reading timeout 1h -> r
+  return r ?? "none"
+}
+
+// any: the first of several kinds
+workflow any_event() -> Text {
+  access { run: [owner] }
+  which = race {
+    wait for signal temperature where t.celsius > 38 -> t
+    yield "temperature {t.celsius}"
+  } or {
+    wait for signal bpm where b.bpm > 100 -> b
+    yield "bpm {b.bpm}"
+  } or {
+    wait 1h
+    yield "nothing"
+  }
+  return which
+}
+
+test "any: the first that fits" {
+  run any_event() as owner
+  signal temperature({ patient: "Ana", celsius: 37.0 })
+  signal bpm({ patient: "Bo", bpm: 120 })
+  expect result == "bpm 120"
+}
+
+// any, until an event; correlated by the patient of the first one heard (no `expect`), and something done with each.
+// The `where` of an `on` may not read `chart` (it fails as it runs), so the steps leave out what is of another patient.
+workflow follow_first() -> List<Text> {
+  access { run: [owner] }
+  chart = listen timeout 30d {
+    on temperature -> t {
+      if chart.len > 0 && !(chart.first ?? "").starts_with(t.patient) { continue }
+      yield "{t.patient} #{round} {t.celsius}"
+    }
+    on bpm -> b {
+      if chart.len > 0 && !(chart.first ?? "").starts_with(b.patient) { continue }
+      say "bpm {b.bpm}"
+      yield "{b.patient} #{round} {b.bpm}"
+    }
+    on discharged -> d { if (chart.first ?? "").starts_with(d) { break } }
+    until chart.len >= 4
+  }
+  return chart
+}
+
+test "any until: the first one says whom it is about" {
+  run follow_first() as owner
+  signal bpm({ patient: "Bo", bpm: 70 })
+  signal temperature({ patient: "Ana", celsius: 39.0 })
+  signal temperature({ patient: "Bo", celsius: 36.5 })
+  signal discharged("Ana")
+  expect waiting
+  signal discharged("Bo")
+  expect result == ["Bo #1 70", "Bo #3 36.5"]
+}
+
+test "any until a condition" {
+  run follow_first() as owner
+  signal bpm({ patient: "Bo", bpm: 70 })
+  signal bpm({ patient: "Bo", bpm: 71 })
+  signal bpm({ patient: "Bo", bpm: 72 })
+  expect waiting
+  signal bpm({ patient: "Bo", bpm: 73 })
+  expect result.len == 4
+}
+
+// until: { all: [discharged, moved] }: `until signal a and b` is refused, so each is marked by hand in the list, and taken out of it
+enum Heard { Beats(n: Int)  Left  Moved }
+workflow until_both(patient: Text) -> List<Int> {
+  access { run: [owner] }
+  heard = listen timeout 30d {
+    on bpm where b.patient == patient -> b { yield Beats(b.bpm) }
+    on discharged where d == patient -> d { yield Left }
+    on moved where m == patient -> m { yield Moved }
+    until heard.any(h => h.is == "Left") && heard.any(h => h.is == "Moved")
+  }
+  return heard.filter_map(h => match h { Beats(n) => n, _ => none })
+}
+
+test "until both have come" {
+  run until_both(patient: "Bo") as owner
+  signal bpm({ patient: "Bo", bpm: 70 })
+  signal moved("Bo")
+  signal bpm({ patient: "Bo", bpm: 71 })
+  expect waiting
+  signal discharged("Bo")
+  expect result == [70, 71]
+}
+
+// all: two of one kind, told apart by what is in them (`wait for signal temperature and temperature` is refused)
+workflow two_of_a_kind() -> Text {
+  access { run: [owner] }
+  parallel {
+    wait for signal temperature where a.celsius > 38 timeout 1h -> a
+    wait for signal temperature where b.celsius < 36 timeout 1h -> b
+  }
+  if a == none || b == none { return "no" }
+  return "{a.celsius} {b.celsius}"
+}
+test "a fever and a chill" {
+  run two_of_a_kind() as owner
+  signal temperature({ patient: "Bo", celsius: 35.0 })
+  signal temperature({ patient: "Bo", celsius: 37.0 })
+  expect waiting
+  signal temperature({ patient: "Bo", celsius: 39.0 })
+  expect result == "39 35"
+}

@@ -1,0 +1,60 @@
+// Pattern 8, Environment Data: "tasks in the System Monitoring workflow can access the temperature sensor
+// data from the operating environment." From a service, a file, a program of the machine, its settings.
+// Also 15, Task to Environment (push) and 16, Environment to Task (pull).
+use roles { owner }
+use tools { read_file }
+
+type Reading { sensor: Text, celsius: Int }
+
+api world {
+  url: "http://127.0.0.1:21110"
+  tool temperature(sensor: Text) -> Reading get "/temp/{sensor}" "The temperature at a sensor."
+  tool sheet() -> Text get "/csv" "All sensors, as CSV."
+  tool cattle_price() -> Int get "/price/cattle" "The price of cattle now."
+  tool log_mileage(car: Text, km: Int) -> Text once post "/logbook/{car}" "Records mileage for good."
+}
+
+tools machine { allow: [sort] root: "." timeout: 10s }
+
+workflow monitor(sensor: Text = "a") -> Text {
+  call temperature(sensor: sensor) -> now_at: Reading               // an application, over its API
+  call sheet() -> csv: Text                                          // another format
+  call read_file(path: "limits.txt") -> limits: Text                 // a file
+  call sort(args: ["-n", "limits.txt"]) -> sorted: Text              // a program of the machine
+  let site = env("SITE_NAME", "the works")                           // a setting of the machine
+  return "{site}: {now_at.celsius} at {now_at.sensor}, {csv.lines.len - 1} rows, limits {limits.lines.join(",")}, lowest {sorted.lines.first ?? ""}"
+}
+
+// 16, pull: "must request cattle price data from the Cattle Market System before it can proceed"
+workflow determine_cost(heads: Int) -> Int {
+  call cattle_price() -> price: Int
+  return heads * price
+}
+
+// 15, push: "passes the mileage data to the Corporate Logbook database for permanent recording"
+workflow calculate_mileage(car: Text, from: Int, to: Int) -> Int {
+  let km = to - from
+  call log_mileage(car: car, km: km) -> said: Text
+  return km
+}
+
+test "the reading of the sensor is used" {
+  run monitor() as owner
+  tool temperature returns Reading { sensor: "a", celsius: 21 }
+  tool sheet returns "sensor,celsius\na,20\nb,31\n"
+  tool read_file returns "30\n12"
+  tool sort returns "12\n30"
+  expect result == "the works: 21 at a, 2 rows, limits 30,12, lowest 12"
+}
+
+test "the cost goes by the price the market gave" {
+  run determine_cost(heads: 3) as owner
+  tool cattle_price returns 310
+  expect result == 930
+}
+
+test "the mileage is in the logbook" {
+  run calculate_mileage(car: "V-7", from: 100, to: 142) as owner
+  tool log_mileage returns "kept"
+  expect called log_mileage(car: "V-7", km: 42) 1 times
+}

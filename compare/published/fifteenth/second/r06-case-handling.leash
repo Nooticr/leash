@@ -1,0 +1,33 @@
+// WRP6: everything of one Prepare Defence case is for the same legal adviser, said once, for the whole workflow.
+// `person:` does not reach a workflow declared inside: it has to say it again (probe/r06-nested.leash).
+use roles { clerk, adviser }
+
+workflow prepare_defence(client: Text, handler: Text) -> Text {
+  person: adviser(handler)
+  ask adviser -> facts: Text { label: "Interview the client"  show: client }
+  ask adviser -> law: Text { label: "Find the law" }
+  workflow plead() -> by: Text {
+    person: adviser(handler)
+    ask adviser -> plea: Text { label: "Write the plea" }
+    let by = work(plea).who
+  }
+  return "{work(facts).who}, {work(law).who}, {by}"
+}
+
+test "each of them is hers and nobody else's" {
+  run prepare_defence(client: "X", handler: "Ana") as clerk
+  answer facts with provide "a" as adviser who "Bo" refused "Ana"
+  answer facts with provide "a" as adviser who "Ana"
+  answer law with provide "b" as adviser who "Bo" refused "Ana"
+  answer law with provide "b" as adviser who "Ana"
+  answer plea with claim as adviser who "Bo" refused "Ana"
+  answer plea with provide "c" as adviser who "Ana"
+  expect result == "Ana, Ana, Ana"
+}
+
+test "another case, another adviser" {
+  run prepare_defence(client: "Y", handler: "Bo") as clerk
+  answer facts with provide "a" as adviser who "Ana" refused "Bo"
+  answer facts with provide "a" as adviser who "Bo"
+  expect waiting
+}

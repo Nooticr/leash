@@ -1,0 +1,43 @@
+use roles { owner }
+type Reply from "app/greet.proto#HelloReply"
+type Req from "app/greet.proto#HelloRequest"
+type User { preferredDisplayName: Text }
+api greeter {
+  url: "http://127.0.0.1:22602"
+  proto: "app/greet.proto"
+  key: GREETER_KEY
+  timeout: 2s
+  tries: 1
+  tool say_hello(name: Text, tenant: Text? as header "x-tenant" = none) -> Reply rpc "GreeterApi.Greeter/SayHello" "Greets."
+  tool many(name: Text) -> List<Reply> rpc "GreeterApi.Greeter/Many" "Many"
+  tool join(all: List<Req>) -> Reply rpc "GreeterApi.Greeter/Join" body all "Join"
+  tool chat(all: List<Req>) -> List<Reply> rpc "GreeterApi.Greeter/Chat" body all "Chat"
+  tool missing(name: Text) -> Reply rpc "GreeterApi.Greeter/Missing" "Missing"
+}
+workflow greet(user: User) -> Text {
+  call say_hello(name: user.preferredDisplayName, tenant: "t1") -> r: Reply
+  return r.message
+}
+workflow careful(user: User) -> Text {
+  call say_hello(name: user.preferredDisplayName) -> r: Reply? { on fail { skip } }
+  let f = work(r).failure
+  return r?.message ?? "{f?.kind ?? "other"} {f?.status ?? 0} {f?.code ?? "-"} {f?.reason ?? "-"}"
+}
+workflow streams() -> Text {
+  call many(name: "Ana") -> m: List<Reply>
+  call join(all: [Req { name: "a" }, Req { name: "b" }]) -> j: Reply
+  call chat(all: [Req { name: "a" }, Req { name: "b" }]) -> c: List<Reply>
+  call missing(name: "x") -> x: Reply? { on fail { skip } }
+  return "{m.map(x => x.message)} {j.message} {c.map(x => x.message)} {work(x).failure?.status ?? 0}"
+}
+test "greets" {
+  tool say_hello returns Reply { message: "Hello, Cruella!", length: 7 }
+  run greet(user: { preferredDisplayName: "Cruella" }) as owner
+  expect result == "Hello, Cruella!"
+  expect called say_hello(name: "Cruella")
+}
+test "no such user" {
+  tool say_hello fails "404 NOT_FOUND"
+  run careful(user: { preferredDisplayName: "nobody" }) as owner
+  expect result.starts_with("capability 404")
+}

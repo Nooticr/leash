@@ -211,6 +211,27 @@ test "t" {
     );
 }
 
+/// `leash fmt` of a folder lays out its programs and leaves what is hidden:
+/// the versions kept beside runs under way must stay as they were.
+#[test]
+fn the_layout_tool_leaves_hidden_folders_alone() {
+    let dir = folder("hidden");
+    let odd = "main {\n      say \"a\"\n}\n";
+    for at in ["", "sub", "runs/.versions/v1", "target/x", "node_modules/y"] {
+        std::fs::create_dir_all(dir.join(at)).unwrap();
+        std::fs::write(dir.join(at).join("main.leash"), odd).unwrap();
+    }
+    let (code, said) = leash(&["fmt", dir.to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{said}");
+    let is = |at: &str| std::fs::read_to_string(dir.join(at).join("main.leash")).unwrap();
+    for at in ["", "sub"] {
+        assert_ne!(is(at), odd, "{at}");
+    }
+    for at in ["runs/.versions/v1", "target/x", "node_modules/y"] {
+        assert_eq!(is(at), odd, "{at}");
+    }
+}
+
 #[test]
 fn a_prompt_kept_in_a_file_is_given_what_it_reads() {
     let dir = folder("brief");
@@ -567,6 +588,116 @@ fn a_loop_judged_by_a_task_does_not_ask_its_judge_to_say_yes() {
     assert!(again.contains("getMin is missing."), "{again}");
 }
 
+/// `untold`: what the loop goes on until is no business of its tasks, but
+/// for one whose goal asks for it.
+#[test]
+fn a_loop_that_is_untold_says_nothing_to_its_tasks() {
+    let src = |untold: &str, goal: &str| {
+        format!(
+            r#"
+agent small {{ provider: anthropic  model: "claude-haiku-5-5" }}
+workflow w() -> Int {{
+  agent: small
+  done = repeat up to 3 until round == 2 {untold} {{
+    task write -> line: Text {{ goal: "{goal}" ensure line.exists }}
+    yield line.len
+  }}
+  return done
+}}
+test "t" {{
+  run w()
+  task write returns "a"
+  expect result == 1
+}}"#
+        )
+    };
+    let told = |untold: &str, goal: &str| -> String {
+        let p = Program::parse(&src(untold, goal)).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        let r = p.test().remove(0);
+        assert!(r.failures.is_empty(), "{:?}", r.failures);
+        let all = r.said.iter().flat_map(|x| x.messages.iter());
+        all.map(|m| m.1.clone()).collect::<Vec<_>>().join("\n")
+    };
+    assert!(told("", "Write a line.").contains("This is round 2 of 3"));
+    let said = told("untold", "Write a line.");
+    for part in ["round", "repeated until", "produced"] {
+        assert!(!said.contains(part), "{said}");
+    }
+    assert!(told("untold", "Write a line. {rounds}").contains("This is round 2 of 3"));
+}
+
+/// A workflow run by name inside a loop is told of it as the round's own
+/// tasks are: not where it answers what somebody just said, measures the
+/// round's work, or the loop says `untold`.
+#[test]
+fn a_workflow_run_in_a_loop_is_told_what_its_tasks_would_be() {
+    let played = |src: &str| -> Vec<String> {
+        let p = Program::parse(src).unwrap_or_else(|e| panic!("{}\n{src}", e.join("\n")));
+        let r = p.test().remove(0);
+        assert!(r.failures.is_empty(), "{:?}\n{src}", r.failures);
+        let mut told = vec![];
+        for x in &r.said {
+            let all = x.messages.iter().map(|m| m.1.clone());
+            told.push(all.collect::<Vec<_>>().join("\n"));
+        }
+        told
+    };
+    let head = r#"use roles { owner }
+agent small { provider: anthropic  model: "claude-haiku-5-5" }
+type Heard { text: Text }
+signal said: Heard
+workflow turn(text: Text) -> Text {
+  agent: small
+  task answer -> out: Text { goal: "Answer: {text}"  ensure out.words >= 1 }
+  return out
+}
+"#;
+    // Two messages, each answered in a round of its own.
+    let heard = played(&format!(
+        r#"{head}
+workflow talk() -> Text {{
+  repeat up to 9 until round == 2 {{
+    wait for signal said timeout 1h -> m
+    run turn(m?.text ?? "nothing") -> out
+    say out
+  }}
+  return "over"
+}}
+test "t" {{
+  run talk()
+  signal said(Heard {{ text: "Hello" }})
+  signal said(Heard {{ text: "Bye" }})
+  task answer returns "Hi."
+  expect done
+}}"#
+    ));
+    assert_eq!(heard.len(), 2);
+    for words in &heard {
+        assert!(!words.contains("repeated until"), "{words}");
+    }
+    // Another try at the same thing, through a workflow: told, unless the
+    // loop says it is not.
+    let tried = |untold: &str| {
+        played(&format!(
+            r#"{head}
+workflow write() -> Text {{
+  last = repeat up to 9 until round == 2 {untold} {{
+    run turn("a slogan") -> out
+    yield out
+  }}
+  return last
+}}
+test "t" {{
+  run write()
+  task answer returns "one two three"
+  expect done
+}}"#
+        ))
+    };
+    assert!(tried("")[1].contains("repeated until"));
+    assert!(!tried("untold")[1].contains("repeated until"));
+}
+
 #[test]
 fn the_two_examples_pass_and_say_what_they_leave_open() {
     let holes = |name: &str| -> Vec<String> {
@@ -587,4 +718,134 @@ fn the_two_examples_pass_and_say_what_they_leave_open() {
     // its three calls are held to nothing.
     assert_eq!(holes("report"), Vec::<String>::new());
     assert_eq!(holes("chain"), ["main/figures", "main/sorted"]);
+}
+
+/// So does one whose verdict is yielded with the work, or reaches the
+/// condition through a `let` or an `if`; and one whose own word ends the loop
+/// is told that it does, not that it must.
+#[test]
+fn a_verdict_is_told_nothing_of_the_loop_wherever_it_goes() {
+    let told = |steps: &str, until: &str, tests: &str| -> Vec<(String, String)> {
+        let named =
+            steps.lines().last().unwrap().contains("  yield") || steps.contains("    yield");
+        let out = if named { "out = " } else { "" };
+        let src = format!(
+            r#"
+agent small {{ provider: anthropic  model: "claude-haiku-5-5" }}
+type Verdict {{ ok: Bool, score: Int, why: Text, gaps: List<Text> }}
+type Work {{ text: Text, verdict: Verdict }}
+type Step {{ done: Bool, note: Text }}
+fn wanted(v: Verdict) -> Text? {{ if v.ok {{ none }} else {{ v.why }} }}
+fn good(v: Verdict) -> Bool {{ v.ok }}
+workflow w() -> Text {{
+  agent: small
+  {out}repeat up to 3 until {until} {{
+    {steps}
+  }}
+  return "end"
+}}
+test "t" {{
+  run w()
+  {tests}
+  expect result == "end"
+}}"#
+        );
+        let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}\n{src}", e.join("\n")));
+        let r = p.test().remove(0);
+        assert!(r.failures.is_empty(), "{:?}", r.failures);
+        r.said
+            .iter()
+            .map(|x| {
+                let all: Vec<String> = x.messages.iter().map(|m| m.1.clone()).collect();
+                (x.task.clone(), all.join("\n"))
+            })
+            .collect()
+    };
+    let write = r#"task write -> draft: Text { goal: "Write."  ensure draft.exists }"#;
+    let judge = r#"task judge -> v: Verdict { goal: "Judge {draft}"  ensure v.why.exists }"#;
+    let tests = r#"task write returns if round == 1 { "a b c" } else { "d e f" }
+  task judge returns if round == 1 { Verdict { ok: false, score: 2, why: "too dull", gaps: ["x"] } } else { Verdict { ok: true, score: 9, why: "fine", gaps: [] } }"#;
+    let after = [
+        ("v.ok", "yield Work { text: draft, verdict: v }"),
+        ("v.ok", ""),
+        ("v.score >= 8", "yield Work { text: draft, verdict: v }"),
+        ("v.gaps.is_empty", "yield Work { text: draft, verdict: v }"),
+        ("good(v)", "yield v"),
+        (
+            "next == none",
+            "let next = wanted(v)  yield \"{draft} {next ?? \"\"}\"",
+        ),
+        (
+            "next == none",
+            "let next: Text? = if v.ok && round < 9 { none } else { v.why }  yield next",
+        ),
+        (
+            "over",
+            "over = if draft.exists { yield v.ok } else { yield true }  yield v",
+        ),
+    ];
+    for (until, rest) in after {
+        let said = told(&format!("{write}\n    {judge}\n    {rest}"), until, tests);
+        assert_eq!(said.len(), 4, "{until}");
+        for (task, words) in &said {
+            if task.starts_with("judge") || task == "v" {
+                for part in ["must make this hold", "repeated until", "does make it hold"] {
+                    assert!(!words.contains(part), "{until}: {words}");
+                }
+            } else {
+                assert!(words.contains("is then measured (`"), "{until}: {words}");
+                assert!(!words.contains("must make this hold"), "{until}: {words}");
+            }
+        }
+        // The writer hears on the next round what was said of the work.
+        assert!(said[2].1.contains("too dull"), "{until}: {}", said[2].1);
+    }
+    // Its own word.
+    let step = r#"task step -> s: Step { goal: "Go on."  ensure s.note.exists }"#;
+    let said = told(
+        step,
+        "s.done",
+        r#"task step returns if round == 1 { Step { done: false, note: "one" } } else { Step { done: true, note: "two" } }"#,
+    );
+    for (_, words) in &said {
+        assert!(
+            words.contains("This step is repeated until this holds: s.done. This is round"),
+            "{words}"
+        );
+        assert!(
+            !words.contains("make this hold") && !words.contains("make it hold"),
+            "{words}"
+        );
+    }
+    // A figure of the work, worked out from its words, is still to be met.
+    let said = told(
+        write,
+        "draft.words <= 2",
+        "task write returns if round == 1 { \"a b c\" } else { \"d e\" }",
+    );
+    assert!(
+        said[1]
+            .1
+            .contains("Your result must make this hold: draft.words <= 2."),
+        "{}",
+        said[1].1
+    );
+    // One that polishes what another wrote is told what the loop waits for.
+    let polish = r#"task polish -> last: Text { goal: "Polish {draft}"  ensure last.exists }"#;
+    let said = told(
+        &format!("{write}\n    {polish}"),
+        "last.words <= 2",
+        "task write returns if round == 1 { \"a b c\" } else { \"d e f\" }\n  task polish returns if round == 1 { \"a b c\" } else { \"d e\" }",
+    );
+    let polished: Vec<&String> = said
+        .iter()
+        .filter(|x| x.0.starts_with("polish"))
+        .map(|x| &x.1)
+        .collect();
+    assert!(
+        polished[0].contains("repeated until this holds: last.words <= 2")
+            && !polished[0].contains("must make"),
+        "{}",
+        polished[0]
+    );
 }

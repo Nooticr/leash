@@ -4,6 +4,8 @@
 //! a person may carry a parked run to the newest when what it waits for is in
 //! it; a version nobody needs is pruned.
 
+mod support_port;
+
 use leash::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program, Value};
 use serde_json::json;
@@ -454,6 +456,67 @@ fn a_version_is_pruned_when_no_run_needs_it() {
     assert_eq!(kept(&at), vec![p2.plan.clone()]);
 }
 
+/// Two servers of one folder, one on each version, as while a new version is put in
+/// service: the newer clears the versions no run is on while runs begin on the older.
+/// Every run asked for begins, and the version it is on is there.
+#[test]
+fn a_version_is_not_cleared_away_under_a_run_that_begins() {
+    let at = place("beginning");
+    at.write(&v1());
+    let p1 = at.load();
+    let over = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        for _ in 0..2 {
+            s.spawn(|| {
+                while !over.load(std::sync::atomic::Ordering::Relaxed) {
+                    leash::versions::prune(&at.runs, Some("a newer one"), false, false);
+                }
+            });
+        }
+        let host = Rec::default();
+        let mut wrong = vec![];
+        for n in 0..150 {
+            let j = at.journal(&format!("r{n}"));
+            let began = Engine::new(&p1, host.clone()).journal(&j).run(
+                None,
+                &json!({}),
+                &json!({}),
+                "owner",
+            );
+            // It may be put aside for a moment, while the journals are read again.
+            let there = || {
+                (0..200).any(|_| {
+                    leash::versions::is_kept(&j, &p1.plan) || {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        false
+                    }
+                })
+            };
+            match began {
+                Err(e) => wrong.push(format!("run {n}: {e}")),
+                Ok(_) if !there() => wrong.push(format!("run {n}: its version is gone")),
+                Ok(_) => {}
+            }
+            // The next one begins on a version that no run is on.
+            std::fs::remove_file(&j).unwrap_or_default();
+        }
+        over.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(wrong.is_empty(), "{}: {}", wrong.len(), wrong.join("\n"));
+    });
+    // What a process that died left half written goes after an hour, not before.
+    let half = at.runs.join(".versions/.keeping-1-2");
+    std::fs::create_dir_all(&half).unwrap();
+    leash::versions::prune(&at.runs, None, false, false);
+    assert!(half.exists());
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    std::fs::File::open(&half)
+        .unwrap()
+        .set_modified(long_ago)
+        .unwrap();
+    leash::versions::prune(&at.runs, None, false, false);
+    assert!(!half.exists());
+}
+
 #[test]
 fn a_kept_version_that_was_touched_is_refused() {
     let at = place("touched");
@@ -544,11 +607,7 @@ fn serve(src: &str, runs: &std::path::Path, prog: &std::path::Path) -> String {
     std::fs::write(prog.join("main.leash"), src).unwrap();
     let program =
         Program::load(&prog.to_string_lossy()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let runs = runs.to_string_lossy().to_string();
     std::thread::spawn(move || {
         let _ = leash::serve::serve(program, &runs, &format!("127.0.0.1:{port}"));

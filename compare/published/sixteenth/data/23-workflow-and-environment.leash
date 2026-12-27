@@ -1,0 +1,75 @@
+// The data of the whole process, and the world outside.
+// 23, Workflow to Environment (push): "At any time the Process Tax Return process may save its working data to
+// an external data warehouse facility": when it changes, and on a clock.
+// 24, Environment to Workflow (pull): "The Monitor Portfolios process is able to request new market position
+// download from the Stock Exchange at any time": on a clock, for all cases, those to come and those under way.
+// 25, Environment to Workflow (push): "All mining permits data currently available is passed to the Develop
+// Mining Leases process": PUT /notes. 26, Workflow to Environment (pull): GET /notes. See RATINGS.md.
+use roles { owner, clerk }
+
+type Position { id: Text, market: Text, price: Int }
+
+api world {
+  url: "http://127.0.0.1:21110"
+  tool warehouse(returns_done: Int, tax: Int) -> Text once post "/warehouse" "Keeps the working data."
+  tool positions() -> List<Position> get "/positions" "The market positions now."
+}
+
+notes process {
+  returns_done: Int = 0
+  tax:          Int = 0
+  positions:    List<Position> = []
+  permits:      List<Text> = []
+}
+
+workflow process_return(tax: Int) -> Int {
+  note process.tax += tax
+  note process.returns_done += 1          // last: what goes by this change reads both
+  return tax
+}
+
+workflow save_working_data(done: Int = 0) -> Text {               // 23, by no case: the engine begins it
+  on change process.returns_done as owner
+  schedule every 1h as owner
+  call warehouse(returns_done: process.returns_done, tax: process.tax) -> said: Text
+  return said
+}
+
+workflow download_positions() -> Int {                             // 24, by no case
+  schedule at start as owner
+  schedule every 1m as owner
+  call positions() -> now_: List<Position>
+  note process.positions = now_ anyway
+  return now_.len
+}
+
+workflow monitor(id: Text) -> Text {
+  ask clerk -> go: Approval { label: "Look at it now?" }
+  run at_hand(id) -> price
+  return "{id} at {price}, permits {process.permits.join(",")}"
+}
+lock market      // under it a case under way reads the notes as they stand, and not as they stood when it began
+workflow at_hand(id: Text) -> Int {
+  price = hold market shared { yield process.positions.find(p => p.id == id)?.price ?? 0 }
+  return price
+}
+
+test "each return is followed by a run that takes the figures to the warehouse" {
+  run process_return(tax: 700) as owner
+  expect process.returns_done == 1
+  expect begun save_working_data
+}
+test "what that run hands over" {
+  given process.returns_done = 4
+  given process.tax = 900
+  run save_working_data() as owner
+  tool warehouse returns "kept"
+  expect called warehouse(returns_done: 4, tax: 900) 1 times
+}
+test "a case has the positions that another run downloaded" {
+  run download_positions() as owner
+  tool positions returns [Position { id: "p1", market: "NYSE", price: 10 }]
+  run monitor(id: "p1") as owner
+  answer go with approve as clerk
+  expect result == "p1 at 10, permits "
+}

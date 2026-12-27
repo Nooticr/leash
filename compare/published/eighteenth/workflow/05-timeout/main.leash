@@ -1,0 +1,74 @@
+use roles { owner }
+
+api slow {
+  url: "http://127.0.0.1:22102"
+  tool answer(after: Int) -> Text reads get "/after" "Answers after so many milliseconds."
+}
+
+/// The same limit, used by name.
+fn limit() -> Int = 1500
+
+/// A task's limit, inline and by name.
+workflow one(after: Int) -> Text {
+  call answer(after: after) -> a: Text? { within: limit() * 1ms  on fail transient { skip } }
+  return a ?? "too late"
+}
+
+workflow steps(after: Int, times: Int) -> Text {
+  all = for i in range(1, times) {
+    call answer(after: after) -> a: Text
+    yield a
+  }
+  return "{all.len} answers"
+}
+
+/// The whole workflow's limit: a race against the clock. A `run` has no `within:`.
+main(after: Int, times: Int = 3) -> Text {
+  got = race {
+    run steps(after, times) -> all
+    yield all
+  } or {
+    wait 4s
+    fail "more than 4s" as transient code "timeout"
+  }
+  return got
+}
+
+/// What the compiler proposes for a workflow: its budget.
+workflow by_budget(after: Int, times: Int = 3) -> Text {
+  budget { time: 4s }
+  all = for i in range(1, times) {
+    call answer(after: after) -> a: Text
+    wait 3s
+    yield a
+  }
+  return "{all.len} answers"
+}
+
+test "one step, in time and not" {
+  run one(after: 1) as owner
+  tool answer returns "here"
+  expect result == "here"
+}
+
+test "one step, late" {
+  run one(after: 1) as owner
+  tool answer takes 2s returns "here"
+  later 2s
+  expect result == "too late"
+}
+
+test "the workflow in time" {
+  run main(after: 1) as owner
+  tool answer takes 1s returns "here"
+  later 3s
+  expect result == "3 answers"
+}
+
+test "the workflow, late" {
+  run main(after: 1) as owner
+  tool answer takes 2s returns "here"
+  later 2s
+  later 2s
+  expect failed "more than 4s"
+}

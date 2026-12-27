@@ -1,0 +1,102 @@
+use roles { owner, shop }
+
+// E31 Envelope Wrapper: application data goes into an envelope that the messaging system asks for
+// (header fields, encryption, a signature), and comes out of it at the other end.
+
+type Order { id: Text, card: Text, cents: Int }
+
+// What the messaging system wants: a body nobody on the way can read, and fields of its own beside it.
+type Envelope { v: Int, key_id: Text, body: Text, mark: Text }
+
+signal ordered: Order                 // the application's own, on the sending side
+signal sent: Envelope                 // on the wire
+signal unwrapped: Order               // the application's own, on the receiving side
+
+// The engine's own envelope around it: CloudEvents, its attributes in the headers of the request.
+events bus {
+  url: BUS_URL
+  key: BUS_KEY
+  source: "https://shop.example"
+  form: headers
+  send sent as "com.example.sealed.v1"
+}
+events copy {
+  url: COPY_URL
+  key: BUS_KEY
+  source: "https://shop.example"
+  send sent as "com.example.sealed.v1"
+}
+
+webhook "/in" from cloudevents key BUS_KEY as shop {
+  on "com.example.sealed.v1" e: Envelope emit arrived(e)
+}
+signal arrived: Envelope
+
+workflow place(o: Order) -> Text {
+  emit ordered(o)
+  return o.id
+}
+
+/// The wrapper. The application's workflow above knows nothing of it.
+workflow wrap(o: Order) -> Text {
+  on signal ordered as shop
+  let body = seal(json(o), key: BOX_KEY)
+  let mark = sign(body, key: MARK_KEY)
+  emit sent(Envelope { v: 1, key_id: "2027-01", body: body, mark: mark }) {
+    id: o.id  subject: "orders"  attributes: Map { "region": "eu" }
+  }
+  return "wrapped"
+}
+
+/// The unwrapper.
+workflow unwrap(e: Envelope) -> Text {
+  on signal arrived as shop
+  on fail { notify owner "A message that is not one of ours: {failure_reason}"  abort }
+  let ours = signed(e.body, e.mark, key: MARK_KEY)
+  if !ours { fail "the mark is not ours" }
+  let text = unseal(e.body, key: [BOX_KEY, OLD_BOX_KEY])
+  if text == none { fail "sealed with another key" }
+  emit unwrapped(Order.from_json(text)) { id: received(e)?.id ?? e.mark }
+  return "unwrapped"
+}
+
+/// The application on the receiving side reads an Order, as if there were no envelope.
+workflow ship(o: Order) -> Text {
+  on signal unwrapped as shop
+  say "shipping {o.id}: {o.cents} cents, card {o.card}"
+  return o.id
+}
+
+test "wrapped: nothing of the order can be read on the way" {
+  run wrap from signal ordered(Order { id: "A7", card: "4111", cents: 1200 })
+  expect emitted sent(v: 1, key_id: "2027-01") 1 times
+  expect !emitted sent("4111")
+}
+test "one that somebody changed is not let in" {
+  run unwrap from signal arrived(Envelope { v: 1, key_id: "2027-01", body: "xxx", mark: "00" })
+  given ours = false
+  expect failed "the mark is not ours"
+  expect !emitted unwrapped
+  expect notified owner
+}
+test "sealed with a key we do not have" {
+  run unwrap from signal arrived(Envelope { v: 1, key_id: "2027-01", body: "xxx", mark: "00" })
+  given ours = true
+  given text = none
+  expect failed "another key"
+  expect !emitted unwrapped
+}
+
+workflow there_and_back(o: Order) -> Order {
+  let body = seal(json(o), key: BOX_KEY)
+  let mark = sign(body, key: MARK_KEY)
+  let ours = signed(body, mark, key: MARK_KEY)
+  let text = unseal(body, key: BOX_KEY)
+  ensure ours
+  ensure !body.contains(o.card)
+  return Order.from_json(text ?? "\{}")
+}
+test "there and back it is the same order" {
+  run there_and_back(o: Order { id: "A7", card: "4111 é\"", cents: 1200 }) as owner
+  expect result == Order { id: "A7", card: "4111 é\"", cents: 1200 }
+}

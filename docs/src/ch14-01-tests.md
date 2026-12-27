@@ -132,12 +132,16 @@ test "<what it shows>" {
   write it as a sentence that says what the test shows.
 - **`run`** begins the run: the workflow, its inputs by name, and the role
   it is begun as. The role is held to the workflow's `access` as for a real
-  run. A test has exactly one `run`.
+  run. A test has one `run`, or [several](#several-runs-in-one-test).
 - **The scripted lines** say what each outside party answers when the run
   reaches it: `task` for a model doing a task, `tool` for a tool, `answer`
   for a person, `judge` for a model judging, and a few more below.
 - **`expect`** lines say what must hold once the run has gone as far as it
   can. A test needs at least one.
+
+What a test says is held to the types by `leash check`, as the program is:
+`expect result.lenn == 2` is refused before the test is played, where it would
+otherwise fail as if the program were wrong.
 
 ### Scripted answers
 
@@ -201,9 +205,9 @@ test "a question is answered" {
 ```
 
 ```text
-main.leash:21:8: test "a question is answered": no task `reply`
+main.leash:21:3: test "a question is answered": `task reply`: no task `reply`
       21 |   task reply returns "Order A-17 leaves our workshop tomorrow."
-         |        ^^^^^
+         |   ^^^^^^^^^^
 not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
@@ -221,7 +225,7 @@ quotes, `"A17"`, and nothing of the run is read here``. What `run`, `given`,
 out; the `when` of a tool reads the call's arguments; a `task` line reads
 what the task can read.
 
-Three more mistakes compile and then fail. Each is shown here on the desk of
+Four more mistakes compile and then fail. Each is shown here on the desk of
 Listing 14-1, with one test changed.
 
 **A step the test says nothing about.** A test for a question, that forgets
@@ -245,6 +249,30 @@ FAIL  a question is answered
 
 The engine does not invent an answer for a model. A task that runs with no
 line for it fails, and the test says so.
+
+**A tool the test does not answer.** A refund that is approved, with no `tool refund` line:
+
+```leash,fragment
+test "a refund" {
+  run main(order: "A-17", message: "Broken. Money back please.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  answer ok with approve
+  task answer returns "Your order A-17 is refunded."
+  expect done
+}
+```
+
+```text
+FAIL  a refund
+        ./main.leash: tool `refund` was called, but the test does not say what it answers: add `tool refund returns ...`, or `tool refund fails "..."`
+        ./main.leash: the 1st `task answer` line never answered: task `answer` never ran
+        ./main.leash:49: expected done, the run is failed (`call refund`: this test does not say what tool `refund` returns)
+1 test(s), 1 failed
+```
+
+It fails wherever the call was made: an agent whose tool fails may go on and
+hand in all the same, and a test that says nothing of the tool would not show it.
 
 **An answer nobody asked for.** The same test with an `answer ok with
 approve` line, and a `task answer` line:
@@ -311,6 +339,11 @@ the last answers every attempt after. An attempt that waits on a person,
 for an approval of one of its calls, is one attempt before and after the
 answer: no `then` is spent on the wait (see
 [Approvals](ch09-02-approvals.md#a-person-says-yes-to-each-call-approve)).
+
+An attempt may have several turns: the agent calls a tool, reads the answer, and calls
+another. They are written with `then` as well: `task look calls search(q: "wool")
+then calls open(id: "7") then returns "Wool is in stock."` is one attempt of three turns. A part
+that says what is called, and not how the attempt ends, goes on to the next part.
 
 The desk's `answer` task has two checks, and `leash test` told us above that
 they let a bad reply through: the order number alone, `"A-17"`, names the
@@ -440,7 +473,107 @@ run has 29 events now, against 22 before: the refused attempt is on record.
 `returns … then returns …` counts attempts of one execution of the task.
 Inside a `for` loop, each item begins the count again, so a line that is
 refused once is refused once for each item; inside a `repeat`, each round
-does.
+does. An answer that was never asked for fails the test, as a line that was never used does: the
+second `returns` says that the first one is refused, and it was taken.
+
+For a tool, the turns are counted for each set of inputs: `tool stock returns 3 then returns 2` answers
+`stock(id: 1)` with 3, then `stock(id: 2)` with 3 too, and `stock(id: 1)` again with 2.
+
+A model can also not answer at all, and a tool can fail. `fails`, in the
+place of `returns`, says so, with the words of the failure:
+
+```leash,fragment
+task answer fails "529 overloaded" then returns "Order A-17 is on its way, Ana."
+tool refund_order fails "503 service unavailable" then returns "refunded"
+tool job_state returns "queued" then returns "running" then returns "done"
+```
+
+Leash reads the kind of the failure from the words, as it does from a real
+one ([Kinds of failure](ch10-02-kinds.md)): the first line plays the `on fail
+transient` of the task, if it has one, then its second attempt. The last line
+shows that a tool's answers go on in turn as well, which is how a loop that
+asks until a job is done is tested. A tool's answers are counted for each set
+of arguments by itself: ten jobs asked about side by side are each queued,
+then running, then done. A number at the head of the words is read as the
+service's status: `fails "503 busy"` is a service that answered 503.
+
+### An answer that takes its time: `takes`
+
+Where the program goes on with whichever comes first, a test has to say what is
+slow:
+
+*Listing 14-4: a writer who may be too slow (main.leash)*
+
+```leash
+use roles { owner }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(name: Text = "Ana") -> Text {
+  agent: writer
+  letter = race {
+    note: Text = task draft {
+      goal: "A welcome note for {name}"
+      ensure note.contains(name) else "it names the person"
+      ensure note.words <= 60    else "at most sixty words"
+    }
+    yield note
+  } or {
+    wait 10m
+    yield "Welcome, {name}!"
+  }
+  return letter
+}
+
+test "a writer that is too slow is not waited for" {
+  run main() as owner
+  task draft takes 20m returns "Welcome aboard, Ana."
+  later 10m
+  expect result == "Welcome, Ana!"
+}
+
+test "one that is in time writes the letter" {
+  run main() as owner
+  task draft takes 2m returns "Welcome aboard, Ana."
+  later 2m
+  expect result == "Welcome aboard, Ana."
+}
+```
+
+```text
+ok    a writer that is too slow is not waited for  (12 events)
+ok    one that is in time writes the letter  (16 events)
+2 test(s), 0 failed
+```
+
+`takes 20m` says that the answer comes after twenty minutes of the test's
+clock, which a `later` line moves. No test waits for real. `tool fetch takes 5s
+returns ...` says it of a tool, called by the program or by an agent. `task draft takes 20m so_far "Welcome ab"
+returns ...` says what the model has written while it is waited for, for a program that [reads
+it](ch11-05-side-by-side.md#what-the-one-that-was-stopped-had-written).
+
+A `wait` of an hour or less needs no `later`: the run would sleep through it, so the test's clock
+goes on by as much and the run with it, also where two ways of a `race` only wait. So does the pause between two tries
+(`retry 5 backoff 30s`): what a run reads of the time (`now()`), and the other way of its `race`, see it go by. A longer
+`wait`, an answer that `takes` its time, a question, a signal and a [lock](ch12-04-locks.md) held by another are waited for: say
+`later 3d`, `answer` or `signal`. What comes after them, a `wait 2s` once the lock was had, passes within that `later`.
+
+Nothing else moves the test's clock, however slow the machine is that plays it. A test whose run still waits at its end says for what:
+
+```text
+FAIL  one that is in time writes the letter
+        main.leash:31: expected result == "Welcome aboard, Ana.", the run is waiting (the answer of `draft` takes 2m: a `later 2m` in the test lets that go by; in a `wait` of 10m)
+```
+
+Where a [`try`](ch10-01-on-fail.md#several-steps-that-are-one-piece-of-work-try) begins again, a line goes on where it was: `task draft fails "busy" then returns "Welcome, Ana."` fails the first
+try, and answers the second.
+
+A wait until an hour of the day (`wait until begun.next_at("18:00", "Europe/Paris")`) lasts as long as it is from now to then. Without a `clock` line, a
+test begins at the moment you play it, so the same test sleeps through that wait at half past five and stands still in the
+morning. Give such a test its `clock`.
+
+A signal is kept for [seven days](ch11-02-waiting.md#exactly-once), or for as long as it says (`kept 30d`), for a run that has not come to its wait, and then let go of. So
+it is in a test: a `signal` line, `later 8d`, and a run that asks for it only then does not have it.
 
 ## How a run can end
 
@@ -450,15 +583,18 @@ does.
 |---|---|
 | `expect done` | returned its result |
 | `expect failed` | stopped on a failure: a task out of attempts, a no to an `Approval`, an `abort` |
-| `expect waiting` | is parked: a question nobody in the test answers, a `wait` that has not come |
+| `expect waiting` | is parked: a question nobody in the test answers, a `wait` that has not come. Above a `later`, an `answer` or a `signal`, it says that the run was waiting for that line |
 | `expect cancelled` | was told to stop (`cancel as`) |
 | `expect refused` | was never begun: the role, the inputs or the context were not allowed |
 
 The four new tests of Listing 14-3 each end one way:
 
 - **`answer ok with reject`**: a no to an `Approval` fails the step, and the
-  run with it. The refund is never called, and `expect failed` holds.
-- **`later 49h`**: time goes by in the test as it would on the server. The
+  run with it. The refund is never called, and `expect failed` holds. `reject "too
+  early"` gives the reason, for a program or an agent that reads it.
+- **`later 49h`**: time goes by in the test as it would on the server, stopping at each
+  moment something waits for on the way (two `wait 1h` in a row both end within a
+  `later 3h`), 200 of them at most. The
   question's `timeout 48h then notify owner ...` fires once the 48 hours
   are past; the question stays open, so the run is still `waiting`, and the
   journal holds a `notify.sent`. `later` also lets a `wait 3d` come, or a
@@ -467,7 +603,9 @@ The four new tests of Listing 14-3 each end one way:
   where it waits, as `leash cancel` would tell it
   ([Runs and journals](ch15-01-runs.md)). A role that may not stop the
   workflow is refused at compile time. `cancel as` is played when the run
-  waits on a person and the test has no answer left to give.
+  waits on a person and the test has no answer left to give. To stop it while it waits for time, let some
+  go by first: `later 10s`, then `cancel as support`. A call that was out at that moment (`tool ship takes 1m
+  returns "ok"`) had left: it is counted, as it is made in a run, and the run stops at the step after.
 - With no `answer` line at all, a refund ends `waiting`, as in the
   failure we saw earlier; `expect waiting` makes that the point of a test.
 
@@ -477,20 +615,38 @@ day, in the run and in the test's `expect` lines alike.
 
 ## What an `expect` can say
 
+Every `expect` is judged once, on the whole run, wherever it stands among the lines (`expect waiting`
+above a line that moves the run on is the one that says how it stood there).
+
 An outcome is one kind of expectation. The others read what the run left:
 
 | Line | Holds when |
 |---|---|
 | `expect result.starts_with("Your order")` | the condition holds; `result` is what the run returned |
 | `expect handled == 1` | a note, a figure or a queue the run wrote is so |
+| `expect called refund(cents: 4500)` | the call went out, to a tool or to a handler (a function of the application), with these inputs |
+| `expect called refund then notify_owner` | both did, the second after the first |
+| `expect called refund 2 times`, `expect !called refund` | so many did, or none. A call made again because it failed is one, and one whose answer is still to come (`takes 10s`) has been made |
+| `expect said "sent to Ana"`, `expect !said "sorry"` | a `say` had these words, or none did |
+| `expect failed "too many"` | the run failed, for a reason that has these words |
+| `expect refused "not 9"` | it was not begun, for a reason that has these words: those of a [`require`](ch04-01-declaring.md#what-the-inputs-must-meet-require), for one |
 | `expect event ensure.failed in answer` | the journal has that event, in that step if `in` is given |
-| `expect called archive_run` | a handler (a function of the application) was called |
-| `expect told answer "A-17"` | the agent of task `answer` was sent that text in its first message |
-| `expect begun celebrate` | a `spawn` or a signal began that workflow (put on record, not played) |
-| `expect emitted order_paid` | the run said that signal |
+| `expect told answer "A-17"`, `expect !told answer "4111"` | the agent of task `answer` was sent that text in its first message, or was not |
+| `expect begun celebrate` | a `spawn` or a signal began that workflow (put on record, not played); `expect begun celebrate(who: "Ana")`, with this |
+| `expect emitted order_paid` | the run said that signal; `expect emitted order_paid(id: "A-17")`, with this in it (`expect emitted closed("till 3")`, for one that is a text) |
+| `expect notified owner "not charged"` | a `notify` to that role had these words (any, without them) |
+| `expect emitted order_paid 2 times`, `expect !event run.failed` | so many of them, or none: of an `event`, of what was `begun`, `emitted` or `notified` |
+| `expect asked claude in answer`, `expect !asked gpt` | that agent was given the task (each attempt counts), or was asked nothing. For a program that chooses its agent, or hands a task to another when one fails |
 | `expect loaded refunds` | the run loaded that skill |
 | `expect read refunds "references/windows.md"` | the run read that file of the skill |
 | `expect snapshot`, `expect snapshot "name" of result.summary` | the value is the one kept in `snapshots/` ([below](#snapshots-expect-snapshot)) |
+
+A call that the policy blocked, or a person refused, did not go out, and `expect called`
+does not find it. When a condition does not hold, the test says what the values were:
+
+```text
+        ./main.leash:28: expected result == ["refund", "question"]: result is ["question","question"]
+```
 
 The events are the journal's names: `task.done`, `task.attempt_failed`,
 `task.failed`, `ensure.failed`, `ensure.passed`, `judge.voted`,
@@ -505,7 +661,7 @@ for each item of a loop, the items usually need different answers. A line
 with `when` answers only where its condition holds; the line without one
 answers the rest.
 
-*Listing 14-4: one line for each kind of message (inbox/main.leash)*
+*Listing 14-5: one line for each kind of message (inbox/main.leash)*
 
 ```leash
 use roles { owner, support }
@@ -544,6 +700,12 @@ ok    each message is sorted on its own  (11 events)
 1 test(s), 0 failed
 ```
 
+An `answer` line takes a `when` too, for a question asked in a loop: `answer
+said when guest == "Ana" with provide "yes"`. Such a line answers every question
+its condition holds for. A line without one answers one question, the next that
+no `when` answers: two guests left take two lines, and a run whose questions
+outnumber the lines is `waiting`.
+
 The condition reads what stands where the task runs: here `m`, the loop's
 item; elsewhere `round` and `previous(...)` in a `repeat`, and the values
 earlier steps made. On a `tool` line, `when` reads the call's arguments by
@@ -556,7 +718,7 @@ as `m.contains("money")`, lower case, and the first message, which says
 ```text
 FAIL  each message is sorted on its own
         ./main.leash: the 1st `task sort` line never answered: its `when` held nowhere the task ran
-        ./main.leash:28: expected result == ["refund", "question"], it is false
+        ./main.leash:28: expected result == ["refund", "question"]: result is ["question","question"]
 1 test(s), 1 failed
 ```
 
@@ -599,7 +761,8 @@ ok    the judge turns down a curt reply  (27 events)
 ```
 
 Several `judge` lines for one task are its answers in turn, the last one
-for every question after. `judge t returns false "why"` gives the reason a
+for every question after; a line whose turn never comes fails the test, unless the task has several judges, where one is not asked
+once the others have decided. `judge t returns false "why"` gives the reason a
 real judge would give with its no. A task with a judge and no `judge` line
 fails the test ("no judge answered"), as a task with no `task` line does.
 Where a task names several judges (`ensure judge by critic ...`), `judge t
@@ -623,6 +786,13 @@ test "a note that is too long goes up to the owner" {
 
 - `given name = value` sets a value of the run's context (`use context`),
   one of the team's figures, or a note, as it stands when the run begins.
+- `given id = "t-1"` says what `let id = uuid()` gives, so that the test can name it
+  (`expect called charge(key: "t-1")`). A list, `["a", "b"]`, is for the ones made one after the other,
+  as in a loop. With no such line the id is the engine's, the same each time. It is the same for
+  `random(1, 6)` (`given n = 4`, a number it could draw), for `random(team)`, `in_turn(team)`, `least_busy(team)` and `hold desk(one of team) -> who` (`given who = "ana"`, one of the list), for `run_id()`, `run_version()` and `env("NAME")`, and for what `unseal`, `signed`, `seal` and `sign` give (`given ours = false`). An id, a number or a run's id that
+  no step made fails the test: it speaks of another way through the program than the one that was played.
+- What a run does side by side (the items of a `for … parallel`, the branches of a `parallel`) a test plays one after the other, in the
+  order written, so that it comes out the same each time.
 - `given account("A") held` says that another run holds a [lock](ch12-04-locks.md#testing)
   as the run begins (`held shared`, `held for 5m`);
 - `given refund("A-17") = "refunded"` says that a tool done `once by` an
@@ -630,13 +800,244 @@ test "a note that is too long goes up to the owner" {
   is given it and sends nothing (`expect event once.found`;
   [Done once](ch08-01-declaring.md#done-once-across-attempts-and-across-runs)).
 - `signal s(value)` delivers a signal while the run waits for it
-  ([Waiting](ch11-02-waiting.md)).
+  ([Waiting](ch11-02-waiting.md)). Several are sent one at a time, in the order written,
+  each once the run waits again. What the run emits itself, it hears without a line.
+- `webhook "/stripe" { type: "invoice.paid", ... }` is a call of another service that
+  comes while the run waits, and `run greet from webhook "/github" "issues" { ... }` is a run that
+  one begins ([in a test](ch15-02-serving.md#in-a-test-the-service-calls-too)).
 - `rule refunds set auto [as owner] [when cents <= 10000]` plays the run
   with one of the [rules the owner can adjust](ch09-03-autonomy.md) set as
   the owner would have set it.
 - `tenant acme` plays the run for a tenant, its profile read from
   `tenants/acme.json`; `tenant acme = Shop { ... }` writes the profile in
   the test ([Tenants](ch15-04-tenants.md)).
+
+## Several runs in one test
+
+A conversation is not one run. Each message begins its own, and what matters is what the
+second one finds. A second `run` line plays a second run on what the first one left: its
+notes, memories, sessions, queues and locks.
+
+*Listing 14-5a: a second message that needs the first (main.leash)*
+
+```leash
+use roles { owner }
+
+agent care { provider: anthropic, model: "claude-haiku-5-5" }
+
+session chat by ticket { window 10 turns  keep 30d }
+
+workflow answer(ticket: Text, text: Text untrusted) -> Text {
+  agent: care
+  notes { handled: Int = 0 }
+  on fail { notify owner "no answer"  abort }
+  task reply -> r: Text {
+    goal:      "Answer {text}. Until now: {chat}"
+    reads:     [chat(ticket)]
+    remembers: chat(ticket) { user: text, assistant: r }
+    ensure r.words <= 100
+  }
+  note handled += 1
+  return r
+}
+
+test "the second message is read after the first" {
+  run answer(ticket: "t-1", text: "Where is my parcel?") as owner
+  task reply returns "It left on Monday."
+  expect handled == 1
+
+  later 2d
+  run answer(ticket: "t-1", text: "And my refund?") as owner
+  task reply when chat.len == 1 && chat.first?.assistant == "It left on Monday." returns "Within five days."
+  expect result == "Within five days."
+  expect handled == 2
+  expect chat.first.len == 2
+}
+```
+
+```text
+ok    the second message is read after the first  (22 events)
+1 test(s), 0 failed
+```
+
+The runs are played in the order written, and the lines under a `run` are about that run.
+`expect handled == 1` reads the note as it stood after the first message, and `== 2` after
+the second. Written wrong, the first one stops the test there, and says so:
+
+```text
+FAIL  the second message is read after the first
+        main.leash:24: expected handled == 2: handled is 1
+1 test(s), 1 failed
+```
+
+- A `task`, `tool` or `judge` line answers the run it stands under, and any other run that
+  has no line of its own for that name. What is the same for all of them is written once.
+- There is one clock. `later 2d` between two runs lets two days go by; a `clock` line sets it
+  for the run it stands under, and may not go back.
+- `given` between two runs says what changed in the meantime, and the second run finds it.
+  One followed by an `expect` before the next `run` belongs to the run above it.
+- A run left waiting on somebody goes on beside the next one, as below.
+
+It is also how to test work that is put off ([Notes and carried
+work](ch12-03-notes.md#the-last-word-replacing)): one run puts it in the queue, `later`
+brings its time, and the next run does it.
+
+### Two workflows that speak to each other
+
+An account waits for commands; a client sends one, and waits for the answer. Begin both. The
+first is left waiting, and hears what the second one says:
+
+*Listing 14-5b: an account and its client (main.leash)*
+
+```leash
+use roles { owner }
+
+type Command { account: Text, id: Text, cents: Int }
+type Answer { id: Text, balance: Int }
+
+signal command: Command
+signal answered: Answer
+
+workflow account(name: Text, balance: Int = 0) -> Int {
+  total = repeat until left || round == 500 {
+    let before = previous(now) ?? balance
+    wait for signal command where asked.account == name timeout 1d -> asked
+    let left = asked == none
+    let now = before + (asked?.cents ?? 0)
+    if asked != none { emit answered(Answer { id: asked.id, balance: now }) }
+    yield now
+  }
+  return total
+}
+
+workflow client(name: Text, cents: Int) -> Int {
+  let id = uuid()
+  emit command(Command { account: name, id: id, cents: cents })
+  wait for signal answered where got.id == id timeout 1h -> got
+  return got?.balance ?? -1
+}
+
+test "each client is answered by its own account" {
+  run account(name: "ana") as owner
+  run account(name: "bo", balance: 500) as owner
+  run client(name: "ana", cents: 30) as owner
+  expect result == 30
+  run client(name: "bo", cents: 12) as owner
+  expect result == 512
+  expect emitted answered(balance: 512)
+}
+
+test "a client whose account is not there gives up" {
+  run client(name: "ana", cents: 30) as owner
+  later 1h
+  expect result == -1
+}
+```
+
+```text
+ok    each client is answered by its own account  (33 events)
+ok    a client whose account is not there gives up  (6 events)
+2 test(s), 0 failed
+```
+
+- A run hears what is said from when it began, so the one that listens comes first.
+- `later` in a later run is time for the earlier ones too: their `timeout`s run out. One under the last run is
+  also theirs once it has ended: they go on, and what they do is found by the lines below.
+- What an earlier run does meanwhile is found by `expect event`, `emitted`, `begun`, `notified`
+  and `told` under the run being played.
+- If an earlier run fails, the one that waits for it says so: `the run is waiting (the run of
+  `account` before it failed: ...)`. Where the last run went well and an earlier one failed, the test fails too, unless a
+  line says that something did (`expect event workflow.failed`), or handed it that very failure (`tool perform fails "422 card refused"`).
+
+### Going back in a run
+
+`leash fork` [goes back in a run](ch15-01-runs.md#going-back-history-fork-and-trace) and plays it on from there. A
+test does the same with a `fork` line, in the run above it:
+
+*Listing 14-5c: the same draft, with another plan (main.leash)*
+
+```leash
+use roles { owner }
+
+agent writer { provider: anthropic, model: "claude-haiku-5-5" }
+
+workflow draft(topic: Text) -> Text {
+  agent: writer
+  on fail { notify owner "no draft"  abort }
+  task plan -> outline: Text { goal: "Plan a text on {topic}"  ensure outline.words <= 50 }
+  task write -> text: Text { goal: "Write it: {outline}"  ensure text.words <= 300 }
+  return text
+}
+
+test "another plan gives another text" {
+  run draft(topic: "tea") as owner
+  task plan returns "leaves"
+  task write returns "On leaves."
+  expect result == "On leaves."
+
+  fork before write with plan = "water"
+  task write when outline == "water" returns "On water."
+  expect result == "On water."
+}
+```
+
+```text
+ok    another plan gives another text  (26 events)
+1 test(s), 0 failed
+```
+
+`plan` is not asked again: the fork has it on record, with the value given here. `with` takes
+the steps, the inputs and the `let`s `leash fork --set` takes, and `before` a step's name, or its
+path in quotes. Leave `before` out and the run goes on from what was changed.
+
+`fork failed` is `leash fork --failed`: [the run above goes on from what
+failed](ch15-01-runs.md#going-on-from-what-failed---failed), and what ended is kept.
+
+*Listing 14-5d: one text of two is refused (main.leash)*
+
+```leash
+use roles { owner }
+
+agent writer { provider: anthropic, model: "claude-haiku-5-5" }
+
+api press {
+  url: PRESS_URL
+  tool send(text: Text) -> Text once post "/send" "Sends a text to print."
+}
+
+workflow issue(topics: List<Text>) -> Text {
+  agent: writer
+  on fail { notify owner "the issue is late"  abort }
+  texts = for topic in topics parallel 3 {
+    task write -> text: Text { goal: "Write on {topic}"  ensure text.words >= 3 && text.words <= 300 }
+    yield text
+  }
+  call send(text: texts.join("\n")) -> printed: Text
+  return printed
+}
+
+test "one text is refused twice: the others are not written again" {
+  run issue(topics: ["tea", "salt"]) as owner
+  task write when topic == "salt" returns "Salt."
+  task write returns "Tea is a leaf."
+  tool send returns "printed"
+  expect failed
+
+  fork failed
+  task write when topic == "salt" returns "Salt is a stone."
+  expect result == "printed"
+  expect event task.done in write 2 times
+  expect event tool.called 1 times
+}
+```
+
+```text
+ok    one text is refused twice: the others are not written again  (37 events)
+1 test(s), 0 failed
+```
+
+Under the `fork`, the task's line answers its first attempt again, whatever the attempts before
+it took. The text on tea is not written again, and what is sent to print has both.
 
 ## What the checks would let through
 
@@ -834,7 +1235,7 @@ writes the new value in the `.snap.new` again:
 ```text
 $ leash test examples/triage --holes off --filter small
 FAIL  a small refund goes out by itself
-        examples/triage/main.leash:111: expected result == "billing, within 2h: refund of 20 EUR sent to the customer (refund of 20 EUR on order A-17)", it is false
+        examples/triage/main.leash:111: expected result == "billing, within 2h: refund of 20 EUR sent to the customer (refund of 20 EUR on order A-17)": result is "billing, within 2h: refund of 25 EUR sent to the customer (refund of 25 EUR on order A-17)"
         examples/triage/main.leash:112: snapshot snapshots/a-small-refund-goes-out-by-itself.snap changed (`leash test --snapshots accept` keeps the new one):
           --- snapshots/a-small-refund-goes-out-by-itself.snap (accepted)
           +++ this run
@@ -852,6 +1253,61 @@ snapshot in any more (a test renamed, a line removed) is said as a warning,
 `warning: snapshots/old-name.snap is kept by no test`, and `--snapshots
 accept` removes it. The last lines say how many snapshots were checked, and
 how many were new, changed, accepted or unused.
+
+## A run that happened, as a test
+
+The best test of a program is often a run that already happened: the one a
+customer complained about, or the one where a service was down. Its journal
+says what each agent, each tool, each judge and each person answered, so
+Leash can write the test:
+
+```bash
+leash test examples/welcome --from runs/r-1.jsonl --name "too long the first time"
+```
+
+```text
+test "too long the first time" {
+  run welcome(name: "Nora Field", company: "Loire Bikes") as owner
+  clock "2026-12-22T23:38:55Z"
+  task draft
+    returns "Hi Nora Field, and a very warm welcome to everybody at Loire Bikes. We are all so happy, so proud and so excited to have you with us at last, and we truly hope that you will enjoy each and every day that you spend here with the team, in the workshop and on the road."
+    then returns "Welcome to Loire Bikes, Nora Field. Your bench is by the window, and Paul will show you round at nine."
+  answer ok with approve
+  expect done
+  expect result == "Welcome to Loire Bikes, Nora Field. Your bench is by the window, and Paul will show you round at nine."
+  expect event ensure.failed in draft
+}
+played with the program: it passes. It holds what the run read (names, messages, amounts): read it before you share it
+```
+
+The first note was too long and was refused; the second passed, and the owner
+said yes. `--into main.leash` adds the test at the end of that file of the
+program instead of printing it.
+
+It is made in two steps. The run is played once more from its recorded
+answers, with no model and no tool, which tells what each task could read
+where it stood; that is how a task that ran for three orders gets a line for
+each, `task sort when o.id == "A-2" returns "lost"`. Then the test is played as
+it is written. One that does not pass is never added to a file: the command
+prints it with the reasons, and exits with 1.
+
+To pin a bug, write the test, change its `expect` lines to what should have
+happened, see it fail, then mend the program.
+
+What to know before relying on it:
+
+- The test holds what the run read. Read it before you share it, and change
+  the names if they are a customer's. What the program masks
+  ([What a program says of its data](ch08-03-data.md)) is masked in the journal, and so in the test.
+- It does not hold what came of the order in which steps side by side happened to end. In the test they end in the order
+  they are written. A call or an event that is no longer the same then is left out, and the command says which.
+- It says what cannot be the same twice, an id made for the run for example:
+  a note names what the test does not hold.
+- A run that had not ended gives a test that ends where the run waited.
+- The calls of a `queued` rule are runs of their own, with journals of their
+  own: they are named in a note, and answered by hand (`answer queued`).
+- If the program has changed since the run, the test plays it as it is now,
+  and says so.
 
 ## Tests in a build
 

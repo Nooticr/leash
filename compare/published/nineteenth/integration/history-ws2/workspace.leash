@@ -1,0 +1,5 @@
+workspace firm {
+  goal:    "Orders are billed"
+  members: ["sales", "stock", "billing"]
+  outside: [placed]
+}

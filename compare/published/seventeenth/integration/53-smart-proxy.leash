@@ -1,0 +1,58 @@
+// E53 Smart Proxy: before a service that answers to whatever Return Address a request holds.
+use roles { owner, client, service }
+
+type Request { id: Text, reply_to: Text, data: List<Int> }
+type Reply   { id: Text, sum: Int }
+type Pending { id: Text, reply_to: Text, asked: Text }
+
+// what the proxy remembers of each request on its way
+memory pending: Pending by id { keep 7d }
+
+api sums    { url: "http://127.0.0.1:21495"  tries: 1  tool ask_service(request: Request) -> Text  once post "/sum" body request "Hand the request on." }
+api clients { tool answer(to: Url, reply: Reply) -> Text  once post "{to}" body reply "The reply, to its own address." }
+policy { egress allow ["http://127.0.0.1"] }
+
+type Took { id: Text, ms: Int }
+signal tracked: Took
+
+fn mine() -> Text = "http://127.0.0.1:21424/replies"
+
+// in place of the service, for whoever asks
+workflow intercept(request: Request) -> Text {
+  route post "/sum" as client { open: yes  body: request  wait: 0s }
+  let at = now("ms")
+  remember pending(request.id) { reply_to: request.reply_to  asked: at }
+  call ask_service(request: Request { id: request.id, reply_to: mine(), data: request.data }) -> said: Text
+  return said
+}
+
+// the channel the service answers on
+workflow give_back(reply: Reply) -> Int {
+  route post "/replies" as service { open: yes  body: reply  wait: 0s }
+  let at = now("ms")
+  recall pending(reply.id) -> was
+  ensure was != none else "a reply to {reply.id}, which nobody asked"
+  call answer(to: was.reply_to.vouch("the requestor said where to answer it"), reply: reply)
+  forget pending(reply.id)
+  emit tracked(Took { id: reply.id, ms: was.asked.ms_until(at) })
+  return was.asked.ms_until(at)
+}
+
+test "the address is replaced, kept, and used again" {
+  clock "2026-12-15T10:00:00Z"
+  tool ask_service returns "ok"
+  tool answer returns "ok"
+  run intercept(request: Request { id: "r1", reply_to: "http://127.0.0.1:21496/ana", data: [1, 2] }) as client
+  expect called ask_service(request: Request { id: "r1", reply_to: "http://127.0.0.1:21424/replies", data: [1, 2] }) 1 times
+  run intercept(request: Request { id: "r2", reply_to: "http://127.0.0.1:21496/bo", data: [3] }) as client
+  later 2s
+  run give_back(reply: Reply { id: "r2", sum: 3 }) as service
+  expect called answer(to: "http://127.0.0.1:21496/bo", reply: Reply { id: "r2", sum: 3 }) 1 times
+  run give_back(reply: Reply { id: "r1", sum: 3 }) as service
+  expect called answer(to: "http://127.0.0.1:21496/ana", reply: Reply { id: "r1", sum: 3 }) 1 times
+  expect emitted tracked(id: "r1", ms: 2000) 1 times
+}
+test "a reply nobody asked" {
+  run give_back(reply: Reply { id: "r9", sum: 3 }) as service
+  expect failed "nobody asked"
+}

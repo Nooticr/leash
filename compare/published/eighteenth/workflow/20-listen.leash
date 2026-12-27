@@ -1,0 +1,147 @@
+// O20 Listen: one, all, any; filter; correlate; until; foreach.
+use roles { owner }
+
+type Temp { patient: Text, temperature: Number }
+type Bpm  { patient: Text, bpm: Int }
+type Discharge { patient: Text }
+
+signal temperature: Temp
+signal bpm: Bpm
+signal discharged: Discharge
+
+// "one": the first event that fits the filter (type + data + source)
+workflow one(patient: Text) -> Text {
+  wait for signal temperature where t.patient == patient && t.temperature > 38.0 && (received(t).source ?? "") == "https://hospital" timeout 1d -> t
+  return if t == none { "none" } else { "{t.temperature} from {received(t).source ?? "?"} subject {received(t).subject ?? "-"}" }
+}
+
+// "all": the page's own example; one of each, in any order, beginning a run
+workflow call_doctor(t: Temp, b: Bpm) -> Text {
+  on signal temperature and bpm where t.temperature > 38.0 && (b.bpm < 60 || b.bpm > 100) && t.patient == b.patient within 1h as owner
+  return "doctor for {t.patient}: {t.temperature}, {b.bpm}"
+}
+
+// "all" inside a run already under way, correlated on what the run knows
+workflow all_inside(patient: Text) -> Text {
+  parallel {
+    wait for signal temperature where t.patient == patient && t.temperature > 38.0 timeout 1d -> t
+  } and {
+    wait for signal bpm where b.patient == patient && (b.bpm < 60 || b.bpm > 100) timeout 1d -> b
+  }
+  if t == none { return "no temperature" }
+  if b == none { return "no bpm" }
+  return "doctor: {t.temperature}, {b.bpm}"
+}
+
+// "any": whichever of several comes first
+workflow any_of(patient: Text) -> Text {
+  got = race {
+    wait for signal temperature where t.patient == patient && t.temperature > 38.0 timeout 1d -> t
+    yield "temperature {t?.temperature ?? 0.0}"
+  } or {
+    wait for signal bpm where b.patient == patient && b.bpm > 100 -> b
+    yield "bpm {b.bpm}"
+  }
+  return got
+}
+
+test "one: only the event that fits" {
+  run one(patient: "p1") as owner
+  signal temperature(Temp { patient: "p2", temperature: 40.0 }) { source: "https://hospital" }
+  signal temperature(Temp { patient: "p1", temperature: 37.0 }) { source: "https://hospital" }
+  signal temperature(Temp { patient: "p1", temperature: 39.0 }) { source: "https://elsewhere" }
+  signal temperature(Temp { patient: "p1", temperature: 39.5 }) { source: "https://hospital" subject: "bed 3" }
+  expect result == "39.5 from https://hospital subject bed 3"
+}
+
+test "all: begins once both have come" {
+  run call_doctor from signal temperature(Temp { patient: "p1", temperature: 39.0 }) and bpm(Bpm { patient: "p1", bpm: 120 })
+  expect result == "doctor for p1: 39, 120"
+}
+
+test "all: of two patients, nothing" {
+  run call_doctor from signal temperature(Temp { patient: "p1", temperature: 39.0 }) and bpm(Bpm { patient: "p2", bpm: 120 })
+  expect refused
+}
+
+test "all inside a run, in the other order" {
+  run all_inside(patient: "p1") as owner
+  signal bpm(Bpm { patient: "p1", bpm: 80 })
+  signal bpm(Bpm { patient: "p1", bpm: 130 })
+  expect waiting
+  signal temperature(Temp { patient: "p1", temperature: 39.0 })
+  expect result == "doctor: 39, 130"
+}
+
+test "any: the second kind first" {
+  run any_of(patient: "p1") as owner
+  signal temperature(Temp { patient: "p1", temperature: 36.0 })
+  signal bpm(Bpm { patient: "p1", bpm: 130 })
+  expect result == "bpm 130"
+}
+
+// "any ... until" with "foreach": no construct listens to several kinds until something, so a loop does it by hand
+enum Vital { Hot(t: Number)  Beat(b: Int)  Over }
+
+workflow until_event(patient: Text) -> Text {
+  log = repeat until over untold {
+    got = race {
+      wait for signal temperature where t.patient == patient timeout 7d -> t
+      yield if t == none { Over } else { Hot(t: t.temperature) }
+    } or {
+      wait for signal bpm where b.patient == patient -> b
+      yield Beat(b: b.bpm)
+    } or {
+      wait for signal discharged where d.patient == patient -> d
+      yield Over
+    }
+    let over = got.is == "Over"
+    let line = match got { Hot(t) => "{round}: {t} degrees"  Beat(b) => "{round}: {b} beats"  Over => "" }
+    if !over { say line }                                       // what "foreach" does, with "at"
+    let all = if over { previous(all) ?? [] } else { (previous(all) ?? []) + [line] }
+    yield all
+  }
+  return log.join(", ")
+}
+
+workflow until_condition(patient: Text) -> Text {
+  log = repeat until all.len >= 3 untold {                      // until: (. | length) == 3
+    wait for signal bpm where b.patient == patient timeout 7d -> b
+    if b == none { fail "nothing came for a week" }
+    let all = (previous(all) ?? []) + [b.bpm]
+    yield all
+  }
+  return "{log}"
+}
+
+// what the language has for "do something with each that comes": it needs a first item, and ends when none is under way
+workflow each_that_comes(patient: Text, first: List<Bpm>) -> Text {
+  seen = for b in first and each signal bpm where b.patient == patient parallel 5 { yield b.bpm }
+  return "{seen}"
+}
+
+test "until an event of another kind, something done with each" {
+  run until_event(patient: "p1") as owner
+  signal temperature(Temp { patient: "p1", temperature: 39.0 })
+  signal bpm(Bpm { patient: "p2", bpm: 10 })
+  signal bpm(Bpm { patient: "p1", bpm: 100 })
+  signal temperature(Temp { patient: "p1", temperature: 38.0 })
+  expect waiting
+  signal discharged(Discharge { patient: "p1" })
+  expect said "2: 100 beats"
+  expect result == "1: 39 degrees, 2: 100 beats, 3: 38 degrees"
+}
+
+test "until a condition over what has come" {
+  run until_condition(patient: "p1") as owner
+  signal bpm(Bpm { patient: "p1", bpm: 1 })
+  signal bpm(Bpm { patient: "p1", bpm: 2 })
+  expect waiting
+  signal bpm(Bpm { patient: "p1", bpm: 3 })
+  expect result == "[1,2,3]"
+}
+
+test "the loop over signals does not wait for the first one" {
+  run each_that_comes(patient: "p1", first: []) as owner
+  expect result == "[]"
+}

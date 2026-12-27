@@ -1,0 +1,55 @@
+use roles { robot, owner }
+
+/// What is left of an AsyncAPI call where the channel is HTTP: written by hand, without the document.
+type Pet { petId: Int, status: Text }
+signal pet_said: Pet
+
+api pets {
+  url: SHOP_URL
+  key: STAND_IN_KEY
+  tool ask_pet(payload: Json, correlation: Text as header "X-Correlation-Id") -> Text once post "/pets" body payload "Publishes a message."
+}
+
+webhook "/pets" from cloudevents key EVENTS_KEY as robot { on any p: Pet emit pet_said(p) }
+
+main(id: Int) -> Text {
+  call ask_pet(payload: { petId: id }, correlation: "c-{id}") -> ok: Text
+  return ok
+}
+
+/// subscription: filter, consume { amount or until, for }, foreach { item, at, do, output }
+workflow subscribe(status: Text, amount: Int = 3, secs: Int = 5) -> List<Text> {
+  let begun_at = now()
+  got = repeat up to 1000 until so_far.len == amount || over {
+    let at = now()
+    let left = secs - begun_at.seconds_until(at)
+    wait for signal pet_said where p.status == status || p.status == "stop" timeout left.max(1) * 1s -> p
+    let over = p == none || p.status == "stop"
+    let before = previous(so_far) ?? []
+    let so_far = if over { before } else { before + ["{round}: {p?.petId ?? 0}"] }
+    yield so_far
+  }
+  return got
+}
+
+test "so many, of those that fit" {
+  run subscribe(status: "sold", amount: 2) as owner
+  signal pet_said(Pet { petId: 1, status: "sold" })
+  signal pet_said(Pet { petId: 2, status: "available" })
+  signal pet_said(Pet { petId: 3, status: "sold" })
+  expect result == ["1: 1", "2: 3"]
+}
+
+test "until something holds" {
+  run subscribe(status: "sold") as owner
+  signal pet_said(Pet { petId: 1, status: "sold" })
+  signal pet_said(Pet { petId: 0, status: "stop" })
+  expect result == ["1: 1"]
+}
+
+test "for so long" {
+  run subscribe(status: "sold") as owner
+  signal pet_said(Pet { petId: 1, status: "sold" })
+  later 5s
+  expect result == ["1: 1"]
+}

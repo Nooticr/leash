@@ -1,0 +1,206 @@
+// Questions in words, answered from a SQLite database. Each query is read again before it runs:
+// by the model, or by a person with `review: true`.
+
+use roles { user, operator }
+use tools { file_exists, download_file, run_python }
+
+// SQLite is reached through a small program, data/db.py, which holds the page's three functions. It runs in the
+// sandbox and not as a `tools { allow: [python3] }`: an argument of those is refused when it holds `..`, `://` or
+// begins with `/`, and a query may.
+sandbox { root: "data"  timeout: 60s }
+
+fn db(what: Text, given: Text) -> Text = "import sys\nsys.argv = ['db.py', {what.to_json}, {given.to_json}]\nexec(open('db.py').read())"
+
+agent sql {
+  provider: openai
+  model:    "gpt-6.1-sol"
+  key:      OPENAI_API_KEY
+}
+
+type Turn { user: Text, assistant: Text }
+type SchemaCall {
+  table_names: Text  /// a comma-separated list of tables
+}
+type QueryCall {
+  query: Text  /// a detailed and correct SQL query
+}
+
+/// What the person who reads a query answers.
+enum Review {
+  Accept
+  Edit(query: Text)        /// this query runs instead
+  Respond(feedback: Text)  /// nothing runs; the model reads these words
+}
+
+policy { egress allow ["storage.googleapis.com", "api.openai.com"] }
+
+/// Fetches the database once.
+workflow fetch_database(from: Url = "https://storage.googleapis.com/benchmarks-artifacts/chinook/Chinook.db") -> Text {
+  call file_exists(path: "data/Chinook.db") -> there: Bool
+  if there { return "Chinook.db already exists, skipping download." }
+  call download_file(url: from, path: "data/Chinook.db") -> saved: Text {
+    on fail { retry 1  notify operator "Failed to download the file. Status code: {failure_status}"  abort }
+  }
+  return "File downloaded and saved as Chinook.db"
+}
+
+/// Input to this tool is a detailed and correct SQL query, output is a result from the database.
+/// If the query is not correct, an error message will be returned.
+/// If an error is returned, rewrite the query, check the query, and try again.
+/// If you encounter an issue with Unknown column 'xxxx' in 'field list', use sql_db_schema to query the correct table fields.
+workflow sql_db_query(query: Text, review: Bool) -> Text {
+  say "sql_db_query(query: {query})"
+  rows = if review {
+    ask user -> said: Review {
+      label: "Please review the tool call"
+      show:  { action: "sql_db_query", args: { query: query } }
+    }
+    out = match said {
+      Accept            => { call run_python(code: db("query", query)) -> got: Text  yield got }
+      Edit(query: other) => { call run_python(code: db("query", other)) -> got: Text  yield got }
+      Respond(feedback) => { yield feedback }
+    }
+    yield out
+  } else {
+    task check_query -> checked: QueryCall {
+      by: sql
+      system: """
+        You are a SQL expert with a strong attention to detail.
+        Double check the sqlite query for common mistakes, including:
+        - Using NOT IN with NULL values
+        - Using UNION when UNION ALL should have been used
+        - Using BETWEEN for exclusive ranges
+        - Data type mismatch in predicates
+        - Properly quoting identifiers
+        - Using the correct number of arguments for functions
+        - Casting to the correct data type
+        - Using the proper columns for joins
+
+        If there are any of the above mistakes, rewrite the query. If there are no mistakes,
+        just reproduce the original query.
+
+        You will call the appropriate tool to execute the query after running this check.
+        """
+      prompt: "{query}"
+      ensure checked.query.exists
+    }
+    say "Checked query: {checked.query}"
+    call run_python(code: db("query", checked.query)) -> got: Text
+    yield got
+  }
+  say "Rows: {rows}"
+  return rows
+}
+
+workflow ask_database(question: Text, review: Bool = false) -> Text {
+  expose "/ask" as user { open: yes  wait: 60s }
+  run fetch_database() -> fetched
+  say "{fetched}"
+  call run_python(code: db("tables", "")) -> tables: Text
+  say "Available tables: {tables}"
+
+  let so_far = [Turn { user: question, assistant: "Available tables: {tables}" }]
+  task call_get_schema -> wanted: SchemaCall {
+    by:      sql
+    history: so_far
+    prompt:  "Name the tables whose schema you need, as a comma-separated list, for example: table1, table2, table3"
+    ensure wanted.table_names.exists
+  }
+  say "sql_db_schema(table_names: {wanted.table_names})"
+  call run_python(code: db("schema", wanted.table_names)) -> schema: Text
+  say "{schema}"
+
+  task generate_query -> answer: Text {
+    by:      sql
+    history: so_far
+    system:  """
+      You are an agent designed to interact with a SQL database.
+      Given an input question, create a syntactically correct sqlite query to run,
+      then look at the results of the query and return the answer. Unless the user
+      specifies a specific number of examples they wish to obtain, always limit your
+      query to at most 5 results.
+
+      You can order the results by a relevant column to return the most interesting
+      examples in the database. Never query for all the columns from a specific table,
+      only ask for the relevant columns given the question.
+
+      DO NOT make any DML statements (INSERT, UPDATE, DELETE, DROP etc.) to the database.
+      """
+    prompt:  "The schema of {wanted.table_names}:\n\n{schema}"
+    tools:   [sql_db_query(review: review)]
+    ensure answer.exists
+  }
+  return answer
+}
+
+main(question: Text = "Which genre on average has the longest tracks?") -> Text {
+  run ask_database(question: question) -> said
+  return said
+}
+
+test "a query is checked, run, and the rows answered in words" {
+  run ask_database(question: "Which genre has the longest tracks?") as user
+  tool file_exists returns true
+  tool run_python when code.contains("tables") returns "Genre, Track"
+  tool run_python when code.contains("schema") returns "CREATE TABLE Genre (GenreId, Name)"
+  tool run_python when code.contains("SELECT good") returns "[('Sci Fi', 2911783.0)]"
+  task call_get_schema returns { table_names: "Genre, Track" }
+  task generate_query calls sql_db_query(query: "SELECT bad") returns "Sci Fi, about 2,911,783 ms."
+  task check_query returns { query: "SELECT good" }
+  expect result == "Sci Fi, about 2,911,783 ms."
+  expect !called download_file
+  expect told check_query "SELECT bad"
+  expect !told check_query "longest tracks"
+  expect told generate_query "CREATE TABLE Genre"
+  expect told generate_query "Which genre has the longest tracks?"
+  expect called run_python(code: db("query", "SELECT good"))
+}
+
+test "a query that fails is written again" {
+  run ask_database(question: "How many genres?") as user
+  tool file_exists returns true
+  tool run_python when code.contains("SELECT nope") returns "Error: no such column: nope"
+  tool run_python when code.contains("SELECT count(*) FROM Genre") returns "[(25,)]"
+  tool run_python returns "Genre"
+  task call_get_schema returns { table_names: "Genre" }
+  task generate_query calls sql_db_query(query: "SELECT nope") then calls sql_db_query(query: "SELECT count(*) FROM Genre") then returns "25 genres."
+  task check_query when query.contains("nope") returns { query: "SELECT nope" }
+  task check_query returns { query: "SELECT count(*) FROM Genre" }
+  expect said "Rows: Error: no such column: nope"
+  expect result == "25 genres."
+}
+
+test "a person answers with words, then with another query, then accepts" {
+  run ask_database(question: "Which genre?", review: true) as user
+  tool file_exists returns true
+  tool run_python when code.contains("query") returns "[('Rock',)]"
+  tool run_python returns "Genre"
+  task call_get_schema returns { table_names: "Genre" }
+  task generate_query calls sql_db_query(query: "SELECT 1") then calls sql_db_query(query: "SELECT 2") then calls sql_db_query(query: "SELECT 3") then returns "Rock."
+  answer said with provide Respond("use the Track table")
+  later 30d
+  answer said with provide Edit("SELECT 22")
+  answer said with provide Accept
+  expect done
+  expect said "Rows: use the Track table"
+  expect !called run_python(code: db("query", "SELECT 1"))
+  expect !called run_python(code: db("query", "SELECT 2"))
+  expect called run_python(code: db("query", "SELECT 22"))
+  expect called run_python(code: db("query", "SELECT 3"))
+  expect !told check_query "SELECT"
+}
+
+test "the database cannot be fetched" {
+  run fetch_database() as operator
+  tool file_exists returns false
+  tool download_file fails "404 not found"
+  expect failed
+  expect notified operator "Status code: 404"
+}
+
+test "the database is fetched once" {
+  run fetch_database() as operator
+  tool file_exists returns false
+  tool download_file returns "Chinook.db"
+  expect result == "File downloaded and saved as Chinook.db"
+}

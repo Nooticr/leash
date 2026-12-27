@@ -1,0 +1,70 @@
+use roles { owner }
+
+/// What the inner step hands out.
+type Out {
+  output_1: Text
+  output_2: Bool                       /// whether a third input came
+  output_3: List<List<Number>>
+}
+type Wrapped { output_1: Text, extra: Int }
+
+/// The inner step: three inputs, three outputs.
+workflow inner(
+  input_1: Text = "input_1_default",          /// what is looked at
+  input_2: Map<Text, Number> = Map {},        /// figures by name
+  input_3: Text? = none
+) -> Out {
+  return Out { output_1: "{input_1}/{input_2.len}/{input_3 ?? "null"}", output_2: input_3 != none, output_3: [[1], [2], [3]] }
+}
+
+/// The wrapper exposes two of the inputs, one of the outputs, and one of its own.
+workflow wrapper(input_1: Text = "input_1_default", input_2: Map<Text, Number> = Map {}) -> Wrapped {
+  run inner(input_1, input_2) -> all
+  return Wrapped { output_1: all.output_1, extra: all.output_3.len }
+}
+
+// every type of the page: string, number, integer, boolean, null, array, object, union
+type Pet { name: Text, legs: Int, weight: Number?, tags: List<Text> }
+type Figure from r"""{ "title": "Figure", "description": "a number or nothing", "type": ["number", "null"] }"""
+type NumOrText from r"""{ "anyOf": [ {"type": "number"}, {"type": "string"} ] }"""
+type Doc from r"""{ "type": "object", "title": "Doc", "properties": { "n": {"type": "integer", "default": 7, "description": "how many"}, "s": {"type": "string"} }, "required": ["s"] }"""
+
+workflow types_in(pet: Pet, figure: Figure?, either: NumOrText, doc: Doc) -> Text {
+  return "{pet.name} {pet.legs} {pet.weight ?? 0} {figure ?? 0} {either} {doc.n ?? -1} {doc.s}"
+}
+
+test "defaults" {
+  run wrapper() as owner
+  expect result.output_1 == "input_1_default/0/null"
+  expect result.extra == 3
+}
+test "types" {
+  run types_in(pet: Pet { name: "Rex", legs: 4, tags: [] }, figure: none, either: "x", doc: Doc { s: "a" }) as owner
+  expect result == "Rex 4 0 0 x -1 a"   // the schema's `"default": 7` of `n` is not given
+}
+
+test "a union, a number where a nullable one is" {
+  run types_in(pet: Pet { name: "Rex", legs: 4, tags: [] }, figure: 2.5, either: 7, doc: Doc { n: 2, s: "a" }) as owner
+  expect result == "Rex 4 0 2.5 7 2 a"
+}
+
+// The conversions of the page, each said by hand: nothing but Int to Number goes by itself (try/conv.leash is refused)
+workflow t(x: Text) -> Text { return x }
+workflow i(x: Int) -> Int { return x }
+workflow n(x: Number) -> Number { return x }
+workflow b(x: Bool) -> Bool { return x }
+workflow lt(x: List<Text>) -> List<Text> { return x }
+workflow all(k: Int = 3, r: Number = 2.7, y: Bool = true) -> Text {
+  let ks: List<Int> = [1, 2]
+  run t("{k}") -> a1
+  run i(r.round) -> a2
+  run n(k) -> a3
+  run b(k != 0) -> a4
+  run n(if y { 1.0 } else { 0.0 }) -> a5
+  run lt(ks.map(x => "{x}")) -> a9
+  return "{a1} {a2} {a3} {a4} {a5} {a9.join("")}"
+}
+test "said by hand" {
+  run all() as owner
+  expect result == "3 3 3 true 1 12"
+}

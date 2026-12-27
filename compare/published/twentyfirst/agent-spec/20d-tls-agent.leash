@@ -1,0 +1,7 @@
+use roles { owner }
+agent far { provider: http  url: "https://127.0.0.1:30204/turn/x" }
+main() -> Text {
+  on fail { notify owner "x"  abort }
+  task t -> x: Text { by: far  goal: "g"  ensure x.len > 0 }
+  return x
+}

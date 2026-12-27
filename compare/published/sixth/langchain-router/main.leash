@@ -1,0 +1,229 @@
+// A question is cut into one question for each knowledge base that matters, each base's agent looks it up,
+// all at the same time, and one answer is written from what they found.
+
+use roles { user, operator }
+
+type Source = "github" | "notion" | "slack"
+type Classification { source: Source, query: Text }
+type Found { source: Source, result: Text }
+type Routed { query: Text, classifications: List<Classification>, results: List<Found>, final_answer: Text }
+
+agent router {
+  provider: openai
+  model:    "gpt-5.4-mini"
+  key:      OPENAI_API_KEY
+}
+
+agent expert {
+  provider: openai
+  model:    "gpt-6.1-sol"
+  key:      OPENAI_API_KEY
+}
+
+agent github from expert {
+  system: "You are a GitHub expert. Answer questions about code, API references, and implementation details by searching repositories, issues, and pull requests."
+}
+agent notion from expert {
+  system: "You are a Notion expert. Answer questions about internal processes, policies, and team documentation by searching the organization's Notion workspace."
+}
+agent slack from expert {
+  system: "You are a Slack expert. Answer questions by searching relevant threads and discussions where team members have shared knowledge and solutions."
+}
+agent assistant from expert {
+  system: "You are a helpful assistant that answers questions about our organization. Use the search_knowledge_base tool to find information across our code, documentation, and team discussions."
+}
+
+// ---- the tools: stand-ins that answer the page's texts (a real one is an `api` or a `tools` block) ----
+
+/// Search code in GitHub repositories.
+workflow search_code(query: Text, repo: Text = "main") -> Text {
+  return "Found code matching '{query}' in {repo}: authentication middleware in src/auth.py"
+}
+/// Search GitHub issues and pull requests.
+workflow search_issues(query: Text) -> Text {
+  return "Found 3 issues matching '{query}': #142 (API auth docs), #89 (OAuth flow), #203 (token refresh)"
+}
+/// Search pull requests for implementation details.
+workflow search_prs(query: Text) -> Text {
+  return "PR #156 added JWT authentication, PR #178 updated OAuth scopes"
+}
+/// Search Notion workspace for documentation.
+workflow search_notion(query: Text) -> Text {
+  return "Found documentation: 'API Authentication Guide' - covers OAuth2 flow, API keys, and JWT tokens"
+}
+/// Get a specific Notion page by ID.
+workflow get_page(page_id: Text) -> Text {
+  return "Page content: Step-by-step authentication setup instructions"
+}
+/// Search Slack messages and threads.
+workflow search_slack(query: Text) -> Text {
+  return "Found discussion in #engineering: 'Use Bearer tokens for API auth, see docs for refresh flow'"
+}
+/// Get a specific Slack thread.
+workflow get_thread(thread_id: Text) -> Text {
+  return "Thread discusses best practices for API key rotation"
+}
+
+fn title(s: Source) -> Text = match s { "github" => "Github", "notion" => "Notion", "slack" => "Slack" }
+
+// ---- the router ----
+
+workflow route(query: Text) -> Routed {
+  task classify -> classifications: List<Classification> {
+    by: router
+    system: """
+      Analyze this query and determine which knowledge bases to consult.
+      For each relevant source, generate a targeted sub-question optimized for that source.
+
+      Available sources:
+      - github: Code, API references, implementation details, issues, pull requests
+      - notion: Internal documentation, processes, policies, team wikis
+      - slack: Team discussions, informal knowledge sharing, recent conversations
+
+      Return ONLY the sources that are relevant to the query. Each source should have
+      a targeted sub-question optimized for that specific knowledge domain.
+
+      Example for "How do I authenticate API requests?":
+      - github: "What authentication code exists? Search for auth middleware, JWT handling"
+      - notion: "What authentication documentation exists? Look for API auth guides"
+      (slack omitted because it's not relevant for this technical question)
+      """
+    prompt: "{query}"
+    ensure classifications.all(c => c.query.exists) else "each source has a sub-question"
+  }
+
+  results = for c in classifications parallel 50 {
+    let q = c.query
+    found = match c.source {
+      "github" => {
+        task look_github -> said: Text { by: github  prompt: "{q}"  tools: [search_code, search_issues, search_prs]  ensure said.exists }
+        yield said
+      }
+      "notion" => {
+        task look_notion -> said: Text { by: notion  prompt: "{q}"  tools: [search_notion, get_page]  ensure said.exists }
+        yield said
+      }
+      "slack" => {
+        task look_slack -> said: Text { by: slack  prompt: "{q}"  tools: [search_slack, get_thread]  ensure said.exists }
+        yield said
+      }
+    }
+    yield Found { source: c.source, result: found }
+  }
+
+  if results.is_empty {
+    return Routed { query: query, classifications: [], results: [], final_answer: "No results found from any knowledge source." }
+  }
+
+  let formatted = results.map(r => "**From {title(r.source)}:**\n{r.result}").join("\n\n")
+  task synthesize -> answer: Text {
+    by: router
+    system: """
+      Synthesize these search results to answer the original question: "{query}"
+
+      - Combine information from multiple sources without redundancy
+      - Highlight the most relevant and actionable information
+      - Note any discrepancies between sources
+      - Keep the response concise and well-organized
+      """
+    prompt: "{formatted}"
+    ensure answer.exists
+  }
+  return Routed { query: query, classifications: classifications, results: results, final_answer: answer }
+}
+
+main(query: Text = "How do I authenticate API requests?") {
+  run route(query: query) -> r
+  let asked = r.classifications.map(c => "  {c.source}: {c.query}").join("\n")
+  return "Original query: {r.query}\n\nClassifications:\n{asked}\n\n{"=".repeat(60)}\n\nFinal Answer:\n{r.final_answer}"
+}
+
+// ---- the conversation around it ----
+
+session chat by thread { window 100 turns }
+
+// Two messages at once on one thread take turns.
+lock talk(thread: Text)
+
+/// Search across multiple knowledge sources (GitHub, Notion, Slack). Use this to find information about code, documentation, or team discussions.
+workflow search_knowledge_base(query: Text) -> Text {
+  run route(query: query) -> r
+  return r.final_answer
+}
+
+workflow converse(text: Text, thread_id: Text) -> Text {
+  expose "/chat" as user { open: yes  wait: 60s  streams: [reply] }
+  said = hold talk(thread_id) {
+    task reply -> answer: Text {
+      by:        assistant
+      history:   chat
+      prompt:    "{text}"
+      tools:     [search_knowledge_base]
+      reads:     [chat(thread_id)]
+      remembers: chat(thread_id) { user: text, assistant: answer }
+      ensure answer.exists
+    }
+    yield answer
+  }
+  return said
+}
+
+test "two sources are asked, each its own question, and slack is not" {
+  run route(query: "How do I authenticate API requests?") as user
+  task classify returns [
+    { source: "github", query: "What authentication code exists?" },
+    { source: "notion", query: "What authentication documentation exists?" }
+  ]
+  task look_github calls search_code(query: "auth middleware") then calls search_prs(query: "JWT") then returns "src/auth.py, PR #156"
+  task look_notion calls search_notion(query: "auth") returns "API Authentication Guide"
+  task synthesize returns "Use JWT tokens: see src/auth.py."
+  expect done
+  expect result.final_answer == "Use JWT tokens: see src/auth.py."
+  expect result.classifications.len == 2
+  expect told look_github "What authentication code exists?"
+  expect !told look_github "How do I authenticate"
+  expect told synthesize "**From Github:**\nsrc/auth.py, PR #156\n\n**From Notion:**\nAPI Authentication Guide"
+  expect begun search_code
+  expect !begun search_slack
+}
+
+test "no source matters: no model is asked for an answer" {
+  run route(query: "What is the capital of France?") as user
+  task classify returns []
+  expect result.final_answer == "No results found from any knowledge source."
+}
+
+test "one agent does not answer: the whole fails" {
+  run route(query: "How do I authenticate API requests?") as user
+  task classify returns [{ source: "github", query: "Which code?" }, { source: "slack", query: "What was said?" }]
+  task look_github returns "src/auth.py"
+  task look_slack fails "500 internal error"
+  expect failed
+}
+
+test "a source named twice is asked twice" {
+  run route(query: "Auth and rate limits?") as user
+  task classify returns [{ source: "github", query: "Auth code?" }, { source: "github", query: "Rate limit code?" }]
+  task look_github when q.contains("Auth") returns "src/auth.py"
+  task look_github returns "src/limits.py"
+  task synthesize returns "Both are in src."
+  expect result.results.map(r => r.result) == ["src/auth.py", "src/limits.py"]
+}
+
+test "a second question on the thread is read after the first" {
+  run converse(text: "How do I authenticate API requests?", thread_id: "user-123") as user
+  task reply calls search_knowledge_base(query: "authenticate API requests") returns "With a Bearer token."
+  task classify returns [{ source: "slack", query: "What was said of auth?" }]
+  task look_slack returns "Bearer tokens"
+  task synthesize returns "Use Bearer tokens."
+  expect result == "With a Bearer token."
+
+  run converse(text: "What about rate limiting for those endpoints?", thread_id: "user-123") as user
+  task reply when chat.len == 1 returns "None is documented."
+  expect told reply "With a Bearer token."
+  expect result == "None is documented."
+
+  run converse(text: "And me?", thread_id: "user-9") as user
+  task reply when chat.len == 0 returns "Ask me something."
+  expect !told reply "Bearer"
+}

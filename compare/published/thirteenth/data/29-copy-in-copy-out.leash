@@ -1,0 +1,52 @@
+// WDP29 Copy in, copy out.
+use roles { owner }
+agent clerk { provider: local  model: hub::text::qwen_0_5b }
+type Statement { case: Text, text: Text, reviewed: Int }
+memory statement: Statement by case { keep 365d }
+lock desk
+api records {
+  url: "http://127.0.0.1:27100"
+  tool get_statement(case: Text) -> Statement get "/statements/{case}" "One statement."
+  tool put_statement(case: Text, s: Statement) -> Text put "/statements/{case}" body s "Writes a statement back."
+}
+
+// a) Declared on the task: read as it begins (`reads`), written back when it is done and has passed
+//    its checks (`remembers`), refused if somebody wrote it meanwhile. From a `memory` only.
+workflow review_witness_statements(case: Text) -> Text {
+  task review -> clean: Text {
+    by: clerk
+    goal: "Correct the spelling: {statement.text}"
+    reads: [statement(case)]
+    remembers: statement(case) { text: clean, reviewed: statement.reviewed + 1 }
+    ensure clean.words >= 2
+  }
+  return clean
+}
+// b) From a service outside: two steps of the program's own around the work.
+workflow review_outside(case: Text) -> Text {
+  call get_statement(case: case) -> mine: Statement
+  let mine2 = Statement { ...mine, text: mine.text.replace("teh", "the"), reviewed: mine.reviewed + 1 }
+  call put_statement(case: case, s: mine2) -> said: Text
+  return said
+}
+test "copied in, worked on, copied back once it is accepted" {
+  given statement("c1") = Statement { case: "c1", text: "I saw teh car", reviewed: 0 }
+  run review_witness_statements(case: "c1") as owner
+  task review returns "Car" then returns "I saw the car"
+  expect told review "I saw teh car"
+  expect statement.first.text == "I saw the car"
+  expect statement.first.reviewed == 1
+}
+test "a task that fails copies nothing back" {
+  given statement("c1") = Statement { case: "c1", text: "I saw teh car", reviewed: 0 }
+  run review_witness_statements(case: "c1") as owner
+  task review returns "Car"
+  expect failed
+  expect statement.first.text == "I saw teh car"
+}
+test "from outside, by hand" {
+  run review_outside(case: "c1") as owner
+  tool get_statement returns "{\"case\":\"c1\",\"text\":\"teh car\",\"reviewed\":2}"
+  tool put_statement returns "ok"
+  expect called put_statement(s: Statement { case: "c1", text: "the car", reviewed: 3 })
+}

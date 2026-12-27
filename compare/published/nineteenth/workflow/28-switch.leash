@@ -1,0 +1,119 @@
+// O28 Switch: the page's own example (orderType: electronic, physical, anything else).
+use roles { owner }
+
+type Order { orderType: Text, id: Text, total: Int }
+
+api shop {
+  url: "http://127.0.0.1:22400"
+  tries: 1
+  tool validate(id: Text)  -> Text post "/validate"  "Validates the payment."
+  tool fulfill(id: Text)   -> Text post "/fulfill"   "Fulfills."
+  tool inventory(id: Text) -> Text get  "/inventory" "Checks the inventory."
+  tool pack(id: Text)      -> Text post "/pack"      "Packs."
+  tool schedule(id: Text)  -> Text post "/schedule"  "Schedules the shipping."
+  tool warn(id: Text)      -> Text post "/warn"      "Logs a warning."
+  tool tell_admin(id: Text) -> Text post "/notify"   "Tells the admin."
+}
+
+// As drawn: the switch goes to a task by its name.
+workflow process(o: Order) -> Text {
+  access { run: [owner] }
+  done = stages {
+    process_order {
+      if o.orderType == "electronic" { go to electronic }
+      else if o.orderType == "physical" { go to physical }
+      else { go to unknown }
+    }
+    electronic { call validate(id: o.id) -> a: Text  call fulfill(id: o.id) -> b: Text  yield "electronic {b}" }
+    physical   { call inventory(id: o.id) -> a: Text  call pack(id: o.id) -> b: Text  call schedule(id: o.id) -> c: Text  yield "physical {c}" }
+    unknown    { call warn(id: o.id) -> a: Text  call tell_admin(id: o.id) -> b: Text  yield "unknown {b}" }
+  }
+  return done
+}
+
+// The same with `match`: conditions on anything, the first that holds, a default.
+workflow priced(o: Order) -> Text {
+  access { run: [owner] }
+  way = match o {
+    x if x.orderType == "electronic" && x.total > 100 => { yield "big and electronic" }
+    x if x.total > 100 => { yield "big" }
+    x if x.orderType == "electronic" => { yield "electronic" }
+    _ => { yield "default" }
+  }
+  return way
+}
+
+// No case holds and there is no default: it goes on with what comes next.
+workflow no_default(o: Order) -> Text {
+  access { run: [owner] }
+  if o.orderType == "electronic" { say "electronic" }
+  else if o.orderType == "physical" { say "physical" }
+  say "went on"
+  return "end"
+}
+
+// A case may end the workflow, or leave the block (a loop) it stands in.
+workflow directives(kinds: List<Text>) -> Text {
+  access { run: [owner] }
+  seen = for k in kinds {
+    match k {
+      "skip" => { continue }
+      "exit" => { break }
+      "end"  => { return "ended" }
+      _ => { say "worked on {k}" }
+    }
+    yield k
+  }
+  return "after: {seen.join(",")}"
+}
+
+test "electronic" {
+  run process(o: Order { orderType: "electronic", id: "1", total: 5 }) as owner
+  tool validate returns "ok"
+  tool fulfill returns "F1"
+  expect result == "electronic F1"
+  expect called validate then fulfill
+  expect !called inventory
+  expect !called warn
+}
+test "physical" {
+  run process(o: Order { orderType: "physical", id: "1", total: 5 }) as owner
+  tool inventory returns "ok"
+  tool pack returns "ok"
+  tool schedule returns "S1"
+  expect result == "physical S1"
+  expect !called fulfill
+}
+test "default" {
+  run process(o: Order { orderType: "teleport", id: "1", total: 5 }) as owner
+  tool warn returns "ok"
+  tool tell_admin returns "N1"
+  expect result == "unknown N1"
+}
+test "the first case that holds, not a later one" {
+  run priced(o: Order { orderType: "electronic", id: "1", total: 500 }) as owner
+  expect result == "big and electronic"
+}
+test "the second case" {
+  run priced(o: Order { orderType: "physical", id: "1", total: 500 }) as owner
+  expect result == "big"
+}
+test "the default of match" {
+  run priced(o: Order { orderType: "physical", id: "1", total: 5 }) as owner
+  expect result == "default"
+}
+test "no case, no default" {
+  run no_default(o: Order { orderType: "x", id: "1", total: 5 }) as owner
+  expect said "went on"
+  expect !said "electronic"
+  expect result == "end"
+}
+test "a case that leaves the block" {
+  run directives(kinds: ["a", "skip", "b", "exit", "c"]) as owner
+  expect result == "after: a,b"
+  expect !said "worked on c"
+}
+test "a case that ends the workflow" {
+  run directives(kinds: ["a", "end", "b"]) as owner
+  expect result == "ended"
+}

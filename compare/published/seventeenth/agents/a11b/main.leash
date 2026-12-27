@@ -1,0 +1,32 @@
+// The same peers with one workflow for all: a message names whom it is for, and a run begins for each.
+use roles { owner, peer }
+agent planner { provider: http  url: "http://127.0.0.1:21150/turn"  can: ["planning"]  tools: [propose] }
+agent critic  { provider: http  url: "http://127.0.0.1:21150/turn"  can: ["objections"]  tools: [propose] }
+type To = "planner" | "critic"
+type Note { to: Agent, hops: Int, text: Text }
+signal wrote: Note
+notes board { said: List<Text> = [] }
+/// Proposes a piece of work to another of the team.
+workflow propose(to: To, hops: Int, text: Text) -> Text {
+  access { run: [owner, peer] }
+  if hops > 4 { return "Enough: settle with what is on the board." }
+  let who = [planner, critic].filter(a => a.name == to).first ?? planner
+  emit wrote(Note { to: who, hops: hops, text: text })
+  return "sent"
+}
+workflow member(m: Note) -> Text {
+  on signal wrote as peer
+  access { run: [owner, peer] }
+  depth: 6
+  on fail { retry 1  notify owner "{m.to} did not answer"  abort }
+  task think -> f: Text { by: m.to  goal: "{m.text} (hops so far: {m.hops})\nBoard: {board.said}"  ensure f.words >= 1 }
+  note board.said += "{m.to.name}: {f}"
+  return f
+}
+test "the one it is for works, and passes a piece on" {
+  run member(m: Note { to: planner, hops: 0, text: "Plan the launch" }) as peer
+  task think calls propose(to: "critic", hops: 1, text: "Object to this plan") returns "Three steps"
+  expect board.said == ["planner: Three steps"]
+  expect emitted wrote
+  expect begun member
+}

@@ -1,0 +1,62 @@
+use roles { owner, clerk }
+
+type Load { rig: Text, what: Text }
+signal more: Load
+
+notes yard { closed: Bool = false }
+lock gate
+
+// 36 Dynamic partial join: transports are added while others run; once enough have come, the invoice.
+workflow rig(id: Text, loads: List<Text>, enough: Int) -> Text {
+  let first = loads.map(l => Load { rig: id, what: l })
+  moved = for s in first and each signal more where s.rig == id parallel 50 {
+    ask clerk -> there: Text { label: "Ship it" show: s.what }
+    yield s.what
+  } once early.len >= enough as early {
+    notify owner "invoice {early.join("+")}"
+  }
+  return moved.join("+")
+}
+test "36 one added, then the condition holds, the rest go on" {
+  run rig(id: "R", loads: ["legs", "deck"], enough: 2) as owner
+  signal more(Load { rig: "R", what: "crane" })
+  answer there when s.what == "crane" with provide "x"
+  answer there when s.what == "legs" with provide "x"
+  expect waiting
+  expect notified owner "invoice crane+legs" 1 times
+}
+test "36 LIMIT: once the condition has held, a new one is begun all the same" {
+  run rig(id: "R", loads: ["legs", "deck"], enough: 1) as owner
+  answer there when s.what == "legs" with provide "x"
+  signal more(Load { rig: "R", what: "crane" })
+  answer there when s.what == "deck" with provide "x"
+  expect waiting
+  expect event ask.waiting 3 times
+}
+
+// The way round: a note says that it is closed, and each item looks at it under a lock, for only there is it read again.
+workflow rig_closed(id: Text, loads: List<Text>, enough: Int) -> Text {
+  let first = loads.map(l => Load { rig: id, what: l })
+  moved = for s in first and each signal more where s.rig == id parallel 50 {
+    let open = hold gate {
+      let is_open = !yard.closed
+      yield is_open
+    }
+    if open {
+      ask clerk -> there: Text { label: "Ship it" show: s.what }
+      yield s.what
+    }
+  } once early.len >= enough as early {
+    hold gate { note yard.closed = true }
+    notify owner "invoice {early.join("+")}"
+  }
+  return moved.join("+")
+}
+test "36 with the note: what comes after it holds is not shipped" {
+  run rig_closed(id: "R", loads: ["legs", "deck"], enough: 1) as owner
+  answer there when s.what == "legs" with provide "x"
+  signal more(Load { rig: "R", what: "crane" })
+  answer there when s.what == "deck" with provide "x"
+  expect event ask.waiting 2 times
+  expect result == "legs+deck"
+}

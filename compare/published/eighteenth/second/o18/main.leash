@@ -1,0 +1,43 @@
+// O18 Emit an event
+use roles { owner, robot }
+type Order { id: Text, cents: Int }
+signal placed: Order
+signal said: Text
+signal any_type: Json
+
+events bus {
+  url: BUS_URL  key: BUS_KEY
+  source: "https://shop.example"
+  send placed as "com.example.order.placed", said as "com.example.said", any_type as "com.example.any"
+}
+events bus_headers {
+  url: BUS2_URL  source: "https://shop.example"  form: headers
+  send placed as "com.example.order.placed", said as "com.example.said"
+}
+
+workflow sell(o: Order, day: Text = "2026-12-24T10:00:00Z") -> Text {
+  access { run: [owner] }
+  emit placed(o) {
+    id: "evt-{o.id}"
+    source: "https://shop.example/tills/{o.id}"
+    subject: "orders/{o.id}"
+    time: day
+    attributes: Map { "dataschema": "https://shop.example/schemas/order.json", "region": "eu", "traceparent": "00-ab-cd-01" }
+  }
+  emit said("<order/>") { id: "s1" }
+  emit any_type({ a: [1, 2] })
+  return "sold"
+}
+
+workflow ship(o: Order) -> Text {
+  on signal placed as robot
+  access { run: [owner, robot] }
+  let r = received(o)
+  return "{r?.id ?? ""} | {r?.source ?? ""} | {r?.subject ?? ""} | {r?.time ?? ""} | {r?.attributes?.get("region") ?? ""}"
+}
+
+test "said once, with all that it says of itself" {
+  run sell(o: { id: "7", cents: 5 }) as owner
+  expect emitted placed(id: "7") 1 times
+  expect begun ship
+}

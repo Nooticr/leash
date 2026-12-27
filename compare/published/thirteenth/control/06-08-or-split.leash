@@ -1,0 +1,142 @@
+use roles { owner }
+
+// Patterns 6, 7, 8: multi-choice, structured synchronizing merge, multi-merge.
+type Service = "police" | "fire" | "ambulance"
+type Job = "foundations" | "materials" | "labourer"
+
+api city {
+  url: "http://127.0.0.1:27010"
+  tool despatch_police(where_to: Text) -> Text post "/police" "Sends the police."
+  tool despatch_fire_engine(where_to: Text) -> Text post "/fire" "Sends a fire engine."
+  tool despatch_ambulance(where_to: Text) -> Text post "/ambulance" "Sends an ambulance."
+  tool transfer_patient(where_to: Text) -> Text post "/transfer" "Moves the patient."
+  tool lay_foundations(site: Text) -> Text post "/foundations" "Lays the foundations."
+  tool order_materials(site: Text) -> Text post "/materials" "Orders the materials."
+  tool book_labourer(site: Text) -> Text post "/labourer" "Books a labourer."
+  tool quality_review(of: Text) -> Text post "/review" "Reviews what was done."
+}
+
+fn needed(text: Text) -> List<Service> {
+  let police = if text.contains("robbery") { ["police"] } else { [] }
+  let fire = if text.contains("smoke") { ["fire"] } else { [] }
+  let ambulance = if text.contains("hurt") { ["ambulance"] } else { [] }
+  [...police, ...fire, ...ambulance]
+}
+
+// 6, first way: one decision (a list), and a branch for each of what it holds.
+workflow emergency(text: Text) -> Text {
+  let services = needed(text)
+  if services.is_empty { return "nobody was sent" }
+  sent = for s in services parallel 3 {
+    who = match s {
+      "police" => { call despatch_police(where_to: text) -> a: Text  yield a }
+      "fire" => { call despatch_fire_engine(where_to: text) -> a: Text  yield a }
+      "ambulance" => { call despatch_ambulance(where_to: text) -> a: Text  yield a }
+    }
+    yield who
+  }
+  // 7: only when every one that was sent has arrived
+  call transfer_patient(where_to: sent.join("+")) -> moved: Text
+  return moved
+}
+
+// 6, second way: the work-around the page names (an AND-split, then an XOR in each branch).
+workflow emergency_with_ifs(text: Text) -> Text {
+  parallel {
+    if text.contains("robbery") { call despatch_police(where_to: text) -> a: Text }
+    if text.contains("smoke") { call despatch_fire_engine(where_to: text) -> b: Text }
+    if text.contains("hurt") { call despatch_ambulance(where_to: text) -> c: Text }
+  }
+  call transfer_patient(where_to: text) -> moved: Text
+  return moved
+}
+
+test "6 multi-choice: two of three, at the same time" {
+  run emergency(text: "robbery, one hurt") as owner
+  tool despatch_police takes 10m returns "P"
+  tool despatch_ambulance takes 20m returns "A"
+  tool transfer_patient returns "in hospital"
+  later 1m
+  expect waiting
+  expect called despatch_police
+  expect called despatch_ambulance
+  expect !called despatch_fire_engine
+}
+
+test "6 multi-choice: one only" {
+  run emergency(text: "smoke") as owner
+  tool despatch_fire_engine returns "F"
+  tool transfer_patient returns "nobody hurt"
+  expect !called despatch_police
+  expect !called despatch_ambulance
+  expect called despatch_fire_engine 1 times
+}
+
+test "7 synchronizing merge: waits for the second of the two that were chosen" {
+  run emergency(text: "robbery, one hurt") as owner
+  tool despatch_police takes 10m returns "P"
+  tool despatch_ambulance takes 20m returns "A"
+  tool transfer_patient returns "in hospital"
+  later 19m
+  expect waiting
+  expect !called transfer_patient
+}
+
+test "7 synchronizing merge: and for no other" {
+  run emergency(text: "robbery, one hurt") as owner
+  tool despatch_police takes 10m returns "P"
+  tool despatch_ambulance takes 20m returns "A"
+  tool transfer_patient returns "in hospital"
+  later 20m
+  expect called transfer_patient 1 times
+  expect called transfer_patient(where_to: "P+A")
+}
+
+test "7 the same with a guard on each branch of a parallel" {
+  run emergency_with_ifs(text: "robbery, one hurt") as owner
+  tool despatch_police takes 10m returns "P"
+  tool despatch_ambulance takes 20m returns "A"
+  tool transfer_patient returns "in hospital"
+  later 20m
+  expect !called despatch_fire_engine
+  expect called transfer_patient 1 times
+  expect done
+}
+
+// 8: three branches in parallel; after each, the quality review, written once.
+workflow building(site: Text) -> Int {
+  let jobs: List<Job> = ["foundations", "materials", "labourer"]
+  reviews = for job in jobs parallel 3 {
+    did = match job {
+      "foundations" => { call lay_foundations(site: site) -> a: Text  yield a }
+      "materials" => { call order_materials(site: site) -> a: Text  yield a }
+      "labourer" => { call book_labourer(site: site) -> a: Text  yield a }
+    }
+    call quality_review(of: did) -> review: Text
+    yield review
+  }
+  return reviews.len
+}
+
+test "8 multi-merge: each branch that ends goes on to the review, by itself" {
+  run building(site: "S") as owner
+  tool lay_foundations takes 30m returns "F"
+  tool order_materials takes 10m returns "M"
+  tool book_labourer takes 20m returns "L"
+  tool quality_review returns "good"
+  later 21m
+  expect waiting
+  expect called quality_review(of: "M") then quality_review(of: "L")
+  expect called quality_review 2 times
+}
+
+test "8 multi-merge: two that end at the same moment are both reviewed" {
+  run building(site: "S") as owner
+  tool lay_foundations takes 10m returns "F"
+  tool order_materials takes 10m returns "M"
+  tool book_labourer takes 10m returns "L"
+  tool quality_review takes 5m returns "good"
+  later 15m
+  expect called quality_review 3 times
+  expect result == 3
+}

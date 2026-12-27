@@ -86,15 +86,17 @@ pub fn root_of(dir: &Path) -> PathBuf {
     }
 }
 
-/// The tenant a folder is the folder of.
+/// The tenant a folder is the folder of. (A program may live in a folder that
+/// is called `tenants` too, with its runs in it: those are nobody's own.)
 pub fn of_dir(dir: &Path) -> String {
+    let a_program = |dir: &Path| dir.parent().is_some_and(|p| p.join("main.leash").is_file());
     let name = dir.file_name().and_then(|n| n.to_str());
     let up = dir
         .parent()
         .and_then(|p| p.file_name())
         .and_then(|n| n.to_str());
     match (up, name) {
-        (Some(FOLDER), Some(id)) if valid(id) && id != DEFAULT => id.to_string(),
+        (Some(FOLDER), Some(id)) if valid(id) && id != DEFAULT && !a_program(dir) => id.to_string(),
         _ => DEFAULT.to_string(),
     }
 }
@@ -207,7 +209,7 @@ pub fn resolve(file: &File, id: &str, given: &Value) -> Result<Value, String> {
     };
     let mut out = Map::new();
     for f in &decl.fields {
-        let v = match (obj.get(&f.name), &f.default) {
+        let mut v = match (obj.get(&f.name), &f.default) {
             (Some(v), _) if !v.is_null() => v.clone(),
             (_, Some(d)) => crate::expr::eval(d, &env, &[], &mut crate::host::NoHost)
                 .map_err(|m| format!("{shown}: the default of `{}`: {m}", f.name))?,
@@ -221,7 +223,7 @@ pub fn resolve(file: &File, id: &str, given: &Value) -> Result<Value, String> {
                 ))
             }
         };
-        crate::expr::conform(&v, &f.ty, file)
+        crate::expr::fit(&mut v, &f.ty, file)
             .map_err(|m| format!("{shown}: field `{}`: {m}", f.name))?;
         out.insert(f.name.clone(), v);
     }
@@ -253,6 +255,18 @@ pub fn from_file(file: &File, id: &str) -> Result<Value, String> {
     let v: Value = serde_json::from_str(&text)
         .map_err(|e| format!("tenant `{id}`: {}: not JSON: {e}", path.display()))?;
     resolve(file, id, &v)
+}
+
+/// A tenant's share of the server among them all: the quota's `weight`, or
+/// the number its profile holds under the name the quota reads. It is read
+/// as each run is taken up, so a profile changed counts from the next one.
+pub fn share(file: &File, id: &str) -> u64 {
+    let Some(q) = &file.quota else { return 1 };
+    let own = q.weight_of.as_ref().and_then(|name| {
+        let profile = from_file(file, id).ok()?;
+        profile[name.as_str()].as_u64()
+    });
+    own.unwrap_or(q.weight.max(1) as u64).max(1)
 }
 
 /// Whether the program can serve a tenant: it declares no profile, one is

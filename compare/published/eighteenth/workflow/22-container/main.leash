@@ -1,0 +1,71 @@
+// O22 Run a container. Leash has no container of its own: the machine's `docker` is one of its programs, and its command line says each option.
+use roles { owner }
+
+tools machine { allow: [docker]  paths: any  env: [DOCKER_HOST]  timeout: 10m }
+
+type Pull = "ifNotPresent" | "always" | "never"
+enum Cleanup { Always  Never  Eventually(minutes: Int) }
+
+type Container {
+  image: Text, name: Text?, command: Text?, arguments: List<Text>, environment: Map<Text, Text>
+  ports: Map<Text, Text>, volumes: Map<Text, Text>, stdin: Text?, pull: Pull
+}
+
+// what the schema's words are on docker's command line: a table kept by hand
+fn argv(c: Container, cleanup: Cleanup) -> List<Text> {
+  let pull = match c.pull { "ifNotPresent" => "missing"  "always" => "always"  "never" => "never" }
+  let gone = match cleanup { Always => ["--rm"]  _ => [] }
+  let name = if c.name == none { [] } else { ["--name", c.name] }
+  let env = c.environment.entries.flat_map((k, v) => ["-e", "{k}={v}"])
+  let ports = c.ports.entries.flat_map((host, inside) => ["-p", "{host}:{inside}"])
+  let volumes = c.volumes.entries.flat_map((host, inside) => ["-v", "{host}:{inside}"])
+  let command = if c.command == none { [] } else { [c.command] }
+  ["run", "-i", "--network", "none", "--pull", pull] + gone + name + env + ports + volumes + [c.image] + command + c.arguments
+}
+
+workflow run_container(c: Container, cleanup: Cleanup = Always) -> ProcessReply {
+  call docker(args: argv(c, cleanup), stdin: c.stdin ?? "") -> r: ProcessReply
+  let later = match cleanup { Eventually(m) => m  _ => 0 }
+  if later > 0 { spawn remove(c.name ?? "", later) -> id }        // lifetime.after: another run, that waits
+  return r
+}
+
+workflow remove(name: Text, minutes: Int) -> Text {
+  wait minutes * 1m
+  call docker(args: ["rm", "-f", name]) -> gone: Text
+  return gone
+}
+
+main(share: Text) -> Text {
+  // the page's own example: an image and nothing more
+  call docker(args: ["run", "--rm", "--network", "none", "fake-image:1"]) -> plain: Text
+  say plain: plain
+
+  let c = Container {
+    image: "fake-image:1", name: "leash-r2-whole", command: "bash", arguments: ["-c", "echo \"$1 $COLOR\"; cat; cat /share/note.txt; echo bad >&2; exit 6", "sh", "an argument"]
+    environment: Map { "COLOR": "red" }, ports: Map {}, volumes: Map { "{share}": "/share" }, stdin: "typed in\n", pull: "never"
+  }
+  run run_container(c, Never) -> r
+  say whole: r
+  call docker(args: ["ps", "-a", "--filter", "name=leash-r2-whole", "--format", "\{\{.Names\}\} \{\{.Status\}\}"]) -> left: Text
+  say left: left
+  call docker(args: ["rm", "leash-r2-whole"]) -> gone: Text
+  run run_container(Container { ...c, name: "leash-r2-gone" }, Always) -> r2
+  call docker(args: ["ps", "-a", "--filter", "name=leash-r2-gone", "-q"]) -> none_left: Text
+  call docker(args: ["run", "--pull", "never", "no-such-image:9"]) -> bad: ProcessReply
+  return "{r.code}; kept: {left.trim}; cleaned: {none_left.trim == ""}; an image that is not there: {bad.code}"
+}
+
+test "each option is on the command line" {
+  run run_container(c: Container { image: "i", name: "n", command: "serve", arguments: ["--fast"], environment: Map { "A": "b" }, ports: Map { "8080": "80" }, volumes: Map { "/d": "/data" }, stdin: "x", pull: "always" }, cleanup: Eventually(10)) as owner
+  tool docker returns ProcessReply { code: 0, output: "ok", errors: "" }
+  expect called docker(args: ["run", "-i", "--network", "none", "--pull", "always", "--name", "n", "-e", "A=b", "-p", "8080:80", "-v", "/d:/data", "i", "serve", "--fast"], stdin: "x")
+  expect begun remove(name: "n", minutes: 10)
+}
+test "eventually" {
+  run remove(name: "n", minutes: 10) as owner
+  tool docker returns "n"
+  expect waiting
+  later 10m
+  expect called docker(args: ["rm", "-f", "n"])
+}

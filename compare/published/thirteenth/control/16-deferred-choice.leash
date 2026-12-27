@@ -1,0 +1,77 @@
+use roles { owner, clerk, postman, courier, manager }
+
+// Pattern 16: deferred choice. A `race` is won by the way that ends first, so only the first step of
+// each branch stands in it, and what follows is chosen after it.
+type Booked { customer: Text }
+signal pickup_booked: Booked
+
+api world {
+  url: "http://127.0.0.1:27010"
+  tool act(what: Text) -> Text post "/act" "Does one step."
+}
+
+// The complaint: the first contact by a clerk, or, 48 hours on, the manager.
+workflow complaint(about: Text) -> Text {
+  how = race {
+    ask clerk -> contact: Text { label: "First contact with the customer"  show: about }
+    yield "contacted"
+  } or {
+    wait 48h
+    yield "escalated"
+  }
+  if how == "escalated" {
+    ask manager -> plan: Text { label: "The complaint is yours now"  show: about }
+    return "manager: {plan}"
+  }
+  call act(what: "write down the contact") -> w: Text
+  return "clerk"
+}
+
+test "16 deferred choice: the clerk is first, and the manager is never asked" {
+  run complaint(about: "noise") as owner
+  tool act takes 3d returns "ok"
+  answer contact with provide "called"
+  later 4d
+  expect event ask.waiting 1 times
+  expect result == "clerk"
+}
+
+test "16 deferred choice: 48 hours are first, and the clerk's task is withdrawn" {
+  run complaint(about: "noise") as owner
+  later 48h
+  answer plan with provide "I call them"
+  expect !event ask.done in contact
+  expect called act 0 times
+  expect result == "manager: I call them"
+}
+
+// The airbag: postman, courier, or the customer's own booking by a message, whichever is there first.
+workflow airbag(customer: Text) -> Text {
+  who = race {
+    ask postman -> p: Text { label: "Pick up an airbag"  show: customer }
+    yield "postman"
+  } or {
+    ask courier -> c: Text { label: "Pick up an airbag"  show: customer }
+    yield "courier"
+  } or {
+    wait for signal pickup_booked where b.customer == customer timeout 30d -> b
+    yield "booked"
+  }
+  call act(what: "sent by {who}") -> sent: Text
+  return who
+}
+
+test "16 deferred choice: the courier" {
+  run airbag(customer: "Bo") as owner
+  tool act returns "ok"
+  answer c with provide "here"
+  expect called act(what: "sent by courier") 1 times
+  expect result == "courier"
+}
+
+test "16 deferred choice: a message" {
+  run airbag(customer: "Bo") as owner
+  tool act returns "ok"
+  signal pickup_booked(Booked { customer: "Bo" })
+  expect result == "booked"
+}

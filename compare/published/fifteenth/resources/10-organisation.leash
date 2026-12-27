@@ -1,0 +1,44 @@
+use roles { partner, manager, clerk }
+
+type Staff { name: Text, role: Text, unit: Text, under: Text? }
+import "audit.json" as staff: List<Staff>
+people: staff
+
+// Pattern 10: Review Audit goes to a partner; Authorise Expenditure to the manager of whoever claimed it
+workflow expenditure(what: Text) -> Text {
+  access { run: [clerk] }
+  ask clerk -> claimed: Int { label: "Claim Expenditure"  show: what }
+  let boss = staff.find(p => p.name == work(claimed).who)?.under
+  if boss == none { return "nobody above" }
+  ask manager(boss) -> ok: Bool { label: "Authorise Expenditure"  show: claimed }
+  ask partner -> fine: Bool { label: "Review Audit"  show: ok }
+  return "{work(claimed).who}, {work(ok).who}, {work(fine).who}"
+}
+
+test "the manager of who claimed it" {
+  run expenditure(what: "lamp") as clerk who joe
+  answer claimed with provide 40 as clerk who kim
+  answer ok with provide true as manager who max refused "nia"
+  answer ok with provide true as manager who nia
+  answer fine with provide true as partner who pia
+  expect result == "kim, nia, pia"
+}
+
+// the people of a unit; whoever is above, however far up
+fn boss_of(all: List<Staff>, who: Text) -> Text? = all.find(p => p.name == who)?.under
+fn top(all: List<Staff>, who: Text) -> Text = boss_of(all, boss_of(all, who) ?? who) ?? boss_of(all, who) ?? who
+
+workflow unit_work(unit: Text) -> Text {
+  access { run: [clerk] }
+  ask clerk(staff.filter(p => p.unit == unit && p.role == "clerk").map(p => p.name)) -> a: Text { label: "Work of the unit" }
+  ask partner(top(staff, work(a).who)) -> b: Text { label: "Read by the head" }
+  return "{work(a).who} {work(b).who}"
+}
+
+test "a unit, and two levels up" {
+  run unit_work(unit: "tax") as clerk who joe
+  answer a with provide "x" as clerk who joe refused
+  answer a with provide "x" as clerk who kim
+  answer b with provide "x" as partner who pia
+  expect result == "kim pia"
+}

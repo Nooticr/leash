@@ -1,0 +1,63 @@
+// E29: a loan broker. The trigger begins it; it sends a message to a unit, reads the reply, and decides the next.
+use roles { owner, broker, bank }
+
+type Loan { id: Text, cents: Int }
+type Todo { loan: Text, unit: Text, what: Text }
+type Reply { loan: Text, unit: Text, ok: Bool, n: Int }
+signal loan_asked: Loan
+signal todo: Todo
+signal reply: Reply
+signal answered: Reply
+
+workflow broker(l: Loan) -> Text {
+  on signal loan_asked as broker
+  one per l.id
+  shows Text
+  show "credit"
+  emit todo(Todo { loan: l.id, unit: "credit", what: "score" })
+  wait for signal reply where credit.loan == l.id && credit.unit == "credit" timeout 1h -> credit
+  if credit == none { notify owner "{l.id}: no word from credit"  fail "credit did not answer" }
+  if credit.n < 300 { show "refused"  emit answered(credit)  return "refused" }
+  // two units at once when it is a good one, a third only for a large sum: known only now
+  show "banks"
+  let banks = if credit.n > 700 { ["north", "south"] } else { ["north"] }
+  offers = for b in banks parallel 5 isolated as lost {
+    emit todo(Todo { loan: l.id, unit: b, what: "offer" })
+    wait for signal reply where o.loan == l.id && o.unit == b timeout 1h -> o
+    if o == none { fail "{b} did not answer" }
+    yield o
+  }
+  let good = offers.filter(o => o.ok)
+  if good.is_empty { return "no offer ({lost.len} silent)" }
+  let best = good.min_by(o => o.n) ?? credit
+  if l.cents > 100000 {
+    show "a person"
+    ask owner -> fine: Approval { label: "Lend this much?"  show: l }
+  }
+  show "answered"
+  emit answered(best)
+  return "{best.unit} at {best.n}"
+}
+
+test "one after the other, then two at once, then a person" {
+  run broker(l: { id: "L1", cents: 200000 }) as broker
+  expect emitted todo(unit: "credit")
+  signal reply({ loan: "L1", unit: "credit", ok: true, n: 800 })
+  signal reply({ loan: "L2", unit: "south", ok: true, n: 1 })
+  signal reply({ loan: "L1", unit: "south", ok: true, n: 4 })
+  signal reply({ loan: "L1", unit: "north", ok: true, n: 5 })
+  answer fine with approve as owner
+  expect result == "south at 4"
+}
+test "a poor score ends it at once, and no bank is asked" {
+  run broker(l: { id: "L1", cents: 5 }) as broker
+  signal reply({ loan: "L1", unit: "credit", ok: true, n: 200 })
+  expect result == "refused"
+  expect emitted todo 1 times
+}
+test "a middling one goes to one bank, which is silent" {
+  run broker(l: { id: "L1", cents: 5 }) as broker
+  signal reply({ loan: "L1", unit: "credit", ok: true, n: 400 })
+  later 1h
+  expect result == "no offer (1 silent)"
+}

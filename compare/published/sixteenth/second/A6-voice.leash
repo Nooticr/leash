@@ -1,0 +1,133 @@
+// A6: a telephone line. A gateway (its own service) holds the call and the sound; it tells the program what was heard and which key was
+// pressed, and is handed each sentence to play.
+use roles { owner, line }
+
+agent ear    { provider: openai  url: "http://127.0.0.1:21603/v1"  does: speech_to_text  model: "ear" }
+agent voice  { provider: openai  url: "http://127.0.0.1:21603/v1"  does: text_to_speech  model: "voice"  voice: "mia" }
+agent helper { provider: openai  url: "http://127.0.0.1:21603/v1"  model: "talk"  system: "You are the receptionist. Short sentences. Answer in the caller's language."  on fail { notify owner "a caller has no answer"  abort } }
+
+type Ring  { call: Text, from: Text, lang: Text }
+type Heard { call: Text, clip: Audio }
+type Key   { call: Text, key: Text }
+type Gone  { call: Text }
+signal rings: Ring
+signal heard: Heard
+signal pressed: Key
+signal hung_up: Gone
+type Turn { user: Text, assistant: Text }
+enum News { Spoke(clip: Audio)  Pressed(key: Text)  Left  Silent }
+
+api gateway {
+  url: "http://127.0.0.1:21601"
+  tool play(call: Text, clip: Audio) -> Text acts post "/calls/{call}/play" "Plays a clip to the caller."
+  tool say(call: Text, text: Text, lang: Text) -> Text acts post "/calls/{call}/say" "Says a text to the caller."
+  tool route(call: Text, to: Text) -> Text acts post "/calls/{call}/route" "Puts the call through."
+}
+
+// Digits until the caller presses #
+workflow number(call_id: Text) -> Text {
+  all = repeat until over || round == 20 {
+    wait for signal pressed where k.call == call_id timeout 15s -> k
+    let over = k == none || k.key == "#"
+    let so_far = (previous(so_far) ?? "") + if over { "" } else { k?.key ?? "" }
+    yield so_far
+  }
+  return all
+}
+
+workflow phone(r: Ring) -> Text {
+  on signal rings as line
+  one per r.call
+  access { run: [line, owner] }
+  call say(call: r.call, text: "Press 1 for billing, 2 for a person, or say what you need.", lang: r.lang) -> hello: Text
+  talk = repeat until ended || round == 100 {
+    let before = previous(turns) ?? []
+    news = race {
+      wait for signal heard where h.call == r.call -> h
+      yield Spoke(h.clip)
+    } or { wait for signal pressed where p.call == r.call -> p  yield Pressed(p.key) }
+    or { wait for signal hung_up where g.call == r.call -> g  yield Left }
+    or { wait 30s  yield Silent }
+    step = match news {
+      Spoke(clip) => {
+        task hear -> said: Text? { by: ear  reads: [clip]  ensure (said?.words ?? 0) >= 1 else "nothing was understood"  on fail { retry 1  skip } }
+        if said == none {                                                   // back from speech to the keys
+          call say(call: r.call, text: "I did not understand. Press 1 for billing, 2 for a person.", lang: r.lang) -> _n: Text
+          yield (before, "")
+        } else {
+          task answer -> reply: Text {
+            by: helper
+            history: before.take_last(20)
+            goal: "The caller ({r.from}, {r.lang}) says: {said}"
+            ensure reply.words <= 60
+          }
+          for s in reply.sentences as it comes {
+            task speak -> sound: Audio { by: voice  goal: "{s}"  ensure sound.exists }
+            call play(call: r.call, clip: sound) -> _done: Text
+          }
+          yield (before + [Turn { user: said, assistant: reply }], "")
+        }
+      }
+      Pressed("1") => {
+        call say(call: r.call, text: "Your account number, then the hash key.", lang: r.lang) -> _a: Text
+        run number(r.call) -> account
+        yield (before + [Turn { user: "(keys) my account is {account}", assistant: "Thank you." }], "")
+      }
+      Pressed("2") => { call route(call: r.call, to: "desk") -> _b: Text  yield (before, "put through") }
+      Pressed(k) => { yield (before, "") }
+      Left => { yield (before, "hung up") }
+      Silent => { yield (before, "silent") }
+    }
+    let (turns, how) = step
+    let ended = how != ""
+    yield "{how} after {turns.len} turn(s)"
+  }
+  return talk
+}
+
+test "speech, then keys, then speech that needs what was typed, then gone" {
+  run phone(r: { call: "c1", from: "+33 6", lang: "fr" }) as line
+  tool say returns "ok"
+  tool play returns "ok"
+  signal heard({ call: "c1", clip: "one.wav" })
+  task hear when round == 1 returns "Bonjour, ma facture ?"
+  task answer when round == 1 returns "Bien sur. Tapez votre numero."
+  task speak returns "clip.wav"
+  signal pressed({ call: "c1", key: "1" })
+  signal pressed({ call: "c1", key: "4" })
+  signal pressed({ call: "c1", key: "2" })
+  signal pressed({ call: "c1", key: "#" })
+  signal heard({ call: "c1", clip: "two.wav" })
+  task hear when round == 3 returns "Alors ?"
+  task answer when round == 3 returns "Elle est payee."
+  signal hung_up({ call: "c1" })
+  expect told answer "my account is 42"
+  expect told answer "+33 6"
+  expect called play 3 times
+  expect result == "hung up after 3 turn(s)"
+}
+test "two for a person" {
+  run phone(r: { call: "c2", from: "+33 6", lang: "fr" }) as line
+  tool say returns "ok"
+  tool route returns "ok"
+  signal pressed({ call: "c2", key: "2" })
+  expect called route(to: "desk")
+  expect result == "put through after 0 turn(s)"
+}
+test "nobody speaks" {
+  run phone(r: { call: "c3", from: "+33 6", lang: "fr" }) as line
+  tool say returns "ok"
+  later 30s
+  expect result == "silent after 0 turn(s)"
+}
+test "not understood: back to the keys" {
+  run phone(r: { call: "c4", from: "+33 6", lang: "de" }) as line
+  tool say returns "ok"
+  tool route returns "ok"
+  signal heard({ call: "c4", clip: "one.wav" })
+  task hear returns ""
+  signal pressed({ call: "c4", key: "2" })
+  expect !asked helper
+  expect called say 2 times
+  expect result == "put through after 0 turn(s)"
+}

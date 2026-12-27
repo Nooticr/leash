@@ -1,0 +1,383 @@
+// A deep agent with a person in the loop.
+//
+// The agent says at each turn which tools it wants. The program looks at them, lets go what needs nobody,
+// and puts all the others to the reviewer in ONE question, with one decision to give for each, in order.
+// (Offered as `tools:`, each call would be a question of its own, and an `approve` takes no edit and no reply.)
+
+use roles { user }
+
+// ---------------------------------------------------------------- what an agent may ask for
+
+enum Action {
+  RemoveFile(path: Text)
+  FetchFile(path: Text)
+  WriteFile(file_path: Text, content: Text)
+  EditFile(file_path: Text, old_string: Text, new_string: Text)
+  NotifyEmail(to: Text, subject: Text, body: Text)
+  AskUser(question: Text)
+  CriticalOperation(name: Text)
+  RequestApproval(action_description: Text)
+  FileManager(task: Text)
+  ApprovalAgent(task: Text)
+}
+
+type Turn {
+  say: Text              /// what you say to the user; your final answer when `calls` is empty
+    calls: List<Action>    /// the tools you want to run now, side by side; [] when you are done
+}
+
+type Speaker = "user" | "assistant"
+type Message { role: Speaker, text: Text }
+
+type DecisionType = "approve" | "edit" | "reject" | "respond"
+
+type Decision {
+  type: DecisionType
+  edited_action: Action?   /// for `edit`: the same tool, with the arguments to use
+  message: Text?           /// for `reject`: what the agent is told. For `respond`: the tool's answer
+}
+
+type Pending { name: Text, args: Action, allowed_decisions: List<DecisionType> }
+
+type Signoff { approved: Bool, reason: Text? }
+
+type Who = "main" | "file-manager" | "approval-agent"
+
+// ---------------------------------------------------------------- who reviews what (interrupt_on)
+
+fn full() -> List<DecisionType> = ["approve", "edit", "reject", "respond"]
+
+/// The decisions a call leaves to the reviewer; none when it runs by itself.
+fn allowed(who: Who, a: Action) -> List<DecisionType> = match a {
+  RemoveFile(_)           => full()
+  FetchFile(_)            => if who == "file-manager" { full() } else { [] }
+  NotifyEmail(_, _, _)    => ["approve", "reject"]
+  WriteFile(path, _) | EditFile(path, _, _) => if path.starts_with("/workspace/") { [] } else { ["approve", "edit", "reject"] }
+  CriticalOperation(_)    => ["approve"]
+  AskUser(_)              => ["respond"]
+  RequestApproval(_)      => []
+  FileManager(_)          => []
+  ApprovalAgent(_)        => []
+}
+
+fn toolbox(who: Who) -> Text = match who {
+  "main" => """
+    RemoveFile(path): delete a file. FetchFile(path): read a file. WriteFile(file_path, content): write a file.
+    EditFile(file_path, old_string, new_string): change a file.
+    NotifyEmail(to, subject, body): send an email. AskUser(question): ask the user something.
+    CriticalOperation(name): run a critical operation.
+    FileManager(task): hand a task about files to the file-manager, which manages file operations.
+    ApprovalAgent(task): hand a task to an agent that can request approvals.
+    """
+  "file-manager" => "RemoveFile(path): delete a file. FetchFile(path): read a file."
+  "approval-agent" => "RequestApproval(action_description): request human approval before proceeding with an action."
+}
+
+fn may(who: Who, a: Action) -> Bool = match a {
+  RemoveFile(_) | FetchFile(_) => who != "approval-agent"
+  RequestApproval(_)           => who == "approval-agent"
+  _                            => who == "main"
+}
+
+// ---------------------------------------------------------------- the agents and the tools
+
+agent claude {
+  provider: anthropic
+  model:    "claude-sonnet-5"
+  key:      ANTHROPIC_API_KEY
+  on fail { retry 2  notify user "The agent could not finish"  abort }
+}
+
+agent gpt {
+  provider: openai
+  model:    "gpt-6.1-sol"
+  key:      OPENAI_API_KEY
+  on fail { retry 2  notify user "The agent could not finish"  abort }
+}
+
+// Gemini, OpenRouter, Fireworks, Baseten, Ollama and a gateway of one's own speak OpenAI's protocol.
+agent other(model_id: Text = "gemini-4-hydrogen") {
+  provider: openai
+  url:      GATEWAY_URL
+  key:      GATEWAY_KEY
+  model:    model_id
+  on fail { retry 2  notify user "The agent could not finish"  abort }
+}
+
+api files {
+  url: FILES_URL
+  tool delete_file(path: Text) -> Text once                 delete "/files" "Delete a file from the filesystem."
+  tool read_one(path: Text) -> Text                         get    "/files" "Read a file from the filesystem."
+  tool change_file(file_path: Text, old_string: Text, new_string: Text) -> Text  patch "/files" "Change a file."
+  tool store_file(file_path: Text, content: Text) -> Text   put    "/files" "Write a file."
+}
+
+api mail {
+  url: MAIL_URL
+  tool send_email(to: Text, subject: Text, body: Text) -> Text once  post "/mail" "Send an email."
+}
+
+api ops {
+  url: OPS_URL
+  tool operate(name: Text) -> Text once  post "/ops" "Run a critical operation."
+}
+
+// ---------------------------------------------------------------- one agent at work
+
+workflow work_on(who: Who, model: Agent, message: Text, before: List<Message> = []) -> List<Message> {
+  depth: 2
+  access { run: [user]  decide: [user] }
+
+  said = repeat up to 40 until turn.calls.is_empty untold {
+    let seen: List<Message> = previous(after) ?? (before + [Message { role: "user", text: message }])
+
+    let earlier = seen.take(seen.len - 1)
+    let latest = seen.at(seen.len).text
+
+    task turn -> turn: Turn {
+      by: model
+      system: "{if who == "file-manager" { "You are a file management assistant." } else { "You are a helpful assistant." }}\nYour tools, which you ask for in `calls`:\n{toolbox(who)}"
+      history: earlier
+      goal: "{latest}"
+      tools: []
+      ensure turn.calls.all(c => may(who, c))       else "only the tools you have"
+      ensure turn.say.exists || !turn.calls.is_empty else "an answer, or a tool to run"
+    }
+
+    let pending = turn.calls.filter(c => !allowed(who, c).is_empty)
+      .map(c => Pending { name: c.is, args: c, allowed_decisions: allowed(who, c) })
+
+    decided = if pending.is_empty { yield [] } else {
+      ask user -> decisions: List<Decision> {
+        label: "These tool calls need a decision: one for each, in order"
+        show:  { agent: who, action_requests: pending }
+        ensure decisions.len == pending.len else "one decision for each action, in the same order"
+        ensure pending.zip(decisions).all((p, d) => p.allowed_decisions.contains(d.type)) else "a decision that this action allows"
+        ensure pending.zip(decisions).all((p, d) => d.type != "edit" || (d.edited_action?.is ?? "") == p.name) else "an edit gives the same tool with its new arguments"
+        ensure decisions.all(d => d.type != "respond" || d.message != none) else "a respond gives the message"
+      }
+      yield decisions
+    }
+
+    results = for (i, asked) in turn.calls.enumerate parallel 8 {
+      let place = turn.calls.take(i).count(c => !allowed(who, c).is_empty)
+      let decision: Decision? = if allowed(who, asked).is_empty { none } else { decided.at(place) }
+      let kind = decision?.type ?? "approve"
+      let action = if kind == "edit" { decision?.edited_action ?? asked } else { asked }
+      answer = if kind == "reject" {
+        yield decision?.message ?? "User rejected the call to {asked.is}: the tool was not executed. Do not retry the same tool call unless the user asks for it."
+      } else if kind == "respond" {
+        yield decision?.message ?? ""
+      } else {
+        out = match action {
+          RemoveFile(path) => {
+            call delete_file(path: path) -> done: Text
+            yield done
+          }
+          FetchFile(path) => {
+            call read_one(path: path) -> text: Text
+            yield text
+          }
+          WriteFile(file_path, content) => {
+            call store_file(file_path: file_path, content: content) -> stored: Text
+            yield stored
+          }
+          EditFile(file_path, old_string, new_string) => {
+            call change_file(file_path: file_path, old_string: old_string, new_string: new_string) -> changed: Text
+            yield changed
+          }
+          NotifyEmail(to, subject, body) => {
+            call send_email(to: to, subject: subject, body: body) -> sent: Text
+            yield sent
+          }
+          CriticalOperation(name) => {
+            call operate(name: name) -> ran: Text
+            yield ran
+          }
+          RequestApproval(what) => {
+            ask user -> verdict: Signoff {
+              label: "Please approve or reject"
+              show:  { type: "approval_request", action: what, message: "Please approve or reject: {what}" }
+            }
+            yield if verdict.approved { "Action '{what}' was APPROVED. Proceeding..." }
+              else { "Action '{what}' was REJECTED. Reason: {verdict.reason ?? "No reason provided"}" }
+          }
+          FileManager(job) => {
+            run work_on("file-manager", model, job) -> sub
+            yield sub.last?.text ?? ""
+          }
+          ApprovalAgent(job) => {
+            run work_on("approval-agent", model, job) -> helped
+            yield helped.last?.text ?? ""
+          }
+          AskUser(question) => { yield "Nobody answered: {question}" }
+        }
+        yield out
+      }
+      yield "{asked.is}: {answer}"
+    }
+
+    let mine = Message { role: "assistant", text: if turn.calls.is_empty { turn.say } else { "{turn.say}\n{turn.calls.to_json}".trim } }
+    let after = if turn.calls.is_empty { seen + [mine] } else { seen + [mine, Message { role: "user", text: "What the tools answered:\n{results.join("\n")}" }] }
+    yield after
+  }
+  return said
+}
+
+// ---------------------------------------------------------------- one conversation, kept by its thread id
+
+workflow chat(thread: Text, message: Text, model: Agent = claude) -> Text {
+  access { run: [user]  decide: [user] }
+  expose "/agent" as user { key: AGENT_KEY  page: yes  streams: [work_on.turn]  describe: "Works with your files and your mail, and asks you before what matters" }
+  one per thread
+  notes { messages: List<Message> = [] }
+  // A run stopped in the middle left a message with no answer: say so, so that the talk stays in order.
+  let before = if (messages.last?.role ?? "assistant") == "user" {
+    messages + [Message { role: "assistant", text: "(The run was stopped before this was done: no tool answered.)" }]
+  } else { messages }
+  note messages = before + [Message { role: "user", text: message }]
+  run work_on("main", model, message, before) -> said
+  note messages = said
+  return said.last?.text ?? ""
+}
+
+test "a file is read without asking anybody" {
+  run chat(thread: "t", message: "What is in a.txt?") as user
+  task turn when round == 1 returns { say: "", calls: [{ is: "FetchFile", path: "a.txt" }] }
+  task turn when round == 2 returns { say: "It says hello.", calls: [] }
+  tool read_one returns "hello"
+  expect result == "It says hello."
+  expect told turn "hello"
+}
+
+test "a rejected deletion is not made, and the agent hears why" {
+  run chat(thread: "t", message: "Delete the file temp.txt") as user
+  task turn when round == 1 returns { say: "", calls: [{ is: "RemoveFile", path: "temp.txt" }] }
+  task turn when round == 2 returns { say: "I left temp.txt alone.", calls: [] }
+  answer decisions with provide [{ type: "reject", message: "User rejected deleting temp.txt. Do not retry deletion." }]
+  expect result == "I left temp.txt alone."
+  expect !called delete_file
+  expect told turn "User rejected deleting temp.txt. Do not retry deletion."
+}
+
+test "rejected with no words, the agent is told not to try again" {
+  run chat(thread: "t", message: "Delete the file temp.txt") as user
+  task turn when round == 1 returns { say: "", calls: [{ is: "RemoveFile", path: "temp.txt" }] }
+  task turn when round == 2 returns { say: "Not deleted.", calls: [] }
+  answer decisions with provide [{ type: "reject" }]
+  expect !called delete_file
+  expect told turn "was not executed. Do not retry the same tool call unless the user asks"
+}
+
+test "two calls, one question: the first is approved, the second is not" {
+  run chat(thread: "t", message: "Delete temp.txt and send an email to admin@example.com") as user
+  task turn when round == 1 returns { say: "", calls: [
+      { is: "RemoveFile", path: "temp.txt" },
+      { is: "FetchFile", path: "a.txt" },
+      { is: "NotifyEmail", to: "admin@example.com", subject: "Hi", body: "Done" }] }
+  task turn when round == 2 returns { say: "Deleted, no email sent.", calls: [] }
+  answer decisions with provide [{ type: "approve" }, { type: "reject", message: "User rejected this action. Do not retry this tool call." }]
+  tool delete_file returns "Deleted temp.txt"
+  tool read_one returns "hello"
+  expect called delete_file(path: "temp.txt") 1 time
+  expect !called send_email
+  expect event ask.waiting 1 time
+  expect result == "Deleted, no email sent."
+}
+
+test "the reviewer changes the path, then answers in place of the tool" {
+  run chat(thread: "t", message: "Delete everything") as user
+  task turn when round == 1 returns { say: "", calls: [{ is: "RemoveFile", path: "/" }, { is: "AskUser", question: "Which folder?" }] }
+  task turn when round == 2 returns { say: "ok", calls: [] }
+  answer decisions with provide [{ type: "edit", edited_action: { is: "RemoveFile", path: "/tmp/x" } }, { type: "respond", message: "Only /tmp" }]
+  tool delete_file returns "Deleted /tmp/x"
+  expect called delete_file(path: "/tmp/x")
+  expect told turn "AskUser: Only /tmp"
+}
+
+test "an email cannot be edited, a decision for each is wanted" {
+  run chat(thread: "t", message: "Write to everyone") as user
+  task turn when round == 1 returns { say: "", calls: [{ is: "NotifyEmail", to: "everyone@company.com", subject: "s", body: "b" }] }
+  task turn when round == 2 returns { say: "sent", calls: [] }
+  answer decisions with provide [{ type: "edit", edited_action: { is: "NotifyEmail", to: "team@company.com", subject: "s", body: "b" } }]
+  answer decisions with provide []
+  answer decisions with provide [{ type: "approve" }]
+  tool send_email returns "Sent"
+  expect called send_email(to: "everyone@company.com")
+}
+
+test "only a write outside the workspace, or under secrets, is asked about" {
+  run chat(thread: "t", message: "Save both") as user
+  task turn when round == 1 returns { say: "", calls: [
+      { is: "WriteFile", file_path: "/workspace/a.txt", content: "a" },
+      { is: "WriteFile", file_path: "/secrets/key.txt", content: "k" },
+      { is: "EditFile", file_path: "/secrets/b.txt", old_string: "a", new_string: "b" }] }
+  task turn when round == 2 returns { say: "saved", calls: [] }
+  answer decisions with provide [{ type: "approve" }, { type: "reject" }]
+  tool store_file returns "ok"
+  expect called store_file 2 times
+  expect !called change_file
+}
+
+test "a critical operation cannot be refused, only approved" {
+  run chat(thread: "t", message: "Run the migration") as user
+  task turn when round == 1 returns { say: "", calls: [{ is: "CriticalOperation", name: "migrate" }] }
+  task turn when round == 2 returns { say: "done", calls: [] }
+  answer decisions with provide [{ type: "reject" }]
+  answer decisions with provide [{ type: "approve" }]
+  tool operate returns "migrated"
+  expect called operate(name: "migrate") 1 time
+  expect event ask.waiting 2 times
+}
+
+test "the file manager asks before it reads; the main agent does not" {
+  run chat(thread: "t", message: "Read a.txt through the file manager") as user
+  task turn when who == "main" && round == 1 returns { say: "", calls: [{ is: "FetchFile", path: "b.txt" }, { is: "FileManager", task: "Read a.txt" }] }
+  task turn when who == "main" && round == 2 returns { say: "It says hello.", calls: [] }
+  task turn when who == "file-manager" && round == 1 returns { say: "", calls: [{ is: "FetchFile", path: "a.txt" }] }
+  task turn when who == "file-manager" && round == 2 returns { say: "a.txt says hello", calls: [] }
+  answer decisions with provide [{ type: "approve" }]
+  tool read_one returns "hello"
+  expect event ask.waiting 1 time
+  expect result == "It says hello."
+}
+
+test "a tool of a subagent asks by itself, and is refused with a reason" {
+  run chat(thread: "t", message: "Get approval for deploying to production") as user
+  task turn when who == "main" && round == 1 returns { say: "", calls: [{ is: "ApprovalAgent", task: "Request approval for deploying to production" }] }
+  task turn when who == "main" && round == 2 returns { say: "It was refused.", calls: [] }
+  task turn when who == "approval-agent" && round == 1 returns { say: "", calls: [{ is: "RequestApproval", action_description: "deploying to production" }] }
+  task turn when who == "approval-agent" && round == 2 returns { say: "Refused.", calls: [] }
+  answer verdict with provide { approved: false }
+  expect told turn "Action 'deploying to production' was REJECTED. Reason: No reason provided"
+}
+
+test "a tool that breaks ends the run, and nothing more is done" {
+  run chat(thread: "t", message: "Delete the file temp.txt") as user
+  task turn returns { say: "", calls: [{ is: "RemoveFile", path: "temp.txt" }] }
+  answer decisions with provide [{ type: "approve" }]
+  tool delete_file fails "403 read-only disk"
+  expect failed "read-only disk"
+}
+
+test "a run stopped at its question leaves a thread that can go on" {
+  run chat(thread: "t", message: "Delete the file temp.txt") as user
+  task turn returns { say: "", calls: [{ is: "RemoveFile", path: "temp.txt" }] }
+  cancel as user "never mind"
+  expect cancelled
+  expect !called delete_file
+
+  run chat(thread: "t", message: "What did I ask?") as user
+  task turn returns { say: "To delete temp.txt; it was not done.", calls: [] }
+  expect told turn "Delete the file temp.txt"
+  expect told turn "no tool answered"
+  expect messages.len == 4
+}
+
+test "the same thread goes on where it was, another one starts empty" {
+  given messages = [Message { role: "user", text: "My name is Ana" }, Message { role: "assistant", text: "Hello Ana" }]
+  run chat(thread: "t", message: "What is my name?") as user
+  task turn returns { say: "Ana", calls: [] }
+  expect told turn "My name is Ana"
+  expect messages.len == 4
+}

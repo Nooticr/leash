@@ -1,0 +1,51 @@
+use roles { owner, worker }
+
+// The same join over ways that go back into one another. Each thread of control is an item; one that sends the
+// work back into another way says so with a signal, which is one more item. What stands after the loop is the OR-join:
+// the engine goes on when no thread is under way and none can come.
+type Place = "B" | "C" | "D"
+type At { run: Text, place: Place, lap: Int }
+signal enabled: At
+
+workflow graph(start: List<At>) -> List<Text> {
+  let me = run_id()
+  seen = for t in start.map(s => At { run: me, place: s.place, lap: s.lap }) and each signal enabled where t.run == me parallel 20 {
+    match t.place {
+      "B" => {
+        ask worker -> b: Text { label: "B"  show: t.lap }
+        emit enabled(At { run: me, place: "C", lap: t.lap })
+      }
+      "C" => { ask worker -> c: Text { label: "C"  show: t.lap } }
+      "D" => {
+        ask worker -> back: Bool { label: "D: back to B?"  show: t.lap }
+        if back { emit enabled(At { run: me, place: "B", lap: t.lap + 1 }) }
+      }
+    }
+    yield "{t.place}{t.lap}"
+  }
+  say "E"
+  return seen
+}
+
+test "D sends the work back into the way of B, which has ended: E waits for it" {
+  run graph(start: [At { run: "", place: "B", lap: 1 }, At { run: "", place: "D", lap: 1 }]) as owner
+  answer b when t.lap == 1 with provide "x"
+  answer c when t.lap == 1 with provide "x"
+  expect waiting
+  answer back with provide true
+  expect waiting
+  answer b when t.lap == 2 with provide "y"
+  answer c when t.lap == 2 with provide "y"
+  expect said "E"
+  expect result.sort == ["B1", "B2", "C1", "C2", "D1"]
+}
+
+test "not before" {
+  run graph(start: [At { run: "", place: "B", lap: 1 }, At { run: "", place: "D", lap: 1 }]) as owner
+  answer b when t.lap == 1 with provide "x"
+  answer c when t.lap == 1 with provide "x"
+  answer back with provide true
+  answer b when t.lap == 2 with provide "y"
+  expect !said "E"
+  expect waiting
+}

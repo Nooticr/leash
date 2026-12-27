@@ -1,0 +1,36 @@
+use roles { owner, clerk }
+
+// E55 Channel Purger. What is left on the channels of this program is taken off with the command line and the
+// server (see 55-purge.sh); below, a purge that the program does itself, by criteria.
+
+type Job { id: Text, kind: Text, size: Int }
+queue jobs: Job by id
+signal wanted: Job
+signal rare: Job
+
+workflow slow() -> Int {
+  n = for j in jobs.ready where j.kind == "slow" { wait 60s  close jobs j done  yield 1 }
+  return n.len
+}
+workflow by_batch(all: List<Job>) -> Int { on signal wanted as clerk gather 20s  say "batch of {all.len}"  return all.len }
+workflow waits(id: Text) -> Text {
+  wait 6s
+  wait for signal rare where r.id == id timeout 1s -> r
+  return r?.kind ?? "nothing"
+}
+
+/// Everything of a kind, off the channel.
+workflow purge(kind: Text) -> Int {
+  gone = for j in jobs.ready where j.kind == kind { close jobs j blocked "purged"  yield j.id }
+  return gone.len
+}
+test "only what fits is purged" {
+  given queue jobs has [{ id: "a", kind: "old", size: 1 }, { id: "b", kind: "new", size: 1 }, { id: "c", kind: "old", size: 9 }]
+  run purge(kind: "old") as owner
+  expect result == 2
+  expect jobs.filter(j => j.state == "ready").map(j => j.id) == ["b"]
+}
+test "the next test finds the channel empty" {
+  run purge(kind: "new") as owner
+  expect result == 0
+}

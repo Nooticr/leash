@@ -892,7 +892,7 @@ agent a { provider: remote url: "https://r.example" temperature: 0.2 }
 workflow main() -> Text { return "x" }
 "#;
     assert!(refused(remote).contains("remote"));
-    // Anthropic does take the others.
+    // Anthropic does take the others, as far as is known of the model.
     parse(
         r#"
 agent a { provider: anthropic model: "m" temperature: 0.2 top_p: 0.9 stop: ["x"] }

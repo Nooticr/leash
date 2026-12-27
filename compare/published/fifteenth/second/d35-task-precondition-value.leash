@@ -1,0 +1,86 @@
+// WDP35: the Rocket Initiation begins when the countdown is 2: otherwise it is put off, left out, or the run ends there.
+use roles { crew }
+
+notes pad { countdown: Int = 10 }
+agent pilot { provider: anthropic  model: "claude-haiku-5-5" }
+
+workflow launch_waits() -> Text {
+  agent: pilot
+  task initiate -> words: Text {
+    require pad.countdown == 2 else wait timeout 1h
+    goal: "Say the words of the ignition"
+    ensure words.exists
+  }
+  return words
+}
+
+workflow launch_or_skip() -> Text {
+  agent: pilot
+  task initiate -> words: Text? {
+    require pad.countdown == 2 else skip
+    goal: "Say the words of the ignition"
+    ensure words.exists
+  }
+  return words ?? "not lit"
+}
+
+workflow launch_or_end() -> Text {
+  agent: pilot
+  task initiate -> words: Text {
+    require pad.countdown == 2 else "the countdown stands at {pad.countdown}"
+    goal: "Say the words of the ignition"
+    ensure words.exists
+  }
+  return words
+}
+
+// work of a person has no `require`: a step before it says the same
+workflow launch_by_hand() -> Text {
+  wait until pad.countdown == 2 timeout 1h
+  ask crew -> lit: Bool { label: "Rocket initiation" }
+  return "{lit}"
+}
+
+workflow count(to: Int) -> Int { note pad.countdown = to  return pad.countdown }
+
+test "put off until it is 2" {
+  run launch_waits() as crew
+  task initiate returns "Ignition"
+  run count(to: 3) as crew
+  expect event task.started 0 times
+  run count(to: 2) as crew
+  expect event task.started in initiate 1 times
+}
+
+test "it never comes to 2" {
+  run launch_waits() as crew
+  later 61m
+  expect failed
+  expect event task.started 0 times
+}
+
+test "left out, and the next step goes on" {
+  run launch_or_skip() as crew
+  expect result == "not lit"
+  expect event task.started 0 times
+}
+
+test "the run ends there" {
+  run launch_or_end() as crew
+  expect failed "stands at 10"
+  expect event task.started 0 times
+}
+
+test "at 2 it begins at once" {
+  given pad.countdown = 2
+  run launch_or_end() as crew
+  task initiate returns "Ignition"
+  expect result == "Ignition"
+}
+
+test "by hand: nobody is asked before it is 2" {
+  run launch_by_hand() as crew
+  expect event ask.waiting 0 times
+  run count(to: 2) as crew
+  expect event ask.waiting in lit 1 times
+}

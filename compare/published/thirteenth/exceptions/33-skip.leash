@@ -1,0 +1,46 @@
+// 33 Skip (Ground Curator / Roll Pitch), 34 Redo (Inspector / Interview Key Witness), 35 Pre-Do.
+use roles { curator, inspector }
+
+workflow match_day() -> Text {
+  access { run: [curator] decide: [curator] }
+  ask curator -> mown: Text { label: "Grass mown?" }
+  ask curator -> rolled: Text? { label: "Pitch rolled?" }
+  ask curator -> lined: Text { label: "Lines painted?" }
+  return "{mown}, {rolled ?? "not rolled"}, {lined}"
+}
+
+workflow investigation() -> Text {
+  access { run: [inspector] decide: [inspector] }
+  ask inspector -> scene: Text { label: "What did the scene show?" }
+  ask inspector -> witness: Text { label: "What did the key witness say?" }
+  ask inspector -> charge: Text { label: "Whom do you charge?" }
+  return "{scene} / {witness} / {charge}"
+}
+
+test "33: the curator skips the rolling, and the case goes on" {
+  run match_day() as curator
+  answer mown with provide "mown" as curator
+  answer rolled with reject "it rained" as curator
+  answer lined with provide "lined" as curator
+  expect done
+  expect result == "mown, not rolled, lined"
+}
+
+test "33b: a step not foreseen as optional cannot be skipped: the run fails" {
+  run match_day() as curator
+  answer mown with reject "no time" as curator
+  expect failed
+}
+
+test "34: the interview is done again, and what followed it too" {
+  run investigation() as inspector
+  answer scene with provide "a glove" as inspector
+  answer witness with provide "saw nothing" as inspector
+  answer charge with provide "nobody" as inspector
+  expect result == "a glove / saw nothing / nobody"
+
+  fork before witness
+  answer witness with provide "saw Bill" as inspector
+  answer charge with provide "Bill" as inspector
+  expect result == "a glove / saw Bill / Bill"
+}

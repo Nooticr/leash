@@ -1,0 +1,4 @@
+type P { id: Int }
+api pets { url: "http://127.0.0.1:22514/api" key: PETS_KEY
+  tool my_pets(session: Text as header "Cookie") -> Json get "/pet/7" "x" }
+main() -> Text { call my_pets(session: "session=abc") -> p: Json  return "{p}" }

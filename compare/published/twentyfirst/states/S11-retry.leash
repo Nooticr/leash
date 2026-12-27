@@ -1,0 +1,88 @@
+// S11 Retrying (states-language.txt 789-888)
+use roles { owner }
+
+api lambda {
+  url: LAMBDA_URL
+  tries: 1
+  tool x() -> Text reads post "/x" "The task X of the page: its error's name is the code it answers."
+}
+
+// "3 and 6 seconds", at most 2 more, never longer than 4 seconds where it is said
+workflow timeouts() -> Text {
+  call x() -> got: Text { on fail when failure_code == "States.Timeout" { retry 2 backoff 3s by 2 } }
+  return got
+}
+workflow capped() -> Text {
+  call x() -> got: Text { on fail when failure_code == "States.Timeout" { retry 2 backoff 3s by 2 up to 4s } }
+  return got
+}
+workflow spread() -> Text {
+  call x() -> got: Text { on fail when failure_code == "States.Timeout" { retry 2 backoff 2s by 2 jitter } }
+  return got
+}
+// any error except States.Timeout, with the page's defaults: 1 second, 3 times, doubled
+workflow all_but() -> Text {
+  call x() -> got: Text {
+    on fail when failure_code == "States.Timeout" { abort }
+    on fail when true { retry 3 backoff 1s }
+  }
+  return got
+}
+// several retriers, each with its own count, then the catcher: "Next": "Z"
+workflow several() -> Text {
+  call x() -> got: Text? {
+    on fail when failure_code == "ErrorA" || failure_code == "ErrorB" { retry 2 backoff 1s by 2 }
+    on fail when failure_code == "ErrorC" { retry 3 backoff 5s by 2 }
+    on fail { skip }
+  }
+  return got ?? "Z after {work(got).attempts}: {work(got).failure?.code ?? "?"}"
+}
+// the same over several steps, as of a Map or Parallel state
+workflow whole() -> Text {
+  got = try {
+    parallel { call x() -> a: Text
+               call x() -> b: Text }
+    yield "{a}{b}"
+  } on fail when failure_code == "ErrorA" { retry 1 backoff 1s }
+    on fail when failure_code == "ErrorC" { retry 1 backoff 5s }
+    on fail { skip }
+  return got ?? "caught {work(got).failure?.code ?? "?"} after {work(got).attempts}"
+}
+// a rate that is no whole number
+workflow slow_growth() -> Text {
+  call x() -> got: Text { on fail when true { retry 4 backoff 2s by 1.5 } }
+  return got
+}
+
+test "ErrorA, ErrorB, ErrorC, ErrorB: the first retrier is spent at the fourth" {
+  tool x fails "500 \{\"code\": \"ErrorA\"\}" then fails "500 \{\"code\": \"ErrorB\"\}" then fails "500 \{\"code\": \"ErrorC\"\}" then fails "500 \{\"code\": \"ErrorB\"\}"
+  run several() as owner
+  later 8s
+  expect result == "Z after 4: ErrorB"
+}
+test "not before one, two and five seconds have gone by" {
+  tool x fails "500 \{\"code\": \"ErrorA\"\}" then fails "500 \{\"code\": \"ErrorB\"\}" then fails "500 \{\"code\": \"ErrorC\"\}" then returns "ok"
+  run several() as owner
+  later 8s
+  expect result == "ok"
+  expect event wait.started 3 times
+}
+test "Timeout is not tried again, another is" {
+  tool x fails "500 \{\"code\": \"States.Timeout\"\}"
+  run all_but() as owner
+  expect failed "States.Timeout"
+  expect event wait.started 0 times
+}
+test "another is, three times" {
+  tool x fails "500 \{\"code\": \"Other\"\}"
+  run all_but() as owner
+  later 7s
+  expect failed "Other"
+  expect event wait.started 3 times
+}
+test "over several steps" {
+  tool x fails "500 \{\"code\": \"ErrorC\"\}"
+  run whole() as owner
+  later 5s
+  expect result == "caught ErrorC after 2"
+}

@@ -1,0 +1,40 @@
+// WCP11: a case with several last steps and no "end" node: it is over when nothing is left to do.
+use roles { clerk, driver }
+
+main() {
+  parallel {
+    ask clerk -> filed: Text { label: "File the papers" }
+    say "papers filed: {filed}"
+  } and {
+    ask driver -> dropped: Text { label: "Bring the parcel" }
+    wait 2h
+    say "parcel at {dropped}"
+  } and {
+    say "nothing to do on the third path"
+  }
+}
+
+test "one path has ended: the case has not" {
+  run main() as clerk
+  answer dropped with provide "the door"
+  later 3h
+  expect waiting
+  expect said "parcel at the door"
+  expect event workflow.done 0 times
+}
+
+test "the last thing left to do ends it, whichever path it is on" {
+  run main() as clerk
+  answer filed with provide "A-3"
+  answer dropped with provide "the door"
+  later 3h
+  expect done
+  expect event workflow.done 1 times
+}
+
+test "time still to go by is work left" {
+  run main() as clerk
+  answer filed with provide "A-3"
+  answer dropped with provide "the door"
+  expect waiting
+}

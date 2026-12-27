@@ -11,9 +11,13 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
 fn program(rest: &str, ty: &str, checks: &str) -> Program {
+    within(12, rest, ty, checks)
+}
+
+fn within(turns: u32, rest: &str, ty: &str, checks: &str) -> Program {
     let src = format!(
         r#"
-agent a {{ provider: anthropic model: "m" key: K }}
+agent a {{ provider: anthropic model: "m" key: K max_turns: {turns} }}
 use roles {{ owner }}
 tools shop {{ url: "http://127.0.0.1:1" use: [sales] }}
 type Letter {{ body: Text }}
@@ -41,8 +45,10 @@ const CHECK: &str = r#"ensure report.words >= 5 else "a sentence at least""#;
 enum Does {
     Says(String),
     HandsIn(Value),
+    /// Calls `sales`, for that day.
+    Looks(u32),
 }
-use Does::{HandsIn, Says};
+use Does::{HandsIn, Looks, Says};
 
 #[derive(Clone)]
 struct Script {
@@ -71,6 +77,14 @@ impl Host for Script {
                 }],
                 ..Default::default()
             }),
+            Some(Looks(day)) => Ok(Turn {
+                calls: vec![ToolCall {
+                    id: format!("s{}", last.len()),
+                    name: "sales".into(),
+                    args: json!({"day": day}),
+                }],
+                ..Default::default()
+            }),
             None => Err("the service is away".into()),
         }
     }
@@ -81,8 +95,8 @@ impl Host for Script {
             schema: json!({"type": "object"}),
         }
     }
-    fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
-        unreachable!()
+    fn tool(&mut self, _: &str, args: &Value) -> Result<Value, String> {
+        Ok(json!(format!("day {}: two sold", args["day"])))
     }
     fn judge(&mut self, _: &AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
@@ -280,4 +294,128 @@ fn a_should_it_does_not_meet_is_asked_about_once_more() {
     let (got, told, _) = play(&p, "slight", vec![Says(report(130))]);
     assert_eq!(done(&got), json!(report(130)));
     assert_eq!(told.len(), 1);
+}
+
+/// Told that what it writes next is the result, it is taken at its word:
+/// not asked eleven times more.
+#[test]
+fn said_twice_in_words_it_is_the_result() {
+    let p = program("", "Text", CHECK);
+    let say = |s: &str| Says(s.to_string());
+    let answer = "Six sold, two came back.";
+    let (got, told, all) = play(&p, "twice", vec![say("Six sold."), say(answer)]);
+    assert_eq!(done(&got), json!(answer));
+    assert!(
+        told[1]
+            .ends_with("What you write next with no call is taken as the result, word for word."),
+        "{}",
+        told[1]
+    );
+    assert_eq!(of(&all, "output.taken").len(), 1);
+    assert!(!of(&all, "ensure.passed").is_empty());
+    // Held to the checks as one handed in: refused, the next attempt is told why.
+    let (got, told, all) = play(
+        &p,
+        "twice-refused",
+        vec![say("Six."), say("Six sold."), HandsIn(json!(answer))],
+    );
+    assert_eq!(done(&got), json!(answer));
+    assert_eq!(told.len(), 3);
+    let failed = of(&all, "task.attempt_failed");
+    assert_eq!(failed.len(), 1);
+    assert!(failed[0].to_string().contains("a sentence at least"));
+    // One that only says it will call it is asked again.
+    let (got, told, _) = play(
+        &p,
+        "twice-announced",
+        vec![
+            say("Let me see."),
+            say("I will now call `submit` with it."),
+            HandsIn(json!(answer)),
+        ],
+    );
+    assert_eq!(done(&got), json!(answer));
+    assert!(told[2].starts_with("Call `submit`"), "{}", told[2]);
+    // Work in between: the words are of the work again.
+    let (got, _, all) = play(
+        &p,
+        "twice-between",
+        vec![
+            say("Let me see."),
+            Looks(1),
+            say("Two sold on day one, it seems."),
+            HandsIn(json!(answer)),
+        ],
+    );
+    assert_eq!(done(&got), json!(answer));
+    assert!(of(&all, "output.taken").is_empty());
+}
+
+#[test]
+fn the_json_of_the_result_is_the_result() {
+    let p = program(
+        "",
+        "Both",
+        r#"ensure report.body.words >= 2 else "two words""#,
+    );
+    let v = json!({"body": "Six sold.", "n": 6});
+    for (i, text) in [
+        v.to_string(),
+        format!("```json\n{v}\n```"),
+        json!({"report": v}).to_string(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (got, told, all) = play(&p, &format!("json{i}"), vec![Says(text)]);
+        assert_eq!(done(&got), v);
+        assert_eq!(told.len(), 1);
+        assert_eq!(of(&all, "output.taken").len(), 1);
+    }
+    // Of another type, or with words around it: asked for.
+    for (i, text) in [
+        json!({"body": "Six sold."}).to_string(),
+        format!("Here it is: {v}"),
+        "{}".to_string(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let turns = vec![Says(text), HandsIn(v.clone())];
+        let (got, told, _) = play(&p, &format!("nojson{i}"), turns);
+        assert_eq!(done(&got), v);
+        assert_eq!(
+            told[1],
+            "Call `submit` with the result, or a tool you need first."
+        );
+    }
+    // A number, said twice.
+    let p = program("", "Int", "ensure report > 0 else \"some\"");
+    let turns = vec![Says("Six were sold.".into()), Says("6".into())];
+    let (got, told, _) = play(&p, "number", turns);
+    assert_eq!(done(&got), json!(6));
+    assert_eq!(told.len(), 2);
+}
+
+/// What it has found by its last turn is handed in, where it was looking on
+/// until the attempt was thrown away.
+#[test]
+fn on_its_last_turn_an_agent_is_told_so() {
+    let p = within(3, "", "Text", CHECK);
+    let found = "Two sold on both days, the third is not known.";
+    let last = "This is your last turn: hand in the result with `submit` now";
+    for (name, end) in [
+        ("last", HandsIn(json!(found))),
+        ("last-said", Says(found.into())),
+    ] {
+        let (got, told, all) = play(&p, name, vec![Looks(1), Looks(2), end]);
+        assert_eq!(done(&got), json!(found));
+        assert!(told[1].starts_with("[results] day 1"), "{}", told[1]);
+        assert!(told[2].starts_with(last), "{}", told[2]);
+        assert!(of(&all, "task.attempt_failed").is_empty());
+    }
+    // Not while a tool it requires has not answered: that comes first.
+    let p = within(2, "", "Text", &format!("requires: [sales]\n    {CHECK}"));
+    let (_, told, _) = play(&p, "last-owed", vec![Says("Hm.".into()), Looks(1)]);
+    assert!(!told[1].contains("last turn"), "{}", told[1]);
 }

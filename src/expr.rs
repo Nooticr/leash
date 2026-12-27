@@ -4,6 +4,8 @@
 
 use crate::ast::*;
 use crate::host::Host;
+use crate::money::Money;
+use crate::number::Num;
 use crate::shared::{Fields, Kept, Val};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -73,8 +75,20 @@ pub fn text(v: &Value) -> String {
         {
             m["agent"].as_str().unwrap_or_default().to_string()
         }
+        // An amount of money as a person writes it: 18.50 EUR.
+        Value::Object(m) if m.len() == 2 && m.contains_key("money") => match Money::read(v) {
+            Ok(amount) => amount.to_string(),
+            Err(_) => v.to_string(),
+        },
+        // Without the `.0` or the exponent JSON writes.
+        Value::Number(n) => crate::number::shown(n),
         other => other.to_string(),
     }
+}
+
+/// `writer("a note")`, where the agent `writer` takes nothing.
+pub(crate) fn an_agent_works(name: &str) -> String {
+    format!("agent `{name}` takes no inputs, and is not called as a function is: it works at a task, `task answer -> reply: Text {{ by: {name}  goal: \"...\"  ensure reply.len > 0 else \"it says something\" }}`")
 }
 
 /// The value an agent named in an expression makes: named alone, the agent
@@ -98,6 +112,9 @@ fn agent_made(
         {
             return Ok(Val::from(v));
         }
+    }
+    if decl.params.is_empty() && !args.is_empty() {
+        return Err(an_agent_works(&decl.name));
     }
     let what = format!("agent `{}`", decl.name);
     let ordered =
@@ -151,7 +168,10 @@ pub(crate) fn field(v: &Val, name: &str) -> Result<Val, String> {
                 return Ok(x.clone());
             }
             // What any value answers (`.to_json`), or nothing at all.
-            if name != "exists" && crate::members::call(name, &Value::Null, &[]).is_none() {
+            if name != "exists"
+                && crate::members::call(name, &Value::Null, &[]).is_none()
+                && money(v).is_none()
+            {
                 return Ok(Val::Null);
             }
         }
@@ -177,6 +197,25 @@ pub(crate) fn field(v: &Val, name: &str) -> Result<Val, String> {
     field_of(&v.out()?, name).map(Val::from)
 }
 
+/// The same, where the value may be an agent: `who.name`, `who.can`.
+pub(crate) fn field_in(v: &Val, name: &str, f: &File) -> Result<Val, String> {
+    if name == "can" || name == "name" {
+        let of = match v {
+            Val::Object(m) if m.get(name).is_none() => m.get("agent").cloned(),
+            Val::Object(_) | Val::List(_) => None,
+            _ => Some(v.clone()),
+        };
+        let of = of.and_then(|of| of.out().ok());
+        if let Some(a) = of.as_ref().and_then(Value::as_str).and_then(|n| f.agent(n)) {
+            return Ok(Val::from(match name {
+                "can" => Value::from(a.can.clone()),
+                _ => Value::from(a.name.clone()),
+            }));
+        }
+    }
+    field(v, name)
+}
+
 /// The same, of a value read whole.
 fn field_of(v: &Value, name: &str) -> Result<Value, String> {
     Ok(match (name, v) {
@@ -195,6 +234,9 @@ fn field_of(v: &Value, name: &str) -> Result<Value, String> {
         // titles of its headings (`## Risks` is "Risks").
         ("paragraphs", Value::String(s)) => {
             Value::Array(paragraphs(s).into_iter().map(Value::String).collect())
+        }
+        ("sentences", Value::String(s)) => {
+            Value::Array(sentences(s, true).into_iter().map(Value::String).collect())
         }
         ("headings", Value::String(s)) => Value::Array(
             s.lines()
@@ -224,6 +266,11 @@ fn field_of(v: &Value, name: &str) -> Result<Value, String> {
             let mut out = a.clone();
             if out.iter().all(|x| x.is_i64()) {
                 out.sort_by_key(|x| x.as_i64().unwrap_or(0));
+            } else if let Some(mut ns) = crate::number::all(&out) {
+                ns.sort_by(|x, y| x.order(y));
+                out = ns.iter().map(Num::value).collect();
+            } else if let Some(amounts) = amounts(&out) {
+                out = crate::money::sorted(amounts)?;
             } else if out.iter().all(|x| x.is_string()) {
                 out.sort_by(|x, y| x.as_str().cmp(&y.as_str()));
             }
@@ -231,6 +278,13 @@ fn field_of(v: &Value, name: &str) -> Result<Value, String> {
         }
         // The sum of an empty list is 0; one too large to hold stops the
         // run, as `+` does.
+        ("sum", Value::Array(a)) if amounts(a).is_some() => crate::money::sum(a)?,
+        ("sum", Value::Array(a)) if a.iter().any(|x| x.is_f64()) => {
+            let ns = a.iter().map(Num::read).collect::<Result<Vec<_>, _>>()?;
+            crate::number::sum(&ns)
+                .map_err(|e| format!("`.sum`: {e}"))?
+                .value()
+        }
         ("sum", Value::Array(a)) => {
             let mut total = 0i64;
             for x in a {
@@ -267,6 +321,22 @@ fn field_of(v: &Value, name: &str) -> Result<Value, String> {
 pub(crate) fn by_key(method: &str, keyed: Vec<(Val, Val)>) -> Result<Val, String> {
     use std::cmp::Ordering;
     match method {
+        "sum_by" if keyed.first().is_some_and(|(k, _)| money(k).is_some()) => {
+            let keys: Vec<Value> = keyed
+                .iter()
+                .map(|(k, _)| k.out())
+                .collect::<Result<_, _>>()?;
+            Ok(Val::from(crate::money::sum(&keys)?))
+        }
+        "sum_by" if keyed.iter().any(|(k, _)| fraction(k)) => {
+            let ns = keyed
+                .iter()
+                .map(|(k, _)| num(k))
+                .collect::<Result<Vec<_>, _>>()?;
+            crate::number::sum(&ns)
+                .map(|n| Val::from(n.value()))
+                .map_err(|e| format!("`.sum_by`: {e}"))
+        }
         "sum_by" => {
             let mut total = 0i64;
             for (k, _) in &keyed {
@@ -282,10 +352,15 @@ pub(crate) fn by_key(method: &str, keyed: Vec<(Val, Val)>) -> Result<Val, String
         _ => {
             let order = |a: &Val, b: &Val| -> Result<Ordering, String> {
                 match (a, b) {
-                    (Val::Num(_), Val::Num(_)) => {
-                        Ok(a.as_i64().unwrap_or(0).cmp(&b.as_i64().unwrap_or(0)))
-                    }
+                    (Val::Num(_), Val::Num(_)) => match (a.as_i64(), b.as_i64()) {
+                        (Some(x), Some(y)) => Ok(x.cmp(&y)),
+                        _ => Ok(num(a)?.order(&num(b)?)),
+                    },
                     (Val::Text(x), Val::Text(y)) => Ok(x.cmp(y)),
+                    _ if money(a).is_some() && money(b).is_some() => {
+                        let (x, y) = (money(a).unwrap(), money(b).unwrap());
+                        x.order(&y)
+                    }
                     _ => Err(format!(
                         "`.{method}` compares numbers or texts, and was given {a} and {b}"
                     )),
@@ -334,22 +409,30 @@ pub(crate) fn boolean(v: Val, what: &str) -> Result<bool, String> {
     }
 }
 
-fn number(v: &Val) -> Result<f64, String> {
-    v.as_f64().ok_or_else(|| format!("{v} is not a number"))
+/// The number a value is, whole or not.
+fn num(v: &Val) -> Result<Num, String> {
+    match v {
+        Val::Num(n) => Num::of(n).ok_or_else(|| format!("{n} is too large a Number")),
+        other => Err(format!("{other} is not a number")),
+    }
 }
 
-/// `30s`, `10m`, `48h`, `2d` in milliseconds.
+/// Whether a value is held as a number that is not whole.
+fn fraction(v: &Val) -> bool {
+    matches!(v, Val::Num(n) if n.is_f64())
+}
+
+/// `30s`, `10m`, `1h30m`, `2d` in milliseconds.
 pub fn duration_ms(d: &str) -> Option<i64> {
-    let digits = d.trim_end_matches(|c: char| c.is_alphabetic());
-    let n: i64 = digits.parse().ok()?;
-    let unit = match &d[digits.len()..] {
-        "s" => 1_000,
-        "m" => 60_000,
-        "h" => 3_600_000,
-        "d" => 86_400_000,
-        _ => return None,
-    };
-    n.checked_mul(unit)
+    match d.ends_with("ms") {
+        true => None,
+        false => crate::span::own(d),
+    }
+}
+
+/// The same, down to a thousandth of a second: `200ms`, for a `backoff`.
+pub fn fine_ms(d: &str) -> Option<i64> {
+    crate::span::own(d)
 }
 
 /// The names an expression reads from around it.
@@ -370,7 +453,7 @@ pub fn reads(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String>) {
         Expr::List(items) | Expr::Tuple(items) => items.iter().for_each(|x| reads(x, bound, out)),
         Expr::Check(_, args) => args.iter().for_each(|(_, x)| reads(x, bound, out)),
         // What a round or an item before left: no name read where it stands.
-        Expr::Rule(name, _) if name == PREVIOUS => {}
+        Expr::Rule(name, _) if name == PREVIOUS || name == WORK => {}
         Expr::Rule(_, args) => args.iter().for_each(|x| reads(x, bound, out)),
         Expr::Agent(r) => r.args.iter().for_each(|x| reads(x, bound, out)),
         Expr::Struct(_, items) => {
@@ -410,6 +493,16 @@ pub fn parts_read(parts: &[Part], bound: &mut Vec<String>, out: &mut Vec<String>
             reads(x, bound, out);
         }
     }
+}
+
+/// The tools that `check ...` calls in the expression, each time it does.
+pub fn checks_in(e: &Expr) -> Vec<&str> {
+    let own = match e {
+        Expr::Check(tool, _) => Some(tool.as_str()),
+        _ => None,
+    };
+    let within = e.inner().into_iter().flat_map(|(x, _)| checks_in(x));
+    own.into_iter().chain(within).collect()
 }
 
 /// Does the expression call a tool (`check ...`)?
@@ -621,12 +714,23 @@ pub(crate) fn built_in(name: &str, given: Vec<Val>, file: &File) -> Result<Val, 
             } else {
                 "path"
             };
-            let args = serde_json::json!({ key: given[0].clone() });
+            let mut args = serde_json::json!({ key: given[0].clone() });
+            if let Some(more) = given.get(1) {
+                let key = if name == "sheet" { "sheet" } else { "letters" };
+                args[key] = more.clone();
+            }
+            // Whole, however long: the program reads it, not a model.
+            let _whole = crate::amount::Whole::when(true);
             crate::files::call(tool, &args, file.root.as_deref(), false)
                 .unwrap_or_else(|| Err(format!("no file tool `{tool}`")))
                 .map_err(|e| format!("`{name}`: {e}"))?
         }
-        None if matches!(name, "from_csv" | "from_json") => from_text(name, &given, file)?,
+        None if matches!(name, "from_csv" | "from_json" | "from_xml") => {
+            from_text(name, &given, file)?
+        }
+        None if matches!(name, "above" | "under") => {
+            crate::staff::answers_to(file, name, given[0].as_str().unwrap_or(""))?
+        }
         None => crate::math::call(name, &given)?,
     }))
 }
@@ -657,8 +761,9 @@ pub(crate) fn record_made(
     // hands in.
     if let Some(decl) = file.type_decl(name) {
         for (field, ty) in &decl.fields {
-            let chosen = matches!(ty, Type::Named(n)
-                if file.type_decl(n).is_some_and(|d| !d.choices.is_empty()));
+            let chosen = matches!(ty.solid(), Type::Named(n)
+                if file.type_decl(n).is_some_and(|d| !d.choices.is_empty()))
+                || file.narrows(ty);
             if let (true, Some(v)) = (chosen, m.get(field)) {
                 crate::shared::conform(v, ty, file)
                     .map_err(|why| format!("{name}.{field}: {why}"))?;
@@ -666,15 +771,35 @@ pub(crate) fn record_made(
         }
     }
     // A spread may carry fields the type does not have: keep the type's.
-    Ok(match file.type_decl(name) {
-        Some(decl) => Val::object(
-            decl.fields
-                .iter()
-                .filter_map(|(f, _)| m.get(f).map(|v| (f.clone(), v.clone())))
-                .collect(),
-        ),
-        None => Val::object(m),
-    })
+    let Some(decl) = file.type_decl(name) else {
+        return Ok(Val::object(m));
+    };
+    let its = |f: &str| match m.get(f) {
+        Some(v) => Some(v.clone()),
+        None => decl.held.usually(f).map(|v| Val::from(v.clone())),
+    };
+    let made = Val::object(
+        (decl.fields.iter())
+            .filter_map(|(f, _)| its(f).map(|v| (f.clone(), v)))
+            .collect(),
+    );
+    // And to what its type says its fields must meet.
+    if decl.asks() {
+        if let Value::Object(of) = made.out()? {
+            if let Some(why) = unmet(decl, &of, file).into_iter().next() {
+                return Err(format!("{name}: {why}"));
+            }
+        }
+    }
+    Ok(made)
+}
+
+/// A text put after another. Apart from `binary`, whose own part is counting.
+#[inline(never)]
+fn joined(a: &Val, b: &Val) -> Result<Val, String> {
+    let (x, y) = (a.text()?, b.text()?);
+    crate::shared::room_for(x.len() + y.len())?;
+    Ok(Val::from([x, y].concat()))
 }
 
 /// `a + b`, `a == b`, `a < b`: two values worked out and put together by an
@@ -690,6 +815,9 @@ pub(crate) fn binary(
     around: &Around,
     locals: &Locals,
 ) -> Result<Val, String> {
+    if op.starts_with(crate::span::MARK) {
+        return crate::span::worked(op, &a.out()?, &b.out()?).map(Val::from);
+    }
     // Asked outright whether there is a value: `note == none`.
     let asks_none = |x: &Expr| match x {
         Expr::Lit(Value::Null) => true,
@@ -700,26 +828,38 @@ pub(crate) fn binary(
         let none = a.is_null() && b.is_null();
         return Ok(Val::Bool(if op == "==" { none } else { !none }));
     }
+    if op != "==" && op != "!=" && (matches!(a, Val::Object(_)) || matches!(b, Val::Object(_))) {
+        if let Some(made) = of_money(op, &a, &b) {
+            return made;
+        }
+    }
     Ok(match op {
         // Two values that do not exist are not "equal": a misspelt
         // field on both sides must not make a check pass.
         "==" | "!=" if a.is_null() || b.is_null() => {
             return Err(
-                "one side of the comparison has no value (a field that does not exist?)".into(),
+                "one side of the comparison has no value (a field that does not exist? one that is none? `x.f == none` asks for that, and `(x.f ?? \"\")` says what stands for it)"
+                    .into(),
             )
         }
         "==" => Val::Bool(crate::shared::same(&a, &b, around.env.file)),
         "!=" => Val::Bool(!crate::shared::same(&a, &b, around.env.file)),
+        // `[first, ...others]`.
+        "++" => match (&a, &b) {
+            (Val::List(x), Val::List(y)) => Val::List(x.and(y)),
+            _ => return Err(format!("`...` takes a list, not {b}")),
+        },
         "+" => match (&a, &b) {
             (Val::Num(_), Val::Num(_)) => counted(op, &a, &b)?,
             // Two lists put end to end.
             (Val::List(x), Val::List(y)) => Val::List(x.and(y)),
-            (Val::Text(_), _) | (_, Val::Text(_)) => {
-                let (x, y) = (a.text()?, b.text()?);
-                Val::from([x, y].concat())
-            }
+            (Val::Text(_), _) | (_, Val::Text(_)) => joined(&a, &b)?,
             _ => counted(op, &a, &b)?,
         },
+        // One of them a `Number`, as the types say (`DIVIDED`) or as it is
+        // held: `7.0 / 2` is 3.5.
+        "/." | "%." => divided(op, &a, &b)?,
+        "/" | "%" if fraction(&a) || fraction(&b) => divided(op, &a, &b)?,
         // Whole numbers: `7 / 2` is 3, and `7 % 2` is what is left, 1.
         "/" | "%" => {
             let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) else {
@@ -739,15 +879,18 @@ pub(crate) fn binary(
         }
         "-" | "*" => counted(op, &a, &b)?,
         _ => {
-            let (x, y) = (
-                number(&a).map_err(|m| format!("cannot compare: {m}"))?,
-                number(&b).map_err(|m| format!("cannot compare: {m}"))?,
-            );
+            let order = match (a.as_i64(), b.as_i64()) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                _ => {
+                    let read = |v: &Val| num(v).map_err(|m| format!("cannot compare: {m}"));
+                    read(&a)?.order(&read(&b)?)
+                }
+            };
             Val::Bool(match op {
-                ">=" => x >= y,
-                "<=" => x <= y,
-                ">" => x > y,
-                _ => x < y,
+                ">=" => order.is_ge(),
+                "<=" => order.is_le(),
+                ">" => order.is_gt(),
+                _ => order.is_lt(),
             })
         }
     })
@@ -764,19 +907,100 @@ fn counted(op: &str, a: &Val, b: &Val) -> Result<Val, String> {
         .map(Val::from)
         .ok_or_else(|| format!("{x} {op} {y} is too large a number"));
     }
-    let (x, y) = (number(a)?, number(b)?);
-    Ok(Val::from(match op {
-        "+" => x + y,
-        "-" => x - y,
-        _ => x * y,
-    }))
+    let (x, y) = (num(a)?, num(b)?);
+    match op {
+        "+" => x.plus(&y),
+        "-" => x.minus(&y),
+        _ => x.times(&y),
+    }
+    .map(|n| Val::from(n.value()))
+    .map_err(|e| format!("{x} {op} {y}: {e}"))
+}
+
+/// `a / b` and `a % b` where one of them is a `Number`: worked out in
+/// decimal, never cut to a whole number.
+fn divided(op: &str, a: &Val, b: &Val) -> Result<Val, String> {
+    let (x, y) = (num(a)?, num(b)?);
+    let made = if op.starts_with('/') {
+        x.over(&y)
+    } else {
+        x.left_by(&y)
+    };
+    made.map(|n| Val::from(n.value()))
+}
+
+/// A division as it is written once the types have said that one side is a
+/// `Number`: 3 is held as a whole number is, and `3 / 2` would be 1.
+pub(crate) fn as_numbers(op: &'static str) -> &'static str {
+    match op {
+        "/" => "/.",
+        "%" => "%.",
+        other => other,
+    }
+}
+
+/// The amount of money a value is, if it is one.
+pub(crate) fn money(v: &Val) -> Option<Money> {
+    let Val::Object(o) = v else { return None };
+    if o.len() != 2 || o.get("money").is_none() {
+        return None;
+    }
+    Money::read(&v.out().ok()?).ok()
+}
+
+/// The amounts a list holds, when it holds nothing else and is not empty.
+fn amounts(items: &[Value]) -> Option<Vec<Money>> {
+    if !items.first()?.is_object() {
+        return None;
+    }
+    items.iter().map(|x| Money::read(x).ok()).collect()
+}
+
+/// An operator with an amount of money on one side: None where neither is
+/// one, and the operator means what it means for any other value.
+fn of_money(op: &str, a: &Val, b: &Val) -> Option<Result<Val, String>> {
+    use std::cmp::Ordering::*;
+    let made = |m: Result<Money, String>| m.map(|m| Val::from(m.value()));
+    Some(match (op, money(a), money(b)) {
+        (_, None, None) => return None,
+        ("+", Some(x), Some(y)) => made(x.plus(&y)),
+        ("-", Some(x), Some(y)) => made(x.minus(&y)),
+        (">" | "<" | ">=" | "<=", Some(x), Some(y)) => x.order(&y).map(|o| {
+            Val::Bool(match op {
+                ">" => o == Greater,
+                "<" => o == Less,
+                ">=" => o != Less,
+                _ => o != Greater,
+            })
+        }),
+        ("*", Some(m), None) if b.as_i64().is_some() => made(m.by(b.as_i64().unwrap_or(0))),
+        ("*", None, Some(m)) if a.as_i64().is_some() => made(m.by(a.as_i64().unwrap_or(0))),
+        // At a rate: to the nearest of the currency's smallest unit.
+        ("*", Some(m), None) if fraction(b) => made(num(b).and_then(|n| m.at(&n, &m.currency))),
+        ("*", None, Some(m)) if fraction(a) => made(num(a).and_then(|n| m.at(&n, &m.currency))),
+        // Written into a text beside it, as anything else is.
+        ("+", ..) if matches!(a, Val::Text(_)) || matches!(b, Val::Text(_)) => return None,
+        _ => Err(format!(
+            "`{op}` of {} and {}: an amount of money goes with another amount in its currency",
+            a.text().unwrap_or_default(),
+            b.text().unwrap_or_default()
+        )),
+    })
 }
 
 /// `-x`.
 pub(crate) fn negated(v: Val) -> Result<Val, String> {
+    if let Some(m) = money(&v) {
+        return Ok(Val::from(m.by(-1)?.value()));
+    }
+    // The types let no other text come here.
+    if let Val::Text(t) = &v {
+        let ms = crate::span::read(t).ok_or_else(|| crate::span::wrong(t))?;
+        return Ok(Val::from(crate::span::shown(-ms)));
+    }
     Ok(match v.as_i64() {
-        Some(i) => Val::from(-i),
-        None => Val::from(-number(&v)?),
+        Some(i) => Val::from(i.checked_neg().ok_or("the number is too large")?),
+        None => Val::from(num(&v)?.negated().value()),
     })
 }
 
@@ -834,6 +1058,13 @@ pub(crate) fn eval_native(
             [Expr::Var(n)] => around.get(&previous_key(n), locals).unwrap_or(Val::Null),
             _ => return Err("`previous` takes one name".into()),
         },
+        Expr::Rule(name, args) if name == WORK => match args.as_slice() {
+            // A task that never began did nothing.
+            [Expr::Var(n)] => around
+                .get(&work_key(n), locals)
+                .unwrap_or_else(|| Val::from(crate::work::read(&[]))),
+            _ => return Err("`work` takes the name of one task".into()),
+        },
         Expr::Agent(r) => {
             let decl = file
                 .agent(&r.name)
@@ -873,10 +1104,13 @@ pub(crate) fn eval_native(
                 );
             }
             let full = file.full_tool(tool).unwrap_or_else(|| tool.clone());
-            let args = Value::Object(obj);
             // The engine's own call is held to the tool's contract like an
             // agent's: what it takes, and what it answers.
             let contract = file.contract(&full);
+            if let Some(c) = contract {
+                with_defaults(&mut obj, c, file);
+            }
+            let args = Value::Object(obj);
             if let Some(c) = contract {
                 conform_args(&args, c, file)
                     .map_err(|why| format!("`check {tool}` was not made: {why}"))?;
@@ -887,8 +1121,8 @@ pub(crate) fn eval_native(
             Val::from(match contract.and_then(|c| c.output.as_ref()) {
                 Some(ty) => conform_answer(&answer, ty, file).map_err(|why| {
                     format!(
-                        "`check {tool}`: what it answered is not a {}: {why}",
-                        type_name(ty)
+                        "`check {tool}`: what it answered is not {}: {why}",
+                        a_type(ty)
                     )
                 })?,
                 None => answer,
@@ -910,11 +1144,50 @@ pub(crate) fn missing(v: &Val) -> bool {
     }
 }
 
+/// `order.jq(r"map(select(.qty > $least))", least: 3)`: the program, then the
+/// names and what each holds.
+fn play_jq(asked: &str, of: &Val, given: &[Val]) -> Result<Val, String> {
+    let text = given.first().and_then(Val::as_str).unwrap_or_default();
+    let mut named = vec![];
+    if let Some(Val::List(all)) = given.get(1) {
+        for pair in all.iter() {
+            if let Val::List(pair) = pair {
+                let name = pair.get(0).and_then(Val::as_str).unwrap_or_default();
+                let value = pair.get(1).cloned().unwrap_or(Val::Null);
+                named.push((name.to_string(), value));
+            }
+        }
+    }
+    match asked {
+        "jq" => crate::jq::one(text, of, &named),
+        _ => crate::jq::all(text, of, &named),
+    }
+}
+
 /// What a method of the language gives, asked of a value and given others.
 /// Those that are given `x => …` are in `each`, and `.or` in the stack,
 /// which works out its value only where it is needed.
 pub(crate) fn method(recv: Val, name: &str, given: Vec<Val>, file: &File) -> Result<Val, String> {
+    match name {
+        crate::span::WRITTEN => return Ok(recv),
+        crate::span::MS => return Ok(Val::from(crate::span::ms(&recv.out()?)?.max(0))),
+        _ => {}
+    }
+    // `waits.sum`, once the types said it is a list of durations.
+    if let (Some(name), Val::List(_)) = (name.strip_prefix(crate::span::MARK), &recv) {
+        let args = given.iter().map(Val::out).collect::<Result<Vec<_>, _>>()?;
+        return crate::span::of_list(name, &recv.out()?, &args).map(Val::from);
+    }
     // `m.keys`, once the types said `m` is a map.
+    // (A `null` that stands in a list from outside is a `Json` too, whose
+    // kind is "none" and which holds nothing.)
+    if let Some(asked) = name.strip_prefix(crate::json::MARK) {
+        if crate::json::JQ.contains(&asked) {
+            return play_jq(asked, &recv, &given);
+        }
+        let args = given.iter().map(Val::out).collect::<Result<Vec<_>, _>>()?;
+        return crate::json::call(asked, &recv.out()?, &args).map(Val::from);
+    }
     if let Some(bare) = name.strip_prefix(crate::maps::MARK) {
         return match &recv {
             Val::Object(m) => {
@@ -968,21 +1241,35 @@ pub(crate) fn method(recv: Val, name: &str, given: Vec<Val>, file: &File) -> Res
         ("replace", [from, to]) => {
             let (from, to) = (from.text()?, to.text()?);
             match &recv {
-                Val::Text(s) if !from.is_empty() => Val::from(s.replace(&*from, &to)),
+                Val::Text(s) if !from.is_empty() => {
+                    if to.len() > from.len() {
+                        let more = s.matches(&*from).count().saturating_mul(to.len());
+                        crate::shared::room_for(more.saturating_add(s.len()))?;
+                    }
+                    Val::from(s.replace(&*from, &to))
+                }
                 Val::Text(_) => recv,
                 _ => return Err("`.replace` needs a text".into()),
             }
         }
         // A long text in pieces of at most so many words, cut between
         // paragraphs where it can be.
-        ("pieces", [n]) => {
+        ("pieces", [n, again @ ..]) if again.len() < 2 => {
             let n = n.as_i64().unwrap_or(0);
             if n < 1 {
                 return Err("`.pieces` takes how many words a piece may hold: at least 1".into());
             }
+            let again = again.first().map_or(0, |a| a.as_i64().unwrap_or(-1));
+            if again < 0 || again >= n {
+                return Err(format!(
+                    "`.pieces({n}, {again})`: the words said again from the piece before are fewer than the {n} a piece may hold, and not below 0"
+                ));
+            }
+            let (n, again) = (n as usize, again as usize);
             match &recv {
                 Val::Text(s) => {
-                    Val::List(pieces(s, n as usize).into_iter().map(Val::from).collect())
+                    let cut = pieces(s, n - again);
+                    Val::List(said_again(cut, again).into_iter().map(Val::from).collect())
                 }
                 _ => return Err("`.pieces` needs a text".into()),
             }
@@ -1015,6 +1302,9 @@ pub(crate) fn method(recv: Val, name: &str, given: Vec<Val>, file: &File) -> Res
             let sep = sep.text()?;
             match &recv {
                 Val::List(items) => {
+                    let glue = items.len().saturating_mul(sep.len());
+                    let all = usize::try_from(recv.room()).unwrap_or(usize::MAX);
+                    crate::shared::room_for(all.saturating_add(glue))?;
                     let texts: Vec<_> = items.iter().map(Val::text).collect::<Result<_, _>>()?;
                     Val::from(texts.join(&*sep))
                 }
@@ -1055,6 +1345,12 @@ pub(crate) fn method(recv: Val, name: &str, given: Vec<Val>, file: &File) -> Res
                         if let (Some(from @ 1..), Some(n)) = (from.as_i64(), n.as_i64()) {
                             let most = n.max(0) as usize;
                             return Ok(Val::List(items.part(from as usize - 1, most)));
+                        }
+                    }
+                    ("take_last", [n]) => {
+                        if let Some(n) = n.as_i64() {
+                            let most = (n.max(0) as usize).min(items.len());
+                            return Ok(Val::List(items.part(items.len() - most, most)));
                         }
                     }
                     _ => {}
@@ -1129,13 +1425,21 @@ pub(crate) fn brief(v: &Val) -> String {
 /// whether the type is one of them.)
 pub fn from_cell(_: &Type, cell: &str, ty: &Type, f: &File) -> Option<Result<Value, String>> {
     let c = cell.trim();
-    Some(match ty {
+    Some(match f.under(ty) {
         Type::Optional(inner) if c.is_empty() => {
             from_cell(&Type::Text, "", inner, f)?.ok()?;
             Ok(Value::Null)
         }
         Type::Optional(inner) => return from_cell(&Type::Text, c, inner, f),
         Type::Text | Type::Url => Ok(Value::String(cell.to_string())),
+        Type::Duration => {
+            let it = Value::from(c);
+            crate::span::ms(&it).map(|_| it)
+        }
+        Type::Money => Money::parse(c).map(|m| m.value()),
+        Type::Number => Num::parse(c)
+            .map(|n| n.value())
+            .ok_or_else(|| format!("`{c}` is not a number")),
         Type::Int => c
             .parse::<i64>()
             .map(Value::from)
@@ -1153,20 +1457,57 @@ pub fn from_cell(_: &Type, cell: &str, ty: &Type, f: &File) -> Option<Result<Val
     })
 }
 
-/// `T.from_csv(text)` and `T.from_json(text)`.
+/// The type a list is of, where a value is read as `List<T>`.
+pub(crate) fn listed(t: &str) -> Option<&str> {
+    t.strip_prefix("List<")?.strip_suffix('>')
+}
+
+/// `T.from_csv(text)`, `T.from_json(text)` and `T.from_xml(text)`.
 fn from_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
+    read_text(how, given, f).map_err(|m| crate::failure::coded(crate::failure::WRONG_TYPE, m))
+}
+
+fn read_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
     let t = given[0].as_str().unwrap_or("");
     let text = given.get(1).and_then(Value::as_str).unwrap_or("");
-    let ty = Type::Named(t.to_string());
+    if t == "Json" && how == "from_xml" && f.type_decl(t).is_none() {
+        return crate::xml::values::of_type(text, &Type::Json, f)
+            .map_err(|e| format!("`Json.from_xml`: {e}"));
+    }
+    // A text that writes a document of any shape.
+    if t == "Json" && how == "from_json" && f.type_decl(t).is_none() {
+        let v = serde_json::from_str(text)
+            .map_err(|e| format!("`Json.from_json`: the text is not JSON: {e}"))?;
+        if matches!(v, Value::Null) {
+            return Err("`Json.from_json`: the text says `null`, which is none".into());
+        }
+        return Ok(v);
+    }
+    let of = listed(t);
+    let ty = Type::Named(of.unwrap_or(t).to_string());
     let decl = f
-        .type_decl(t)
+        .type_decl(of.unwrap_or(t))
         .ok_or_else(|| format!("type `{t}` is not declared"))?;
+    let ty = match of {
+        Some(_) => Type::List(Box::new(ty)),
+        None => ty,
+    };
+    if how == "from_xml" {
+        return crate::xml::values::of_type(text, &ty, f)
+            .map_err(|e| format!("`{t}.from_xml`: {e}"));
+    }
     if how == "from_json" {
-        let v: Value = serde_json::from_str(text)
-            .map_err(|e| format!("`{t}.from_json`: the text is not JSON: {e}"))?;
+        let v: Value = match given.get(1) {
+            // A `Json` is read already.
+            Some(v) if !v.is_string() => v.clone(),
+            _ => serde_json::from_str(text)
+                .map_err(|e| format!("`{t}.from_json`: the text is not JSON: {e}"))?,
+        };
+        let v = whole(v, &ty, f);
         conform(&v, &ty, f).map_err(|e| format!("`{t}.from_json`: {e}"))?;
         return Ok(v);
     }
+    let (sep, _) = crate::math::csv_parts(text);
     let rows = crate::math::csv(text);
     let Some((header, body)) = rows.split_first() else {
         return Ok(Value::Array(vec![]));
@@ -1178,6 +1519,14 @@ fn from_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
         let mut obj = Map::new();
         for (field, fty) in &decl.fields {
             let at = columns.iter().position(|c| *c == key(field));
+            // No such column, or a cell with nothing in it where a text with
+            // nothing in it would be no value: what the field is by itself.
+            let blank = |i: usize| row.get(i).is_none_or(|c| c.trim().is_empty());
+            let says = at.is_some_and(|i| *f.solid(fty) == Type::Text || !blank(i));
+            if let (false, Some(usual)) = (says, decl.held.usually(field)) {
+                obj.insert(field.clone(), usual.clone());
+                continue;
+            }
             let cell = match at {
                 Some(i) => row.get(i).map(String::as_str).unwrap_or(""),
                 None if matches!(fty, Type::Optional(_)) => "",
@@ -1188,7 +1537,19 @@ fn from_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
                     ))
                 }
             };
-            let v = from_cell(&Type::Text, cell, fty, f)
+            // `12,50`, where the comma is in the numbers and not between them.
+            let of = match fty {
+                Type::Optional(t) => t,
+                t => t,
+            };
+            let point =
+                sep == ';' && *f.under(of) == Type::Number && cell.matches(',').count() == 1;
+            let told = if point {
+                cell.replace(',', ".")
+            } else {
+                cell.to_string()
+            };
+            let v = from_cell(&Type::Text, &told, fty, f)
                 .unwrap_or_else(|| Err(format!("a column gives no {}", type_name(fty))))
                 .map_err(|e| format!("`{t}.from_csv`, row {}, `{field}`: {e}", n + 1))?;
             obj.insert(field.clone(), v);
@@ -1201,11 +1562,35 @@ fn from_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
 }
 
 pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
+    held_to(v, t, f).map_err(|m| crate::failure::coded(crate::failure::WRONG_TYPE, m))
+}
+
+fn held_to(v: &Value, t: &Type, f: &File) -> Result<(), String> {
     let ok = match t {
         Type::Text => v.is_string(),
         Type::Int => v.is_i64() || v.is_u64(),
         Type::Bool | Type::Approval => v.is_boolean(),
         Type::Agent => return agent_given(v, f).map(|_| ()),
+        Type::Money => return Money::read(v).map(|_| ()),
+        Type::Duration if v.is_string() => return crate::span::ms(v).map(|_| ()),
+        Type::Duration if v.is_number() => {
+            return Err(format!(
+                "{v} has no unit: a duration is written `{v}s`, `{v}m`, `1h30m` or `PT90S`"
+            ))
+        }
+        Type::Duration => false,
+        // What is wrong is said without it.
+        Type::Secret => {
+            return match v.as_str() {
+                Some(s) if !s.trim().is_empty() => Ok(()),
+                _ => Err("a Secret is a text, and no empty one".into()),
+            }
+        }
+        Type::Json => !v.is_null(),
+        Type::Number if v.is_number() => {
+            return Num::read(v).and_then(|n| n.plus(&Num::ZERO)).map(|_| ())
+        }
+        Type::Number => false,
         // An address has no space and no line break in it: a "URL" followed
         // by a paragraph is a paragraph.
         Type::Url => v.as_str().is_some_and(|s| {
@@ -1234,7 +1619,8 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
                 return Err(format!("expected a list, got {}", short(v, 40)));
             };
             for (i, it) in items.iter().enumerate() {
-                conform(it, inner, f).map_err(|m| format!("item {i}: {m}"))?;
+                // (The first is 1, as in `.at(1)`.)
+                held_to(it, inner, f).map_err(|m| format!("item {}: {m}", i + 1))?;
             }
             true
         }
@@ -1242,7 +1628,7 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
             return if v.is_null() {
                 Ok(())
             } else {
-                conform(v, inner, f)
+                held_to(v, inner, f)
             }
         }
         Type::Map(inner) => {
@@ -1253,7 +1639,7 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
                 ));
             };
             for (k, x) in m {
-                conform(x, inner, f).map_err(|e| format!("key {k:?}: {e}"))?;
+                held_to(x, inner, f).map_err(|e| format!("key {k:?}: {e}"))?;
             }
             true
         }
@@ -1272,7 +1658,7 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
                 }
             };
             for (i, (it, ty)) in items.iter().zip(parts).enumerate() {
-                conform(it, ty, f).map_err(|m| format!("part {i}: {m}"))?;
+                held_to(it, ty, f).map_err(|m| format!("part {i}: {m}"))?;
             }
             true
         }
@@ -1280,6 +1666,14 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
             let Some(decl) = f.type_decl(name) else {
                 return Ok(());
             };
+            if let Some(is) = &decl.held.is {
+                held_to(v, is, f).map_err(|e| format!("{name}: {e}"))?;
+                let of = Map::from_iter([(crate::ast::Held::IT.to_string(), v.clone())]);
+                return match unmet(decl, &of, f).into_iter().next() {
+                    Some(why) => Err(format!("{name}: {why}")),
+                    None => Ok(()),
+                };
+            }
             if !decl.variants.is_empty() {
                 let tags: Vec<String> = decl.variants.iter().map(|x| x.tag().to_string()).collect();
                 let Some(shape) = f.variant_of(decl, v) else {
@@ -1291,7 +1685,7 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
                 };
                 for (field, ty) in &shape.fields {
                     match v.get(field) {
-                        Some(x) => conform(x, ty, f)
+                        Some(x) => held_to(x, ty, f)
                             .map_err(|e| format!("{}.{field}: {e}", shape.tag()))?,
                         None if matches!(ty, Type::Optional(_)) => {}
                         None => return Err(format!("this {} has no `{field}`", shape.tag())),
@@ -1314,19 +1708,48 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
             };
             for (field, ty) in &decl.fields {
                 match m.get(field) {
-                    Some(x) => conform(x, ty, f).map_err(|e| format!("{name}.{field}: {e}"))?,
+                    Some(x) => held_to(x, ty, f).map_err(|e| format!("{name}.{field}: {e}"))?,
                     None if matches!(ty, Type::Optional(_)) => {}
                     None => return Err(format!("{name} has no `{field}`")),
                 }
+            }
+            // What could not be sent is known here, and in a test, and not
+            // only once somebody asks for the page.
+            if name == crate::endpoint::REPLY {
+                crate::endpoint::may_be_sent(v)?;
+            }
+            if let Some(why) = unmet(decl, m, f).into_iter().next() {
+                return Err(format!("{name}: {why}"));
             }
             true
         }
     };
     if ok {
-        Ok(())
-    } else {
-        Err(format!("expected {}, got {}", type_name(t), short(v, 40)))
+        return Ok(());
     }
+    let got = short(v, 40);
+    let endings = match t {
+        Type::Audio => Some(&crate::media::AUDIO[..]),
+        Type::Image => Some(&crate::media::IMAGE[..]),
+        Type::Video => Some(&crate::seen::VIDEO[..]),
+        Type::Document => Some(&crate::seen::DOCUMENT[..]),
+        Type::Model3D => Some(&crate::seen::MODEL3D[..]),
+        _ => None,
+    };
+    Err(match v {
+        Value::String(_) if endings.is_some() => format!(
+            "expected {}, a file whose name ends as one does (.{}), got {got}",
+            type_name(t),
+            endings.unwrap_or_default().join(", .")
+        ),
+        // `12` written as a text looks like the number that was wanted.
+        Value::String(_) if matches!(t, Type::Int | Type::Number | Type::Bool) => {
+            format!("expected {}, got the text \"{got}\"", type_name(t))
+        }
+        // (`1.5` as it was written.)
+        Value::Number(_) => format!("expected {}, got {v}", type_name(t)),
+        _ => format!("expected {}, got {got}", type_name(t)),
+    })
 }
 
 /// What of a value does not have the form of a type: each field missing or
@@ -1338,18 +1761,25 @@ pub fn misfits(v: &Value, t: &Type, f: &File) -> Vec<String> {
     };
     let found = match (t, v) {
         (Type::Named(name), Value::Object(m)) => match f.type_decl(name) {
-            Some(d) if d.variants.is_empty() && d.choices.is_empty() => d
-                .fields
-                .iter()
-                .flat_map(|(field, ty)| match m.get(field) {
-                    Some(x) => misfits(x, ty, f)
-                        .into_iter()
-                        .map(|e| format!("{name}.{field}: {e}"))
+            Some(d) if d.variants.is_empty() && d.choices.is_empty() => {
+                let of: Vec<String> = (d.fields.iter())
+                    .flat_map(|(field, ty)| match m.get(field) {
+                        Some(x) => misfits(x, ty, f)
+                            .into_iter()
+                            .map(|e| format!("{name}.{field}: {e}"))
+                            .collect(),
+                        None if matches!(ty, Type::Optional(_)) => vec![],
+                        None => vec![format!("{name} has no `{field}`")],
+                    })
+                    .collect();
+                // What it must hold to is asked of a whole one.
+                match of.is_empty() {
+                    true => (unmet(d, m, f).into_iter())
+                        .map(|why| format!("{name}: {why}"))
                         .collect(),
-                    None if matches!(ty, Type::Optional(_)) => vec![],
-                    None => vec![format!("{name} has no `{field}`")],
-                })
-                .collect(),
+                    false => of,
+                }
+            }
             _ => vec![],
         },
         (Type::List(inner), Value::Array(items)) => items
@@ -1358,7 +1788,7 @@ pub fn misfits(v: &Value, t: &Type, f: &File) -> Vec<String> {
             .flat_map(|(i, x)| {
                 misfits(x, inner, f)
                     .into_iter()
-                    .map(move |e| format!("item {i}: {e}"))
+                    .map(move |e| format!("item {}: {e}", i + 1))
             })
             .collect(),
         (Type::Optional(inner), v) => misfits(v, inner, f),
@@ -1420,7 +1850,7 @@ pub fn read_as(v: &Value, t: &Type, f: &File) -> Option<Value> {
     if conform(v, t, f).is_ok() {
         return None;
     }
-    let now = read_in(v, t, f);
+    let now = read_in(&whole(v.clone(), t, f), t, f);
     conform(&now, t, f).is_ok().then_some(now)
 }
 
@@ -1470,7 +1900,9 @@ fn read_in(v: &Value, t: &Type, f: &File) -> Value {
                     v.clone()
                 }
             }
-            _ => from_parts(s, t, f).unwrap_or_else(|| v.clone()),
+            _ => by_name(s.trim(), t, f)
+                .or_else(|| from_parts(s, t, f))
+                .unwrap_or_else(|| v.clone()),
         },
         (Type::List(inner), Value::Array(items)) => {
             Value::Array(items.iter().map(|x| read_in(x, inner, f)).collect())
@@ -1491,8 +1923,17 @@ fn read_in(v: &Value, t: &Type, f: &File) -> Value {
     }
 }
 
+/// A shape of an enum that has no parts, given by its name alone: `Accept`.
+fn by_name(name: &str, t: &Type, f: &File) -> Option<Value> {
+    let Type::Named(of) = t else { return None };
+    let its = f.type_decl(of)?.variants.iter().find(|x| x.tag() == name)?;
+    its.fields
+        .is_empty()
+        .then(|| serde_json::json!({"is": name}))
+}
+
 /// The fields of a record type; `None` for any other.
-fn fields_of<'f>(t: &Type, f: &'f File) -> Option<&'f [(String, Type)]> {
+pub(crate) fn fields_of<'f>(t: &Type, f: &'f File) -> Option<&'f [(String, Type)]> {
     let Type::Named(name) = t else { return None };
     let d = f.type_decl(name)?;
     (d.variants.is_empty() && d.choices.is_empty() && !d.fields.is_empty())
@@ -1614,7 +2055,21 @@ pub fn texts(
     out: &mut Vec<(Vec<String>, String)>,
 ) {
     match (t, v) {
-        (Type::Text, Value::String(s)) => out.push((at.clone(), s.clone())),
+        (Type::Text | Type::Json, Value::String(s)) => out.push((at.clone(), s.clone())),
+        (Type::Json, Value::Array(items)) => {
+            for (i, it) in items.iter().enumerate() {
+                at.push(i.to_string());
+                texts(it, t, f, at, out);
+                at.pop();
+            }
+        }
+        (Type::Json, Value::Object(m)) => {
+            for (k, x) in m {
+                at.push(k.clone());
+                texts(x, t, f, at, out);
+                at.pop();
+            }
+        }
         (Type::List(inner), Value::Array(items)) => {
             for (i, it) in items.iter().enumerate() {
                 at.push(i.to_string());
@@ -1637,6 +2092,9 @@ pub fn texts(
                 texts(x, inner, f, at, out);
                 at.pop();
             }
+        }
+        (Type::Named(_), v) if !matches!(f.under(t), Type::Named(_)) => {
+            texts(v, f.under(t), f, at, out)
         }
         (Type::Named(name), v) => {
             let Some(decl) = f.type_decl(name) else {
@@ -1701,8 +2159,15 @@ pub fn bare(s: &str) -> String {
 /// words and the program's arguments, whatever its server says of it.
 pub fn contract_schema(t: &crate::ast::ApiTool, f: &File) -> Value {
     let mut props = Map::new();
-    for (name, ty) in &t.inputs {
-        props.insert(name.clone(), schema(ty, f));
+    for (name, ty) in t.inputs.iter().filter(|(n, _)| !t.own.contains(n)) {
+        let mut s = schema(ty, f);
+        if let Some((_, d)) = t.about.iter().find(|(n, _)| n == name) {
+            describe(&mut s, d);
+        }
+        if let (Some(v), Some(o)) = (default_of(t, name, f), s.as_object_mut()) {
+            o.insert("default".into(), v);
+        }
+        props.insert(name.clone(), s);
     }
     let names: Vec<&String> = t
         .inputs
@@ -1713,13 +2178,73 @@ pub fn contract_schema(t: &crate::ast::ApiTool, f: &File) -> Value {
     serde_json::json!({"type": "object", "properties": props, "required": names, "additionalProperties": false})
 }
 
+/// What a model is told a tool takes, without the inputs the program gives
+/// it itself.
+pub fn without_inputs(schema: &mut Value, given: &Value) {
+    let own = |n: &str| given.get(n).is_some();
+    if let Some(all) = schema["properties"].as_object_mut() {
+        all.retain(|n, _| !own(n));
+    }
+    if let Some(all) = schema["required"].as_array_mut() {
+        all.retain(|n| !n.as_str().is_some_and(own));
+    }
+}
+
+/// What an input of a tool is where a call leaves it out: a plain value, as
+/// the check holds it to be.
+fn default_of(t: &crate::ast::ApiTool, name: &str, f: &File) -> Option<Value> {
+    let (_, e) = t.defaults.iter().find(|(n, _)| n == name)?;
+    plain_value(e, f).ok()
+}
+
+/// A value written out, which reads nothing but the program.
+pub fn plain_value(e: &Expr, f: &File) -> Result<Value, String> {
+    let globals = HashMap::new();
+    let env = Env {
+        file: f,
+        globals: &globals,
+        scopes: &[],
+        agents: &[],
+    };
+    eval(e, &env, &[], &mut crate::host::NoHost)
+}
+
+/// The arguments of a call with what the tool's contract says of those it
+/// leaves out.
+pub fn with_defaults(args: &mut Map<String, Value>, t: &crate::ast::ApiTool, f: &File) {
+    for (name, ty) in &t.inputs {
+        if let Some(v) = args.get_mut(name) {
+            *v = whole(v.take(), ty, f);
+        }
+    }
+    for (name, _) in &t.defaults {
+        if !args.contains_key(name) {
+            if let Some(v) = default_of(t, name, f) {
+                args.insert(name.clone(), v);
+            }
+        }
+    }
+}
+
 /// The arguments of a call, held to the tool's contract: all of them, each
 /// of its type, and nothing else.
 pub fn conform_args(args: &Value, t: &crate::ast::ApiTool, f: &File) -> Result<(), String> {
+    conform_told(args, t, f, &|_| true)
+}
+
+/// The same, and what is said of a call that does not fit names only the
+/// inputs `told` lets through: an agent is not told of the others.
+pub fn conform_told(
+    args: &Value,
+    t: &crate::ast::ApiTool,
+    f: &File,
+    told: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
     let takes = || {
         let all: Vec<String> = t
             .inputs
             .iter()
+            .filter(|(n, _)| told(n))
             .map(|(n, ty)| format!("{n}: {}", type_name(ty)))
             .collect();
         if all.is_empty() {
@@ -1761,15 +2286,228 @@ pub fn guard_failure(
     t: &crate::ast::ApiTool,
     f: &File,
 ) -> Option<String> {
-    for g in &t.guards {
-        let Some(rule) = f.rule(&g.rule) else {
-            continue;
+    let shown = |_: &Expr| -> Vec<String> {
+        let value = |n: &str| short(given.get(n).unwrap_or(&Value::Null), 60);
+        (t.inputs.iter())
+            .map(|(n, _)| format!("{n}: {}", value(n)))
+            .collect()
+    };
+    let first = broken(given, &t.inputs, &t.guards, f, &shown).next();
+    first
+}
+
+/// What of a tool's request is worked out from what the call was given: its
+/// body (under no name), and its headers.
+pub fn made<'t>(
+    t: &'t crate::ast::ApiTool,
+    given: &Map<String, Value>,
+    f: &File,
+) -> Result<Vec<(Option<&'t str>, Value)>, String> {
+    if t.made.is_empty() {
+        return Ok(vec![]);
+    }
+    // What was not said is no field of it either, and what is none is null.
+    let unsaid: Vec<&str> = (t.defaults.iter())
+        .filter(|(n, d)| {
+            given.get(n).is_none_or(Value::is_null) && plain_value(d, f).is_ok_and(|v| v.is_null())
+        })
+        .map(|(n, _)| n.as_str())
+        .collect();
+    let locals: Vec<(String, Value)> = (t.inputs.iter())
+        .filter(|(n, _)| n != "none")
+        .map(|(n, _)| (n.clone(), given.get(n).cloned().unwrap_or(Value::Null)))
+        .collect();
+    let globals: HashMap<String, Value> = (f.texts.iter())
+        .map(|t| (t.name.clone(), t.value.clone()))
+        .collect();
+    let env = Env {
+        file: f,
+        globals: &globals,
+        scopes: &[],
+        agents: &[],
+    };
+    (t.made.iter())
+        .filter_map(|m| Some((m, f.rule(&m.rule)?)))
+        .map(|(m, rule)| {
+            let what = match &m.header {
+                Some(name) => format!("its header {name:?}"),
+                None => "its body".to_string(),
+            };
+            let mut v = eval(&rule.body, &env, &locals, &mut crate::host::NoHost)
+                .map_err(|why| format!("`{}`: {what} could not be worked out: {why}", t.name))?;
+            without(&rule.body, &mut v, &unsaid);
+            Ok((m.header.as_deref(), v))
+        })
+        .collect()
+}
+
+/// Takes the fields that are one of these names, and nothing else, out of a
+/// record written in place.
+fn without(e: &Expr, v: &mut Value, names: &[&str]) {
+    match (e, v) {
+        (Expr::Struct(_, items), Value::Object(all)) => {
+            for i in items {
+                let StructItem::Field(k, e) = i else { continue };
+                match e {
+                    Expr::Var(n) if names.contains(&n.as_str()) => {
+                        all.shift_remove(k);
+                    }
+                    e => {
+                        if let Some(v) = all.get_mut(k) {
+                            without(e, v, names);
+                        }
+                    }
+                }
+            }
+        }
+        (Expr::List(items), Value::Array(all)) if items.len() == all.len() => {
+            for (e, v) in items.iter().zip(all) {
+                without(e, v, names);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The `require`s of a type that a value of it, whose fields are of their
+/// types, does not meet.
+fn unmet(d: &crate::ast::TypeDecl, of: &Map<String, Value>, f: &File) -> Vec<String> {
+    if !d.asks() {
+        return vec![];
+    }
+    thread_local! {
+        static DEEP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    struct Out;
+    impl Drop for Out {
+        fn drop(&mut self) {
+            DEEP.set(DEEP.get() - 1);
+        }
+    }
+    // A condition that makes such a value itself would ask for ever.
+    DEEP.set(DEEP.get() + 1);
+    let _out = Out;
+    if DEEP.get() > 16 {
+        return vec![format!(
+            "a `require` of {} makes a value that is held to it too, and that has no end",
+            d.name
+        )];
+    }
+    // What the condition reads; what is personal or secret is not repeated.
+    let it = d
+        .held
+        .is
+        .as_ref()
+        .map(|is| [(crate::ast::Held::IT.to_string(), is.clone())]);
+    let fields = it.as_ref().map_or(&d.fields[..], |it| &it[..]);
+    let shown = |cond: &Expr| -> Vec<String> {
+        let mut read = vec![];
+        reads(cond, &mut vec![], &mut read);
+        (fields.iter())
+            .filter(|(n, _)| read.contains(n))
+            .map(|(n, _)| match d.labels.iter().any(|(l, _)| l == n) {
+                true => format!("this {n}"),
+                false => match of.get(n) {
+                    None | Some(Value::Null) => format!("{n}: none"),
+                    Some(Value::String(s)) if s.trim().is_empty() => format!("{n}: {s:?}"),
+                    Some(v) => format!("{n}: {}", short(v, 60)),
+                },
+            })
+            .collect()
+    };
+    let mut out: Vec<String> = broken(of, fields, &d.guards, f, &shown).collect();
+    if let Some(g) = d.guards.iter().find(|g| g.no_other()) {
+        let known = |k: &str| d.fields.iter().any(|(n, _)| n == k);
+        let more: Vec<&String> = of.keys().filter(|k| !known(k)).collect();
+        if !more.is_empty() {
+            let names = d.fields.iter().map(|(n, _)| n.as_str());
+            let near = crate::check::near(more[0], names);
+            let shown: Vec<String> = (more.iter().take(5))
+                .map(|k| format!("`{}`", short(&Value::String(k.to_string()), 60)))
+                .collect();
+            let and = if more.len() > 5 { " and others" } else { "" };
+            let why = format!(
+                "{} (`require {}` does not hold: there is {}{and}{near})",
+                g.says,
+                g.src,
+                shown.join(", ")
+            );
+            // First: a name written wrong is why another field is not there.
+            out.insert(0, why);
+        }
+    }
+    // And the schema it is read from, which may say more.
+    if let Some(whole) = d.held.whole.as_ref().filter(|_| out.is_empty()) {
+        let sent = match &d.held.is {
+            Some(is) => sent(&of[crate::ast::Held::IT], is, f),
+            None => sent_fields(of, d, f),
         };
-        let locals: Vec<(String, Value)> = t
-            .inputs
-            .iter()
+        out.extend(whole.wrong(&sent));
+    }
+    out
+}
+
+/// A value as its JSON is sent: a field that may be left out, and is none, is
+/// left out.
+fn sent(v: &Value, t: &Type, f: &File) -> Value {
+    match (t, v) {
+        (_, Value::Null) => Value::Null,
+        (Type::Optional(inner), v) => sent(v, inner, f),
+        (Type::List(inner), Value::Array(all)) => all.iter().map(|x| sent(x, inner, f)).collect(),
+        (Type::Map(inner), Value::Object(m)) => {
+            let each = m.iter().map(|(k, x)| (k.clone(), sent(x, inner, f)));
+            Value::Object(each.collect())
+        }
+        (Type::Named(name), v) => match (f.type_decl(name), v) {
+            (Some(d), v) if d.held.is.is_some() => sent(v, f.under(t), f),
+            (Some(d), Value::Object(m)) if d.variants.is_empty() => sent_fields(m, d, f),
+            _ => v.clone(),
+        },
+        (_, v) => v.clone(),
+    }
+}
+
+fn sent_fields(of: &Map<String, Value>, d: &crate::ast::TypeDecl, f: &File) -> Value {
+    let mut out = Map::new();
+    for (k, v) in of {
+        let field = d.fields.iter().find(|(n, _)| n == k);
+        match (field, v) {
+            (Some((_, Type::Optional(_))), Value::Null) if !d.held.must.contains(k) => {}
+            (Some((_, t)), v) => drop(out.insert(k.clone(), sent(v, t, f))),
+            (None, v) => drop(out.insert(k.clone(), v.clone())),
+        }
+    }
+    Value::Object(out)
+}
+
+/// Why no value of a type has these fields, every one of which is there.
+pub(crate) fn never(d: &crate::ast::TypeDecl, of: &Map<String, Value>, f: &File) -> Option<String> {
+    let there = |(n, t): &(String, Type)| match of.get(n) {
+        Some(v) => conform(v, t, f).is_ok(),
+        None => matches!(t, Type::Optional(_)),
+    };
+    let whole = d.fields.iter().all(there);
+    unmet(d, of, f).into_iter().next().filter(|_| whole)
+}
+
+/// What is said of each `require` that these values do not meet.
+fn broken<'a>(
+    given: &'a Map<String, Value>,
+    fields: &'a [(String, Type)],
+    guards: &'a [crate::ast::Guard],
+    f: &'a File,
+    shown: &'a dyn Fn(&Expr) -> Vec<String>,
+) -> impl Iterator<Item = String> + 'a {
+    guards.iter().filter_map(move |g| {
+        let rule = f.rule(&g.rule)?;
+        let mut locals: Vec<(String, Value)> = (fields.iter())
+            .filter(|(n, _)| n != "none")
             .map(|(n, _)| (n.clone(), given.get(n).cloned().unwrap_or(Value::Null)))
             .collect();
+        let it = crate::ast::Held::IT;
+        if rule.params.iter().any(|p| p.name == it) && !fields.iter().any(|(n, _)| n == it) {
+            locals.push((it.into(), Value::Object(given.clone())));
+        }
         let none = HashMap::new();
         let env = Env {
             file: f,
@@ -1777,31 +2515,24 @@ pub fn guard_failure(
             scopes: &[],
             agents: &[],
         };
-        let held = match eval(&rule.body, &env, &locals, &mut crate::host::NoHost) {
-            Ok(Value::Bool(b)) => b,
-            Ok(_) => false,
-            Err(e) => {
-                return Some(format!(
-                    "{} (`require {}` could not be checked: {e})",
+        match eval(&rule.body, &env, &locals, &mut crate::host::NoHost) {
+            Ok(Value::Bool(true)) => None,
+            Ok(_) => {
+                let of = match &shown(&rule.body)[..] {
+                    [] => String::new(),
+                    all => format!(" for {}", all.join(", ")),
+                };
+                Some(format!(
+                    "{} (`require {}` does not hold{of})",
                     g.says, g.src
                 ))
             }
-        };
-        if !held {
-            let shown: Vec<String> = t
-                .inputs
-                .iter()
-                .map(|(n, _)| format!("{n}: {}", short(given.get(n).unwrap_or(&Value::Null), 60)))
-                .collect();
-            return Some(format!(
-                "{} (`require {}` does not hold for {})",
-                g.says,
-                g.src,
-                shown.join(", ")
-            ));
+            Err(e) => Some(format!(
+                "{} (`require {}` could not be checked: {e})",
+                g.says, g.src
+            )),
         }
-    }
-    None
+    })
 }
 
 /// What the agent is told of a tool: its description, and what a call to it
@@ -1810,11 +2541,21 @@ pub fn described(t: &crate::ast::ApiTool) -> String {
     if t.guards.is_empty() {
         return t.describe.clone();
     }
-    let held: Vec<&str> = t.guards.iter().map(|g| g.says.as_str()).collect();
+    told_rules(
+        &t.describe,
+        t.guards.iter().map(|g| g.says.as_str()).collect(),
+    )
+}
+
+/// A tool's description, with the words its rules refuse a call with. They
+/// may say what holds (`a refund is at most 200.00`) or what is wrong (`the
+/// reply holds a secret`): the model is told only that they are said.
+pub fn told_rules(describe: &str, says: Vec<&str>) -> String {
+    let says: Vec<String> = says.iter().map(|s| format!("\"{s}\"")).collect();
     format!(
-        "{} A call is refused unless: {}.",
-        t.describe.trim_end(),
-        held.join("; ")
+        "{} A call that breaks a rule of this tool is refused, with these words: {}.",
+        describe.trim_end(),
+        says.join("; ")
     )
 }
 
@@ -1824,6 +2565,13 @@ pub fn conform_answer(answer: &Value, ty: &Type, f: &File) -> Result<Value, Stri
     // One of a few texts is a text: `2` from a tool is the choice "2".
     let chosen =
         matches!(ty, Type::Named(n) if f.type_decl(n).is_some_and(|d| !d.choices.is_empty()));
+    if let Type::Optional(inner) = ty {
+        let none = answer.as_str().is_some_and(|t| t.trim() == "null");
+        return match none || answer.is_null() {
+            true => Ok(Value::Null),
+            false => conform_answer(answer, inner, f),
+        };
+    }
     let value = match (ty, answer) {
         (
             Type::Text
@@ -1837,18 +2585,126 @@ pub fn conform_answer(answer: &Value, ty: &Type, f: &File) -> Result<Value, Stri
             v,
         ) => Value::String(text(v)),
         (_, v) if chosen => Value::String(text(v)),
+        // `18.50 EUR`, as a tool that answers in text writes it.
+        (Type::Money, Value::String(t)) if Money::parse(t).is_ok() => Money::parse(t)?.value(),
         (_, Value::String(t)) => serde_json::from_str(t).unwrap_or_else(|_| answer.clone()),
         _ => answer.clone(),
     };
+    let value = whole(value, ty, f);
     conform(&value, ty, f)?;
     Ok(only_declared(value, ty, f))
+}
+
+/// `2.0` as the whole number it is; `None` for one that is not whole, and for
+/// one that is written without a point. (Past 2^53 a double is no longer the
+/// number that was written.)
+pub fn whole_number(v: &Value) -> Option<Value> {
+    let x = v.as_f64().filter(|_| v.is_f64())?;
+    (x.fract() == 0.0 && x.abs() <= 9007199254740992.0).then(|| Value::from(x as i64))
+}
+
+/// The inputs a run is given, each as `whole` reads it.
+pub fn whole_inputs(w: &crate::ast::Workflow, inputs: &Value, f: &File) -> Value {
+    let mut all = inputs.clone();
+    for p in &w.params {
+        if let Some(v) = all.get_mut(&p.name) {
+            *v = whole(v.take(), &p.ty, f);
+        }
+    }
+    all
+}
+
+/// The value with the defaults of its type, held to it: what a run takes in,
+/// from the program or from what was kept before the program had the field.
+pub fn fit(v: &mut Value, ty: &Type, f: &File) -> Result<(), String> {
+    if f.has_defaults() {
+        *v = whole(v.take(), ty, f);
+    }
+    conform(v, ty, f)
+}
+
+/// The value, with `1.0` as the `1` it is wherever the type says `Int`: in
+/// JSON that is how many write a whole number. And with what a field is where
+/// the value says nothing of it, or says `null` of one that is never none:
+/// every value that comes from outside the run is read here before it is held
+/// to its type.
+pub fn whole(v: Value, ty: &Type, f: &File) -> Value {
+    let ty = f.under(ty);
+    let fills = f.has_defaults();
+    fn broken(v: &Value) -> bool {
+        match v {
+            Value::Number(n) => n.is_f64(),
+            Value::Array(all) => all.iter().any(broken),
+            Value::Object(m) => m.values().any(broken),
+            _ => false,
+        }
+    }
+    fn of(v: Value, ty: &Type, f: &File) -> Value {
+        match (f.under(ty), v) {
+            (Type::Int, v) => whole_number(&v).unwrap_or(v),
+            (Type::Optional(inner), v) => of(v, inner, f),
+            (Type::List(inner), Value::Array(all)) => {
+                all.into_iter().map(|x| of(x, inner, f)).collect()
+            }
+            (Type::Map(inner), Value::Object(m)) => {
+                let each = m.into_iter().map(|(k, x)| (k, of(x, inner, f)));
+                Value::Object(each.collect())
+            }
+            (Type::Named(name), Value::Object(m)) => {
+                let Some(decl) = f.type_decl(name) else {
+                    return Value::Object(m);
+                };
+                let v = Value::Object(m);
+                let shape = f.variant_of(decl, &v).filter(|_| !decl.variants.is_empty());
+                let fields = shape.map_or(&decl.fields, |s| &s.fields);
+                let Value::Object(mut m) = v else { return v };
+                for (field, t) in fields {
+                    if let Some(x) = m.get_mut(field) {
+                        *x = of(x.take(), t, f);
+                    }
+                }
+                let left = |field: &str, t: &Type| match m.get(field) {
+                    None => true,
+                    Some(x) => x.is_null() && !matches!(t, Type::Optional(_)),
+                };
+                let its = |(field, t): &(String, Type)| {
+                    let usual = decl.held.usually(field).filter(|_| left(field, t))?;
+                    Some((field.clone(), usual.clone()))
+                };
+                let more: Vec<(String, Value)> = fields.iter().filter_map(its).collect();
+                if more.is_empty() {
+                    return Value::Object(m);
+                }
+                // Each where its type has it, and what the type does not
+                // name after them.
+                m.extend(more);
+                let mut all = Map::new();
+                for (field, _) in fields {
+                    if let Some(x) = m.remove(field) {
+                        all.insert(field.clone(), x);
+                    }
+                }
+                all.extend(m);
+                Value::Object(all)
+            }
+            (Type::Tuple(parts), Value::Array(all)) if parts.len() == all.len() => {
+                let each = all.into_iter().zip(parts);
+                each.map(|(x, t)| of(x, t, f)).collect()
+            }
+            (_, v) => v,
+        }
+    }
+    match fills || broken(&v) {
+        true => of(v, ty, f),
+        false => v,
+    }
 }
 
 /// A value of a declared type, with nothing on it the type does not name. A
 /// tool's answer may carry more than its contract says: what the contract
 /// does not name is not passed on.
 fn only_declared(v: Value, ty: &Type, f: &File) -> Value {
-    match (ty, v) {
+    match (f.under(ty), v) {
         (Type::List(inner), Value::Array(items)) => Value::Array(
             items
                 .into_iter()
@@ -1856,6 +2712,8 @@ fn only_declared(v: Value, ty: &Type, f: &File) -> Value {
                 .collect(),
         ),
         (Type::Optional(inner), v) if !v.is_null() => only_declared(v, inner, f),
+        // 3.0 is held as 3, and 0.30000000000000004 as 0.3.
+        (Type::Number, v) => Num::read(&v).map(|n| n.value()).unwrap_or(v),
         (Type::Map(inner), Value::Object(m)) => Value::Object(
             m.into_iter()
                 .map(|(k, x)| (k, only_declared(x, inner, f)))
@@ -1933,10 +2791,11 @@ pub fn agent_given<'f>(
             known.join(", ")
         ));
     };
-    for (input, value) in &given {
+    let mut given = given;
+    for (input, value) in &mut given {
         match decl.params.iter().find(|p| &p.name == input) {
             Some(p) => {
-                conform(value, &p.ty, f).map_err(|m| format!("agent `{name}`, `{input}`: {m}"))?
+                fit(value, &p.ty, f).map_err(|m| format!("agent `{name}`, `{input}`: {m}"))?
             }
             None => {
                 return Err(format!(
@@ -1969,10 +2828,11 @@ pub fn holds_agent(t: &Type, f: &File) -> bool {
             Type::Named(n) if !seen.contains(n) => {
                 seen.push(n.clone());
                 f.type_decl(n).is_some_and(|d| {
-                    d.fields
-                        .iter()
-                        .chain(d.variants.iter().flat_map(|x| x.fields.iter()))
-                        .any(|(_, ty)| go(ty, f, seen))
+                    d.held.is.as_ref().is_some_and(|is| go(is, f, seen))
+                        || d.fields
+                            .iter()
+                            .chain(d.variants.iter().flat_map(|x| x.fields.iter()))
+                            .any(|(_, ty)| go(ty, f, seen))
                 })
             }
             _ => false,
@@ -2002,6 +2862,9 @@ pub fn agents_in(v: &Value, t: &Type, f: &File, out: &mut Vec<String>) {
             m.values().for_each(|x| agents_in(x, inner, f, out))
         }
         (Type::Optional(inner), v) if !v.is_null() => agents_in(v, inner, f, out),
+        (Type::Named(_), v) if !matches!(f.under(t), Type::Named(_)) => {
+            agents_in(v, f.under(t), f, out)
+        }
         (Type::Named(n), Value::Object(m)) => {
             let Some(decl) = f.type_decl(n) else {
                 return;
@@ -2057,6 +2920,18 @@ fn agent_whole(v: &Value, f: &File) -> Option<Value> {
     Some(serde_json::json!({"agent": decl.name, "given": whole}))
 }
 
+/// A value as part of a name that is written the same each time: an agent
+/// that is given nothing goes by its name.
+pub fn as_key(v: Value, f: &File) -> Value {
+    match agent_whole(&v, f).filter(|_| v.is_string() || v["agent"].is_string()) {
+        Some(whole) if whole["given"].as_object().is_some_and(Map::is_empty) => {
+            whole["agent"].clone()
+        }
+        Some(whole) => whole,
+        None => v,
+    }
+}
+
 /// Whether two values are the same. An agent is the same as another when
 /// it is the same agent given the same things, however each was written:
 /// by its name alone, with its defaults spelt out, or in another order.
@@ -2070,11 +2945,14 @@ pub fn same(a: &Value, b: &Value, f: &File) -> bool {
         (Value::Array(x), Value::Array(y)) => {
             x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q, f))
         }
+        // A field left out is none, as one written `none` is.
         (Value::Object(x), Value::Object(y)) => {
-            x.len() == y.len()
-                && x.iter()
-                    .all(|(k, p)| y.get(k).is_some_and(|q| same(p, q, f)))
+            x.iter().all(|(k, p)| match y.get(k) {
+                Some(q) => same(p, q, f),
+                None => p.is_null(),
+            }) && y.iter().all(|(k, q)| q.is_null() || x.contains_key(k))
         }
+        (Value::Number(x), Value::Number(y)) => crate::number::same(x, y),
         _ => a == b,
     }
 }
@@ -2094,7 +2972,21 @@ fn agent_schema(f: &File, full: bool) -> Value {
     let by_name = if ready.is_empty() {
         json!({"type": "string", "description": "The name of an agent of the program"})
     } else {
-        json!({"type": "string", "enum": ready, "description": "The name of one of these agents"})
+        // What each is good for, where the program says it.
+        let good: Vec<String> = f
+            .agents
+            .iter()
+            .filter(|a| a.required() == 0 && !a.can.is_empty())
+            .map(|a| format!("`{}`: {}", a.name, a.can.join(", ")))
+            .collect();
+        let said = match good.is_empty() {
+            true => "The name of one of these agents".to_string(),
+            false => format!(
+                "The name of one of these agents. What each is good for: {}",
+                good.join("; ")
+            ),
+        };
+        json!({"type": "string", "enum": ready, "description": said})
     };
     let with_inputs: Vec<&AgentDecl> = f.agents.iter().filter(|a| !a.params.is_empty()).collect();
     if !full || with_inputs.is_empty() {
@@ -2118,7 +3010,10 @@ fn agent_schema(f: &File, full: bool) -> Value {
             .collect();
         ways.push(json!({
             "type": "object",
-            "description": format!("The agent `{}`, and what it is given", a.name),
+            "description": match a.can.is_empty() {
+                true => format!("The agent `{}`, and what it is given", a.name),
+                false => format!("The agent `{}`, good for {}, and what it is given", a.name, a.can.join(", ")),
+            },
             "properties": {
                 "agent": {"type": "string", "enum": [a.name]},
                 "given": {"type": "object", "properties": props, "required": required},
@@ -2127,6 +3022,22 @@ fn agent_schema(f: &File, full: bool) -> Value {
         }));
     }
     json!({"anyOf": ways})
+}
+
+/// Says of a value what the program says of it, beside what is said of every
+/// value of its type: `Where it is read (an http(s) URL)`.
+pub fn describe(schema: &mut Value, said: &str) {
+    let Some(o) = schema.as_object_mut() else {
+        return;
+    };
+    let whole = match o.get("description").and_then(Value::as_str) {
+        Some(of) if o.contains_key("type") && !of.is_empty() => {
+            let (first, rest) = of.split_at(of.chars().next().map_or(0, char::len_utf8));
+            format!("{said} ({}{rest})", first.to_lowercase())
+        }
+        _ => said.to_string(),
+    };
+    o.insert("description".into(), Value::String(whole));
 }
 
 /// `"bug", "question"`: the texts a type may be, as a person reads them.
@@ -2140,28 +3051,103 @@ pub fn schema(t: &Type, f: &File) -> Value {
     schema_with(t, f, true)
 }
 
+thread_local! {
+    /// How a file is written: as its path, as a caller sends one, or as a
+    /// caller is given one.
+    static A_FILE: std::cell::Cell<fn(&Type) -> Option<Value>> =
+        const { std::cell::Cell::new(|_| None) };
+}
+
+/// The same for whoever is on another machine: a file is sent whole, and not
+/// named by a path only this one knows.
+pub fn schema_sent(t: &Type, f: &File) -> Value {
+    schema_where(t, f, |t| Some(crate::sent::schema(t)))
+}
+
+/// The same for what a caller is given.
+pub fn schema_given(t: &Type, f: &File) -> Value {
+    schema_where(t, f, crate::sent::schema_given)
+}
+
+fn schema_where(t: &Type, f: &File, a_file: fn(&Type) -> Option<Value>) -> Value {
+    let was = A_FILE.replace(a_file);
+    let out = schema(t, f);
+    A_FILE.set(was);
+    out
+}
+
+/// How many parts a type is written out to for a model: some hundred pages.
+const PARTS: usize = 5_000;
+/// And how many declared types inside one another.
+const DEEP: usize = 24;
+
+/// The declared types around the one being described, how many of them there
+/// may be, and how many parts are left to write.
+struct Within {
+    types: Vec<String>,
+    deep: usize,
+    left: usize,
+}
+
 fn schema_with(t: &Type, f: &File, full: bool) -> Value {
-    schema_in(t, f, full, &mut vec![])
+    let to = |deep: usize| {
+        let (types, left) = (vec![], PARTS);
+        let mut inside = Within { types, deep, left };
+        let out = schema_in(t, f, full, &mut inside);
+        (inside.left > 0).then_some(out)
+    };
+    // Types that share types, on and on: as deep as there is room for, and
+    // those within told in a line.
+    to(DEEP).unwrap_or_else(|| {
+        let fits = (1..DEEP).map_while(to).last();
+        fits.unwrap_or_else(|| in_a_line(t, f))
+    })
+}
+
+/// A type told in words: the name of each of its fields, and its type.
+fn in_a_line(t: &Type, f: &File) -> Value {
+    let name = type_name(t);
+    let fields = match t {
+        Type::Named(n) => f.type_decl(n).map(|d| &d.fields[..]).unwrap_or(&[]),
+        _ => &[],
+    };
+    let each = fields.iter().take(100);
+    let each: Vec<String> = each
+        .map(|(n, t)| format!("{n}: {}", type_name(t)))
+        .collect();
+    let says = match each.is_empty() {
+        true => with_a(&name),
+        false => format!("{} (its fields: {})", with_a(&name), each.join(", ")),
+    };
+    serde_json::json!({ "description": says })
 }
 
 /// `inside` are the declared types this one is being described within: a
 /// type that holds itself is written out twice, then only named. What is
 /// handed in is held to the whole type whatever its depth.
-fn schema_in(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Value {
+fn schema_in(t: &Type, f: &File, full: bool, inside: &mut Within) -> Value {
     use serde_json::json;
+    if inside.left == 0 {
+        return Value::Null;
+    }
+    inside.left -= 1;
     if let Type::Named(name) = t {
-        if inside.iter().filter(|n| *n == name).count() >= 2 {
+        if inside.types.iter().filter(|n| *n == name).count() >= 2 {
             return json!({"description": format!("another {name}, of the same form")});
         }
-        inside.push(name.clone());
+        let short = f.type_decl(name).is_some_and(|d| !d.choices.is_empty());
+        if inside.types.len() >= inside.deep && !short {
+            return in_a_line(t, f);
+        }
+        inside.types.push(name.clone());
         let out = schema_named(t, f, full, inside);
-        inside.pop();
+        inside.types.pop();
         return out;
     }
     schema_named(t, f, full, inside)
 }
 
-fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Value {
+fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Within) -> Value {
     use serde_json::json;
     match t {
         Type::Param(_) => json!({}),
@@ -2183,6 +3169,29 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
         Type::Bool | Type::Approval => json!({"type": "boolean"}),
         Type::Agent => agent_schema(f, full),
         Type::Url => json!({"type": "string", "description": "An http(s) URL"}),
+        Type::Number => json!({"type": "number"}),
+        Type::Json => json!({"description": "Any JSON value"}),
+        Type::Secret => json!({
+            "type": "string", "format": "password", "writeOnly": true,
+            "description": "A key or a token: it is kept apart from the record of the run",
+        }),
+        Type::Duration => json!({
+            "type": "string",
+            "description": "How long: 90s, 15m, 1h30m or 2d, or as ISO 8601 writes it, PT15M",
+        }),
+        Type::Money => json!({
+            "type": "object",
+            "description": "An amount of money with its currency",
+            "properties": {
+                "money": {"type": "string",
+                    "description": "The amount, with exactly the decimals of its currency and nothing between thousands: \"1018.50\" in EUR, \"1500\" in JPY"},
+                "currency": {"type": "string", "description": "Its ISO 4217 code: EUR, USD, JPY"},
+            },
+            "required": ["money", "currency"],
+        }),
+        t if crate::sent::is_file(t) && A_FILE.get()(t).is_some() => {
+            A_FILE.get()(t).unwrap_or_default()
+        }
         Type::Audio => {
             json!({"type": "string", "description": "The path of a recording (.wav, .mp3, ...)"})
         }
@@ -2212,6 +3221,23 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
                 Some(decl) if !decl.choices.is_empty() => {
                     json!({"type": "string", "enum": decl.choices})
                 }
+                Some(decl) if decl.held.is.is_some() => {
+                    let is = decl.held.is.as_ref().unwrap_or(&Type::Json);
+                    let mut shape = schema_in(is, f, full, inside);
+                    let says: Vec<String> = (decl.guards.iter())
+                        .map(|g| format!("\"{}\"", g.says))
+                        .collect();
+                    if !says.is_empty() {
+                        describe(
+                            &mut shape,
+                            &format!(
+                                "A value that breaks a rule of {name} is refused, with these words: {}.",
+                                says.join("; ")
+                            ),
+                        );
+                    }
+                    shape
+                }
                 // One object per shape, told apart by what its `is` says.
                 Some(decl) if !decl.variants.is_empty() => {
                     let shapes: Vec<Value> = decl
@@ -2224,8 +3250,8 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
                         let said = |key: &str| decl.docs.iter().find(|(d, _)| d == key).map(|(_, s)| s.clone());
                         for (n, ty) in &x.fields {
                             let mut s = schema_in(ty, f, full, inside);
-                            if let (Some(d), Some(o)) = (said(&format!("{}.{n}", x.name)), s.as_object_mut()) {
-                                o.insert("description".into(), json!(d));
+                            if let Some(d) = said(&format!("{}.{n}", x.name)) {
+                                describe(&mut s, &d);
                             }
                             props.insert(n.clone(), s);
                             if !matches!(ty, Type::Optional(_)) {
@@ -2248,8 +3274,12 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
                         .map(|(n, ty)| {
                             let mut s = schema_in(ty, f, full, inside);
                             let said = decl.docs.iter().find(|(d, _)| d == n);
-                            if let (Some((_, d)), Some(o)) = (said, s.as_object_mut()) {
-                                o.insert("description".into(), json!(d));
+                            if let Some((_, d)) = said {
+                                describe(&mut s, d);
+                            }
+                            let usual = decl.held.usually(n).filter(|v| !v.is_null());
+                            if let (Some(v), Some(o)) = (usual, s.as_object_mut()) {
+                                o.insert("default".into(), v.clone());
                             }
                             (n.clone(), s)
                         })
@@ -2257,15 +3287,44 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
                     let required: Vec<&String> = decl
                         .fields
                         .iter()
-                        .filter(|(_, ty)| !matches!(ty, Type::Optional(_)))
+                        .filter(|(n, ty)| !decl.may_leave(n, ty))
                         .map(|(n, _)| n)
                         .collect();
-                    json!({"type": "object", "properties": props, "required": required})
+                    let mut shape =
+                        json!({"type": "object", "properties": props, "required": required});
+                    // What it must hold to, in the words a value that does
+                    // not is refused with.
+                    if decl.guards.iter().any(|g| g.no_other()) {
+                        shape["additionalProperties"] = json!(false);
+                    }
+                    let mut asked = decl.guards.iter().filter(|g| !g.no_other()).peekable();
+                    if asked.peek().is_some() {
+                        let says: Vec<String> = asked.map(|g| format!("\"{}\"", g.says)).collect();
+                        shape["description"] = json!(format!(
+                            "A value that breaks a rule of {name} is refused, with these words: {}.",
+                            says.join("; ")
+                        ));
+                    }
+                    shape
                 }
                 None => json!({"type": "object"}),
             }
         }
     }
+}
+
+/// A type as it is told of a value that is none: `a Text`, `an Item`.
+pub fn a_type(t: &Type) -> String {
+    with_a(&type_name(t))
+}
+
+/// A name with `a` or `an` before it.
+pub fn with_a(name: &str) -> String {
+    // As it is said: `a Url`, `a User`, `a European`, `an Urgent`.
+    let you = ["Url", "Us", "Uni", "Ut", "Eu"];
+    let vowel =
+        name.starts_with(['A', 'E', 'I', 'O', 'U']) && !you.iter().any(|y| name.starts_with(y));
+    format!("{} {name}", if vowel { "an" } else { "a" })
 }
 
 pub fn type_name(t: &Type) -> String {
@@ -2274,6 +3333,11 @@ pub fn type_name(t: &Type) -> String {
         Type::Int => "Int".into(),
         Type::Bool => "Bool".into(),
         Type::Url => "Url".into(),
+        Type::Number => "Number".into(),
+        Type::Money => "Money".into(),
+        Type::Duration => "Duration".into(),
+        Type::Secret => "Secret".into(),
+        Type::Json => "Json".into(),
         Type::Audio => "Audio".into(),
         Type::Image => "Image".into(),
         Type::Video => "Video".into(),
@@ -2310,12 +3374,52 @@ pub fn short(v: &Value, max: usize) -> String {
 
 /// A name or a path of fields, written as in the source: what a refusal can
 /// name when it says what a value was. Anything else has no short name.
-fn named(e: &Expr) -> Option<String> {
+pub(crate) fn named(e: &Expr) -> Option<String> {
     match e {
         Expr::Var(n) => Some(n.clone()),
         Expr::Field(o, f) => Some(format!("{}.{f}", named(o)?)),
         _ => None,
     }
+}
+
+/// `result.name ?? "nobody"`, with its brackets: a value and what stands in
+/// for it.
+fn named_or(e: &Expr) -> Option<String> {
+    let Expr::Binary(l, "??", r) = e else {
+        return None;
+    };
+    let other = match &**r {
+        Expr::Lit(v) => v.to_string(),
+        Expr::Str(parts) => match parts.as_slice() {
+            [] => "\"\"".into(),
+            [Part::Lit(t)] => format!("{t:?}"),
+            _ => return None,
+        },
+        r => named(r)?,
+    };
+    Some(format!("({} ?? {other})", named(l)?))
+}
+
+/// `result.at(1)`, `words.count("a")`: what is asked of a value by its name,
+/// with what is asked written out.
+fn asked_of(e: &Expr) -> Option<String> {
+    let Expr::Call(of, method, args) = e else {
+        return None;
+    };
+    let said: Option<Vec<String>> = args
+        .iter()
+        .map(|a| match a {
+            Arg::Expr(Expr::Lit(v)) => Some(v.to_string()),
+            Arg::Expr(Expr::Str(parts)) => match parts.as_slice() {
+                [] => Some("\"\"".into()),
+                [Part::Lit(t)] => Some(format!("{t:?}")),
+                _ => None,
+            },
+            Arg::Expr(x) => named(x),
+            _ => None,
+        })
+        .collect();
+    Some(format!("{}.{method}({})", named(of)?, said?.join(", ")))
 }
 
 /// The sides of the comparisons in a condition that did not hold: the ones
@@ -2342,8 +3446,9 @@ pub fn measurable(e: &Expr, out: &mut Vec<(String, Expr)>) {
             }
             "==" | "!=" | "<" | "<=" | ">" | ">=" => {
                 for side in [l, r] {
-                    if let Some(name) = named(side) {
-                        if !out.iter().any(|(n, _)| *n == name) {
+                    let name = named(side).or_else(|| named_or(side));
+                    if let Some(name) = name.or_else(|| asked_of(side)) {
+                        if name != "none" && !out.iter().any(|(n, _)| *n == name) {
                             out.push((name, (**side).clone()));
                         }
                     }
@@ -2373,6 +3478,34 @@ pub const BUILT_IN: [&str; 3] = ["range", "min", "max"];
 /// `previous(note)`: what `note` was at the end of the round before (in a
 /// `repeat`) or of the item before (in a `for`); none the first time.
 pub const PREVIOUS: &str = "previous";
+
+/// `work(triage)`: what the agent of a task did; see `work.rs`. A program
+/// that has a function of that name has its own (the parser tells).
+pub const WORK: &str = "work of";
+
+/// The name the engine keeps `work(task)` under, once the step it is in has
+/// ended.
+pub fn work_key(task: &str) -> String {
+    format!("\u{0}work:{task}")
+}
+
+/// The steps an expression reads the record of, `work(first).who`: tasks,
+/// questions and calls, and a `run` that may be skipped.
+pub fn work_read(e: &Expr, out: &mut Vec<String>) {
+    match e {
+        Expr::Rule(name, args) if name == WORK => {
+            out.extend(args.iter().filter_map(|a| match a {
+                Expr::Var(of) => Some(of.clone()),
+                _ => None,
+            }));
+        }
+        Expr::Var(n) => {
+            let of_run = n.strip_prefix('_').and_then(|n| n.strip_suffix("_lost"));
+            out.extend(of_run.map(String::from));
+        }
+        _ => e.inner().iter().for_each(|(x, _)| work_read(x, out)),
+    }
+}
 
 /// The name the engine keeps the value of `previous(name)` under, where
 /// the round or item that reads it stands.
@@ -2455,6 +3588,39 @@ pub fn one_line(text: &str) -> String {
     text.replace(['\n', '\r', '\u{2028}', '\u{2029}', '\u{85}'], " ")
 }
 
+/// What begins each line of a quoted text: none stands at the start of a line
+/// among what is said around it.
+const QUOTED: &str = "\n    | ";
+
+/// A text of several lines, quoted within a reason: the lines of what a tool
+/// said. The middle of a long one is left out, its end being what says most
+/// (`3 failed`).
+pub fn quoted(text: &str) -> String {
+    const FIRST: usize = 3_000;
+    const LAST: usize = 9_000;
+    let text = text.trim_end();
+    let size = text.chars().count();
+    let text = match size > FIRST + LAST + 100 {
+        true => {
+            let first: String = text.chars().take(FIRST).collect();
+            let last: String = text.chars().skip(size - LAST).collect();
+            let out = size - FIRST - LAST;
+            format!("{first}\n[... {out} characters left out ...]\n{last}")
+        }
+        false => text.to_string(),
+    };
+    match text.contains('\n') {
+        true => text.lines().map(|l| format!("{QUOTED}{l}")).collect(),
+        false => text,
+    }
+}
+
+/// A reason on one line, but for what it quotes (`quoted`).
+pub fn reason_lines(why: &str) -> String {
+    let parts: Vec<String> = why.split(QUOTED).map(one_line).collect();
+    parts.join(QUOTED)
+}
+
 /// What blank lines set apart in a text, each without the space around it.
 pub fn paragraphs(s: &str) -> Vec<String> {
     let mut out = vec![];
@@ -2468,6 +3634,88 @@ pub fn paragraphs(s: &str) -> Vec<String> {
         } else {
             held.push(line);
         }
+    }
+    out
+}
+
+/// A text's sentences, each with the mark it ends with, and a line's end
+/// ends one: `Dr. Smith`, `3.5` and `e.g. this` are not cut. Of a text that
+/// goes on (`whole` false), those that have surely ended.
+pub fn sentences(text: &str, whole: bool) -> Vec<String> {
+    // Before a name, and before a number.
+    const SHORT: [&str; 20] = [
+        "mr", "mrs", "ms", "dr", "prof", "st", "mme", "mlle", "vs", "e.g", "i.e", "z.b", "d.h",
+        "approx", "ca", "cf", "hr", "fr", "mt", "gen",
+    ];
+    const NUMBERED: [&str; 9] = ["no", "nr", "fig", "art", "vol", "p", "pp", "ch", "sec"];
+    let chars: Vec<char> = text.chars().collect();
+    let (mut out, mut from, mut i): (Vec<String>, usize, usize) = (vec![], 0, 0);
+    let mut end = |from: &mut usize, to: usize| {
+        let s: String = chars[*from..to].iter().collect();
+        if !s.trim().is_empty() {
+            out.push(s.trim().to_string());
+        }
+        *from = to;
+    };
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\n' {
+            end(&mut from, i + 1);
+            i += 1;
+            continue;
+        }
+        let wide = matches!(c, '。' | '！' | '？');
+        if !wide && !matches!(c, '.' | '!' | '?' | '…') {
+            i += 1;
+            continue;
+        }
+        let closes = |c: &char| ".!?…。！？\"'”’»)]」".contains(*c);
+        let after = i + chars[i..].iter().take_while(|c| closes(c)).count();
+        // What is not there yet may still say that it goes on.
+        let Some(next) = chars.get(after) else { break };
+        if wide {
+            end(&mut from, after);
+            i = after;
+            continue;
+        }
+        if !next.is_whitespace() {
+            i = after;
+            continue;
+        }
+        let gap = chars[after..].iter().take_while(|c| c.is_whitespace());
+        let line_ends = gap.clone().any(|c| *c == '\n');
+        let Some(next) = chars.get(after + gap.count()) else {
+            match line_ends {
+                true => {
+                    i = after;
+                    continue;
+                }
+                false => break,
+            }
+        };
+        let start = chars[from..i].iter().rposition(|c| c.is_whitespace());
+        let word: String = chars[start.map_or(from, |s| from + s + 1)..i]
+            .iter()
+            .collect();
+        let word = word.trim_start_matches(['(', '"', '“', '[']).to_lowercase();
+        let alone = after == i + 1 && c == '.';
+        let goes_on = alone
+            && (SHORT.contains(&word.as_str())
+                || (NUMBERED.contains(&word.as_str()) && next.is_ascii_digit())
+                // An initial, and the number of an item at its line's start.
+                || (word.chars().count() == 1 && word != "i" && word.chars().all(char::is_alphabetic))
+                || (start.is_none_or(|s| chars[from..from + s].iter().all(|c| c.is_whitespace()))
+                    && !word.is_empty()
+                    && word.chars().all(|c| c.is_ascii_digit())));
+        if !line_ends && (goes_on || next.is_lowercase()) {
+            i = after;
+            continue;
+        }
+        end(&mut from, after);
+        i = after;
+    }
+    if whole {
+        end(&mut from, chars.len());
     }
     out
 }
@@ -2559,6 +3807,34 @@ pub fn pieces(s: &str, most: usize) -> Vec<String> {
     }
     if !held.is_empty() {
         out.push(held);
+    }
+    out
+}
+
+/// The pieces of a text, each begun with the last so many words of the one
+/// before, so that what is said across a cut stands whole in one of them.
+fn said_again(cut: Vec<String>, words: usize) -> Vec<String> {
+    if words == 0 {
+        return cut;
+    }
+    // Where the last so many words of a piece begin.
+    let tail = |s: &str| {
+        let mut starts: Vec<usize> = vec![];
+        let mut within = false;
+        for (i, c) in s.char_indices() {
+            if !c.is_whitespace() && !within {
+                starts.push(i);
+            }
+            within = !c.is_whitespace();
+        }
+        starts
+            .get(starts.len().saturating_sub(words))
+            .copied()
+            .unwrap_or(0)
+    };
+    let mut out: Vec<String> = cut.first().cloned().into_iter().collect();
+    for two in cut.windows(2) {
+        out.push(format!("{} {}", &two[0][tail(&two[0])..], two[1]));
     }
     out
 }

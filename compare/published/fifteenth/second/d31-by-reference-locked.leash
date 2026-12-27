@@ -1,0 +1,63 @@
+// WDP31: allocate_client_number hands on where the client's details are; prepare_insurance_document gets them for itself alone.
+use roles { clerk }
+
+type Client { number: Text, details: Text }
+memory clients: Client by number
+lock client(number: Text) guards clients
+
+workflow allocate(details: Text) -> Text {
+  let number = "K-1"
+  hold client(number) { remember clients(number) { details: details } }
+  return number
+}
+
+// dedicated access: nobody else reads or writes this client until it is done
+workflow prepare_document(number: Text) -> Text {
+  hold client(number) {
+    recall clients(number) -> c
+    ask clerk -> text: Text { label: "Write the document"  show: c }
+    remember clients(number) { details: "{c?.details ?? ""}, insured" }
+  }
+  return text
+}
+
+// read-only access: several at once, never beside one who has it alone
+workflow read_it(number: Text) -> Text {
+  hold client(number) shared {
+    recall clients(number) -> c
+    ask clerk -> seen: Bool { label: "Read it"  show: c }
+  }
+  return c?.details ?? "-"
+}
+
+test "whoever would read it waits until the document is written" {
+  run allocate(details: "Ana, Lyon") as clerk
+  run prepare_document(number: "K-1") as clerk
+  run read_it(number: "K-1") as clerk
+  expect waiting
+  expect event lock.waiting 1 times
+  expect event ask.waiting in seen 0 times
+}
+
+test "then it reads what was written" {
+  run allocate(details: "Ana, Lyon") as clerk
+  run prepare_document(number: "K-1") as clerk
+  answer text with provide "Policy 9"
+  run read_it(number: "K-1") as clerk
+  answer seen with provide true
+  expect result == "Ana, Lyon, insured"
+}
+
+test "two may read it together" {
+  run allocate(details: "Ana, Lyon") as clerk
+  run read_it(number: "K-1") as clerk
+  run read_it(number: "K-1") as clerk
+  expect event lock.waiting 0 times
+  expect event ask.waiting in seen 1 times
+}
+
+test "another client is not held up" {
+  run prepare_document(number: "K-1") as clerk
+  run prepare_document(number: "K-2") as clerk
+  expect event lock.waiting 0 times
+}

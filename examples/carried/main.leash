@@ -49,10 +49,7 @@ rule connected(store: Text) = check store_status(store: store) == "connected"
 workflow desk(scan: List<Fix> = []) -> Text {
   agent: desk
   on ready fixes as ops
-  on fail {
-    notify owner "The desk stopped"
-    abort
-  }
+  on error { notify owner "The desk stopped" }
 
   notes {
     last_run: Text = ""              // the day of the last run

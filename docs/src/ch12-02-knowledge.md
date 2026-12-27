@@ -200,8 +200,9 @@ knowledge policies {
 `openai` agent with a `url` and `does: embedding` reaches any server that
 answers OpenAI's `/embeddings`. Every passage is now an answer, the nearest
 first, so "cash credited when?" can find the passage on refunds, which shares
-none of its words. The passages are embedded once by the process, the question
-each time, and the journal keeps what the task was given (`knowledge.retrieved`
+none of its words. The passages are embedded once, and again only where the files change: what the
+model made of them is kept in `board.json.vectors/`, beside the runs (delete it and it is made again). The question
+is embedded each time, and the journal keeps what the task was given (`knowledge.retrieved`
 with `"index": "meaning"`), so a run played again asks no model.
 
 `leash test` asks no model either: a stand-in that hashes each word plays the

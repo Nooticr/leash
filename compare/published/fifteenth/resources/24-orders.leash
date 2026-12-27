@@ -1,0 +1,41 @@
+// Resource patterns 24, 25: what presses comes first (the program says how much), and each may sort and filter for themselves.
+use roles { office, clerk }
+type Order { id: Text, cents: Int, day: Text, pressing: Text }
+queue calls: Order by id for clerk
+
+workflow pack(o: Order) -> Text {
+  access { run: [office] }
+  ask clerk -> done: Text { label: "Pack it"  show: o  priority high  due o.day }
+  return done
+}
+workflow dust(o: Order) -> Text {
+  access { run: [office] }
+  ask clerk -> done: Text { label: "Dust it"  show: o  priority low }
+  return done
+}
+workflow call_back(o: Order) -> Text {
+  access { run: [office] }
+  add calls o "rang" priority urgent
+  return o.id
+}
+// The same order for a run that works the queue.
+workflow work() -> Text {
+  access { run: [office] }
+  seen = for c in calls.ready { close calls c done "called"  yield c.id }
+  return seen.join(" ")
+}
+test "24 the urgent first, then what is due first, then the oldest" {
+  run work() as office
+  given queue calls has [
+    { id: "old", cents: 1, day: "", pressing: "" },
+    { id: "late", cents: 1, day: "", pressing: "", due: "2027-01-09" },
+    { id: "soon", cents: 1, day: "", pressing: "", due: "2027-01-03" },
+    { id: "now", cents: 1, day: "", pressing: "", priority: "urgent" },
+  ]
+  expect result == "now soon late old"
+}
+test "24 an order is packed" {
+  run pack(o: Order { id: "a", cents: 1, day: "2027-01-03", pressing: "" }) as office
+  answer done with provide "packed" as clerk who ana
+  expect result == "packed"
+}

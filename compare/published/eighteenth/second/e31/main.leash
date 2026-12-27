@@ -1,0 +1,68 @@
+// E31 Envelope Wrapper. Two old applications that know nothing of headers, keys or encryption take part in an exchange that wants them.
+use roles { owner, legacy, bus }
+policy { egress allow ["http://127.0.0.1", "*.example"] }
+
+/// all that the applications know
+type Order { id: Text, city: Text, note: Text }
+
+/// what the messaging infrastructure wants
+type Header { id: Text, from: Text, to: Text, kind: Text, sent: Text, mark: Text }
+type Envelope { header: Header, body: Text }
+
+queue invalid: Envelope2 by id
+type Envelope2 { id: Text, why: Text }
+
+api line {
+  url: BUS_URL
+  key: BUS_KEY
+  headers { "X-Exchange": "orders" }
+  tool send(e: Envelope, hop: Text as header "X-Hop") -> Text once post "/bus" body e "Puts an envelope on the line."
+}
+api warehouse {
+  url: OLD_APP_URL
+  tool take(o: Order) -> Text once post "/orders" body o "The old application: an order and nothing else."
+}
+
+/// wraps what the old application says
+workflow wrap(o: Order) -> Text {
+  route post "/old-shop" as legacy { open: yes  body: o  wait: 20s }
+  let sent = now()
+  let body = seal(o.to_json, key: BOX_KEY)
+  let mark = sign("{o.id}|{sent}|{body}", key: MARK_KEY)
+  call send(e: Envelope { header: Header { id: o.id, from: "old-shop", to: "warehouse", kind: "order", sent: sent, mark: mark }, body: body }, hop: "1") -> done: Text
+  return "sent"
+}
+
+/// unwraps it where it arrives, and gives the old application there what it can read
+workflow unwrap(e: Envelope) -> Text {
+  route post "/bus" as bus { key: BUS_KEY  body: e  wait: 20s }
+  access { run: [bus, owner] }
+  let ours = signed("{e.header.id}|{e.header.sent}|{e.body}", e.header.mark, key: MARK_KEY)
+  let inside = unseal(e.body, key: BOX_KEY)
+  if !ours || inside == none {
+    add invalid Envelope2 { id: e.header.id, why: if ours { "cannot be opened" } else { "not signed by us" } }
+    fail "not a valid envelope" as validation
+  }
+  call take(o: Order.from_json(inside)) -> got: Text
+  return got
+}
+
+test "wrapped: the header the line wants, and nobody reads the body" {
+  given body = "SEALED"
+  run wrap(o: { id: "A7", city: "Lyon", note: "door code 1234" }) as legacy
+  tool send when e.header.id == "A7" && e.header.kind == "order" && e.body == "SEALED" && hop == "1" returns "ok"
+  expect result == "sent"
+}
+test "unwrapped: the application is given the order alone" {
+  given inside = "\{\"id\":\"A7\",\"city\":\"Lyon\",\"note\":\"x\"\}"
+  given ours = true
+  run unwrap(e: { header: { id: "A7", from: "a", to: "b", kind: "order", sent: "2026-12-25T00:00:00Z", mark: "m" }, body: "SEALED" }) as bus
+  tool take returns "thanks"
+  expect called take(o: { id: "A7", city: "Lyon", note: "x" })
+}
+test "somebody changed it on the way" {
+  run unwrap(e: { header: { id: "A7", from: "a", to: "b", kind: "order", sent: "2026-12-25T00:00:00Z", mark: "m" }, body: "SEALED" }) as bus
+  expect failed
+  expect !called take
+  expect invalid.first.why == "not signed by us"
+}

@@ -1,0 +1,124 @@
+// WCP 17 Interleaved Parallel Routing, 40 Interleaved Routing, 39 Critical Section
+use roles { owner, clerk, mechanic }
+
+lock hands(order: Text)
+
+// 17: pick before pack, the invoice whenever, one at a time for one order
+workflow despatch(id: Text) -> Text {
+  parallel pick {
+    hold hands(id) within 30d { ask clerk -> picked: Text { label: "Pick the goods"  show: id } }
+  } and pack after pick {
+    hold hands(id) within 30d { ask clerk -> packed: Text { label: "Pack the goods"  show: id } }
+  } and invoice {
+    hold hands(id) within 30d { ask clerk -> billed: Text { label: "Prepare the invoice"  show: id } }
+  }
+  return "{picked} {packed} {billed}"
+}
+
+test "17 one at a time" {
+  run despatch(id: "A") as owner
+  expect waiting
+  expect event ask.waiting 1 times
+}
+
+test "17 in the order it falls: pick, invoice, pack" {
+  run despatch(id: "A") as owner
+  answer picked with provide "p"
+  expect waiting
+  expect event ask.waiting 2 times
+  expect event ask.waiting in billed 1 times
+}
+
+test "17 all three, each once" {
+  run despatch(id: "A") as owner
+  answer picked with provide "p"
+  answer billed with provide "b"
+  answer packed with provide "k"
+  expect result == "p k b"
+  expect event ask.waiting 3 times
+}
+
+// 40: any order: the person says which is next, as often as there are tasks left
+workflow service(machine: Text) -> Text {
+  log = repeat up to 10 until left.len == 0 {
+    let todo = previous(left) ?? ["check-oil", "test-feeder", "examine-main-unit", "review-warranty"]
+    ask mechanic -> next: Text { label: "Which one now?"  show: todo  ensure todo.contains(next) else "One of those that are left" }
+    ask mechanic -> found: Text { label: "Do it: what did you find?"  show: next }
+    let left = todo.filter(t => t != next)
+    let told = (previous(told) ?? "") + "{next}: {found}; "
+    yield told
+  }
+  return log
+}
+
+test "40 by a loop of the program's own: the person chooses the order, one at a time, each once" {
+  run service(machine: "M") as owner
+  answer next with provide "test-feeder"
+  answer found with provide "ok"
+  answer next with provide "test-feeder"
+  answer next with provide "check-oil"
+  answer found with provide "low"
+  expect waiting
+  expect event ask.waiting in found 2 times
+  expect event ask.done in next 2 times
+}
+
+// 40 with the lock: one at a time, each once, but the program's order is the order
+lock machine_(id: Text)
+workflow service2(machine: Text) -> Text {
+  parallel oil { hold machine_(machine) within 30d { ask mechanic -> a: Text { label: "Check the oil" } } }
+  and feeder { hold machine_(machine) within 30d { ask mechanic -> b: Text { label: "Test the feeder" } } }
+  and unit { hold machine_(machine) within 30d { ask mechanic -> c: Text { label: "Examine the main unit" } } }
+  and warranty { hold machine_(machine) within 30d { ask clerk -> d: Text { label: "Review the warranty" } } }
+  return "{a} {b} {c} {d}"
+}
+
+test "40 lock: one at a time, all of them" {
+  run service2(machine: "M") as owner
+  answer a with provide "a"
+  answer b with provide "b"
+  answer c with provide "c"
+  expect waiting
+  expect event ask.waiting 4 times
+}
+
+// 39: two parts of the case that use the same credit card
+lock card(holder: Text)
+
+workflow holiday(who: Text) -> Text {
+  parallel flights {
+    ask clerk -> flight: Text { label: "Which flight?" }
+    hold card(who) within 7d {
+      ask owner -> paid1: Text { label: "Pay the flight"  show: flight }
+      ask owner -> receipt1: Text { label: "File the receipt"  show: flight }
+    }
+  } and hotel {
+    ask clerk -> room: Text { label: "Which hotel?" }
+    hold card(who) within 7d {
+      ask owner -> paid2: Text { label: "Pay the hotel"  show: room }
+      ask owner -> receipt2: Text { label: "File the receipt"  show: room }
+    }
+  }
+  return "{receipt1} {receipt2}"
+}
+
+test "39 what is outside goes on side by side, one section at a time inside" {
+  run holiday(who: "Ana") as owner
+  answer room with provide "Ritz"
+  answer flight with provide "LH1"
+  answer paid1 with provide "yes"
+  expect waiting
+  expect event ask.waiting in paid2 0 times
+  expect event ask.waiting in receipt1 1 times
+}
+
+test "39 the section is left: the other goes in" {
+  run holiday(who: "Ana") as owner
+  answer room with provide "Ritz"
+  answer flight with provide "LH1"
+  answer paid2 with provide "yes"
+  answer receipt2 with provide "r2"
+  answer paid1 with provide "yes"
+  answer receipt1 with provide "r1"
+  expect result == "r1 r2"
+}

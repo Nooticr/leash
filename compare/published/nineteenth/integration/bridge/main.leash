@@ -1,0 +1,59 @@
+use roles { bridge }
+
+// The plant speaks MQTT, its own format; the office speaks NATS, CloudEvents.
+type Reading { dev: Text, t10: Int }                       // plant: tenths of a degree
+type Temperature { sensor: Text, celsius: Number }         // office
+type Command { sensor: Text, set: Number }                 // office
+type Setting { dev: Text, set10: Int }                     // plant
+type Alarm { what: Text }
+
+// What came from one side, and what goes to the other. A signal that a `hear` says is not sent on by itself:
+// a workflow between the two says the next one.
+signal heard_temp: Reading
+signal temp: Temperature
+signal heard_alarm: Alarm         // the same format on both sides
+signal alarm: Alarm
+signal heard_set: Command
+signal setting: Setting
+
+events plant {
+  url:  "mqtt://127.0.0.1:21883"
+  form: plain
+  hear "r5-plant/+/temp" as bridge { on any r: Reading emit heard_temp(r) }
+  hear "r5-plant/alarms" as bridge { on any a: Alarm emit heard_alarm(a) }
+  send setting s to "r5-plant/{s.dev}/set"
+}
+
+events office {
+  url:    "nats://127.0.0.1:24222"
+  source: "https://bridge.example"
+  send temp m as "com.example.temperature" to "r5.office.temp.{m.sensor}"
+  send alarm as "com.example.alarm" to "r5.office.alarms"
+  hear "r5.office.set" as bridge { on "com.example.set" c: Command emit heard_set(c) }
+}
+
+workflow temp_over(r: Reading) -> Text {
+  on signal heard_temp as bridge
+  emit temp(Temperature { sensor: r.dev, celsius: r.t10.to_number / 10 })
+  return r.dev
+}
+workflow alarm_over(a: Alarm) -> Text {
+  on signal heard_alarm as bridge
+  emit alarm(a)
+  return a.what
+}
+workflow set_back(c: Command) -> Text {
+  on signal heard_set as bridge
+  emit setting(Setting { dev: c.sensor, set10: (c.set * 10).round })
+  return c.sensor
+}
+
+test "plant to office, in the office's format" {
+  run temp_over from events plant "r5-plant/press/temp" Reading { dev: "press", t10: 815 }
+  expect emitted temp(sensor: "press", celsius: 81.5)
+}
+test "office to plant" {
+  run set_back from events office "r5.office.set" "com.example.set" Command { sensor: "press", set: 70.5 }
+  expect emitted setting(set10: 705)
+}
+

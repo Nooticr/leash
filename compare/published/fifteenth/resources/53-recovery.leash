@@ -1,0 +1,86 @@
+// What is done about what has happened: nothing, what was done is taken back to a point, or something else is done for it.
+use roles { office, clerk, manager }
+notes log { lines: List<Text> = [] }
+api travel {
+  url: "https://travel.example"
+  tool hotel(city: Text) -> Text once post "/hotels" "Books."
+  tool no_hotel(id: Text) -> Text once post "/hotels/off" "Lets go."
+  tool flight(city: Text) -> Text once post "/flights" "Books."
+  tool no_flight(id: Text) -> Text once post "/flights/off" "Lets go."
+  tool card(city: Text, attempt: Int) -> Text once post "/card" "Charges."
+}
+// COM: a process of its own that puts right what was done, by tools; and one with people in it.
+workflow apologise(city: Text, why: Text) -> Text {
+  note log.lines += ["sorry about {city}: {why}"]
+  return "said"
+}
+workflow trip(city: Text) -> Text {
+  call hotel(city: city) -> h: Text
+  undo { call no_hotel(id: h)  run apologise(city, failure_reason) -> _ }
+  call card(city: city, attempt: 1) -> paid: Text
+  return "{h} {paid}"
+}
+test "COM the hotel is let go of, and a workflow is run for it" {
+  run trip(city: "Lyon") as office
+  tool hotel returns "h1"
+  tool no_hotel returns "gone"
+  tool card fails "422 refused"
+  expect failed
+  expect called hotel then card then no_hotel
+  expect log.lines.len == 1
+}
+workflow with_people(city: Text) -> Text {
+  run trip(city) -> t { on fail { skip } }
+  if t == none {
+    ask manager -> gift: Text { label: "What do we give them?"  show: work(t).failed ?? "" }
+    return "instead: {gift}"
+  }
+  return t
+}
+test "COM with a person in it, and the case goes on" {
+  run with_people(city: "Lyon") as office
+  tool hotel returns "h1"
+  tool no_hotel returns "gone"
+  tool card fails "422 refused"
+  answer gift with provide "a voucher" as manager who mia
+  expect result == "instead: a voucher"
+}
+// NIL
+workflow shrug(city: Text) -> Text {
+  call hotel(city: city) -> h: Text? { on fail { skip } }
+  return h ?? "a tent"
+}
+test "NIL" {
+  run shrug(city: "Lyon") as office
+  tool hotel fails "422 full"
+  expect result == "a tent"
+}
+// RBK by the program: a part with its `undo`s, in a loop of its own.
+workflow booked(city: Text, round_nr: Int) -> Text {
+  call hotel(city: city) -> h: Text
+  undo { call no_hotel(id: h) }
+  call flight(city: city) -> f: Text
+  undo { call no_flight(id: f) }
+  call card(city: city, attempt: round_nr) -> paid: Text
+  return "{h} {f} {paid}"
+}
+workflow rolled_back(city: Text) -> Text {
+  ask clerk -> who: Text { label: "Who travels?"  show: city }
+  got = repeat up to 3 until b != none {
+    run booked(city, round) -> b { on fail { skip } }
+    yield b ?? "no trip"
+  }
+  return "{who}: {got}"
+}
+test "RBK back to before the hotel, and again from there" {
+  run rolled_back(city: "Lyon") as office
+  answer who with provide "Ana" as clerk who ana
+  tool hotel returns "h1"
+  tool flight returns "f1"
+  tool no_flight returns "gone"
+  tool no_hotel returns "gone"
+  tool card when attempt == 1 fails "422 refused"
+  tool card returns "paid"
+  expect result == "Ana: h1 f1 paid"
+  expect called card then no_flight then no_hotel then hotel
+}

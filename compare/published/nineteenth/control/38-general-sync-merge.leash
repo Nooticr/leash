@@ -1,0 +1,49 @@
+use roles { owner, worker }
+
+// Figure 56 as the page describes it: A chooses p1 (B, then C), or D, or both; from p4, after C, the way goes back
+// to p1 through F as long as cond3 holds. E is the OR-join: it waits for every way that is still under way, or may come again.
+workflow figure(left: Bool, right: Bool) -> Text {
+  parallel upper if left {
+    laps = stages at most 9 {
+      p1 { ask worker -> b: Text { label: "B"  show: round }  ask worker -> back: Bool { label: "C: once more?"  show: b }
+           if back { go to f }  yield round }
+      f { say "F"  go to p1 }
+    }
+  } and lower if right {
+    ask worker -> d: Text { label: "D" }
+  } and e after upper, lower {
+    say "E: {laps ?? 0} {d ?? "-"}"
+  }
+  return "{laps ?? 0} {d ?? "-"}"
+}
+
+test "both: E waits for the way that went back" {
+  run figure(left: true, right: true) as owner
+  answer b with provide "x"
+  answer d with provide "done"
+  answer back with provide true
+  answer b with provide "y"
+  expect !said "E:"
+  expect waiting
+}
+
+test "both, to the end" {
+  run figure(left: true, right: true) as owner
+  answer b with provide "x"
+  answer d with provide "done"
+  answer back with provide true
+  answer b with provide "y"
+  answer back with provide false
+  expect said "E: 3 done"
+}
+
+test "one alone: E does not wait for the other" {
+  run figure(left: false, right: true) as owner
+  answer d with provide "done"
+  expect result == "0 done"
+}
+
+test "neither" {
+  run figure(left: false, right: false) as owner
+  expect said "E: 0 -"
+}

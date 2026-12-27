@@ -1,0 +1,48 @@
+// Pattern 4, Authorization: who is authorised to Finalise Loan; only senior managers suspend Conduct Audit.
+use roles { clerk, director, loans, accountant, closer, auditor, senior }
+
+type Person { name: Text, roles: List<Text> }
+import "loans.json" as staff: List<Person>
+people: staff
+
+// routed to one person; authorised is the role `closer` (Finance Director, Senior Loans Manager, Accountant)
+workflow finalise(loan: Text, to: Text) -> Text {
+  access { run: [clerk]  taken: [director]  offered: [director] }
+  ask closer(to) -> closed: Text { label: "Finalise the loan"  show: loan }
+  return "{closed} by {work(closed).who}"
+}
+
+workflow audit(firm: Text) -> Text {
+  access { run: [clerk]  suspend: [senior]  pass: [senior]  release: [senior]  cancel: [senior] }
+  ask auditor -> found: Text { label: "Conduct the audit"  show: firm }
+  return "{found} by {work(found).who}"
+}
+
+test "delegated, but only to somebody authorised" {
+  run finalise(loan: "L-1", to: "abe") as clerk who cy
+  answer closed with provide "ok" as closer who sam refused "abe"
+  answer closed with pass "cy" as closer who abe refused
+  answer closed with provide "ok" as clerk who cy refused
+  answer closed with pass "sam" as closer who abe
+  answer closed with provide "ok" as closer who sam
+  expect result == "ok by sam"
+}
+
+test "only a senior manager suspends, passes on or takes away an audit" {
+  run audit(firm: "Acme") as clerk who cy
+  answer found with claim as auditor who jo
+  answer found with suspend as auditor who jo refused "senior"
+  answer found with pass "kit" as auditor who jo refused "senior"
+  answer found with suspend as senior who sue
+  answer found with resume as auditor who jo refused
+  answer found with resume as senior who sue
+  answer found with pass "kit" as senior who sue
+  answer found with provide "clean" as auditor who kit
+  expect result == "clean by kit"
+}
+
+test "cancel" {
+  run audit(firm: "Acme") as clerk who cy
+  cancel as senior "enough"
+  expect cancelled
+}

@@ -1,0 +1,170 @@
+// The agent loop of the page: think, act, observe, again; ten turns at most.
+// It is written as a loop of the program, and not left to the engine's own loop of tools, because the engine
+// has no way to end that one early: see x-agent-native and x-agent-skip.
+use roles { owner }
+
+agent helper {
+  provider:   anthropic
+  model:      "claude-opus-4-6"
+  url:        MODEL_URL
+  key:        MODEL_KEY
+  system:     "You are a helpful assistant with access to tools."
+  max_tokens: 4096
+}
+
+api app {
+  url: TOOLS_URL
+  tool search(query: Text) -> Text          reads  get "/search"  "Search the web."
+  tool send(to: Text, text: Text) -> Text   once   post "/send"   "Send a message."
+}
+
+policy { limit rounds 1000 }
+
+type Received_message { message: Text }
+signal agent_message_received: Received_message
+
+type Reply { response: Text, iterations: Int }
+type Role = "user" | "assistant"
+type Said { role: Role, text: Text }
+
+/// What to do next: use tools, or give the final answer.
+enum Move {
+  /// Use these tools, in this order; you will be told what each answered.
+  Use(why: Text, acts: List<Act>)
+  /// The final answer to the user.
+  Answer(text: Text)
+}
+enum Act {
+  /// Search the web.
+  Search(query: Text)
+  /// Send a message.
+  Send(to: Text, text: Text)
+}
+
+/// The first message and the most recent ones.
+fn pruned(said: List<Said>, max: Int) -> List<Said> {
+  if said.len <= max { said } else { [said.at(1)] + said.take_last(max - 1) }
+}
+
+fn usable(m: Move) -> Bool { match m { Use(_, acts) => !acts.is_empty  Answer(_) => true } }
+
+workflow do_act(act: Act) -> Text {
+    calls { on fail { retry 3  backoff 1s  abort } }
+  let answered = match act {
+    Search(query)  => { call search(query: query) -> found: Text   yield found }
+    Send(to, text) => { call send(to: to, text: text) -> sent: Text  yield sent }
+  }
+  return answered
+}
+
+workflow agent_loop(got: Received_message, budget_tokens: Int = 500000, side_by_side: Bool = false) -> Reply {
+  on signal agent_message_received as owner
+  agent: helper
+  on fail transient, quota, unavailable { retry 3  backoff 1s }
+  on fail { retry 3  notify owner "The agent stopped: {failure_reason}"  abort }
+
+  let ended = repeat until reply.exists {
+    let before = previous(said) ?? []
+    let latest = previous(observed) ?? got.message
+    let spent_before = previous(spent) ?? 0
+    let used_before = previous(used) ?? []
+
+    task think -> move: Move {
+      history: pruned(before, 12)
+      prompt:  "{latest}"
+      ensure usable(move)   else "at least one tool in `acts`, or a final answer"
+    }
+    let spent = spent_before + work(think).tokens_in
+
+    let over = spent > budget_tokens
+    let acts = match move { Use(_, acts) => acts  Answer(_) => [] }
+    let answers = if over {
+      yield []
+    } else if side_by_side {
+      let all = for act in acts parallel 8 { run do_act(act: act) -> a  yield "{act.is}: {a}" }
+      yield all
+    } else {
+      let all = for act in acts { run do_act(act: act) -> a  yield "{act.is}: {a}" }
+      yield all
+    }
+    let observed = answers.join("\n")
+    let used = used_before + acts.map(a => a.is)
+    let stuck = round > 3 && used.len >= 3 && used.take_last(3).unique.len == 1
+    let reply = match move {
+      Answer(text)                        => Reply { response: text, iterations: round }
+      Use(_, _) if over                   => Reply { response: "Token budget exceeded", iterations: round }
+      Use(_, _) if stuck || round == 10   => Reply { response: "Reached iteration limit", iterations: round }
+      _                                   => none
+    }
+    let said = before + [Said { role: "user", text: latest }, Said { role: "assistant", text: move.to_json }]
+    yield reply
+  }
+  return ended ?? Reply { response: "", iterations: 0 }      // never: the loop ends on a reply
+}
+
+test "two turns: a tool, then the answer" {
+  run agent_loop(got: Received_message { message: "What is up?" }) as owner
+  task think when round == 1 returns Use("to know", [Search("news")])
+  task think when round == 2 returns Answer("All is well.")
+  tool search returns "nothing new"
+  expect done
+  expect result == Reply { response: "All is well.", iterations: 2 }
+  expect told think "nothing new"
+}
+
+test "a tool that keeps failing makes the run fail, and the model is not asked again" {
+  run agent_loop(got: Received_message { message: "What is up?" }) as owner
+  task think returns Use("to know", [Search("news")])
+  tool search fails "503 down"
+  expect failed "503 down"
+  expect notified owner "HTTP 503 down"
+}
+
+test "a tool that fails once is tried again by itself" {
+  run agent_loop(got: Received_message { message: "What is up?" }) as owner
+  task think when round == 1 returns Use("to know", [Send("ana", "hi"), Search("news")])
+  task think when round == 2 returns Answer("Done.")
+  tool search fails "503 down" then returns "found"
+  tool send returns "sent"
+  expect done
+  expect called send(to: "ana") then search
+  expect called send 1 times
+}
+
+test "ten turns and no answer" {
+  run agent_loop(got: Received_message { message: "What is up?" }) as owner
+  task think when round % 2 == 0 returns Use("to know", [Search("news {round}")])
+  task think when round % 2 == 1 returns Use("to tell", [Send("ana", "hi {round}")])
+  tool search returns "x"
+  tool send returns "y"
+  expect done
+  expect result == Reply { response: "Reached iteration limit", iterations: 10 }
+  expect event task.done 10 times
+  expect told think "What is up?"
+}
+
+test "the same tool three times: it is stuck" {
+  run agent_loop(got: Received_message { message: "What is up?" }) as owner
+  task think returns Use("to know", [Search("news")])
+  tool search returns "x"
+  expect done
+  expect result == Reply { response: "Reached iteration limit", iterations: 4 }
+}
+
+test "past the budget of tokens the tools of that turn are not run" {
+  run agent_loop(got: Received_message { message: "What is up?" }, budget_tokens: -1) as owner   // a test counts no token
+  task think returns Use("to know", [Search("news")])
+  expect done
+  expect result == Reply { response: "Token budget exceeded", iterations: 1 }
+  expect !called search
+}
+
+test "two tools at the same time" {
+  run agent_loop(got: Received_message { message: "What is up?" }, side_by_side: true) as owner
+  task think when round == 1 returns Use("to know", [Search("a"), Search("b")])
+  task think when round == 2 returns Answer("Both.")
+  tool search takes 10s returns "x"
+  later 10s
+  expect done
+  expect called search 2 times
+}

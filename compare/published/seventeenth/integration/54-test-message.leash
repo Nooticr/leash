@@ -1,0 +1,65 @@
+// E54 Test Message: generator, injector (a tag in the header), separator, verifier, beside the real stream.
+use roles { owner, app, ops }
+
+type Header { id: Text, test: Bool }
+type Order  { header: Header, count: Int, cents: Int }
+type Bill   { header: Header, total: Int }
+signal order_in: Order
+signal bill_out: Bill
+queue bills: Bill2 by id
+type Bill2 { id: Text, total: Int }
+
+// the component under watch; it copies the header, and knows nothing of tests. `fault` stands for one gone wrong inside.
+notes component { fault: Int = 0 }
+workflow bill(o: Order) -> Int {
+  on signal order_in as app
+  let total = o.count * o.cents + component.fault
+  emit bill_out(Bill { header: o.header, total: total })
+  return total
+}
+
+// the separator: test messages never reach the real destination
+workflow deliver(b: Bill) -> Text {
+  on signal bill_out as app skip b when b.header.test
+  add bills Bill2 { id: b.header.id, total: b.total }
+  return b.header.id
+}
+
+// generator, injector and verifier: a case from a file, one constant, one at random
+type Case { count: Int, cents: Int, total: Int }
+workflow probe() -> Text {
+  schedule every 5m as ops
+  on error { notify ops "the billing component is not well: {failure_reason}" }
+  let count = random(1, 100)
+  let cases = [...Case.from_csv(read("data/cases.csv")), Case { count: 2, cents: 50, total: 100 }, Case { count: count, cents: 7, total: count * 7 }]
+  for c in cases {
+    let id = uuid()
+    emit order_in(Order { header: Header { id: id, test: true }, count: c.count, cents: c.cents })
+    wait for signal bill_out where b.header.id == id timeout 30s -> b
+    ensure b != none else "no answer in 30 seconds to {c.count} x {c.cents}"
+    ensure b.total == c.total else "{c.count} x {c.cents} gave {b.total}, and not {c.total}"
+  }
+  return "{cases.len} cases right"
+}
+
+test "right answers" {
+  given id = ["t1", "t2", "t3"]
+  given count = 10
+  run probe() as ops
+  signal bill_out(Bill { header: Header { id: "t1", test: true }, total: 750 })
+  signal bill_out(Bill { header: Header { id: "t2", test: true }, total: 100 })
+  signal bill_out(Bill { header: Header { id: "t3", test: true }, total: 70 })
+  expect result == "3 cases right"
+}
+test "a garbled answer is flagged" {
+  given id = ["t1"]
+  run probe() as ops
+  signal bill_out(Bill { header: Header { id: "t1", test: true }, total: 751 })
+  expect failed "gave 751"
+  expect notified ops "not well"
+}
+test "a component that is gone" {
+  run probe() as ops
+  later 30s
+  expect failed "no answer in 30 seconds"
+}

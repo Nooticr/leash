@@ -1,0 +1,238 @@
+// The fifteen ways to handle a work item, for work given to people. The exception: a deadline, or a word from outside.
+use roles { office, clerk, manager }
+
+signal upset: Text
+
+// OCO, ACA, SCE: nothing changes but that somebody is told
+workflow go_on(id: Text) -> Text {
+  ask clerk -> done: Text { label: "Do it"  show: id  timeout 1d then notify manager "{id} is late" }
+  return "{done}, by {work(done).who}"
+}
+test "OCO: still on offer to every clerk after its deadline" {
+  run go_on(id: "1") as office
+  later 1d
+  answer done with provide "ok" as clerk who bo
+  expect notified manager "1 is late"
+  expect result == "ok, by bo"
+}
+test "ACA: still in ana's hands" {
+  run go_on(id: "1") as office
+  answer done with claim as clerk who ana
+  later 1d
+  answer done with provide "x" as clerk who bo refused "ana"
+  answer done with provide "ok" as clerk who ana
+  expect notified manager "1 is late"
+  expect result == "ok, by ana"
+}
+test "SCE: ana goes on with what she has begun" {
+  run go_on(id: "1") as office
+  answer done with begin as clerk who ana
+  later 1d
+  answer done with provide "x" as clerk who bo refused "ana"
+  answer done with provide "ok" as clerk who ana
+  expect notified manager "1 is late"
+  expect result == "ok, by ana"
+}
+
+// ORO, and what becomes of one in hand: offered anew, to others
+workflow offer_anew(id: Text) -> Text {
+  ask clerk -> done: Text { label: "Do it"  show: id  pass to manager after 1d }
+  return "{done}, by {work(done).who}"
+}
+test "ORO: withdrawn from the clerks, on offer to the managers" {
+  run offer_anew(id: "1") as office
+  later 1d
+  answer done with claim as clerk who ana refused
+  answer done with claim as manager who mia
+  answer done with release as manager who mia
+  answer done with provide "ok" as manager who mo
+  expect result == "ok, by mo"
+}
+
+// ARO, SRO: taken back, on offer to all again
+workflow give_back(id: Text) -> Text {
+  ask clerk -> done: Text { label: "Do it"  show: id  release after 1d }
+  return "{done}, by {work(done).who}"
+}
+test "ARO: ana had taken it, and has it no more" {
+  run give_back(id: "1") as office
+  answer done with claim as clerk who ana
+  later 1d
+  answer done with claim as clerk who bo
+  answer done with provide "x" as clerk who ana refused "bo"
+  answer done with provide "ok" as clerk who bo
+  expect result == "ok, by bo"
+}
+test "SRO: ana had begun it, and has it no more" {
+  run give_back(id: "1") as office
+  answer done with begin as clerk who ana
+  later 1d
+  answer done with claim as clerk who bo
+  answer done with provide "x" as clerk who ana refused "bo"
+  answer done with provide "ok" as clerk who bo
+  expect result == "ok, by bo"
+}
+
+// ARA, SRA: to one other person
+workflow to_another(id: Text) -> Text {
+  ask clerk -> done: Text { label: "Do it"  show: id  pass to clerk("bo") after 1d }
+  return "{done}, by {work(done).who}"
+}
+test "ARA: from ana's hands into bo's" {
+  run to_another(id: "1") as office
+  answer done with claim as clerk who ana
+  later 1d
+  answer done with provide "x" as clerk who ana refused "bo"
+  answer done with provide "ok" as clerk who bo
+  expect result == "ok, by bo"
+}
+test "SRA: the same once begun" {
+  run to_another(id: "1") as office
+  answer done with begin as clerk who ana
+  later 1d
+  answer done with provide "x" as clerk who ana refused "bo"
+  answer done with provide "ok" as clerk who bo
+  expect result == "ok, by bo"
+}
+
+// OFF, AFF, SFF: failed; what follows on its path is not played, the rest of the case is
+workflow path(id: Text) -> Text {
+  // `timeout 1d then abort` says it in one line, and leaves the question on the worklist (b1-dead-question.leash)
+  let said = race {
+    ask clerk -> done: Text { label: "Do it"  show: id }
+    yield done
+  } or {
+    wait 1d
+    fail "no answer after 1d"
+  }
+  ask clerk -> after: Text { label: "What follows it"  show: said }
+  return after
+}
+workflow fails(id: Text) -> Text {
+  parallel {
+    run path(id) -> a { on fail { skip } }
+  } and {
+    ask manager -> b: Text { label: "Something else of the case"  show: id }
+  }
+  return "{a ?? "failed: {work(a).failed ?? ""}"}; {b}"
+}
+test "OFF" {
+  run fails(id: "1") as office
+  later 1d
+  answer b with provide "fine" as manager who mo
+  expect event workflow.failed
+  expect event race.settled
+  expect event ask.waiting 2 times
+  expect result == "failed: no answer after 1d; fine"
+}
+test "AFF" {
+  run fails(id: "1") as office
+  answer done with claim as clerk who ana
+  later 1d
+  answer b with provide "fine" as manager who mo
+  expect event workflow.failed
+  expect event race.settled
+  expect event ask.waiting 2 times
+  expect result.starts_with("failed")
+}
+test "SFF" {
+  run fails(id: "1") as office
+  answer done with begin as clerk who ana
+  later 1d
+  answer b with provide "fine" as manager who mo
+  expect event workflow.failed
+  expect event race.settled
+  expect event ask.waiting 2 times
+  expect result.starts_with("failed")
+}
+
+// OFC, AFC, SFC: counted as done, and what follows is played. By its time, or by a word from outside
+workflow done_anyway(id: Text) -> Text {
+  let done = race {
+    ask clerk -> said: Text { label: "Do it"  show: id }
+    yield said
+  } or {
+    wait 1d
+    yield "as good as done"
+  } or {
+    wait for signal upset where u == id -> u
+    yield "called off"
+  }
+  ask clerk -> after: Text { label: "What follows it"  show: done }
+  return "{done}, taken by {work(said).who}, then {after}"
+}
+test "OFC" {
+  run done_anyway(id: "1") as office
+  later 1d
+  answer after with provide "next" as clerk who bo
+  expect result == "as good as done, taken by , then next"
+}
+test "AFC: and the program knows in whose hands it was" {
+  run done_anyway(id: "1") as office
+  answer said with claim as clerk who ana
+  later 1d
+  answer after with provide "next" as clerk who bo
+  expect result == "as good as done, taken by ana, then next"
+}
+test "SFC: by a word from outside" {
+  run done_anyway(id: "1") as office
+  answer said with begin as clerk who ana
+  signal upset("1")
+  answer after with provide "next" as clerk who bo
+  expect result == "called off, taken by ana, then next"
+}
+
+// SRS: begun again from nothing by the same person, on a word from outside. A loop of the program's own.
+workflow again(id: Text) -> Text {
+  rounds = repeat up to 5 until ended {
+    let who = previous(holder) ?? "clerk"
+    let said = race {
+      ask clerk(who) -> done: Text { label: "Do it"  show: id  begin at once }
+      yield done
+    } or {
+      wait for signal upset where u == id -> u
+      yield ""
+    }
+    let ended = said != ""
+    let holder = if work(done).who == "" { who } else { work(done).who }
+    yield "{said} by {holder}"
+  }
+  return rounds
+}
+test "SRS: ana has it, and begins again; bo cannot" {
+  run again(id: "1") as office
+  answer done with claim as clerk who ana
+  answer done with draft "half" as clerk who ana
+  signal upset("1")
+  answer done with provide "x" as clerk who bo refused
+  answer done with provide "whole" as clerk who ana
+  expect event ask.waiting 2 times
+  expect result == "whole by ana"
+}
+
+agent junior { provider: local  model: hub::text::qwen_0_5b }
+agent senior { provider: local  model: hub::text::qwen3_4b }
+
+// The same for work of an agent, which has only the state "started"
+workflow by_agent(id: Text) -> Text {
+  agent: junior
+  task write -> text: Text? {
+    goal: "Write of {id}"
+    ensure text == none || text.words >= 2
+    on fail { retry 1  escalate to senior  notify manager "no text on {id}"  skip }
+  }
+  return text ?? "none"
+}
+test "SRS, SRA for an agent: the same again, then another" {
+  run by_agent(id: "1") as office
+  task write returns "one" then returns "one" then returns "two words"
+  expect asked junior 2 times
+  expect asked senior 1 times
+  expect result == "two words"
+}
+test "SFC for an agent: gone on without" {
+  run by_agent(id: "1") as office
+  task write returns "one" then returns "one" then returns "one" then returns "one"
+  expect notified manager "no text on 1"
+  expect result == "none"
+}

@@ -1,0 +1,76 @@
+// O2: input of a workflow and of a task, held to a schema and changed on the way in.
+// O4: output of a workflow and of a task, held to a schema and changed on the way out.
+use roles { owner }
+
+type Order from "order.json"
+type Receipt from r"""
+  type: object
+  required: [order, pieces]
+  additionalProperties: false
+  properties:
+    order: { type: string }
+    pieces: { type: integer, maximum: 10 }
+  """
+
+api shop {
+  url: SHOP_URL
+  tool price(sku: Text, qty: Int) -> Json reads get "/price" "What it costs."
+    require qty <= 50 else "at most fifty of one"
+  tool stock(sku: Text) -> Stock reads get "/stock" "How many."
+}
+type Stock { sku: Text, left: Int  require left >= 0 else "a stock is not under nothing" }
+
+// input: schema on the raw input (Order), then changed by an expression (`from`);
+// output: `as` an expression, held to the schema Receipt
+workflow take(o: Order) -> Receipt {
+  let input = o.jq(r"{ who: .customer.name, pieces: (.lines | map(.qty) | add) }") ?? {}
+  return Receipt { order: "{o.id} of {input.at("who")?.text ?? "?"}", pieces: input.at("pieces")?.int ?? 0 }
+}
+
+// the input of a task: its own, made by an expression from what the workflow has, held to the contract
+// of the tool; its output: held to a type, then changed
+workflow priced(o: Order) -> Int {
+  let l = o.lines.first ?? OrderLine { sku: "none", qty: 1 }
+  call price(sku: l.sku.upper, qty: l.qty * 10) -> p: Json
+  let cents = p.jq(r".offers | min_by(.cents) | .cents")?.int ?? 0
+  return cents
+}
+
+workflow left(sku: Text) -> Int {
+  call stock(sku: sku) -> s: Stock
+  return s.left
+}
+
+test "the input is changed, the output has its shape" {
+  run take(o: { id: "ORD-0001", customer: { name: "Ana" }, lines: [{ sku: "a", qty: 2 }, { sku: "b", qty: 3 }] }) as owner
+  expect result == Receipt { order: "ORD-0001 of Ana", pieces: 5 }
+}
+test "an input outside its schema begins nothing" {
+  run take(o: { id: "17", customer: { name: "Ana" }, lines: [{ sku: "a", qty: 2 }] }) as owner
+  expect refused "`id` has the form"
+}
+test "deep inside too" {
+  run take(o: { id: "ORD-0001", customer: { name: "Ana", mail: "nope" }, lines: [{ sku: "a", qty: 2 }] }) as owner
+  expect refused "email"
+}
+test "an output outside its schema fails the run" {
+  run take(o: { id: "ORD-0001", customer: { name: "Ana" }, lines: [{ sku: "a", qty: 11 }] }) as owner
+  expect failed "10"
+}
+test "the input of a task is worked out" {
+  run priced(o: { id: "ORD-0001", customer: { name: "Ana" }, lines: [{ sku: "a", qty: 2 }] }) as owner
+  tool price returns { offers: [{ cents: 30 }, { cents: 20 }] }
+  expect called price(sku: "A", qty: 20)
+  expect result == 20
+}
+test "and is held to its contract" {
+  run priced(o: { id: "ORD-0001", customer: { name: "Ana" }, lines: [{ sku: "a", qty: 6 }] }) as owner
+  tool price returns { offers: [] }
+  expect failed "at most fifty"
+  expect !called price
+}
+test "what a task gives is held to its type" {
+  run left(sku: "a") as owner
+  tool stock returns { sku: "a", left: -1 }
+  expect failed "not under nothing"
+}

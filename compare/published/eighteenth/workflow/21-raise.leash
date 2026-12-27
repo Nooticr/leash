@@ -1,0 +1,53 @@
+// O21 Raise: a workflow fails with an error of its own; O35: the error as a thing.
+use roles { owner }
+
+// an error kept once and raised by name, with the detail of the occurrence worked out
+fn not_implemented(detail: Text) -> Failure = Failure {
+  kind:   "capability"
+  code:   "https://open-workflow-specification.org/errors/not-implemented"   // type
+  status: 500
+  step:   "/do/0/notImplemented"                                             // instance
+  reason: detail                                                             // detail: there is no field for `title`
+}
+
+workflow raise_not_implemented(version: Text = "0.1.0") -> Text {
+  on error { notify owner "{failure}: {failure_reason}" }
+  fail not_implemented("The workflow 'raise-not-implemented:{version}' is a work in progress and cannot be run yet")
+}
+
+workflow short_form() -> Text {
+  fail "no lamp left" as validation code "out_of_stock"
+}
+
+workflow deep() -> Text {
+  run raise_not_implemented() -> x                  // not caught: it goes on up
+  return x
+}
+
+workflow catcher() -> Text {
+  run deep() -> x { on fail { skip } }
+  let f = work(x).failure
+  if f == none { return "nothing failed" }
+  return "{f.code ?? "-"} | {f.status ?? 0} | {f.step ?? "-"} | {f.kind} | {f.reason}"
+}
+
+workflow raise_again() -> Text {
+  run short_form() -> x { on fail { skip } }
+  fail work(x).failure ?? Failure { kind: "other", reason: "nobody said" }
+}
+
+test "the page's own example" {
+  run raise_not_implemented() as owner
+  expect failed "The workflow 'raise-not-implemented:0.1.0' is a work in progress"
+  expect notified owner "capability: The workflow"
+}
+
+test "it goes up through a workflow that does not deal with it, and is read with all it had" {
+  run catcher() as owner
+  expect result == "https://open-workflow-specification.org/errors/not-implemented | 500 | /do/0/notImplemented | capability | The workflow 'raise-not-implemented:0.1.0' is a work in progress and cannot be run yet"
+}
+
+test "the one that was caught is raised again as it was" {
+  run raise_again() as owner
+  expect failed "no lamp left"
+}

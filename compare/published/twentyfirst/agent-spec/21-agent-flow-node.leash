@@ -1,0 +1,80 @@
+// The page's FlowNode example: an agent gathers, in several rounds with the user, a query and how often
+// it is to be asked; a flow (itself a map) answers. Then agent as a step, isolated; and a flow with two ends.
+use roles { owner, user }
+
+agent talker { provider: http  url: "http://127.0.0.1:30201/turn/talker"  system: "Gather from the user the query and the number of times." }
+agent guesser { provider: http  url: "http://127.0.0.1:30201/turn/guesser" }
+
+type Wish { query: Text, times: Int }
+enum End { Accepted(by: Text), Refused(why: Text) }
+
+/// Asks the user something and gives the answer.
+workflow ask_user(question: Text) -> Text {
+  ask user -> reply: Text { label: "A question"  show: question }
+  return reply
+}
+
+/// AgentNode: a conversation of several rounds; it ends with typed outputs
+workflow gather() -> Wish {
+  on fail { notify owner "nothing gathered"  abort }
+  task talk -> wish: Wish {
+    by: talker  tools: [ask_user]
+    goal: "Find out what the user wants to have estimated, and how many times to ask."
+    ensure 1 <= wish.times && wish.times <= 9 else "between 1 and 9 times"
+  }
+  return wish
+}
+
+/// FlowNode: a flow used in two places
+workflow crowd(query: Text, times: Int) -> Number {
+  on fail { notify owner "no estimate"  abort }
+  all = for i in range(1, times) {
+    task guess -> n: Number { by: guesser  prompt: "Provide your best numerical estimate for: {query}\nOnly a number."  ensure n >= 0.0 }
+    yield n
+  }
+  return all.average ?? 0.0
+}
+
+main() -> Number {
+  run gather() -> wish
+  run crowd(query: wish.query, times: wish.times) -> n
+  return n
+}
+
+/// A flow with two ends, each with outputs of its own
+workflow review(amount: Int) -> End {
+  if amount > 100 { return Refused("too much") }
+  return Accepted("rule")
+}
+workflow pay(amount: Int) -> Text {
+  run review(amount) -> end
+  match end {
+    Accepted(by) => { return "paid, by {by}" }
+    Refused(why) => { return "not paid: {why}" }
+  }
+}
+
+test "the agent talks in rounds, then hands its outputs to the flow" {
+  run main() as owner
+  task talk calls ask_user(question: "What shall I estimate?") then calls ask_user(question: "How many times?")
+    returns Wish { query: "beans in the jar", times: 2 }
+  answer reply with provide "beans in the jar" as user
+  answer reply with provide "2" as user
+  task guess when i == 1 returns 10.0
+  task guess when i == 2 returns 20.0
+  expect result == 15.0
+  expect event ask.answered 2 times
+}
+test "it waits for the user in the middle of the conversation" {
+  run main() as owner
+  task talk calls ask_user(question: "What shall I estimate?") returns Wish { query: "x", times: 1 }
+  expect waiting
+  expect event ask.waiting 1 time
+}
+test "a limit on the outputs" {
+  run main() as owner
+  task talk returns Wish { query: "x", times: 20 }
+  expect failed "between 1 and 9"
+}
+test "branches of the inner flow" { run pay(amount: 500) as owner  expect result == "not paid: too much" }
+test "the other branch" { run pay(amount: 5) as owner  expect result == "paid, by rule" }

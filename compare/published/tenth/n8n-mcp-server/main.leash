@@ -1,0 +1,326 @@
+// An MCP server out of the workflows of an n8n instance: five tools to find them, choose
+// which are "available", and run those. And a chat to try it.
+
+use roles { owner, client, colleague }
+
+type Tool { id: Text, name: Text, description: Text, parameters: Text }
+type Schema { type: Text, required: List<Text>, properties: Map<Text, Json> }
+type Page { data: List<Json>, nextCursor: Text? }
+type Answer { response: Json }
+
+api n8n {
+  url: N8N_URL
+  key: N8N_API_KEY
+  header: "X-N8N-API-KEY"
+  tool first_page(tags: Text, limit: Int) -> Page               get "/api/v1/workflows" "The workflows with a tag."
+  tool next_page(tags: Text, limit: Int, cursor: Text) -> Page  get "/api/v1/workflows" "The workflows with a tag, from where a page ended."
+}
+
+// Each approved workflow is reached at a webhook named after its id: n8n's API has no call that runs one.
+api children {
+  url: N8N_URL
+  key: N8N_WEBHOOK_KEY
+  timeout: 1h
+  tries: 1
+  tool run_child(id: Text, inputs: Json) -> Json acts  post "/webhook/{id}" body inputs "Runs a workflow and gives what it answers."
+}
+
+// ---- what a workflow of n8n is to an agent
+
+fn nodes_of(w: Json, kind: Text) -> List<Json> =
+  (w.at("nodes")?.items ?? []).filter(n => (n.at("type")?.text ?? "") == kind)
+
+fn describe(w: Json) -> Text =
+  nodes_of(w, "n8n-nodes-base.stickyNote")
+  .filter_map(n => n.at("parameters.content")?.text)
+  .filter(t => t.lower.contains("try it out"))
+  .map(t => "{t.first_chars(255)}...")
+  .join("\n")
+
+fn kind_of(input: Json) -> Json = { type: input.at("type")?.text ?? "string" }
+
+fn schema_of(w: Json) -> Text {
+  let trigger = nodes_of(w, "n8n-nodes-base.executeWorkflowTrigger").first
+  let inputs = trigger?.at("parameters.workflowInputs.values")?.items ?? []
+  let names = inputs.filter_map(i => i.at("name")?.text)
+  let kinds = inputs.map(i => (i.at("name")?.text ?? "", kind_of(i))).to_map
+  let schema = Schema { type: "object", required: names, properties: kinds }
+  if trigger == none { "\{}" } else { "{schema}" }
+}
+
+fn simplify(w: Json) -> Tool = Tool {
+  id:          w.at("id")?.text ?? "",
+  name:        w.at("name")?.text ?? "",
+  description: describe(w),
+  parameters:  schema_of(w),
+}
+
+// ---- the pool of available workflows
+
+// A record for each time one was added: a workflow added twice is there twice.
+type Added { key: Text, tool: Tool }
+memory pool: Added by key
+
+workflow available() -> List<Tool> {
+  recall pool where pool.key != "" top 1000 -> all
+  return all.sort_by(a => a.key).map(a => a.tool)
+}
+
+workflow approved() -> List<Json> {
+  call first_page(tags: "mcp", limit: 250) -> first: Page
+  if first.nextCursor == none { return first.data }
+  all = repeat until next == none {
+    call next_page(tags: "mcp", limit: 250, cursor: previous(next) ?? first.nextCursor) -> page: Page
+    let next = page.nextCursor
+    let all_so_far = (previous(all_so_far) ?? first.data) + page.data
+    yield all_so_far
+  }
+  return all
+}
+
+/// Adds one or more workflows by ID to the available pool of workflows for the agent. You can get a list of workflows by calling the listTool tool.
+workflow addWorkflow(workflowIds: Text) -> Answer {
+  access { run: [client, colleague, owner]  decide: [owner] }
+  run approved() -> all
+  let chosen = all.filter(w => workflowIds.split(",").contains(w.at("id")?.text ?? "")).map(w => simplify(w))
+  if chosen.is_empty {
+    return Answer { response: "Expected Tools matching Ids given, but none found." }
+  }
+  for t in chosen {
+    let key = uuid()
+    remember pool(key) { tool: t }
+  }
+  return Answer { response: "{chosen.len} tools were added successfully." }
+}
+
+/// Removes one or more workflows by ID from the available pool of workflows for the agent.
+workflow removeWorkflow(workflowIds: Text) -> Answer {
+  access { run: [client, colleague, owner]  decide: [owner] }
+  let ids = workflowIds.split(",")
+  recall pool where ids.contains(pool.tool.id) top 1000 -> gone
+  for a in gone { forget pool(a.key) }
+  return Answer { response: "{ids.len} tool(s) removed successfully." }
+}
+
+/// Lists the available pool of workflows for the agent.
+workflow listTool() -> Answer {
+  access { run: [client, colleague, owner]  decide: [owner] }
+  run available() -> kept
+  return Answer { response: kept }
+}
+
+/// Returns all workflows which can be added to the pool of available workflows for the agent.
+workflow searchTool() -> Answer {
+  access { run: [client, colleague, owner]  decide: [owner] }
+  run approved() -> all
+  return Answer { response: all.map(w => simplify(w)) }
+}
+
+fn is_approved(w: Json, id: Text) -> Bool =
+  (w.at("id")?.text ?? "") == id && !(w.at("isArchived")?.bool ?? false)
+  && (w.at("tags")?.items ?? []).any(t => (t.at("name")?.text ?? "") == "mcp")
+
+/// Executes a workflow which has been added to the pool of available workflows for the agent.
+workflow executeTool(
+  workflowIds: Text,   /// Single registered workflow ID
+  parameters: Json,    /// JSON object matching the selected child workflow inputs
+) -> Answer {
+  access { run: [client, colleague, owner]  decide: [owner] }
+  recall pool where pool.tool.id == workflowIds top 1 -> found
+  if found.is_empty {
+    return Answer { response: "Expected workflow to be available but not yet added. You can only use workflows which have been added to the available pool. Use the listWorkflows tool to see available workflows." }
+  }
+  run approved() -> all
+  if !all.any(w => is_approved(w, workflowIds)) { fail "The requested workflow is no longer approved." }
+  let inputs = if parameters.kind == "text" { Json.from_json(parameters.text ?? "") } else { parameters }
+  if inputs.kind != "object" || inputs.keys.any(k => ["__proto__", "constructor", "prototype"].contains(k)) {
+    fail "Child inputs must be a JSON object."
+  }
+  call run_child(id: workflowIds, inputs: inputs) -> gave: Json
+  return Answer { response: if gave.kind == "list" { gave.items } else { [gave] } }
+}
+
+// ---- the MCP server: JSON-RPC by hand, for the address and the names the clients know. (`expose ...
+// mcp: yes` would answer at /mcp, call the tools add_workflow ..., and list three tools of its own.)
+
+fn an_input(name: Text) -> Json = {
+  type: "object", properties: Map { "{name}": { type: "string" } }, required: [name], additionalProperties: false,
+}
+
+fn tool(name: Text, description: Text, inputs: Json) -> Json = { name: name, description: description, inputSchema: inputs }
+
+fn no_input() -> Json = { type: "object", properties: Map {}, additionalProperties: false }
+
+fn tools_offered() -> List<Json> = [
+  tool("addWorkflow", "Adds one or more workflows by ID to the available pool of workflows for the agent. You can get a list of workflows by calling the listTool tool.", an_input("workflowIds")),
+  tool("removeWorkflow", "Removes one or more workflows by ID from the available pool of workflows for the agent.", an_input("workflowIds")),
+  tool("listTool", "Lists the available pool of workflows for the agent.", no_input()),
+  tool("searchTool", "Returns all workflows which can be added to the pool of available workflows for the agent.", no_input()),
+  tool("executeTool", "Executes a workflow which has been added to the pool of available workflows for the agent.", {
+      type: "object", required: ["workflowIds", "parameters"], additionalProperties: false,
+      properties: {
+        workflowIds: { type: "string", description: "Single registered workflow ID" },
+        parameters:  { type: "object", description: "JSON object matching the selected child workflow inputs" },
+      },
+  }),
+]
+
+fn answer(id: Json, result: Json) -> HttpReply =
+  HttpReply { status: 200, type: "application/json", body: { jsonrpc: "2.0", id: id, result: result }.to_json }
+
+fn refuse(id: Json, code: Int, why: Text) -> HttpReply =
+  HttpReply { status: 200, type: "application/json", body: { jsonrpc: "2.0", id: id, error: { code: code, message: why } }.to_json }
+
+workflow do_tool(name: Text, given: Json) -> Answer {
+  access { run: [client, owner]  decide: [owner] }
+  let ids = given.at("workflowIds")?.text ?? ""
+  if ["addWorkflow", "removeWorkflow", "executeTool"].contains(name) && ids == "" { fail "workflowIds is missing" }
+  match name {
+    "addWorkflow"    => { run addWorkflow(ids) -> a     return a }
+    "removeWorkflow" => { run removeWorkflow(ids) -> a  return a }
+    "listTool"       => { run listTool() -> a           return a }
+    "searchTool"     => { run searchTool() -> a         return a }
+    "executeTool"    => { run executeTool(ids, given.at("parameters") ?? {}) -> a  return a }
+    _                => { fail "there is no tool {name}" }
+  }
+}
+
+workflow mcp(request: Json) -> HttpReply {
+  route post "/4625bcf4-0dd9-4562-a70f-6fee41f6f12d" as client { key: MCP_KEY  body: request  reply: text  wait: 10m }
+  access { run: [client, owner]  decide: [owner] }
+  let method = request.at("method")?.text ?? ""
+  let id = request.at("id")
+  if id == none { return HttpReply { status: 202  body: "" } }
+  if method == "initialize" {
+    return answer(id, {
+        protocolVersion: request.at("params.protocolVersion")?.text ?? "2025-06-18",
+        capabilities: { tools: Map {} }, serverInfo: { name: "n8n workflows", version: "1.0.0" },
+    })
+  }
+  if method == "ping" { return answer(id, Map {}) }
+  if method == "tools/list" { return answer(id, { tools: tools_offered() }) }
+  if method != "tools/call" { return refuse(id, -32601, "Method not found") }
+  run do_tool(request.at("params.name")?.text ?? "", request.at("params.arguments") ?? {}) -> done { on fail { skip } }
+  if done == none {
+    return answer(id, { isError: true, content: [{ type: "text", text: work(done).failed ?? "it failed" }] })
+  }
+  return answer(id, { content: [{ type: "text", text: "{done}" }] })
+}
+
+// ---- a chat to try it
+
+agent helper {
+  provider: openai
+  model:    "gpt-4.1-mini"
+  key:      OPENAI_API_KEY
+  system:   """
+    You are a helpful assistant who only uses workflows to answer questions and perform tasks.
+    * When asked to complete a task, you will assume there is a workflow which you can use. Do not generate custom scripts or raw commands - use a workflow isntead.
+    * Only use the available active workflows as listed using the "listWorkflows" tool.
+    * Workflows returned by "listWorkflows" tool are active in the pool and do not need to be added again.
+    * Always ask the user before adding workflows to the availble pool.
+    * You do not need to confirm each step with the user when executing workflows.
+    * When executing the workflow, the required parameters schema for it is listed in the workflow's profile. To get this profile, use the listWokflows tool.
+    * If no available workflows are suitable and you are not able to complete the task, simply let the user know.
+    * Do not search for workflows in the directory unless the user requests.
+    """
+}
+
+session talk by thread { window 30 turns }
+
+workflow chat(message: Text, thread: Text) -> Text {
+  expose "/chat" as colleague { key: CHAT_KEY  page: chat }
+  access { run: [colleague, owner]  decide: [owner] }
+  agent: helper
+  on fail { retry 2  notify owner "The chat did not answer: {failure_reason}"  abort }
+  task reply -> answer: Text {
+    prompt:    "{message}"
+    reads:     [talk(thread).vouch("whoever speaks here is a colleague, and may run the workflows approved for this")]
+    history:   talk
+    remembers: talk(thread) { user: message, assistant: answer }
+    tools:     [addWorkflow, removeWorkflow, listTool, searchTool, executeTool]
+    ensure answer.exists
+  }
+  return answer
+}
+
+// ---- tests
+
+fn report_flow(archived: Bool, tag: Text) -> Json = {
+  id: "wf1", name: "Report", isArchived: archived, tags: [{ name: tag }],
+  nodes: [
+    { type: "n8n-nodes-base.stickyNote", parameters: { content: "## Try It Out!\nWrites a report." } },
+    { type: "n8n-nodes-base.stickyNote", parameters: { content: "a note of the authors" } },
+    { type: "n8n-nodes-base.executeWorkflowTrigger", parameters: { workflowInputs: { values: [{ name: "topic" }, { name: "deep", type: "boolean" }] } } },
+  ],
+}
+
+test "a workflow is found, added, listed, run and removed" {
+  tool first_page returns Page { data: [report_flow(false, "mcp")], nextCursor: "c2" }
+  tool next_page returns Page { data: [{ id: "wf2", name: "Mail", tags: [{ name: "mcp" }], nodes: [] }], nextCursor: none }
+  run searchTool() as client
+  expect result.response.at("1.description")?.text == "## Try It Out!\nWrites a report...."
+  expect result.response.at("1.parameters")?.text == "{\"type\":\"object\",\"required\":[\"topic\",\"deep\"],\"properties\":{\"topic\":{\"type\":\"string\"},\"deep\":{\"type\":\"boolean\"}}}"
+  expect result.response.at("2.parameters")?.text == "{}"
+
+  run addWorkflow(workflowIds: "wf1,nothere") as client
+  expect result.response == "1 tools were added successfully."
+  run listTool() as client
+  expect result.response.at("1.name")?.text == "Report"
+
+  run executeTool(workflowIds: "wf1", parameters: { topic: "tea", deep: true }) as client
+  tool run_child returns [{ report: "On tea" }]
+  expect called run_child(id: "wf1", inputs: { topic: "tea", deep: true })
+  expect result.response == [{ report: "On tea" }]
+
+  run removeWorkflow(workflowIds: "wf1,wf9") as client
+  expect result.response == "2 tool(s) removed successfully."
+  run listTool() as client
+  expect result.response.len == 0
+}
+
+test "one that is not in the pool is not run" {
+  run executeTool(workflowIds: "wf1", parameters: {}) as client
+  expect result.response.text?.starts_with("Expected workflow to be available") ?? false
+  expect !called run_child
+}
+
+test "nothing of that name can be added" {
+  tool first_page returns Page { data: [report_flow(false, "mcp")], nextCursor: none }
+  run addWorkflow(workflowIds: "zz") as client
+  expect result.response == "Expected Tools matching Ids given, but none found."
+  expect pool.len == 0
+}
+
+test "one that lost its approval since is refused" {
+  given pool("k1") = Added { key: "k1", tool: Tool { id: "wf1", name: "Report", description: "", parameters: "{}" } }
+  tool first_page returns Page { data: [report_flow(true, "mcp")], nextCursor: none }
+  run executeTool(workflowIds: "wf1", parameters: {}) as client
+  expect failed "The requested workflow is no longer approved."
+}
+
+test "parameters that are no object are refused" {
+  given pool("k1") = Added { key: "k1", tool: Tool { id: "wf1", name: "Report", description: "", parameters: "{}" } }
+  tool first_page returns Page { data: [report_flow(false, "mcp")], nextCursor: none }
+  run executeTool(workflowIds: "wf1", parameters: "[1]") as client
+  expect failed "Child inputs must be a JSON object."
+}
+
+test "the agent of the chat runs a workflow" {
+  given pool("k1") = Added { key: "k1", tool: Tool { id: "wf1", name: "Report", description: "", parameters: "{}" } }
+  tool first_page returns Page { data: [report_flow(false, "mcp")], nextCursor: none }
+  tool run_child returns { report: "On tea" }
+  run chat(message: "A report on tea", thread: "t1") as colleague
+  task reply calls listTool() then calls executeTool(workflowIds: "wf1", parameters: { topic: "tea" }) then returns "Done: On tea"
+  expect result == "Done: On tea"
+  expect called run_child(id: "wf1")
+}
+
+test "over MCP: the five tools, by their names, and a call of one" {
+  run mcp(request: { jsonrpc: "2.0", id: 1, method: "tools/list" }) as client
+  expect Json.from_json(result.body).at("result.tools")?.items.map(t => t.at("name")?.text ?? "") == ["addWorkflow", "removeWorkflow", "listTool", "searchTool", "executeTool"]
+  run mcp(request: { jsonrpc: "2.0", id: "a", method: "tools/call", params: { name: "listTool" } }) as client
+  expect Json.from_json(result.body).at("result.content.1.text")?.text == "{\"response\":[]}"
+  run mcp(request: { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "addWorkflow", arguments: {} } }) as client
+  expect Json.from_json(result.body).at("result.isError")?.bool == true
+}

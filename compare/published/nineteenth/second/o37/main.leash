@@ -1,0 +1,52 @@
+use roles { owner }
+api pets { url: "http://127.0.0.1:22601" tool pet(id: Int) -> Json get "/pet/{id}" "One pet" }
+api logs { url: "http://127.0.0.1:22601" tool log(message: Text) -> Json post "/log" "A log line" }
+signal seen: Text
+
+// extend: all
+around step when step.kind != "say" {
+  run logged("Executing '{step.name}' ({step.kind}) with {step.given}")
+  proceed
+  run logged("Executed '{step.name}': {step.output}")
+}
+// extend: call, when: <what the run finds out> => an `if` on each side
+around call when step.name == "pets.pet" {
+  let given: Json = step.given
+  let id = given.at("id")?.int ?? 0
+  if id > 10 { say "a large one is coming: {id}" }
+  proceed
+  if id > 10 { say "a large one came" }
+}
+workflow logged(line: Text) -> Text { call log(message: line)  return line }
+
+main(id: Int = 7) -> Text {
+  call pet(id: id) -> p: Json
+  emit seen("{id}")
+  let name = p.at("name")?.text ?? "?"
+  if name == "Rex" { wait 1s }
+  return name
+}
+test "before and after each step, in order" {
+  tool pet returns { name: "Rex" }  tool log returns {}
+  run main(id: 7) as owner
+  later 1s
+  expect result == "Rex"
+  expect called log(message: "Executing 'pets.pet' (call) with \{\"id\":7}") then pet then log(message: "Executed 'pets.pet': \{\"name\":\"Rex\"}")
+  // Changed since: 6 times, before an `around step` was around `let` and `if` too.
+  expect called log 10 times
+  expect !said "large"
+}
+test "where a condition of the run holds" {
+  tool pet returns { name: "Big" }  tool log returns {}
+  run main(id: 70) as owner
+  expect said "a large one is coming: 70"
+  expect said "a large one came"
+  // Changed since: 4 times.
+  expect called log 8 times
+}
+test "a before that fails keeps the step from being played" {
+  tool pet returns { name: "Rex" }  tool log fails "422 no"
+  run main(id: 7) as owner
+  expect failed
+  expect called pet 0 times
+}

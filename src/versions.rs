@@ -61,7 +61,7 @@ fn sha(bytes: &[u8]) -> String {
 }
 
 /// A path inside a program, as it is written inside its folder.
-fn relative(root: &Path, file: &Path) -> Option<String> {
+pub(crate) fn relative(root: &Path, file: &Path) -> Option<String> {
     let canon = file.canonicalize().ok()?;
     let rel = canon.strip_prefix(root).ok()?;
     Some(
@@ -120,6 +120,7 @@ fn members(program: &Program) -> Result<Vec<String>, String> {
 /// the texts they import, by their path inside its folder.
 pub(crate) fn files_of(root: &Path, files: &[String]) -> Result<Vec<String>, String> {
     let mut all: Vec<String> = vec![];
+    let _documents = crate::documents::of(root)?;
     for shown in files {
         let path = Path::new(shown);
         let rel = relative(root, path)
@@ -132,8 +133,51 @@ pub(crate) fn files_of(root: &Path, files: &[String]) -> Result<Vec<String>, Str
         let Ok(toks) = crate::lexer::lex(&text) else {
             continue;
         };
+        // The schemas its types are read from (`type Pet from "pet.json"`).
+        let dir = path.parent().unwrap_or(Path::new("."));
+        let read = crate::openapi::held::written_out(&text, dir, root)
+            .map_err(|(line, why)| format!("{shown}:{line}: {why}"))?;
+        for (file, _) in &read.files {
+            let rel = relative(root, file).filter(|r| !all.contains(r));
+            all.extend(rel);
+        }
         for w in toks.windows(3) {
             use crate::lexer::Tok;
+            // The document of a service whose operations its tools name.
+            if let (Tok::Ident(i), Tok::Sym(":"), Tok::Str(p)) = (&w[0].tok, &w[1].tok, &w[2].tok) {
+                let p = p.replace([crate::lexer::OPEN, crate::lexer::CLOSE], "");
+                if i == "openapi" && dir.join(&p).is_file() {
+                    let rel = relative(root, &dir.join(&p)).filter(|r| !all.contains(r));
+                    all.extend(rel);
+                }
+            }
+            // The certificates it shows or believes (`tls bank { … }`).
+            if let (Tok::Ident(i), Tok::Sym(":"), Tok::Str(p)) = (&w[0].tok, &w[1].tok, &w[2].tok) {
+                if matches!(i.as_str(), "cert" | "ca") && dir.join(p).is_file() {
+                    let rel = relative(root, &dir.join(p)).filter(|r| !all.contains(r));
+                    all.extend(rel);
+                }
+            }
+            // What the document of a broker says, with the files it names.
+            if let (Tok::Ident(i), Tok::Sym(":"), Tok::Str(p)) = (&w[0].tok, &w[1].tok, &w[2].tok) {
+                let p = p.replace([crate::lexer::OPEN, crate::lexer::CLOSE], "");
+                if i == "asyncapi" && dir.join(&p).is_file() {
+                    let its = crate::asyncapi::files(&p, dir, root);
+                    all.extend(its.iter().filter_map(|f| relative(root, f)));
+                }
+            }
+            // What a gRPC service says of itself, with what that imports.
+            if let (Tok::Ident(i), Tok::Sym(":"), Tok::Str(p)) = (&w[0].tok, &w[1].tok, &w[2].tok) {
+                let p = p.replace([crate::lexer::OPEN, crate::lexer::CLOSE], "");
+                if i == "proto" && p.ends_with(".proto") && dir.join(&p).is_file() {
+                    let read = crate::proto::read(&p, dir, root)
+                        .map_err(|why| format!("{shown}:{}: {why}", w[0].line))?;
+                    for (file, _) in &read.files {
+                        let rel = relative(root, file).filter(|r| !all.contains(r));
+                        all.extend(rel);
+                    }
+                }
+            }
             if let (Tok::Ident(i), Tok::Str(p), Tok::Ident(a)) = (&w[0].tok, &w[1].tok, &w[2].tok) {
                 if i != "import" || a != "as" {
                     continue;
@@ -151,6 +195,10 @@ pub(crate) fn files_of(root: &Path, files: &[String]) -> Result<Vec<String>, Str
             }
         }
     }
+    // What it names by an address, with the lock that holds them.
+    all.extend(crate::documents::files(root)?);
+    let mut met = std::collections::HashSet::new();
+    all.retain(|f| met.insert(f.clone()));
     Ok(all)
 }
 
@@ -192,7 +240,10 @@ pub fn keep(program: &Program, journal: &str) -> Result<Kept, String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp = store.join(format!(".keeping-{}-{stamp}", std::process::id()));
+    // Two that keep theirs at the same moment have a folder each.
+    static NTH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nth = NTH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = store.join(format!(".keeping-{}-{stamp}-{nth}", std::process::id()));
     let built = build(program, &root, &tmp);
     let result = match built {
         Ok(()) => match std::fs::rename(&tmp, &dir) {
@@ -595,6 +646,10 @@ pub fn list(dir: &Path, newest: Option<&str>) -> Vec<Row> {
     let store = dir.join(DIR);
     for e in std::fs::read_dir(&store).into_iter().flatten().flatten() {
         let plan = e.file_name().to_string_lossy().to_string();
+        // One that somebody is still writing, or taking away.
+        if plan.starts_with('.') {
+            continue;
+        }
         let Ok(text) = std::fs::read_to_string(e.path().join(MANIFEST)) else {
             continue;
         };
@@ -675,16 +730,72 @@ pub fn prune(dir: &Path, newest: Option<&str>, ended: bool, dry: bool) -> Pruned
         };
         match why {
             Some(w) => out.kept.push((row.plan, w)),
-            None => {
-                if !dry && std::fs::remove_dir_all(dir.join(DIR).join(&row.plan)).is_err() {
-                    out.kept.push((row.plan, "it could not be removed".into()));
-                    continue;
-                }
-                out.removed.push(row.plan);
-            }
+            None => match dry || take_away(dir, &row.plan, ended) {
+                true => out.removed.push(row.plan),
+                false => out.kept.push((
+                    row.plan,
+                    "a run has just begun on it, or it could not be removed".into(),
+                )),
+            },
         }
     }
+    if !dry {
+        leftovers(&dir.join(DIR));
+    }
     out
+}
+
+/// Takes a version away that no journal is on. A run may begin on it at that very
+/// moment, in this process or in another server of the folder: it writes its first line,
+/// then looks whether its version is there, and keeps it again if not (`hold`). So the
+/// version is put aside first, and the journals are read once more: whichever of the two
+/// comes second sees what the other did.
+fn take_away(dir: &Path, plan: &str, ended: bool) -> bool {
+    let store = dir.join(DIR);
+    let (at, aside) = (
+        store.join(plan),
+        store.join(format!(
+            ".removing-{}-{}",
+            std::process::id(),
+            &plan[..12.min(plan.len())]
+        )),
+    );
+    if std::fs::rename(&at, &aside).is_err() {
+        return false;
+    }
+    let needed = runs_in(dir)
+        .iter()
+        .any(|(_, on, over)| on == plan && !(*over && ended));
+    if needed && std::fs::rename(&aside, &at).is_ok() {
+        return false;
+    }
+    let _ = std::fs::remove_dir_all(&aside);
+    !needed
+}
+
+/// What a process that died left half written or half removed.
+fn leftovers(store: &Path) {
+    let old = std::time::Duration::from_secs(3600);
+    for e in std::fs::read_dir(store).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let ours = [".keeping-", ".carrying-", ".removing-"];
+        let age = e.metadata().and_then(|m| m.modified()).ok();
+        if ours.iter().any(|o| name.starts_with(o))
+            && age.is_some_and(|t| t.elapsed().is_ok_and(|a| a > old))
+        {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+/// Called once a run has written its first line: its version is kept again if it was taken
+/// away since `keep`, when no run was on it yet.
+pub(crate) fn hold(program: &Program, journal: &str) {
+    if !is_kept(journal, &program.plan) {
+        if let Err(e) = keep(program, journal) {
+            eprintln!("leash: the version run {journal} is on is not kept: {e}");
+        }
+    }
 }
 
 /// Brings the version the run in `from` is on along to the journal `to`,

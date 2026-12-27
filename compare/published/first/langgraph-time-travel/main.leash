@@ -1,0 +1,62 @@
+// Going back in a run: play again from before a step, or fork with a value changed;
+// questions asked after that point are asked again.
+// After https://docs.langchain.com/oss/python/langgraph/use-time-travel.md
+//
+// The travelling itself is of the command line, not of the program: see travel.sh.
+
+use roles { owner }
+
+agent comic {
+  provider: http
+  url:      "http://127.0.0.1:8765/turn"
+  on fail { retry 1  notify owner "No joke"  abort }
+}
+
+workflow jokes() -> Text {
+  agent: comic
+  task generate_topic -> topic: Text { goal: "Something small that goes missing."  ensure topic.words <= 6 }
+  task write_joke -> joke: Text { goal: "A joke about {topic}."  ensure joke.contains(topic) else "it is about the topic" }
+  return joke
+}
+
+/// A subgraph with two questions in it.
+workflow form() -> List<Text> {
+  ask owner -> name: Text { label: "What is your name?" }
+  ask owner -> age: Int { label: "How old are you?" }
+  return ["name:{name}", "age:{age}"]
+}
+
+workflow profile(start: Text = "original") -> List<Text> {
+  let value = [start]
+  run form() -> told
+  return value + told + ["Done"]
+}
+
+test "the joke" {
+  run jokes() as owner
+  task generate_topic returns "socks in the dryer"
+  task write_joke returns "Why do socks in the dryer disappear? They elope!"
+  expect done
+  expect result == "Why do socks in the dryer disappear? They elope!"
+}
+
+test "both questions are answered" {
+  run profile() as owner
+  answer name with provide "Alice"
+  answer age with provide 30
+  expect done
+  expect result == ["original", "name:Alice", "age:30", "Done"]
+}
+
+test "the second question waits, the first is kept" {
+  run profile(start: "forked") as owner
+  answer name with provide "Alice"
+  expect waiting
+}
+
+test "a joke beside the topic is refused" {
+  run jokes() as owner
+  task generate_topic returns "socks"
+  task write_joke returns "Knock knock."
+  expect failed
+}

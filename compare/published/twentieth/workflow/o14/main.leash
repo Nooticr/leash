@@ -1,0 +1,71 @@
+use roles { owner }
+
+type Weight { parcel: Text, grams: Int, client: Text, protocol: Text, place: Text, secret: Text, args: List<Text> }
+type Has { name: Text, description: Text? }
+type Doc { uri: Text, name: Text }
+type Tpl { uriTemplate: Text }
+type Parcel { number: Text, state: Text }
+type Said { role: Text, text: Text }
+
+// over HTTP: an address, a key, headers, a client's name, a version, a timeout
+tools far {
+  url: FAR_URL
+  key: FAR_KEY
+  headers { "X-Place": "attic" }
+  protocol: "2025-06-18"
+  client: { name: "r1-desk"  version: "3.1" }
+  timeout: 2s
+  tool weigh(parcel: Text, times: Int = 1) -> Weight reads "Weighs a parcel."
+  tool slow() -> Text reads "Takes four seconds."
+  tool breaks() -> Text reads "Always fails."
+  tool weigh as weigh_with(all: Json) -> Json reads body all "Weighs, with all its arguments at once."
+  tool label(parcel: Text, tone: Text = "plain") -> Text prompt "label" "Words for a label."
+  tool label_messages(parcel: Text) -> List<Said> prompt "label" "The same, by message."
+  tool rules() -> Text resource "docs://rules" "The rules."
+  tool parcel(number: Text) -> Parcel resource "docs://parcels/{number}" "One parcel."
+  tool open(uri: Text) -> Text resource "{+uri}" "Any of them."
+  tool all_tools() -> List<Has> list "tools" "What it can do."
+  tool all_prompts() -> List<Has> list "prompts" "Its prompts."
+  tool all_docs() -> List<Doc> list "resources" "Its documents."
+  tool all_templates() -> List<Tpl> list "templates" "Its templates."
+}
+
+// over stdio: a command, arguments, environment
+tools near {
+  command: "python3"
+  args: ["srv.py", "stdio", "--lane", "7"]
+  env: { TOKEN: NEAR_TOKEN, PLACE: "cellar" }
+  client: { name: "r1-near"  version: "0.9" }
+  tool weigh as weigh_near(parcel: Text) -> Weight reads "Weighs a parcel."
+}
+
+workflow every_method() -> List<Text> {
+  access { run: [owner] }
+  call all_tools() -> t: List<Has>
+  call weigh(parcel: "P1", times: 2) -> w: Weight
+  call weigh_with(all: { parcel: "P2", times: 3 }) -> j: Json
+  call all_prompts() -> p: List<Has>
+  call label(parcel: "P1", tone: "warm") -> l: Text
+  call label_messages(parcel: "P1") -> lm: List<Said>
+  call all_docs() -> d: List<Doc>
+  call rules() -> r: Text
+  call open(uri: d.first?.uri ?? "docs://none") -> r2: Text
+  call all_templates() -> tp: List<Tpl>
+  call parcel(number: "P9") -> one: Parcel
+  call weigh_near(parcel: "P3") -> n: Weight
+  return [t.map(x => x.name).join(","), "{w}", "{j}", p.map(x => x.name).join(","), l, "{lm}", d.map(x => x.uri).join(","), r, r2, tp.map(x => x.uriTemplate).join(","), "{one}", "{n}"]
+}
+
+workflow too_slow() -> Text {
+  access { run: [owner] }
+  a = try { call slow() -> s: Text  yield s } on fail { notify owner "{failure_reason}" skip }
+  b = try { call breaks() -> s: Text  yield s } on fail { notify owner "{failure_reason}" skip }
+  return "{work(a).failure?.kind} | {work(b).failure?.kind}: {work(b).failure?.reason}"
+}
+
+test "one that is late and one that breaks" {
+  run too_slow() as owner
+  tool slow fails "no answer within 2s"
+  tool breaks fails "the scale is broken"
+  expect result.contains("the scale is broken")
+}

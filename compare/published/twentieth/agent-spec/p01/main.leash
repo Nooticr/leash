@@ -1,0 +1,67 @@
+program weather.desk {
+  version:  "1.0.0"
+  title:    "Weather desk"
+  metadata: { gui: { x: 10, y: 20, color: "blue" }, notes: ["first draft"] }
+}
+
+use roles { owner, app }
+
+/// Says what the weather is in one city.
+workflow ask_one(city: Text = "zurich") -> Text {
+  label: "One city"
+  metadata: { gui: { x: 40, y: 80 } }
+  agent: weather_agent
+  task look -> forecast: Text {
+    goal: "What is the weather in {city}?"
+    tools: [get_weather]
+    metadata: { gui: { x: 60, y: 80 } }
+    ensure forecast.contains(city)
+  }
+  return forecast
+}
+
+/// Compares two cities: the same agent, the same tool, used again.
+workflow compare(a: Text, b: Text) -> Text {
+  agent: weather_agent
+  task both -> said: Text {
+    goal: "Which is warmer, {a} or {b}?"
+    tools: [get_weather]
+    ensure said.contains(a) || said.contains(b)
+  }
+  call get_weather(city: a) -> direct: Text
+  return "{said} ({direct})"
+}
+
+test "one definition, used in an agent of two workflows and in a call" {
+  run ask_one(city: "zurich") as owner
+  task look calls get_weather(city: "zurich") returns "zurich: sunny"
+  tool get_weather returns "sunny"
+  expect result == "zurich: sunny"
+}
+test "and in the other" {
+  run compare(a: "zurich", b: "oslo") as owner
+  task both calls get_weather(city: "zurich") calls get_weather(city: "oslo") returns "zurich"
+  tool get_weather when city == "zurich" returns "20"
+  tool get_weather returns "5"
+  expect called get_weather 3 times
+  expect result == "zurich (20)"
+}
+
+/// Another configuration of the agent is given when the run begins.
+workflow ask_with(city: Text, desk: Agent = weather_agent) -> Text {
+  agent: desk
+  on fail { retry 1  notify owner "no forecast"  abort }
+  task look -> forecast: Text {
+    goal: "What is the weather in {city}?"
+    tools: [get_weather]
+    ensure forecast.contains(city)
+  }
+  return "{desk}: {forecast}"
+}
+test "the component is swapped as the run begins" {
+  run ask_with(city: "zurich", desk: weather_prod) as owner
+  task look returns "zurich: sunny"
+  expect asked weather_prod
+  expect !asked weather_agent
+  expect result == "weather_prod: zurich: sunny"
+}

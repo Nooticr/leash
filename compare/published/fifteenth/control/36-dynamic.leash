@@ -1,0 +1,70 @@
+// WCP 36 Dynamic Partial Join for Multiple Instances
+use roles { owner, clerk, police }
+
+signal sample_taken: Text
+signal no_more: Text
+notes field { closed: Bool = false }
+
+// oil field: samples come in while others are processed; a condition over what is in decides
+workflow drill(site: Text, first_ones: List<Text>, wanted: Int) -> Text {
+  all = for s in first_ones and each signal sample_taken until once parallel 50 {
+    ask clerk -> grade: Int { label: "Process the sample"  show: s }
+    yield grade
+  } once early.sum >= wanted as early {
+    say "review with {early.len}"
+    ask owner -> seen: Text { label: "Review the results"  show: early }
+  }
+  return "{all.len} were processed"
+}
+
+test "36 one more is added while the first are under way; the condition fires on what came in" {
+  run drill(site: "N", first_ones: ["a", "b"], wanted: 100) as owner
+  answer grade when s == "a" with provide 60
+  signal sample_taken("c")
+  answer grade when s == "c" with provide 50
+  expect waiting
+  expect said "review with 2"
+  expect event ask.waiting in grade 3 times
+}
+
+test "36 once it has fired none is added, and those left end without a second firing" {
+  run drill(site: "N", first_ones: ["a", "b"], wanted: 100) as owner
+  answer grade when s == "a" with provide 60
+  signal sample_taken("c")
+  answer grade when s == "c" with provide 50
+  signal sample_taken("d")
+  answer grade when s == "b" with provide 90
+  answer seen with provide "good"
+  expect result == "3 were processed"
+  expect event ask.waiting in grade 3 times
+  expect event said 1 times
+}
+
+// creation closed by itself, before the join fires
+workflow drill2(site: Text, first_ones: List<Text>) -> Text {
+  parallel tests {
+    all = for s in first_ones and each signal sample_taken until field.closed parallel 50 {
+      ask clerk -> grade: Int { label: "Process the sample"  show: s }
+      yield grade
+    } once 2 as early {
+      say "review with {early.len}"
+    }
+  } and stop_taking while tests {
+    wait for signal no_more where w == site -> w
+    note field.closed = true
+  }
+  return "{all.len} were processed"
+}
+
+test "36 creation is closed on its own" {
+  run drill2(site: "N", first_ones: ["a", "b"]) as owner
+  signal sample_taken("c")
+  signal no_more("N")
+  signal sample_taken("d")
+  answer grade when s == "a" with provide 1
+  expect waiting
+  answer grade when s == "b" with provide 1
+  expect said "review with 2"
+  answer grade when s == "c" with provide 1
+  expect result == "3 were processed"
+}

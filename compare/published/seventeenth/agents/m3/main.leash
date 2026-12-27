@@ -1,0 +1,92 @@
+use roles { owner, employee }
+
+type Finding { agent: Text, concern: Text, settled: Bool }
+type Consensus { proposal: Text, findings: List<Finding>, agreed: Bool }
+
+knowledge civic   { from: "civic/*.md" }
+knowledge nature  { from: "nature/*.md" }
+knowledge budgets { from: "budgets/*.md" }
+
+agent chair { provider: http  url: "http://127.0.0.1:21110/turn"  system: "You lead the consultation. Give the floor to whoever can answer the open point; have them challenge each other. End when nobody has a new objection." }
+agent community { provider: http  url: "http://127.0.0.1:21110/turn"  system: "Community engagement: access, feedback of residents, usage."  can: ["access", "residents"]  knows: [civic top 2]  tools: [desk] }
+agent environment { provider: http  url: "http://127.0.0.1:21110/turn"  system: "Environmental planning: ecology, planting, regulations."  can: ["ecology"]  knows: [nature top 2]  tools: [desk] }
+agent budget { provider: http  url: "http://127.0.0.1:21110/turn"  system: "Budget and operations: construction, upkeep, staff."  can: ["costs"]  knows: [budgets top 2]  tools: [desk] }
+
+/// Asks the employee of the parks department what only they know.
+workflow desk(question: Text) -> Text {
+  access { run: [owner, employee]  decide: [employee] }
+  ask employee -> known: Text { label: "The consultation asks you"  show: question }
+  return known
+}
+
+workflow consult(proposal: Text) -> Consensus {
+  access { run: [owner, employee]  decide: [employee]  tell: [employee] }
+  on fail { retry 1  notify owner "The consultation stopped: {failure_reason}"  abort }
+
+  outcome = repeat up to 3 until c.agreed && !(revised.exists) {
+    let text = previous(revised) ?? previous(c)?.proposal ?? proposal
+    task debate -> c: Consensus {
+      by:       chair
+      goal:     "Bring the three to a consensus on this park proposal: {text}"
+      speakers: [community, environment, budget] up to 8
+      ensure !c.agreed || c.findings.all(f => f.settled) else "agreed means that every finding is settled"
+      ensure c.findings.len >= 1
+    }
+    say work(debate).log
+    ask employee -> revised: Text? { label: "Change the proposal? Nothing to change: decline"  show: c  timeout 3d then skip }
+    yield c
+  }
+  return outcome
+}
+
+test "the chair says who speaks, they challenge each other, and the employee answers in the middle" {
+  run consult(proposal: "A playground on the north meadow") as employee
+  task debate
+    hands over to community "What do residents need?"
+    then says "A playground with wide paths."
+    then hands over to environment "Does the place bear it?"
+    then calls desk(question: "Is the north meadow still protected?")
+    then says "No: the orchids are protected. Move it south, and community must give up the wide path."
+    then hands over to community "Environment objects to you. What do you say?"
+    then says "The wide path stays, the place may move."
+    then hands over to budget "And the cost?"
+    then says "9000 a year, whichever side."
+    then returns { proposal: "A playground on the south lawn, paths 1.5 m wide", findings: [{ agent: "environment", concern: "orchids", settled: true }], agreed: true }
+  answer known with provide "Yes, since 2019" as employee who eve
+  answer revised with provide none as employee who eve
+  expect result.proposal.contains("south lawn")
+  expect said "(environment) No: the orchids are protected."
+  expect said "Yes, since 2019"
+}
+
+test "not agreed: the employee changes the proposal and they talk again" {
+  run consult(proposal: "A playground on the north meadow") as employee
+  task debate when round == 1
+    hands over to environment "Does the place bear it?"
+    then says "No."
+    then returns { proposal: "A playground on the north meadow", findings: [{ agent: "environment", concern: "orchids", settled: false }], agreed: false }
+  answer revised when round == 1 with provide "A playground on the south lawn"
+  task debate when text == "A playground on the south lawn" returns { proposal: "A playground on the south lawn", findings: [{ agent: "environment", concern: "orchids", settled: true }], agreed: true }
+  answer revised when round == 2 with provide none
+  expect result.proposal == "A playground on the south lawn"
+}
+
+test "the floor is given eight times and no more" {
+  run consult(proposal: "p") as employee
+  task debate
+    hands over to budget "1" then says "a" then hands over to budget "2" then says "b" then hands over to budget "3" then says "c"
+    then hands over to budget "4" then says "d" then hands over to budget "5" then says "e" then hands over to budget "6" then says "f"
+    then hands over to budget "7" then says "g" then hands over to budget "8" then says "h" then hands over to budget "9"
+    then returns { proposal: "p", findings: [{ agent: "budget", concern: "x", settled: true }], agreed: true }
+  answer revised with provide none as employee
+  expect said "(chair, to budget) 8"
+  expect !said "(chair, to budget) 9"
+  expect done
+}
+
+test "never agreed: it ends after three rounds" {
+  run consult(proposal: "p") as employee
+  task debate returns { proposal: "p", findings: [{ agent: "budget", concern: "x", settled: false }], agreed: false }
+  answer revised when round <= 3 with provide none
+  expect failed "after 3 round(s)"
+}

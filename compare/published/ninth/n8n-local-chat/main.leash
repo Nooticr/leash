@@ -1,0 +1,44 @@
+// A chat page in front of a model that Ollama serves on this machine. Each message is
+// answered on its own, without the ones before it.
+use roles { owner, visitor }
+
+agent ollama {
+  provider: openai
+  url:      OLLAMA_URL
+  model:    OLLAMA_MODEL
+}
+
+workflow chat(message: Text, thread: Text) -> Text {
+  label: "Chat"
+  expose "/chat" as visitor { open: yes  limit: 600 per hour  page: chat  streams: [reply] }
+  access { run: [visitor, owner]  decide: [owner] }
+  agent: ollama
+  task reply -> answer: Text {
+    prompt: "{message}"
+    ensure answer != ""
+    unchecked: ok
+  }
+  return answer
+}
+
+test "a message is answered" {
+  run chat(message: "Hello", thread: "t") as visitor
+  task reply returns "Hi there."
+  expect result == "Hi there."
+  expect told reply "Hello"
+}
+
+test "a second message knows nothing of the first" {
+  run chat(message: "My name is Ana", thread: "t") as visitor
+  task reply returns "Hi Ana."
+  run chat(message: "What is my name?", thread: "t") as visitor
+  task reply returns "I do not know."
+  expect !told reply "Ana"
+  expect result == "I do not know."
+}
+
+test "Ollama is not running" {
+  run chat(message: "Hello", thread: "t") as visitor
+  task reply fails "connection refused"
+  expect failed "connection refused"
+}

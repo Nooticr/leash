@@ -427,6 +427,54 @@ fn a_searxng_service_is_asked_and_its_results_read() {
     );
 }
 
+/// The sites a search answers from are asked of the service, and held to
+/// whatever it sends back.
+#[test]
+fn a_search_answers_from_the_sites_the_program_lets_it() {
+    let (base, seen) = server(|_, _| {
+        (
+            200,
+            vec![("content-type", "application/json".into())],
+            json!({"results": [
+                {"title": "In", "url": "https://docs.leash.example/a", "content": ""},
+                {"title": "Out", "url": "https://notleash.example/b", "content": ""},
+                {"title": "Itself", "url": "https://Leash.example/", "content": ""}
+            ]})
+            .to_string()
+            .into_bytes(),
+        )
+    });
+    let with = |more: &str, protocol: &str| {
+        let p = allowed(&format!(
+            "web_search {{ url: \"{base}/search\"  protocol: {protocol}  {more} }}"
+        ));
+        let t = search(&p, "words").unwrap();
+        let asked = seen.lock().unwrap().pop().unwrap();
+        (t.as_str().unwrap().to_string(), asked)
+    };
+    let (t, asked) = with("allow: [\"leash.example\"]", "searxng");
+    assert_eq!(
+        t,
+        "1. In\n   https://docs.leash.example/a\n\n2. Itself\n   https://Leash.example/"
+    );
+    assert!(
+        asked.path.contains("q=words%20site%3Aleash.example"),
+        "{}",
+        asked.path
+    );
+    let (t, asked) = with("deny: [\"leash.example\"]", "searxng");
+    assert_eq!(t, "1. Out\n   https://notleash.example/b");
+    assert!(
+        asked.path.contains("-site%3Aleash.example"),
+        "{}",
+        asked.path
+    );
+    let (t, asked) = with("allow: [\"a.example\", \"b.example\"]", "tavily");
+    assert_eq!(t, "no results for \"words\"");
+    let body: Value = serde_json::from_str(&asked.body).unwrap();
+    assert_eq!(body["include_domains"], json!(["a.example", "b.example"]));
+}
+
 #[test]
 fn a_brave_service_gets_its_key_in_its_own_header() {
     let (base, seen) = server(|_, _| {

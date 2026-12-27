@@ -1,0 +1,116 @@
+// Resource patterns 27 to 33: an accountant's work passed on, escalated, given back, suspended, skipped.
+use roles { office, clerk, cfo }
+
+workflow review(id: Text, who: Text = "clerk") -> Text {
+  access { run: [office]  pass: [office, clerk] }
+  ask clerk(who) -> note: Text { label: "Review the earnings"  show: id }
+  return "{note} by {work(note).who}"
+}
+
+workflow earnings(id: Text, who: Text = "clerk") -> Text {
+  access { run: [office] }
+  ask clerk(who) -> note: Text {
+    label: "Review the earnings"
+    show: id
+    pass to cfo("eva") after 2d
+    suspend up to 5d
+  }
+  return "{note} by {work(note).who}"
+}
+
+workflow pitch(id: Text) -> Text {
+  access { run: [office] }
+  ask clerk("ana") -> rolled: Text? { label: "Roll the pitch"  show: id }
+  ask clerk("ana") -> marked: Text { label: "Mark the lines"  show: rolled ?? "not rolled" }
+  return "{rolled ?? "skipped"}, {marked}"
+}
+
+test "27 what was put to Ana alone, and not begun, she passes to Bo" {
+  run review(id: "Q3", who: "ana") as office
+  answer note with provide "x" as clerk who bo refused
+  answer note with pass "bo" as clerk who ana
+  answer note with provide "x" as clerk who ana refused "bo"
+  answer note with provide "fine" as clerk who bo
+  expect result == "fine by bo"
+}
+
+test "28 offered and not taken: it is the CFO's after two days" {
+  run earnings(id: "Q3") as office
+  later 2d
+  answer note with provide "x" as clerk who ana refused
+  answer note with provide "fine" as cfo who eva
+  expect result == "fine by eva"
+}
+test "28 allocated: the same" {
+  run earnings(id: "Q3") as office
+  answer note with claim as clerk who ana
+  later 2d
+  answer note with provide "x" as clerk who ana refused
+  answer note with provide "fine" as cfo who eva
+  expect result == "fine by eva"
+}
+test "28 begun: the same" {
+  run earnings(id: "Q3", who: "ana") as office
+  answer note with begin as clerk who ana
+  answer note with draft "half" as clerk who ana
+  later 2d
+  answer note with provide "x" as clerk who ana refused
+  answer note with provide "fine" as cfo who eva
+  expect result == "fine by eva"
+}
+
+test "29 given back, begun or not, and another takes it" {
+  run review(id: "Q3") as office
+  answer note with claim as clerk who ana
+  answer note with release as clerk who ana
+  answer note with begin as clerk who bo
+  answer note with release as clerk who bo
+  answer note with begin as clerk who cy
+  answer note with provide "fine" as clerk who cy
+  expect result == "fine by cy"
+}
+test "29 one put to Ana alone, given back" {
+  run review(id: "Q3", who: "ana") as office
+  answer note with claim as clerk who ana
+  answer note with release as clerk who ana
+  // (Bo was refused when this was written: what was put to one name could not be given back to the role. Mended since.)
+  answer note with provide "x" as clerk who bo
+  expect result == "x by bo"
+}
+
+test "30 begun, half done, passed on with the draft" {
+  run review(id: "Q3") as office
+  answer note with begin as clerk who ana
+  answer note with draft "half" as clerk who ana
+  answer note with pass "bo" as clerk who ana
+  answer note with provide "half and whole" as clerk who bo
+  expect result == "half and whole by bo"
+}
+
+test "32 suspended, nobody else takes it, and resumed" {
+  run earnings(id: "Q3") as office
+  answer note with begin as clerk who ana
+  answer note with suspend as clerk who ana
+  answer note with claim as clerk who bo refused "ana"
+  later 4d
+  answer note with resume as clerk who ana
+  answer note with provide "fine" as clerk who ana
+  expect result == "fine by ana"
+}
+test "32 a question that does not say `suspend up to`" {
+  run review(id: "Q3") as office
+  answer note with begin as clerk who ana
+  // (Refused when this was written. A question with no clock may be laid aside since.)
+  answer note with suspend as clerk who ana
+  answer note with resume as clerk who ana
+  answer note with provide "fine" as clerk who ana
+  expect done
+}
+
+test "33 skipped by whoever has it, and what follows is there" {
+  run pitch(id: "P") as office
+  answer rolled with reject as clerk who bo refused
+  answer rolled with reject "it rains" as clerk who ana
+  answer marked with provide "marked" as clerk who ana
+  expect result == "skipped, marked"
+}

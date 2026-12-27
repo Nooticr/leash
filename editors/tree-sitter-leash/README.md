@@ -33,7 +33,7 @@ structural forms precisely, and reads every other step or setting as a
   fields, assignments, `if` / `else`, `for`, `match` with its patterns,
   expressions with Leash's precedence, calls, lambdas, records, lists, types
   (`List<Text>`, `Text?`, `(Int, Text)`), strings with `{...}`
-  interpolation, `"""` block strings, durations (`48h`), decimals (`2.50`),
+  interpolation, `"""` block strings, durations (`48h`), decimals (`2.50`), amounts of money (`18.50 EUR`),
   percentages (`90%`), paths (`tools::search::web`), comments and `///` doc
   comments;
 - as a `clause`: any other line, a run of words and values (`notify owner

@@ -1,0 +1,96 @@
+/// A support call held by one agent, spoken turn by spoken turn, then handed with all that was
+/// said to a second agent, which makes a typed ticket of it.
+
+use roles { owner }
+
+type Category = "hardware" | "software" | "billing" | "other"
+type Priority = "low" | "medium" | "high"
+/// The structured ticket distilled from the spoken support call.
+type SupportTicket {
+  summary: Text
+  category: Category
+  priority: Priority
+  follow_up_questions: List<Text>
+}
+type Turn { user: Text, assistant: Text }
+
+agent phone  { provider: openai  model: "gpt-5.2"  system: "You are a friendly, concise phone support agent. Ask one question at a time." }
+agent mouth  { provider: openai  model: "gpt-4o-mini-tts"  does: text_to_speech  voice: "alloy" }
+agent triage { provider: openai  model: "gpt-5.2"  system: "Summarize the support call as a structured ticket." }
+
+/// What the caller "says": each line is one spoken turn.
+fn caller_turns() -> List<Text> {
+  [
+    "Hi, my laptop won't charge anymore — the light doesn't come on when I plug it in.",
+    "I already tried a different outlet and it still does nothing. I need it for a presentation tomorrow."
+  ]
+}
+
+workflow main(turns: List<Text> = caller_turns()) -> SupportTicket {
+  on error { notify owner "The support call gave no ticket" }
+
+  call_so_far = repeat until round >= turns.len {
+    let before = previous(said) ?? []
+    let line = turns.at(round)
+    say "caller: {line}"
+    task reply -> answer: Text? {
+      by: phone
+      history: before
+      goal: "{line}"
+      ensure (answer ?? "").words <= 80 else "it is said on the phone"
+      on fail { retry 1  skip }
+    }
+    if answer == none { fail "The call ended before the support call completed" }
+    say "agent: {answer}"
+    task speak -> spoken: Audio { by: mouth  goal: "{answer}"  ensure spoken.exists  on fail { retry 1  notify owner "Nothing was said aloud"  abort } }
+    let said = before + [Turn { user: line, assistant: answer }]
+    yield said
+  }
+
+  task make_ticket -> ticket: SupportTicket {
+    by: triage
+    history: call_so_far
+    goal: "Create the support ticket for this call."
+    ensure ticket.summary.words >= 3 && ticket.summary.words <= 60
+    on fail { retry 2  notify owner "The call was held, and has no ticket"  abort }
+  }
+  say "Structured ticket:\n{ticket.to_json}"
+  return ticket
+}
+
+test "two turns, then a ticket made from both" {
+  run main() as owner
+  task reply when round == 1 returns "I am sorry to hear that. Have you tried another outlet?"
+  task reply when round == 2 returns "Thank you. Is the cable damaged anywhere?"
+  task speak returns "out/a.mp3"
+  task make_ticket returns SupportTicket { summary: "Laptop does not charge; no light on plugging in.", category: "hardware", priority: "high", follow_up_questions: ["Is the cable damaged?"] }
+  expect told reply "a presentation tomorrow"
+  expect told make_ticket "Have you tried another outlet?"
+  expect told make_ticket "Is the cable damaged anywhere?"
+  expect said "Structured ticket"
+  expect result.priority == "high"
+}
+
+test "the call breaks off at its second turn: no ticket" {
+  run main() as owner
+  task reply when round == 1 returns "I am sorry to hear that. Have you tried another outlet?"
+  task reply when round == 2 fails "503 connection closed"
+  task speak returns "out/a.mp3"
+  expect failed "ended before the support call completed"
+  expect !event task.started in make_ticket
+}
+
+test "a ticket of another category is asked for again" {
+  run main(turns: ["My bill is wrong."]) as owner
+  task reply returns "Which month?"
+  task speak returns "out/a.mp3"
+  task make_ticket fails "529 overloaded" then returns SupportTicket { summary: "The bill is wrong.", category: "billing", priority: "medium", follow_up_questions: [] }
+  expect result.category == "billing"
+  expect result.follow_up_questions == []
+}
+
+test "a call with nobody on the line" {
+  run main(turns: []) as owner
+  expect failed
+  expect !event task.started
+}

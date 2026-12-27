@@ -32,6 +32,64 @@ pub(super) enum Ahead {
 }
 
 impl<'a, 'h> Runtime<'a, 'h> {
+    /// What the agent of this task did outside the program in attempts that
+    /// are over (`from` is where the one that goes on begins): the tool, and
+    /// what it was given. Not what a tool the task `requires` did, which has
+    /// words of its own, nor what only reads.
+    pub(super) fn done_for(
+        &self,
+        t: &Task,
+        a: &str,
+        from: usize,
+        shown: &dyn Fn(&str) -> bool,
+    ) -> Vec<(String, Value)> {
+        let f = self.file;
+        let owed: Vec<String> = t.requires.iter().filter_map(|r| f.full_tool(r)).collect();
+        let acts = |full: &str| match full.strip_prefix("leash.") {
+            Some(own) => crate::web::acts(own) || crate::files::WRITERS.contains(&own),
+            None => crate::unrecorded::acts(f, full),
+        };
+        self.journal.with(|j| {
+            // Not what stands in the conversation it goes on with: the calls
+            // of a stretch that ended in other hands.
+            let mut all: Vec<&Value> = vec![];
+            let mut since = 0;
+            for (_, e) in j.placed(a).take_while(|(i, _)| *i < from) {
+                match e["kind"].as_str() {
+                    Some("task.handed") => {
+                        if shown(e["data"]["from"].as_str().unwrap_or("")) {
+                            all.truncate(since);
+                        }
+                        since = all.len();
+                    }
+                    Some("task.attempt_failed" | "task.attempt_interrupted") => since = all.len(),
+                    _ => all.push(e),
+                }
+            }
+            let mine: Vec<_> = (all.into_iter())
+                .filter(|e| e["data"]["by"].is_null())
+                .filter(|e| e["kind"] == "tool.called" || e["kind"] == "tool.returned")
+                .map(crate::journal::as_it_was)
+                .collect();
+            let mut out: Vec<(String, Value)> = vec![];
+            for pair in mine.windows(2) {
+                let (called, came) = (&pair[0]["data"], &pair[1]["data"]);
+                let answered = pair[0]["kind"] == "tool.called"
+                    && pair[1]["kind"] == "tool.returned"
+                    && came["ok"] == true
+                    && came["tool"] == called["tool"];
+                let Some(full) = called["tool"].as_str().filter(|_| answered) else {
+                    continue;
+                };
+                let one = (full.to_string(), called["args"].clone());
+                if acts(full) && !owed.contains(&one.0) && !out.contains(&one) {
+                    out.push(one);
+                }
+            }
+            out
+        })
+    }
+
     /// A call with these arguments that an earlier attempt of the task at
     /// this address made and was answered: (that attempt, its key, the answer).
     pub(super) fn done_before(
@@ -45,13 +103,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // What was done before this attempt began: by earlier attempts,
             // and by this one before it waited on a person and went on.
             let since = j
-                .events
-                .iter()
-                .rposition(|e| e["addr"] == a && e["kind"] == "task.started")
-                .unwrap_or(j.events.len());
-            let mine: Vec<(&Value, u32)> = j.events[..since]
-                .iter()
-                .filter(|e| e["addr"] == a && e["data"]["by"].is_null())
+                .placed(a)
+                .rev()
+                .find(|(_, e)| e["kind"] == "task.started")
+                .map_or(j.events.len(), |(i, _)| i);
+            let mine: Vec<_> = j
+                .placed(a)
+                .take_while(|(i, _)| *i < since)
+                .map(|(_, e)| e)
+                .filter(|e| e["data"]["by"].is_null())
                 .filter(|e| {
                     matches!(
                         e["kind"].as_str(),
@@ -60,7 +120,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 })
                 .filter_map(|e| {
                     let n = e["k"].as_str()?.rsplit('|').nth(1)?.parse::<u32>().ok()?;
-                    (n <= attempt).then_some((e, n))
+                    (n <= attempt).then(|| (crate::journal::as_it_was(e), n))
                 })
                 .collect();
             let same = |e: &Value| {
@@ -119,7 +179,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         by: &str,
         args: &Value,
     ) -> Ahead {
-        let Some(value) = crate::once::value_text(&args[by]) else {
+        let Some(value) = self.once_value(full, args, by) else {
             return Ahead::Refused(format!(
                 "`{name}` is done once by `{by}`, and this call gives no `{by}`: it is not sent"
             ));
@@ -166,8 +226,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         value: &str,
         r: &Value,
     ) -> Ahead {
-        let answer = r["answer"].as_str().unwrap_or("").to_string();
-        let fit = r["fit"] != false;
+        // What was answered to somebody else's key is theirs.
+        let own = r["with"].as_str() == self.once_with(full).as_deref();
+        let answer = r["answer"].as_str().filter(|_| own);
+        let answer = answer.unwrap_or("").to_string();
+        let fit = own && r["fit"] != false;
         let when = r["updated"]
             .as_u64()
             .map(crate::keep::show)
@@ -186,7 +249,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 "version": r["version"], "at": r["updated"],
                 "answer": expr::short(&Value::from(answer.clone()), 400)}),
         );
-        let told = if fit {
+        let told = if !own {
+            format!("`{name}` was already done for {by} {value} ({whose}), with another key than this run was given: it is not done again, and what it answered is not this run's to read")
+        } else if fit {
             format!("`{name}` was already done for {by} {value} ({whose}): it is not done again. It answered: {answer}")
         } else {
             format!("`{name}` was already done for {by} {value} ({whose}): it is not done again. What it answered is not shown")
@@ -214,7 +279,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 "`{name}`: this run has nowhere to keep what was done"
             ));
         };
-        match crate::once::take(&*board, full, by, value, &self.run_id, key, args) {
+        let with = self.once_with(full);
+        let run = &self.run_id;
+        match crate::once::take(&*board, full, by, value, run, key, args, with.as_deref()) {
             Ok(Taken::Go { key, version }) => {
                 self.emit(
                     a,

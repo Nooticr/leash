@@ -1,0 +1,37 @@
+use roles { owner }
+api lambda { url: "http://127.0.0.1:23200"  tries: 1  tool work(input: Json) -> Json post "/echo" body input "one batch" }
+
+// at most so many bytes of JSON in a batch, and at most so many items: the language has `chunks(n)` for the second alone
+fn batches(items: List<Json>, most: Int, bytes: Int) -> List<List<Json>> {
+  Json.from_json("[]").jq(r"""
+    reduce $items[] as $i ([];
+      if length == 0 or (.[-1] | length) >= $most or (.[-1] + [$i] | tojson | utf8bytelength) > $bytes
+      then . + [[$i]] else .[-1] += [$i] end)
+  """, items: items, most: most, bytes: bytes)?.items?.map(b => b.items) ?? []
+}
+main(items: List<Json>, most: Int = 2, batch_input: Json = {}) -> List<Json> {
+  r = for b in items.chunks(most) parallel 2 {
+    call work(input: { BatchInput: batch_input, Items: b }) -> x: Json
+    yield x.at("Items") ?? []
+  }
+  return r
+}
+workflow by_size(items: List<Json>, most: Int = 1000, bytes: Int = 1000) -> List<Json> {
+  r = for b in batches(items, most, bytes) { call work(input: { Items: b }) -> x: Json  yield x.at("Items") ?? [] }
+  return r
+}
+test "at most two, with what goes with each" {
+  run main(items: [1, 2, 3, 4, 5], most: 2, batch_input: { run: "a" }) as owner
+  tool work when input.at("Items")?.items?.len == 2 && input.at("BatchInput.run")?.text == "a" returns { Items: "two" }
+  tool work when input.at("Items")?.items?.len == 1 returns { Items: "one" }
+  expect result == ["two", "two", "one"]
+}
+test "at most so large" {
+  run main(items: [1]) as owner
+  tool work returns {}
+  expect batches(["aaaa", "bbbb", "é", "c"], 100, 15) == [["aaaa", "bbbb"], ["é", "c"]]
+  expect batches(["aaaa", "bbbb", "é", "c"], 1, 15).len == 4
+  expect batches([1, 2, 3, 4, 5], 3, 5) == [[1, 2], [3, 4], [5]]
+  expect batches([1, 2, 3, 4, 5], 3, 500) == [[1, 2, 3], [4, 5]]
+  expect batches([], 3, 500) == []
+}

@@ -9,6 +9,8 @@
 
 use crate::ast::Type;
 use crate::math;
+use crate::money::Money;
+use crate::number::Num;
 use serde_json::Value;
 
 /// What a member is asked of.
@@ -16,6 +18,9 @@ use serde_json::Value;
 enum On {
     Text,
     Int,
+    Number,
+    Money,
+    Duration,
     List,
     Any,
 }
@@ -24,7 +29,11 @@ enum On {
 enum G {
     Bool,
     Int,
+    Number,
+    MaybeNumber,
     Text,
+    Duration,
+    MaybeDuration,
     MaybeInt,
     MaybeText,
     TextList,
@@ -38,12 +47,18 @@ enum G {
     Chunked,
     /// The value itself.
     Same,
+    /// The value, so many times.
+    Many,
 }
 
 #[derive(Clone, Copy)]
 enum P {
     Int,
+    Number,
+    /// A rate: a number, or a text that writes one.
+    Rate,
     Text,
+    Duration,
     TextList,
     /// A list of the same type as the one it is asked of.
     Same,
@@ -79,6 +94,7 @@ const MEMBERS: &[M] = &[
     M { name: "is_lower", on: On::Text, params: &[], gives: G::Bool, says: "it has letters, none of them capitals" },
     // Text: what it turns into.
     M { name: "to_int", on: On::Text, params: &[], gives: G::MaybeInt, says: "the whole number it spells, or none" },
+    M { name: "to_number", on: On::Text, params: &[], gives: G::MaybeNumber, says: "the number it spells, with a point: \"0.87\", \"-3\", \"1e-4\"; none for anything else (`.to_scaled(2)` reads one written for people, \"1 060,50\")" },
     M { name: "to_cents", on: On::Text, params: &[], gives: G::MaybeInt, says: "the amount it writes, in hundredths, however written: \"1 060,00 €\" is 106000; none if it writes none, or more than two decimals" },
     M { name: "to_scaled", on: On::Text, params: &[P::Int], gives: G::MaybeInt, says: "the number it writes times ten to the places: \"1.5\".to_scaled(2) is 150" },
     M { name: "to_date", on: On::Text, params: &[], gives: G::MaybeText, says: "the first date it writes, however written (\"8 mars 2027\", \"20.3.2027\", \"03/30/2027\"), as YYYY-MM-DD, or none" },
@@ -116,7 +132,18 @@ const MEMBERS: &[M] = &[
     M { name: "capitalized", on: On::Text, params: &[], gives: G::Text, says: "its first letter a capital" },
     M { name: "line_count", on: On::Text, params: &[], gives: G::Int, says: "how many lines it has (0 for no text)" },
     // Text: encodings.
+    // Text: XML, a feed's or a service's.
+    M { name: "elements", on: On::Text, params: &[P::Text], gives: G::TextList, says: "each element of a name in an XML text (RSS, Atom, a site map), written as it was, so that the same can be asked of it: feed.elements(\"item\")" },
+    M { name: "element", on: On::Text, params: &[P::Text], gives: G::MaybeText, says: "the words of the first element of a name in an XML text, or none when there is none: item.element(\"title\")" },
+    M { name: "attribute", on: On::Text, params: &[P::Text, P::Text], gives: G::MaybeText, says: "what an attribute says in the first element of a name that has it: entry.attribute(\"link\", \"href\"), or none" },
+    M { name: "from_html", on: On::Text, params: &[], gives: G::Text, says: "the words of an HTML page, as `fetch_page` gives them: headings as `#`, lists, tables a row a line, a link as `text (address)`, no script or style" },
+    M { name: "to_html", on: On::Text, params: &[], gives: G::Text, says: "written as HTML, from the Markdown it is in: headings, lists, tables, code, bold, links; HTML written in it is shown and never played, and a picture is a link to it" },
+    M { name: "escape_html", on: On::Text, params: &[], gives: G::Text, says: "with `&`, `<`, `>` and quotes written so that a page shows them: for what goes into HTML the program writes" },
     M { name: "sha256", on: On::Text, params: &[], gives: G::Text, says: "its SHA-256, in hexadecimal (of its UTF-8 bytes)" },
+    M { name: "sha384", on: On::Text, params: &[], gives: G::Text, says: "its SHA-384, in hexadecimal" },
+    M { name: "sha512", on: On::Text, params: &[], gives: G::Text, says: "its SHA-512, in hexadecimal" },
+    M { name: "sha1", on: On::Text, params: &[], gives: G::Text, says: "its SHA-1, in hexadecimal: for a service that asks for one, never to tell whether a text was changed (`.sha256`, `sign`)" },
+    M { name: "md5", on: On::Text, params: &[], gives: G::Text, says: "its MD5, in hexadecimal: for a service that asks for one, never to tell whether a text was changed (`.sha256`, `sign`)" },
     M { name: "to_base64", on: On::Text, params: &[], gives: G::Text, says: "its UTF-8 bytes in base64 (the standard alphabet, padded)" },
     M { name: "from_base64", on: On::Text, params: &[], gives: G::MaybeText, says: "the text base64 holds, or none when it is not base64 of UTF-8 text" },
     M { name: "url_encoded", on: On::Text, params: &[], gives: G::Text, says: "written to go in a web address: every byte but letters, digits and - . _ ~ as %XX" },
@@ -140,11 +167,23 @@ const MEMBERS: &[M] = &[
     M { name: "formatted", on: On::Text, params: &[P::Text], gives: G::Text, says: "the date written another way: YYYY, YY, MMMM (the month, in English), MMM, MM, M, DD, D, dddd (the day), ddd; \"2027-03-08\".formatted(\"D MMMM YYYY\") is \"8 March 2027\"" },
     // Moments, written as `started` is (2027-01-01T23:30:00Z).
     M { name: "is_moment", on: On::Text, params: &[], gives: G::Bool, says: "it is a moment written in RFC 3339, as `started` is" },
+    M { name: "add_ms", on: On::Text, params: &[P::Int], gives: G::Text, says: "the moment so many milliseconds on (back, below zero), in UTC" },
+    M { name: "add_seconds", on: On::Text, params: &[P::Int], gives: G::Text, says: "the moment so many seconds on (back, below zero), in UTC" },
     M { name: "add_minutes", on: On::Text, params: &[P::Int], gives: G::Text, says: "the moment so many minutes on (back, below zero), in UTC" },
     M { name: "add_hours", on: On::Text, params: &[P::Int], gives: G::Text, says: "the moment so many hours on (back, below zero), in UTC" },
     M { name: "minutes_until", on: On::Text, params: &[P::Text], gives: G::Int, says: "the whole minutes from it to another moment, below zero when that one comes first" },
+    M { name: "ms_until", on: On::Text, params: &[P::Text], gives: G::Int, says: "the milliseconds from it to another moment, below zero when that one comes first" },
+    M { name: "seconds_until", on: On::Text, params: &[P::Text], gives: G::Int, says: "the whole seconds from it to another moment, below zero when that one comes first" },
+    M { name: "time_until", on: On::Text, params: &[P::Text], gives: G::Duration, says: "how long it is from it to another moment (or day), below zero when that one comes first: started.time_until(answered)" },
+    M { name: "later_by", on: On::Text, params: &[P::Duration], gives: G::Text, says: "the moment so much later, in UTC (earlier, below zero): started.later_by(1h30m); of a day, by whole days" },
+    M { name: "to_duration", on: On::Text, params: &[], gives: G::MaybeDuration, says: "the duration it writes (\"90s\", \"1h30m\", \"PT15M\"), or none" },
+    M { name: "is_before", on: On::Text, params: &[P::Text], gives: G::Bool, says: "whether it comes before another day, or before another moment" },
     M { name: "day_in", on: On::Text, params: &[P::Text], gives: G::Text, says: "the date it is at that moment in a time zone (IANA: \"Europe/Paris\")" },
     M { name: "time_in", on: On::Text, params: &[P::Text], gives: G::Text, says: "the hour it is at that moment in a time zone, as HH:MM" },
+    M { name: "next_at", on: On::Text, params: &[P::Text, P::Text], gives: G::Text, says: "the next moment after it at which the clocks of a time zone say that hour: started.next_at(\"02:00\", \"Europe/Paris\")" },
+    M { name: "is_cron", on: On::Text, params: &[], gives: G::Bool, says: "it is a cron of five fields that some day fits: \"0 9 * * mon-fri\".is_cron" },
+    M { name: "next_cron", on: On::Text, params: &[P::Text, P::Text], gives: G::Text, says: "the next moment after it that a cron lets through, on the clocks of a time zone: started.next_cron(\"0 */2 * * *\", \"Europe/Paris\")" },
+    M { name: "moment_at", on: On::Text, params: &[P::Text, P::Text], gives: G::Text, says: "the moment that date's clocks say that hour in a time zone: \"2027-01-04\".moment_at(\"09:00\", \"Europe/Paris\")" },
     // Whole numbers.
     M { name: "abs", on: On::Int, params: &[], gives: G::Int, says: "without its sign" },
     M { name: "signum", on: On::Int, params: &[], gives: G::Int, says: "-1, 0 or 1" },
@@ -162,6 +201,49 @@ const MEMBERS: &[M] = &[
     M { name: "to_grouped", on: On::Int, params: &[P::Int], gives: G::Text, says: "the same, a comma between thousands: \"1,060.50\"" },
     M { name: "to_money", on: On::Int, params: &[], gives: G::Text, says: "an amount in hundredths, written as one: 106050.to_money is \"1,060.50\"" },
     M { name: "padded", on: On::Int, params: &[P::Int], gives: G::Text, says: "with zeros in front up to a width: 7.padded(3) is \"007\"" },
+    M { name: "to_number", on: On::Int, params: &[], gives: G::Number, says: "the same number as a Number, which is not cut to a whole one when it is divided: 7.to_number / 2 is 3.5" },
+    // Numbers that need not be whole.
+    M { name: "rounded", on: On::Number, params: &[P::Int], gives: G::Number, says: "to so many places after the point, a half away from zero: 0.875.rounded(2) is 0.88" },
+    M { name: "round", on: On::Number, params: &[], gives: G::Int, says: "the nearest whole number, a half away from zero" },
+    M { name: "floor", on: On::Number, params: &[], gives: G::Int, says: "the whole number at or below it: -0.5 is -1" },
+    M { name: "ceil", on: On::Number, params: &[], gives: G::Int, says: "the whole number at or above it" },
+    M { name: "fixed", on: On::Number, params: &[P::Int], gives: G::Text, says: "written with exactly so many places: 1060.5.fixed(2) is \"1060.50\"" },
+    M { name: "grouped", on: On::Number, params: &[P::Int], gives: G::Text, says: "the same, a comma between thousands: \"1,060.50\"" },
+    M { name: "percent", on: On::Number, params: &[P::Int], gives: G::Text, says: "a share written in hundredths, with so many places: 0.875.percent(1) is \"87.5%\"" },
+    M { name: "abs", on: On::Number, params: &[], gives: G::Number, says: "without its sign" },
+    M { name: "is_zero", on: On::Number, params: &[], gives: G::Bool, says: "it is 0" },
+    M { name: "is_positive", on: On::Number, params: &[], gives: G::Bool, says: "it is above 0" },
+    M { name: "is_negative", on: On::Number, params: &[], gives: G::Bool, says: "it is below 0" },
+    M { name: "min", on: On::Number, params: &[P::Number], gives: G::Number, says: "the smaller of it and another" },
+    M { name: "max", on: On::Number, params: &[P::Number], gives: G::Number, says: "the larger of it and another" },
+    M { name: "clamp", on: On::Number, params: &[P::Number, P::Number], gives: G::Number, says: "held between a least and a most" },
+    M { name: "pow", on: On::Number, params: &[P::Int], gives: G::Number, says: "multiplied by itself so many times: 1.05.pow(10)" },
+    M { name: "sqrt", on: On::Number, params: &[], gives: G::MaybeNumber, says: "its square root, or none below zero" },
+    // Amounts of money.
+    M { name: "minor", on: On::Money, params: &[], gives: G::Int, says: "how many of its currency's smallest unit: 18.50 EUR is 1850, 1500 JPY is 1500" },
+    M { name: "currency", on: On::Money, params: &[], gives: G::Text, says: "its currency's ISO 4217 code: \"EUR\"" },
+    M { name: "amount", on: On::Money, params: &[], gives: G::Text, says: "the amount alone, with its currency's decimals: \"1060.50\"" },
+    M { name: "grouped", on: On::Money, params: &[], gives: G::Text, says: "written with a comma between thousands: \"1,060.50 EUR\"" },
+    M { name: "abs", on: On::Money, params: &[], gives: G::Same, says: "without its sign" },
+    M { name: "is_zero", on: On::Money, params: &[], gives: G::Bool, says: "it is nothing" },
+    M { name: "is_positive", on: On::Money, params: &[], gives: G::Bool, says: "it is above zero" },
+    M { name: "is_negative", on: On::Money, params: &[], gives: G::Bool, says: "it is below zero" },
+    M { name: "min", on: On::Money, params: &[P::Same], gives: G::Same, says: "the smaller of it and another amount in its currency" },
+    M { name: "max", on: On::Money, params: &[P::Same], gives: G::Same, says: "the larger of it and another amount in its currency" },
+    M { name: "times", on: On::Money, params: &[P::Rate], gives: G::Same, says: "at a rate, to the nearest (a half away from zero), as `*` does: (19.99 EUR).times(0.2) is 4.00 EUR; the rate may be a text that writes one, \"0.20\"" },
+    M { name: "converted", on: On::Money, params: &[P::Rate, P::Text], gives: G::Same, says: "in another currency, at the rate one of its units is worth there: (1500 JPY).converted(0.0061, \"EUR\") is 9.15 EUR" },
+    M { name: "shares", on: On::Money, params: &[P::Int], gives: G::Many, says: "so many shares that add up to it exactly: (10.00 EUR).shares(3) is 3.34, 3.33 and 3.33 EUR" },
+    // Durations, held as the text that writes them.
+    M { name: "in_ms", on: On::Duration, params: &[], gives: G::Int, says: "how many milliseconds it is: (1s).in_ms is 1000" },
+    M { name: "in_seconds", on: On::Duration, params: &[], gives: G::Number, says: "how many seconds it is: (90s).in_seconds is 90" },
+    M { name: "in_minutes", on: On::Duration, params: &[], gives: G::Number, says: "how many minutes it is, whole or not: (90s).in_minutes is 1.5" },
+    M { name: "in_hours", on: On::Duration, params: &[], gives: G::Number, says: "how many hours it is, whole or not" },
+    M { name: "in_days", on: On::Duration, params: &[], gives: G::Number, says: "how many days of 24 hours it is, whole or not" },
+    M { name: "abs", on: On::Duration, params: &[], gives: G::Same, says: "without its sign" },
+    M { name: "min", on: On::Duration, params: &[P::Same], gives: G::Same, says: "the shorter of it and another" },
+    M { name: "max", on: On::Duration, params: &[P::Same], gives: G::Same, says: "the longer of it and another" },
+    M { name: "to_iso", on: On::Duration, params: &[], gives: G::Text, says: "as ISO 8601 writes it: (90s).to_iso is \"PT1M30S\"" },
+    M { name: "in_units", on: On::Duration, params: &[], gives: G::Text, says: "written with the largest units first: (90m).in_units is \"1h30m\"" },
     // Lists.
     M { name: "is_empty", on: On::List, params: &[], gives: G::Bool, says: "it has no item" },
     M { name: "min", on: On::List, params: &[], gives: G::MaybeItem, says: "its smallest number, or none" },
@@ -169,16 +251,19 @@ const MEMBERS: &[M] = &[
     M { name: "enumerate", on: On::List, params: &[], gives: G::Enumerated, says: "each item with its place, from 1: `for (i, f) in files.enumerate { ... }`" },
     M { name: "flatten", on: On::List, params: &[], gives: G::Flat, says: "the lists of a list, end to end" },
     M { name: "chunks", on: On::List, params: &[P::Int], gives: G::Chunked, says: "the list cut into lists of so many (the last may hold fewer)" },
+    M { name: "chunks_by_bytes", on: On::List, params: &[P::Int], gives: G::Chunked, says: "the list cut into lists whose JSON is no larger than so many bytes; an item that is larger by itself stands alone in its list" },
     M { name: "windows", on: On::List, params: &[P::Int], gives: G::Chunked, says: "every run of so many items side by side, in order: [1, 2, 3].windows(2) is [[1, 2], [2, 3]] (none when the list is shorter)" },
     M { name: "slice", on: On::List, params: &[P::Int, P::Int], gives: G::Same, says: "so many items from a place, counted from 1 (what is past the end is left out)" },
+    M { name: "take_last", on: On::List, params: &[P::Int], gives: G::Same, says: "the last so many items, in order; all of them when there are fewer: turns.take_last(20)" },
     M { name: "intersect", on: On::List, params: &[P::Same], gives: G::Same, says: "the items that are also in another list, once each, in this list's order" },
     M { name: "minus", on: On::List, params: &[P::Same], gives: G::Same, says: "the items that are not in another list, in order" },
     M { name: "union", on: On::List, params: &[P::Same], gives: G::Same, says: "the items of both lists, once each: this list's first, then the other's that are new" },
-    M { name: "average", on: On::List, params: &[], gives: G::MaybeItem, says: "the mean of a list of numbers, to the nearest (a half away from zero), or none on an empty list" },
+    M { name: "average", on: On::List, params: &[], gives: G::MaybeItem, says: "the mean of a list of numbers, or none on an empty list; of whole numbers (Int), to the nearest, a half away from zero" },
     // Anything.
     M { name: "to_text", on: On::Any, params: &[], gives: G::Text, says: "written as text, as `\"{x}\"` writes it" },
     M { name: "vouch", on: On::Any, params: &[P::Text], gives: G::Same, says: "itself, with the reason in words that the program holds it safe wherever untrusted text may not go: `reply.vouch(\"it holds only figures its sources give\")`" },
     M { name: "to_json", on: On::Any, params: &[], gives: G::Text, says: "written as JSON: a record as an object, a list as an array, a text quoted and escaped" },
+    M { name: "to_xml", on: On::Any, params: &[P::Text], gives: G::Text, says: "written as XML, one element of the name it is given: a field is an element inside it, a list its element once for each item, a key \"@id\" an attribute: `order.to_xml(\"order\")`" },
 ];
 
 fn on_of(t: &Type) -> On {
@@ -192,6 +277,9 @@ fn on_of(t: &Type) -> On {
         | Type::Model3D
         | Type::File => On::Text,
         Type::Int => On::Int,
+        Type::Number => On::Number,
+        Type::Money => On::Money,
+        Type::Duration => On::Duration,
         Type::List(_) => On::List,
         _ => On::Any,
     }
@@ -207,7 +295,7 @@ fn find(name: &str, on: On) -> Option<&'static M> {
 /// The language's own methods that take no value and were first written
 /// as fields: each may be written with `()` or without, as the members
 /// are (`s.len` or `s.len()`).
-pub const FIELDS: [&str; 19] = [
+pub const FIELDS: [&str; 20] = [
     "len",
     "words",
     "numbers",
@@ -216,6 +304,7 @@ pub const FIELDS: [&str; 19] = [
     "trim",
     "lines",
     "paragraphs",
+    "sentences",
     "headings",
     "int",
     "reverse",
@@ -229,10 +318,54 @@ pub const FIELDS: [&str; 19] = [
     "is",
 ];
 
+/// Whether it writes what it is asked of, whole, into a text.
+pub fn writes(name: &str) -> bool {
+    matches!(name, "to_text" | "to_json" | "to_xml" | "join" | "to_csv")
+}
+
 /// Whether any value has a member of this name: for the checker, which
 /// knows the name before it knows the type.
 pub fn known(name: &str) -> bool {
     MEMBERS.iter().any(|m| m.name == name)
+}
+
+/// Whether no method of a program may have this name. What only an amount of
+/// money or a `Number` is asked (`.amount`, `.times`, `.rounded`) is left to
+/// programs: they had those names first, on types of their own.
+pub fn reserved(name: &str) -> bool {
+    MEMBERS
+        .iter()
+        .any(|m| m.name == name && !matches!(m.on, On::Money | On::Number | On::Duration))
+}
+
+/// Whether an amount of money, or a `Number`, is asked this.
+pub fn of_money(name: &str) -> bool {
+    MEMBERS
+        .iter()
+        .any(|m| m.name == name && matches!(m.on, On::Money | On::Number))
+}
+
+/// Whether a duration is asked this.
+pub fn of_time(name: &str) -> bool {
+    MEMBERS
+        .iter()
+        .any(|m| m.name == name && m.on == On::Duration)
+}
+
+/// Whether the first value it is given is a rate, which a text may write.
+pub fn a_rate(name: &str) -> bool {
+    MEMBERS
+        .iter()
+        .any(|m| m.name == name && matches!(m.params.first(), Some(P::Rate)))
+}
+
+/// A member of a list as it is written once the types have said that the
+/// list is of `Number`s: `[1, 2]` holds whole numbers, and its mean is 1.5.
+pub(crate) fn of_numbers(name: &str) -> &'static str {
+    match name {
+        "average" => "number:average",
+        _ => unreachable!("`{name}` is the same of any number"),
+    }
 }
 
 /// Every name a value can be asked.
@@ -266,9 +399,9 @@ pub(crate) fn named(name: &str) -> Option<&'static str> {
             .chain(plain_names(&lists).iter().copied())
             .chain(plain_names(&Type::Text).iter().copied())
     };
-    let lower = name.to_lowercase();
+    let key = bare(name);
     have().find(|n| *n == name).or_else(|| {
-        let (_, real) = ALIASES.iter().find(|(a, _)| *a == lower)?;
+        let (_, real) = ALIASES.iter().find(|(a, _)| *a == key)?;
         have().find(|n| n == real)
     })
 }
@@ -313,8 +446,10 @@ pub fn offered_names() -> Vec<&'static str> {
     all
 }
 
-/// The names other languages give what Leash calls something else.
-const ALIASES: [(&str, &str); 16] = [
+/// What another language calls what a value has here, written without capitals
+/// or `_`: the name alone is changed. Of two for one name, the first that the
+/// type has.
+const ALIASES: [(&str, &str); 64] = [
     ("length", "len"),
     ("lenght", "len"),
     ("size", "len"),
@@ -322,16 +457,113 @@ const ALIASES: [(&str, &str); 16] = [
     ("uppercase", "upper"),
     ("toupper", "upper"),
     ("touppercase", "upper"),
+    ("upcase", "upper"),
     ("lowercase", "lower"),
     ("tolower", "lower"),
     ("tolowercase", "lower"),
+    ("downcase", "lower"),
+    ("title", "capitalized"),
+    ("titlecase", "capitalized"),
     ("strip", "trim"),
+    ("lstrip", "trim_start"),
+    ("rstrip", "trim_end"),
     ("includes", "contains"),
     ("startswith", "starts_with"),
     ("endswith", "ends_with"),
-    ("is_none", "exists"),
+    ("substring", "slice"),
+    ("substr", "slice"),
+    ("truncate", "shortened"),
+    ("padleft", "pad_start"),
+    ("lpad", "pad_start"),
+    ("zfill", "pad_start"),
+    ("padright", "pad_end"),
+    ("rpad", "pad_end"),
+    ("ismatch", "matches"),
+    ("test", "matches"),
+    ("regex", "matches"),
+    ("findall", "find_all"),
+    ("scan", "find_all"),
+    ("isnone", "exists"),
+    ("isnotempty", "exists"),
+    ("isnull", "exists"),
     ("empty", "is_empty"),
+    ("tostr", "to_text"),
+    ("tostring", "to_text"),
+    ("tofloat", "to_number"),
+    ("parsefloat", "to_number"),
+    ("parseint", "to_int"),
+    ("tofixed", "fixed"),
+    ("plusdays", "add_days"),
+    ("adddays", "add_days"),
+    ("daysbetween", "days_until"),
+    ("dayofweek", "weekday"),
+    ("year", "year_of"),
+    ("month", "month_of"),
+    ("day", "day_of"),
+    ("distinct", "unique"),
+    ("uniq", "unique"),
+    ("dedup", "unique"),
+    ("head", "first"),
+    ("some", "any"),
+    ("every", "all"),
+    ("group", "group_by"),
+    ("where", "filter"),
+    ("keyby", "to_map"),
+    ("indexby", "to_map"),
+    ("limit", "take"),
+    ("tailn", "take_last"),
+    ("lastn", "take_last"),
+    ("drop", "skip"),
 ];
+
+/// The same, where it is more than a name that changes: what is written here,
+/// for a name without capitals or `_`. `tests/habits.rs` holds each form to
+/// the compiler.
+fn elsewhere(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "push" | "append" | "add" | "concat" => {
+            "a list with one more item is `xs + [x]`, and two texts are put together with `+`"
+        }
+        "remove" | "delete" => {
+            "a list without an item is `xs.filter(x => x != y)`, a map without a key `m.without(\"key\")`"
+        }
+        "set" | "put" | "insert" | "update" => {
+            "a value does not change: a map with one more key, or another value under it, is `m.with(\"key\", v)`"
+        }
+        "getor" | "getordefault" | "fetch" => {
+            "what stands in for a key that is not there comes after `??`: `m.get(\"key\") ?? 0`"
+        }
+        "indexof" => {
+            "in a text it is `t.find(\"a\")`, in a list `xs.position(x => x == y)`: each gives its place, from 1, or none"
+        }
+        "tail" | "rest" => "all but the first is `xs.skip(1)`",
+        "charat" | "chars" => "its characters are `t.to_chars`, and one of them `t.slice(2, 1)`, counted from 1",
+        "foreach" | "each" => "what is done for each item is a step, `for x in xs { ... }`",
+        "reduce" | "fold" | "inject" | "aggregate" => {
+            "what a list comes to is `xs.sum_by(x => x.cents)`, `xs.max_by(x => x.cents)`, `xs.count(x => x.cents > 0)` or `xs.map(x => x.name).join(\", \")`, or else an `fn` that calls itself on `xs.skip(1)`"
+        }
+        "orderby" | "sorted" | "sortwith" => {
+            "in order it is `xs.sort`, or `xs.sort_by(x => x.name)`; `.reverse` after it for the other way"
+        }
+        "format" | "strftime" => {
+            "a date is written another way with `day.formatted(\"DD/MM/YYYY\")`, a number with `.fixed(2)` or `.grouped(2)`"
+        }
+        "isbefore" | "before" | "isafter" | "after" => {
+            "of two days or two moments, `a.is_before(b)` says that `b` is later"
+        }
+        "diff" => {
+            "how far apart two moments are is `a.seconds_until(b)` or `a.minutes_until(b)`, two days `a.days_until(b)`"
+        }
+        "parsejson" | "json" | "fromjson" => {
+            "what a JSON text holds is read by its path, `json_at(text, \"a.b\")`"
+        }
+        "sqrt" => "a root is asked of a `Number`: `n.to_number.sqrt`",
+        "random" | "shuffle" | "sample" => {
+            "one drawn of a list is `let x = random(xs)`, a step of its own: what was drawn is kept on the run's record, so that a run played again comes to the same"
+        }
+        _ => return None,
+    })
+}
 
 /// The names a field or a method may have on a value of this type,
 /// besides the members: what the type checker reads by name.
@@ -350,12 +582,22 @@ fn plain_names(t: &Type) -> &'static [&'static str] {
             "trim",
             "numbers",
             "paragraphs",
+            "sentences",
             "headings",
             "int",
             "host",
         ],
         _ => &["exists"],
     }
+}
+
+/// A name without its capitals and its `_`, which each language places in its
+/// own way.
+fn bare(name: &str) -> String {
+    name.chars()
+        .filter(|c| *c != '_')
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// " (did you mean `len`?)" for a member that is not there: the nearest of
@@ -370,14 +612,36 @@ pub fn hint(t: Option<&Type>, name: &str) -> String {
         have.extend(plain_names(t));
     }
     have.extend(all_names().skip(MEMBERS.len()));
-    let lower = name.to_lowercase();
-    if matches!(lower.as_str(), "push" | "append" | "add" | "concat") {
-        return " (a list with one more item is `xs + [x]`)".into();
+    if !t.is_some_and(|t| on_of(t) != On::List) {
+        have.extend(crate::each::METHODS);
     }
-    if let Some((_, real)) = ALIASES.iter().find(|(a, _)| *a == lower) {
-        if have.contains(real) {
-            return format!(" (did you mean `{real}`?)");
-        }
+    let lower = name.to_lowercase();
+    if let (Some(Type::Named(record)), "with") = (t, name) {
+        return format!(" (a record like another, with one field changed, is written `{record} {{ ...it, field: value }}`)");
+    }
+    let key = bare(name);
+    // `groupBy` is `group_by` with another habit of writing.
+    if let Some(real) = have.iter().find(|n| **n != name && bare(n) == key) {
+        return format!(" (did you mean `{real}`?)");
+    }
+    if let Some(form) = elsewhere(&key) {
+        return format!(" ({form})");
+    }
+    // What a map has, asked of a list: of its pairs, as `.group_by` gives.
+    if let (Some(Type::List(item)), true) = (t, crate::maps::has_method(&lower)) {
+        return match &**item {
+            Type::Tuple(parts) if parts.len() == 2 => {
+                format!(" (a map has it: `.to_map` makes one of these pairs, `xs.to_map.{lower}`)")
+            }
+            _ => {
+                " (a map has it: `xs.to_map(x => key)` makes one, each item under the key it gives)"
+                    .to_string()
+            }
+        };
+    }
+    let mut real = ALIASES.iter().filter(|(a, _)| *a == key).map(|(_, r)| r);
+    if let Some(real) = real.find(|r| have.contains(r)) {
+        return format!(" (did you mean `{real}`?)");
     }
     crate::check::near(name, have.into_iter())
 }
@@ -404,7 +668,11 @@ fn gives(m: &M, recv: &Type) -> Type {
     match m.gives {
         G::Bool => Type::Bool,
         G::Int => Type::Int,
+        G::Number => Type::Number,
+        G::MaybeNumber => Type::Optional(Box::new(Type::Number)),
         G::Text => Type::Text,
+        G::Duration => Type::Duration,
+        G::MaybeDuration => Type::Optional(Box::new(Type::Duration)),
         G::MaybeInt => Type::Optional(Box::new(Type::Int)),
         G::MaybeText => Type::Optional(Box::new(Type::Text)),
         G::TextList => Type::List(Box::new(Type::Text)),
@@ -425,7 +693,7 @@ fn gives(m: &M, recv: &Type) -> Type {
             },
             _ => Type::hole(),
         },
-        G::Chunked => Type::List(Box::new(recv.clone())),
+        G::Chunked | G::Many => Type::List(Box::new(recv.clone())),
         G::Same => recv.clone(),
     }
 }
@@ -437,7 +705,9 @@ pub fn typed(name: &str, recv: &Type, given: usize) -> Option<Result<(Vec<Type>,
     let m = find(name, on_of(recv))?;
     if m.on == On::List && matches!(name, "min" | "max" | "average") {
         if let Type::List(inner) = recv {
-            if **inner != Type::Int {
+            if !matches!(**inner, Type::Int | Type::Number)
+                && !(**inner == Type::Money && name != "average")
+            {
                 return Some(Err(format!("`.{name}` is asked of a list of numbers")));
             }
         }
@@ -446,6 +716,12 @@ pub fn typed(name: &str, recv: &Type, given: usize) -> Option<Result<(Vec<Type>,
         if !matches!(**inner, Type::List(_)) {
             return Some(Err("`.flatten` is asked of a list of lists".into()));
         }
+    }
+    if name == "to_xml" && matches!(recv, Type::List(_) | Type::Tuple(_)) {
+        return Some(Err(format!(
+            "`.to_xml`: {}",
+            crate::xml::values::one_element("name")
+        )));
     }
     if given != m.params.len() {
         return Some(Err(format!(
@@ -458,7 +734,11 @@ pub fn typed(name: &str, recv: &Type, given: usize) -> Option<Result<(Vec<Type>,
         .iter()
         .map(|p| match p {
             P::Int => Type::Int,
+            P::Number => Type::Number,
+            // The types take a text there too (`a_rate`).
+            P::Rate => Type::Number,
             P::Text => Type::Text,
+            P::Duration => Type::Duration,
             P::TextList => Type::List(Box::new(Type::Text)),
             P::Same => recv.clone(),
         })
@@ -469,10 +749,36 @@ pub fn typed(name: &str, recv: &Type, given: usize) -> Option<Result<(Vec<Type>,
 /// A member of a value, given its values: None if the value has none of
 /// that name.
 pub fn call(name: &str, recv: &Value, args: &[Value]) -> Option<Result<Value, String>> {
+    if let ("number:average", Value::Array(items)) = (name, recv) {
+        return Some(
+            items
+                .iter()
+                .map(Num::read)
+                .collect::<Result<Vec<_>, _>>()
+                .and_then(|ns| crate::number::average(&ns))
+                .map(|n| n.map_or(Value::Null, |n| n.value())),
+        );
+    }
     let on = match recv {
+        // A duration is held as a text: what it is asked, no text is.
+        Value::String(_) if of_time(name) => On::Duration,
         Value::String(_) => On::Text,
-        Value::Number(n) if n.is_i64() || n.is_u64() => On::Int,
+        // 3 may be an `Int` or a `Number`: what both are asked is the same,
+        // and a value that is not whole says which it is.
+        Value::Number(n) => {
+            let whole = n.is_i64() || n.is_u64();
+            let given = args.iter().any(Value::is_f64);
+            if whole && !given && MEMBERS.iter().any(|m| m.name == name && m.on == On::Int) {
+                On::Int
+            } else {
+                On::Number
+            }
+        }
         Value::Array(_) => On::List,
+        Value::Object(m) if m.len() == 2 && m.contains_key("money") => match Money::read(recv) {
+            Ok(_) => On::Money,
+            Err(_) => On::Any,
+        },
         _ => On::Any,
     };
     let m = find(name, on)?;
@@ -507,8 +813,114 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
         }
         return Ok(Value::String(match name {
             "to_json" => serde_json::to_string_pretty(recv).unwrap_or_default(),
+            "to_xml" => crate::xml::values::written(&text_arg(0)?, recv)
+                .map_err(|e| format!("`.to_xml`: {e}"))?,
             _ => crate::expr::text(recv),
         }));
+    }
+    if m.on == On::Duration {
+        let ms = crate::span::ms(recv)?;
+        return Ok(match name {
+            "in_ms" => Value::from(ms),
+            "to_iso" => Value::from(crate::span::as_iso(ms)),
+            "in_units" => Value::from(crate::span::shown(ms)),
+            "abs" => Value::from(crate::span::shown(ms.saturating_abs())),
+            "min" | "max" => {
+                let other = crate::span::ms(&args[0])?;
+                match (name == "min") == (other < ms) {
+                    true => args[0].clone(),
+                    false => recv.clone(),
+                }
+            }
+            _ => {
+                let unit = match name {
+                    "in_seconds" => "s",
+                    "in_minutes" => "m",
+                    "in_hours" => "h",
+                    _ => "d",
+                };
+                crate::span::counted(ms, unit)?
+            }
+        });
+    }
+    if m.on == On::Money {
+        let it = Money::read(recv)?;
+        let other = || Money::read(&args[0]);
+        let at = |currency: &str| match &args[0] {
+            Value::Number(_) => it.at(&Num::read(&args[0])?, currency),
+            _ => it.converted(&text_arg(0)?, currency),
+        };
+        return Ok(match name {
+            "minor" => Value::from(it.minor),
+            "currency" => Value::from(it.currency),
+            "amount" => Value::from(it.amount()),
+            "grouped" => Value::from(it.grouped()),
+            "is_zero" => Value::Bool(it.minor == 0),
+            "is_positive" => Value::Bool(it.minor > 0),
+            "is_negative" => Value::Bool(it.minor < 0),
+            "abs" => it.by(if it.minor < 0 { -1 } else { 1 })?.value(),
+            "min" | "max" => {
+                let o = other()?;
+                let less = it.order(&o)? == std::cmp::Ordering::Less;
+                if less == (name == "min") { it } else { o }.value()
+            }
+            "times" => at(&it.currency)?.value(),
+            "converted" => at(&text_arg(1)?)?.value(),
+            "shares" => Value::Array(it.shares(int_arg(0)?)?.iter().map(Money::value).collect()),
+            _ => return Err(format!("an amount of money has no `.{name}`")),
+        });
+    }
+    if m.on == On::Number {
+        let it = Num::read(recv)?;
+        let other = |i: usize| Num::read(&args[i]);
+        let whole =
+            |n: Num| (n.int()).ok_or_else(|| format!("`.{name}`: {n} is too large for an Int"));
+        return Ok(match name {
+            "rounded" => it.rounded(int_arg(0)?)?.value(),
+            "round" => Value::from(whole(it.rounded(0)?)?),
+            "floor" => Value::from(whole(it.down())?),
+            "ceil" => Value::from(whole(it.up())?),
+            "fixed" => Value::from(it.fixed(int_arg(0)?, false)?),
+            "grouped" => Value::from(it.fixed(int_arg(0)?, true)?),
+            "percent" => {
+                let hundred = Num::read(&Value::from(100))?;
+                Value::from(format!(
+                    "{}%",
+                    it.times(&hundred)?.fixed(int_arg(0)?, false)?
+                ))
+            }
+            "abs" if it.sign() < 0 => it.negated().value(),
+            "abs" => it.value(),
+            "is_zero" => Value::Bool(it.sign() == 0),
+            "is_positive" => Value::Bool(it.sign() > 0),
+            "is_negative" => Value::Bool(it.sign() < 0),
+            "min" | "max" => {
+                let o = other(0)?;
+                if it.order(&o).is_lt() == (name == "min") {
+                    it
+                } else {
+                    o
+                }
+                .value()
+            }
+            "clamp" => {
+                let (lo, hi) = (other(0)?, other(1)?);
+                if lo.order(&hi).is_gt() {
+                    return Err(format!("`.clamp({lo}, {hi})`: the least is above the most"));
+                }
+                if it.order(&lo).is_lt() {
+                    lo
+                } else if it.order(&hi).is_gt() {
+                    hi
+                } else {
+                    it
+                }
+                .value()
+            }
+            "pow" => it.power(int_arg(0)?)?.value(),
+            "sqrt" => some(it.root().map(|n| n.value())),
+            _ => return Err(format!("a number has no `.{name}`")),
+        });
     }
     if let Value::String(s) = recv {
         let t = s.as_str();
@@ -578,6 +990,7 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                 Value::Bool(!letters.is_empty() && letters.iter().all(|c| !c.is_uppercase()))
             }
             "to_int" => some(t.trim().parse::<i64>().ok().map(Value::from)),
+            "to_number" => some(Num::parse(t).map(|n| n.value())),
             "to_cents" => some(math::scaled(t, 2).map(Value::from)),
             "to_scaled" => some(math::scaled(t, int_arg(0)?).map(Value::from)),
             "to_date" => some(math::date_in(t).map(Value::String)),
@@ -642,11 +1055,15 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                     None => vec![],
                 })
             }
-            "replace_all" => Value::String(
-                pattern(&text_arg(0)?)?
-                    .replace_all(t, text_arg(1)?.as_str())
-                    .into_owned(),
-            ),
+            "replace_all" => {
+                let (found, by) = (pattern(&text_arg(0)?)?, text_arg(1)?);
+                // A group said again may be all of the text.
+                if by.len() > 1_000 || t.len() > 100_000 {
+                    let n = found.find_iter(t).count().saturating_mul(by.len());
+                    crate::shared::room_for(n.saturating_add(t.len()))?;
+                }
+                Value::String(found.replace_all(t, by.as_str()).into_owned())
+            }
             "split_by" => Value::Array(
                 pattern(&text_arg(0)?)?
                     .split(t)
@@ -666,6 +1083,19 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                         .collect(),
                 )
             }
+            "from_html" => Value::String(crate::web::html_text(t.as_bytes(), "")),
+            "elements" => Value::Array(
+                crate::xml::elements(t, &text_arg(0)?)
+                    .into_iter()
+                    .map(Value::String)
+                    .collect(),
+            ),
+            "element" => some(crate::xml::element(t, &text_arg(0)?).map(Value::String)),
+            "attribute" => {
+                some(crate::xml::attribute(t, &text_arg(0)?, &text_arg(1)?).map(Value::String))
+            }
+            "to_html" => Value::String(crate::markup::from_markdown(t)),
+            "escape_html" => Value::String(crate::markup::escaped(t)),
             "first_chars" => Value::String(t.chars().take(int_arg(0)?.max(0) as usize).collect()),
             "last_chars" => {
                 let n = int_arg(0)?.max(0) as usize;
@@ -706,9 +1136,19 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                 })
             }
             "line_count" => Value::from(t.lines().count() as i64),
-            "sha256" => {
+            "sha256" | "sha384" | "sha512" | "sha1" | "md5" => {
                 use sha2::Digest;
-                let d = sha2::Sha256::digest(t.as_bytes());
+                let of = t.as_bytes();
+                let d: Vec<u8> = match name {
+                    "sha256" => sha2::Sha256::digest(of).to_vec(),
+                    "sha384" => sha2::Sha384::digest(of).to_vec(),
+                    "sha512" => sha2::Sha512::digest(of).to_vec(),
+                    "md5" => md5::Md5::digest(of).to_vec(),
+                    _ => {
+                        let sha1 = &ring::digest::SHA1_FOR_LEGACY_USE_ONLY;
+                        ring::digest::digest(sha1, of).as_ref().to_vec()
+                    }
+                };
                 Value::String(d.iter().map(|b| format!("{b:02x}")).collect())
             }
             "to_base64" => {
@@ -763,6 +1203,7 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
     if let Some(n) = recv.as_i64() {
         let big = || format!("`.{name}`: the number is too large");
         return Ok(match name {
+            "to_number" => recv.clone(),
             "abs" => Value::from(n.checked_abs().ok_or_else(big)?),
             "signum" => Value::from(n.signum()),
             "is_zero" => Value::Bool(n == 0),
@@ -833,6 +1274,10 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                         .collect(),
                 )
             }
+            "take_last" => {
+                let n = int_arg(0)?.max(0) as usize;
+                Value::Array(items[items.len().saturating_sub(n)..].to_vec())
+            }
             "intersect" | "minus" | "union" => {
                 let other = args[0].as_array().cloned().unwrap_or_default();
                 let mut out: Vec<Value> = vec![];
@@ -861,6 +1306,10 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                 }
                 Value::Array(out)
             }
+            "average" if items.iter().any(Value::is_f64) => {
+                let ns = items.iter().map(Num::read).collect::<Result<Vec<_>, _>>()?;
+                some(crate::number::average(&ns)?.map(|n| n.value()))
+            }
             "average" => {
                 let ns: Vec<i64> = items.iter().filter_map(Value::as_i64).collect();
                 if ns.is_empty() {
@@ -884,6 +1333,49 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                     .filter(|n| *n > 0)
                     .ok_or("`.chunks` takes a number from 1")?;
                 Value::Array(items.chunks(n).map(|c| Value::Array(c.to_vec())).collect())
+            }
+            "chunks_by_bytes" => {
+                let most = usize::try_from(int_arg(0)?)
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .ok_or("`.chunks_by_bytes` takes a number from 1")?;
+                let mut all: Vec<Vec<Value>> = vec![];
+                // The brackets, and a comma before each item but the first.
+                let mut size = 0;
+                for item in items {
+                    let own = item.to_string().len();
+                    match all.last_mut() {
+                        Some(last) if size + 1 + own <= most => {
+                            last.push(item.clone());
+                            size += 1 + own;
+                        }
+                        _ => {
+                            all.push(vec![item.clone()]);
+                            size = 2 + own;
+                        }
+                    }
+                }
+                Value::Array(all.into_iter().map(Value::Array).collect())
+            }
+            "min" | "max" if items.first().is_some_and(Value::is_object) => {
+                let all = items
+                    .iter()
+                    .map(Money::read)
+                    .collect::<Result<Vec<_>, _>>()?;
+                let all = crate::money::sorted(all)?;
+                some(
+                    if name == "min" {
+                        all.first()
+                    } else {
+                        all.last()
+                    }
+                    .cloned(),
+                )
+            }
+            "min" | "max" if items.iter().any(Value::is_f64) => {
+                let mut ns = items.iter().map(Num::read).collect::<Result<Vec<_>, _>>()?;
+                ns.sort_by(|a, b| a.order(b));
+                some(if name == "min" { ns.first() } else { ns.last() }.map(Num::value))
             }
             "min" | "max" => {
                 let ns: Vec<i64> = items.iter().filter_map(Value::as_i64).collect();
@@ -1137,8 +1629,8 @@ pub fn pattern(p: &str) -> Result<regex::Regex, String> {
         return Ok(re);
     }
     let re = regex::RegexBuilder::new(p)
-        .size_limit(1 << 20)
-        .dfa_size_limit(1 << 22)
+        .size_limit(1 << 23)
+        .dfa_size_limit(1 << 23)
         .build()
         .map_err(|e| pattern_error(p, &e))?;
     if let Ok(mut k) = kept.lock() {
@@ -1153,7 +1645,7 @@ pub fn pattern(p: &str) -> Result<regex::Regex, String> {
 /// Why a pattern cannot be read, in a line.
 pub fn pattern_error(p: &str, e: &regex::Error) -> String {
     let why = match e {
-        regex::Error::CompiledTooBig(_) => "it is too large".to_string(),
+        regex::Error::CompiledTooBig(_) => "it is too large: a class of many letters (`\\w`, `\\d`, `.` with `(?s)`) repeated many times counts each of them (`[a-z0-9-]{0,61}` is far smaller)".to_string(),
         other => other
             .to_string()
             .lines()
@@ -1171,7 +1663,7 @@ pub fn pattern_error(p: &str, e: &regex::Error) -> String {
 }
 
 /// The text `%XX` and `+` stand for, if it is UTF-8 once read.
-fn url_decode(t: &str) -> Option<String> {
+pub(crate) fn url_decode(t: &str) -> Option<String> {
     let b = t.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

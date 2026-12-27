@@ -1,0 +1,85 @@
+// WCP8: three tasks side by side; after EACH of them completes, quality_review runs.
+use roles { clerk }
+
+type Job = "lay_foundations" | "order_materials" | "book_labourer"
+
+workflow quality_review(of: Text) -> Text {
+  ask clerk -> verdict: Text { label: "Quality review"  show: of }
+  return "{of}:{verdict}"
+}
+
+// (a) the review is written once, after a `match` whose arms are the branches: every thread comes through it.
+workflow build(jobs: List<Job>) -> Text {
+  reviews = for job in jobs parallel 3 {
+    made = match job {
+      "lay_foundations" => { ask clerk -> laid: Text { label: "Lay the foundations" }  yield laid }
+      "order_materials" => { ask clerk -> ordered: Text { label: "Order the materials" }  yield ordered }
+      "book_labourer" => { ask clerk -> booked: Text { label: "Book a labourer" }  yield booked }
+    }
+    ask clerk -> verdict: Text { label: "Quality review"  show: made }
+    yield "{made}:{verdict}"
+  }
+  return reviews.join(" ")
+}
+
+// (b) branches of a `parallel`: the review is called at the end of each of them.
+workflow build_branches() -> Text {
+  parallel {
+    ask clerk -> laid: Text { label: "Lay the foundations" }
+    run quality_review(laid) -> a
+  } and {
+    ask clerk -> ordered: Text { label: "Order the materials" }
+    run quality_review(ordered) -> b
+  } and {
+    ask clerk -> booked: Text { label: "Book a labourer" }
+    run quality_review(booked) -> c
+  }
+  return "{a} {b} {c}"
+}
+
+test "one has ended: one review is open, the others are still at work" {
+  run build(jobs: ["lay_foundations", "order_materials", "book_labourer"]) as clerk
+  answer ordered with provide "bricks"
+  expect waiting
+  expect event ask.waiting in verdict 1 times
+}
+
+test "two have ended: two reviews are open at once" {
+  run build(jobs: ["lay_foundations", "order_materials", "book_labourer"]) as clerk
+  answer ordered with provide "bricks"
+  answer booked with provide "bob"
+  expect waiting
+  expect event ask.waiting in verdict 2 times
+  expect event ask.answered in verdict 0 times
+}
+
+test "three threads, three reviews" {
+  run build(jobs: ["lay_foundations", "order_materials", "book_labourer"]) as clerk
+  answer ordered with provide "bricks"
+  answer booked with provide "bob"
+  answer verdict when made == "bob" with provide "ok"
+  answer verdict when made == "bricks" with provide "good"
+  answer laid with provide "slab"
+  answer verdict when made == "slab" with provide "flat"
+  expect event ask.waiting in verdict 3 times
+  expect result == "slab:flat bricks:good bob:ok"
+}
+
+test "only those chosen" {
+  run build(jobs: ["book_labourer"]) as clerk
+  answer booked with provide "bob"
+  answer verdict with provide "ok"
+  expect result == "bob:ok"
+}
+
+test "the same with branches" {
+  run build_branches() as clerk
+  answer ordered with provide "bricks"
+  answer verdict with provide "good"
+  expect waiting
+  answer booked with provide "bob"
+  answer verdict with provide "ok"
+  answer laid with provide "slab"
+  answer verdict with provide "flat"
+  expect result == "slab:flat bricks:good bob:ok"
+}

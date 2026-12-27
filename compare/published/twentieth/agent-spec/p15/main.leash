@@ -1,0 +1,54 @@
+use roles { owner, app }
+
+agent planner { provider: openai  url: MODEL_URL  model: "planner"  key: MODEL_KEY  system: "You plan trips." }
+agent booker  { provider: openai  url: MODEL_URL  model: "booker"   key: MODEL_KEY  system: "You book trips." }
+
+// The conversation of a run. Nothing hands it on by itself: each task says that it reads it, that it is
+// sent it, and what it adds; each nested workflow is given its key.
+session talk by thread { window 50 turns  calls }
+
+workflow flow(first: Text) -> Text {
+  access { run: [app, owner]  decide: [app] }
+  on fail { retry 1  notify owner "no"  abort }
+  let id = run_id()
+  task plan -> a: Text {
+    by: planner
+    reads: [talk(id)]  history: talk  remembers: talk(id) { user: first, assistant: a }
+    goal: "{first}"
+    ensure a.words <= 100
+  }
+  ask app -> more: Text { label: "Answer"  show: a }
+  run sub(id, more) -> b                     // a sub-flow with another agent, in the same conversation
+  run apart(q: "One word for {first}") -> c  // a flow run apart: it is told nothing
+  recall talk(id) -> all                     // the parent has what the sub-flow said
+  return "{all.len} turns, the last: {all.last?.assistant ?? "-"}; apart: {c}"
+}
+workflow sub(id: Text, text: Text) -> Text {
+  access { run: [app, owner] }
+  on fail { retry 1  notify owner "no"  abort }
+  task book -> r: Text {
+    by: booker
+    reads: [talk(id)]  history: talk  remembers: talk(id) { user: text, assistant: r }
+    goal: "{text}"
+    ensure r.words <= 100
+  }
+  return r
+}
+workflow apart(q: Text) -> Text {
+  access { run: [app, owner] }
+  on fail { retry 1  notify owner "no"  abort }
+  task alone -> r: Text { by: booker  goal: "{q}"  ensure r.words <= 100 }
+  return r
+}
+
+test "the sub-flow's agent reads what was said, and the parent reads what it said" {
+  run flow(first: "To Rome please") as owner
+  task plan returns "By train or by plane?"
+  answer more with provide "By train" as app
+  task book returns "Booked."
+  task alone returns "Rome"
+  expect told book "To Rome please"
+  expect told book "By train or by plane?"
+  expect !told alone "By train or by plane?"
+  expect result == "2 turns, the last: Booked.; apart: Rome"
+}

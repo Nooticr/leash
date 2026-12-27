@@ -1,0 +1,9 @@
+use roles { owner, clerk }
+// E55, the channel that goes out: what waits in `events` for an address that is down.
+type Order { id: Text, count: Int }
+signal placed: Order
+events out { url: OUT_URL  source: "https://shop.example"  send placed }
+workflow place(o: Order, short: Bool = false) -> Text {
+  if short { emit placed(o) { id: o.id  expires: 4s } } else { emit placed(o) { id: o.id } }
+  return o.id
+}

@@ -1,0 +1,41 @@
+use roles { owner }
+// the same processor, played inside the run, or as a run of its own for each item
+workflow child(item: Int) -> Int {
+  wait 1s
+  if item == 3 { fail "three" code "Bad" }
+  return item * 10
+}
+main(items: List<Int> = [1, 2, 4], distributed: Bool = false, at_once: Int = 3) -> List<Int> {
+  r = for i in items parallel at_once {
+    if distributed {
+      spawn child(i) -> id
+      out = repeat until !s.alive {
+        wait 1s
+        let s = child.status(id)
+        if s.state == "failed" { fail "{s.error ?? "?"}" code "Child" }
+        yield s.result ?? 0
+      }
+      yield out
+    } else {
+      run child(i) -> x
+      yield x
+    }
+  }
+  return r
+}
+test "inside" { run main() as owner  later 1s  expect result == [10, 20, 40] }
+test "each a run of its own" {
+  given child("a") done after 2s returns 10
+  given child("b") done after 5s returns 20
+  given child("c") done after 1s returns 40
+  run main(distributed: true) as owner
+  later 1m
+  expect result == [10, 20, 40]
+  expect begun child 3 times
+}
+test "one that fails" {
+  given child("a") failed
+  run main(items: [3], distributed: true) as owner
+  later 1m
+  expect failed
+}

@@ -1,0 +1,39 @@
+// WRP43: the blast furnace operator, at work on Alloy Preparation, asks for what else is needed: a colleague (`share`),
+// or something of another kind (propane), which the program has to foresee: a signal, taken while the work goes on.
+use roles { operator, stores }
+
+type Need { batch: Text, what: Text }
+signal need: Need
+
+main(batch: Text) -> Text {
+  parallel work_on {
+    ask operator -> alloy: Text { label: "Alloy preparation"  show: batch }
+  } and more while work_on {
+    for r in [Need { batch: batch, what: "crucible" }] and each signal need where r.batch == batch until gate.closed parallel 5 {
+      ask stores -> there: Text { label: "Bring this to the furnace"  show: r.what }
+      notify operator "{r.what}: {there}"
+    }
+  }
+  return "{alloy}"
+}
+notes gate { closed: Bool = false }
+
+test "a colleague is asked in while it is under way" {
+  run main(batch: "B1") as operator
+  answer alloy with begin as operator who "Ana"
+  answer alloy with note "x" as operator who "Bo"
+  answer alloy with provide "ready" as operator who "Bo" refused "Ana"
+  answer alloy with share "Bo" as operator who "Ana"
+  answer alloy with provide "ready" as operator who "Bo"
+  expect result == "ready"
+}
+
+test "propane, asked for in the middle" {
+  run main(batch: "B1") as operator
+  answer alloy with begin as operator who "Ana"
+  signal need(Need { batch: "B1", what: "propane" })
+  answer there when r.what == "propane" with provide "two bottles" as stores who "Max"
+  expect notified operator "propane: two bottles"
+  answer alloy with provide "ready" as operator who "Ana"
+  expect result == "ready"
+}

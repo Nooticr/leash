@@ -1,0 +1,22 @@
+// 25: a region over two levels: a guard at each
+use roles { owner, clerk, lab }
+signal call_off: Text
+workflow prosecution(id: Text) -> Text {
+  parallel file {
+    parallel talk { ask clerk -> i: Text { label: "Interview the witness"  show: id } }
+    and prints { ask lab -> m: Text { label: "Match the prints in the database"  show: id } }
+    and g2 while prints { wait for signal call_off where y == "database" -> y  stop prints }
+  } and look_up {
+    ask lab -> l: Text { label: "Look the car up in the database"  show: id }
+  } and guard while look_up {
+    wait for signal call_off where x == "database" -> x
+    stop look_up
+  }
+  return "{i} {m ?? "-"} {l ?? "-"}"
+}
+test "one signal is taken by one wait: the second guard hears nothing" {
+  run prosecution(id: "P") as owner
+  signal call_off("database")
+  answer i with provide "I"
+  expect waiting
+}

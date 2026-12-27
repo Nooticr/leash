@@ -1,0 +1,29 @@
+// The mapper: both ways, and neither side knows of it.
+fn to_message(c: Customer) -> CustomerMessage =
+  CustomerMessage { ref: c.id, full_name: "{c.last}, {c.first}", amount: "{c.cents / 100}.{"{c.cents % 100}".pad_start(2, "0")}", origin: "crm" }
+workflow outward(c: Customer) -> Text {
+  on change customers as system
+  emit customer_out(to_message(c))
+  return c.id
+}
+workflow inward(m: CustomerMessage) -> Text {
+  on signal customer_in as system
+  let names = m.full_name.split(", ")
+  let cents = m.amount.replace(".", "").to_int
+  if names.len != 2 || cents == none { fail "{m.ref}: not a customer message" }
+  remember customers(m.ref) { first: names.last ?? "", last: names.first ?? "", cents }
+  return m.ref
+}
+test "a change of the object is a message" {
+  run outward(c: Customer { id: "7", first: "Ana", last: "Roy", cents: 1205 }) as system
+  expect emitted customer_out(ref: "7", full_name: "Roy, Ana", amount: "12.05")
+}
+test "a message is an object" {
+  run inward(m: CustomerMessage { ref: "7", full_name: "Roy, Ana", amount: "12.05", origin: "erp" }) as system
+  expect customers.first.cents == 1205
+  expect customers.first.first == "Ana"
+}
+test "one that is not of this form" {
+  run inward(m: CustomerMessage { ref: "7", full_name: "Roy", amount: "x", origin: "erp" }) as system
+  expect failed "not a customer message"
+}

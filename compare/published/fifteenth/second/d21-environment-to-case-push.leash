@@ -1,0 +1,50 @@
+// WDP21: while a case of evaluate_fitness runs, the biometry system pushes further measurements into it.
+use roles { doctor, biometry }
+
+type Measure { athlete: Text, what: Text, value: Int }
+signal measured: Measure
+
+type Sheet { athlete: Text, lines: List<Text> }
+memory sheets: Sheet by athlete
+
+// taken as they come, from the case's first step to its last, beside the doctor's work
+workflow evaluate_fitness(athlete: Text, pulse: Int) -> Text {
+  remember sheets(athlete) { lines: ["pulse {pulse}"] }
+  parallel exam {
+    ask doctor -> seen: Text { label: "Examine"  show: athlete }
+  } and intake while exam {
+    repeat until round == 100 {
+      wait for signal measured where m.athlete == athlete -> m
+      remember sheets(athlete) { lines: sheets.lines + ["{m.what} {m.value}"] }
+    }
+  }
+  recall sheets(athlete) -> sheet
+  let known = sheet?.lines?.join(", ") ?? ""
+  ask doctor -> fit: Bool { label: "Fit?"  show: known }
+  return "{athlete}: {fit} ({known})"
+}
+
+// pushed before the case asks for it: it is kept for the case
+workflow evaluate_two_steps(athlete: Text) -> Text {
+  ask doctor -> seen: Text { label: "Examine"  show: athlete }
+  wait for signal measured where m.athlete == athlete timeout 2d -> m
+  return "{seen}, {m?.what ?? "nothing"} {m?.value ?? 0}"
+}
+
+test "values at the start, and more at any time" {
+  run evaluate_fitness(athlete: "Ana", pulse: 60) as doctor
+  signal measured(Measure { athlete: "Ana", what: "sugar", value: 5 })
+  signal measured(Measure { athlete: "Bo", what: "sugar", value: 9 })
+  signal measured(Measure { athlete: "Ana", what: "oxygen", value: 98 })
+  answer seen with provide "well"
+  answer fit when known == "pulse 60, sugar 5, oxygen 98" with provide true
+  expect event signal.received 2 times
+  expect result == "Ana: true (pulse 60, sugar 5, oxygen 98)"
+}
+
+test "pushed while the case was at something else: not lost" {
+  run evaluate_two_steps(athlete: "Ana") as doctor
+  signal measured(Measure { athlete: "Ana", what: "oxygen", value: 98 })
+  answer seen with provide "well"
+  expect result == "well, oxygen 98"
+}

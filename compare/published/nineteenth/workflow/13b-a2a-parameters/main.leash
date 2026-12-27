@@ -1,0 +1,32 @@
+// O13: `parameters`, any object: what the calls of `a2a` do not take, and the same by an `api` of its own, the envelope by hand.
+use roles { owner }
+api d { url: "http://127.0.0.1:22040/cards/v1.json"  a2a: yes
+  tool say_it(text: Text) -> RemoteTask rpc "SendMessage" "x"
+  tool l(most: Int = 100) -> List<RemoteTask> rpc "ListTasks" "x"
+  tool lj(most: Int = 100) -> Json rpc "ListTasks" "x"
+}
+api raw { url: "http://127.0.0.1:22040/v1/rpc"  headers { "A2A-Version": "1.0" }
+  tool rpc_call(jsonrpc: Text = "2.0", id: Int = 1, method: Text, params: Json) -> Json post "" "Any call of the protocol."
+}
+workflow any_call(method: Text, params: Json) -> Json {
+  call rpc_call(method: method, params: params) -> r: Json
+  let e = r.at("error")
+  if e != none { fail "{e.at("message")?.text ?? "?"}" as capability code "{e.at("code")?.int ?? 0}" }
+  return r.at("result") ?? {}
+}
+main -> Text {
+  for i in range(1, 5) { call say_it(text: "n{i}") -> t: RemoteTask }
+  call l() -> x: List<RemoteTask>
+  call lj() -> y: Json
+  run any_call("ListTasks", { pageToken: "3" }) -> z
+  run any_call("SendMessage", { message: { messageId: uuid_of("a"), role: "ROLE_USER", referenceTaskIds: ["t1"], extensions: ["urn:x"], parts: [{ text: "hi" }] } }) -> m
+  run any_call("GetTask", { id: "nope" }) -> no { on fail { skip } }
+  return "{x.len} of {y.at("totalSize")?.int ?? 0}, next {y.at("nextPageToken")?.text ?? "-"}; by hand {z.at("tasks")?.len ?? 0}; {m.at("task.artifacts.1.parts.1.text")?.text ?? "-"}; {work(no).failed ?? "-"}"
+}
+fn uuid_of(x: Text) -> Text = x.sha256.first_chars(16)
+test "a parameter of any kind, by hand" {
+  run any_call(method: "GetTask", params: { id: "t1" }) as owner
+  tool rpc_call returns { error: { code: -32001, message: "Task not found" } }
+  expect called rpc_call(method: "GetTask", params: { id: "t1" })
+  expect failed "Task not found"
+}

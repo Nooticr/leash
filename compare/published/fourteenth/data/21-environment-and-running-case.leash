@@ -1,0 +1,39 @@
+// 21 Environment to Case, push: Evaluate Fitness takes measurements from the
+// Biometry system at any time while it runs, busy or waiting.
+// 22 Case to Environment, pull: any time, the case answers what it shows.
+use roles { owner, biometry }
+agent coach { provider: http  url: "http://127.0.0.1:18201/turn" }
+type Measure { who: Text, pulse: Int }
+type State { at: Text, readings: List<Int> }
+signal measured: Measure
+
+workflow evaluate(who: Text, wanted: Int = 3) -> List<Int> {
+  one per who
+  shows State
+  access { run: [owner]  watch: [owner, biometry]  decide: [owner] }
+  agent: coach
+  show State { at: "first look", readings: [] }
+  task review_performance -> report: Text {
+    goal: "A first look at {who}"
+    ensure report.words >= 1 else "words"
+  }
+  seen = repeat until all.len == wanted {
+    let before = previous(all) ?? []
+    wait for signal measured where m.who == who timeout 1d -> m
+    let all = before + [m?.pulse ?? 0]
+    show State { at: "measuring", readings: all }
+    yield all
+  }
+  return seen
+}
+test "measurements that come while the case is busy, and later, all count" {
+  run evaluate(who: "ana") as owner
+  task review_performance takes 10m returns "fit"
+  signal measured(Measure { who: "ana", pulse: 60 })
+  signal measured(Measure { who: "bo", pulse: 99 })
+  expect waiting
+  later 10m
+  signal measured(Measure { who: "ana", pulse: 61 })
+  signal measured(Measure { who: "ana", pulse: 62 })
+  expect result == [60, 61, 62]
+}

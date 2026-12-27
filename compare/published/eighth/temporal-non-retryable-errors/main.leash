@@ -1,0 +1,114 @@
+// An order is processed by the orders service. A failure that will never go away
+// (no such order, an order refused) ends at the first try; any other is tried again.
+
+use roles { app, owner }
+
+/// What came of an order: the caller tells the two permanent failures apart by the name of the shape.
+enum Outcome {
+  Confirmed(id: Text)
+  OrderNotFoundError(message: Text)
+  ValidationError(message: Text)
+}
+
+api orders {
+  url:   ORDERS_API
+  tries: 1                 // one attempt is one request: how to try again is said by the caller
+  tool process_order(order_id: Text) -> Json?  post "/orders/{order_id}/process"  "Process an order."
+    fails 422 as ok        // marked where the tool is declared: never tried again, whoever calls
+}
+
+/// Processes one order, and says what came of it.
+public workflow process(order_id: Text) -> Outcome {
+  access { run: [app] decide: [owner] }
+  if !order_id.matches(r"^[A-Za-z0-9_-]+$") { fail "InvalidOrderId: `{order_id}` is not the number of an order" }
+
+  call process_order(order_id: order_id) -> said: Json? {
+    within: 10s
+    on fail auth, validation { notify owner "Order {order_id} stands still, {source} refuses us: {failure_reason}"  abort }
+    on fail transient, unavailable, quota, capability, output, declined, other { retry 1000000 backoff 1s up to 100s }
+  }
+  if said == none {
+    return OrderNotFoundError(message: "Order {order_id} not found")
+  }
+  let id = said.at("confirmation_id")?.text
+  if id != none { return Confirmed(id: id) }
+  let why = said.at("detail")
+  let detail = why?.text ?? why?.to_json ?? "validation error"
+  return ValidationError(message: "Order {order_id} rejected: {detail}")
+}
+
+main(order_id: Text) -> Text {
+  access { run: [app] decide: [owner] }
+  run process(order_id: order_id) -> outcome
+  let answer = match outcome {
+    Confirmed(id)               => id
+    OrderNotFoundError(message) => "Order not found: {message}"
+    ValidationError(message)    => "Order rejected: {message}"
+  }
+  if outcome.is != "Confirmed" { say "{outcome.is}: {answer}" }
+  return answer
+}
+
+test "an order is confirmed" {
+  run main(order_id: "A-17") as app
+  tool process_order returns { confirmation_id: "c-9" }
+  expect result == "c-9"
+  expect called process_order(order_id: "A-17") 1 time
+}
+
+test "no such order: asked once, and the workflow does not fail" {
+  run main(order_id: "A-404") as app
+  tool process_order returns none        // a 404: an answer that may be none
+  expect done
+  expect result == "Order not found: Order A-404 not found"
+  expect called process_order 1 time
+  expect said "OrderNotFoundError"
+}
+
+test "an order refused, with the service's reason" {
+  run main(order_id: "A-17") as app
+  tool process_order fails "HTTP 422: \{\"detail\": \"the card has expired\"\}"
+  expect result == "Order rejected: Order A-17 rejected: the card has expired"
+  expect called process_order 1 time
+}
+
+test "an order refused, with no reason" {
+  run main(order_id: "A-17") as app
+  tool process_order fails "HTTP 422: {}"
+  expect result == "Order rejected: Order A-17 rejected: validation error"
+}
+
+test "an order refused, with a list of reasons" {
+  run main(order_id: "A-17") as app
+  tool process_order fails "HTTP 422: \{\"detail\": [\"a\", \"b\"]\}"
+  expect result.starts_with("Order rejected: Order A-17 rejected: [") && result.contains("\"b\"")
+}
+
+test "a service that is down is asked again until it answers" {
+  run main(order_id: "A-17") as app
+  tool process_order fails "503 down" then fails "HTTP 429: too many requests" then fails "connection refused" then fails "500 oops" then returns { confirmation_id: "c-9" }
+  expect result == "c-9"
+  expect event tool.called 5 times
+}
+
+test "a try that takes more than ten seconds is given up, and made again" {
+  run main(order_id: "A-17") as app
+  tool process_order takes 11s returns { confirmation_id: "c-9" }
+  later 10s
+  expect waiting
+  expect event wait.started
+}
+
+test "a revoked key ends the run, and the owner hears of it" {
+  run main(order_id: "A-17") as app
+  tool process_order fails "401 key revoked"
+  expect failed "401"
+  expect called process_order 1 time
+  expect notified owner "stands still"
+}
+
+test "an order number that cannot be one is refused before any call" {
+  run main(order_id: "../admin") as app
+  expect failed "InvalidOrderId"
+  expect !called process_order
+}

@@ -1,0 +1,53 @@
+use roles { owner }
+
+type Price { item: Text, cents: Int }
+
+/// What Leash has for it: another agent does a task.
+agent pricing {
+  provider: remote
+  url:      PRICING_URL
+  key:      PRICING_KEY
+  timeout:  20s
+  on fail { notify owner "No price: {failure_reason}"  abort }
+}
+
+main(item: Text) -> Text {
+  task quote -> price: Price {
+    by:   pricing
+    goal: "Give the price of {item}, delivered."
+    ensure price.cents > 0
+  }
+  return "{price.item}: {price.cents}"
+}
+
+/// The other methods of the protocol: its requests written by hand.
+type Call { jsonrpc: Text, id: Int, method: Text, params: Json }
+api a2a {
+  url: PRICING_URL
+  key: PRICING_KEY
+  tool rpc(message: Call) -> Json post "/a2a" body message "One JSON-RPC request."
+}
+
+workflow by_hand(method: Text, params: Json) -> Json {
+  call rpc(message: Call { jsonrpc: "2.0", id: 1, method: method, params: params }) -> r: Json
+  if r.at("error") != none { fail "{r.at("error.message")?.text ?? "error"}" as other code "{r.at("error.code")?.int ?? 0}" }
+  return r.at("result") ?? {}
+}
+
+test "a price" {
+  run main(item: "Oak table") as owner
+  task quote returns Price { item: "Oak table", cents: 4500 }
+  expect result == "Oak table: 4500"
+}
+
+test "it asks back" {
+  run main(item: "vague") as owner
+  task quote fails "Which size?"
+  expect failed
+}
+
+test "a method by hand" {
+  run by_hand(method: "tasks/cancel", params: { id: "t1" }) as owner
+  tool rpc returns { jsonrpc: "2.0", id: 1, error: { code: -32001, message: "no such task" } }
+  expect failed "no such task"
+}

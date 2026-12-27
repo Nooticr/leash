@@ -1,0 +1,83 @@
+// WCP28: check_credentials once a delegation has arrived OR been through security; not again before both came.
+use roles { guard }
+
+signal arrival: Text     // confirm delegation arrival, may be triggered several times
+signal security: Text    // security check, idem
+
+// (a) triggers of the two incoming branches come from outside, several times each, in any order
+workflow gate_by_signals(rounds: Int) -> Text {
+  seen = repeat until n == rounds {
+    let n = round
+    parallel arrived {
+      wait for signal arrival timeout 3d -> a
+    } and secured {
+      wait for signal security timeout 3d -> s
+    } and credentials after 1 of arrived, secured {
+      ask guard -> ok: Text { label: "Check credentials"  show: "{a ?? "-"}/{s ?? "-"}" }
+    }
+    let all = (previous(all) ?? []) + ["{a}/{s}:{ok}"]
+    yield all
+  }
+  return seen.join(" ")
+}
+
+// (b) several threads of one run come to the same discriminator: the next is held back until it has reset
+lock gate(run: Text)
+
+workflow gate_by_threads(delegations: List<Text>) -> Text {
+  let me = run_id()
+  seen = for d in delegations parallel 5 {
+    hold gate(me) {
+      parallel arrived {
+        ask guard -> a: Text { label: "Confirm the arrival"  show: d }
+      } and secured {
+        ask guard -> s: Text { label: "Security check"  show: d }
+      } and credentials after 1 of arrived, secured {
+        ask guard -> ok: Text { label: "Check credentials"  show: d }
+      }
+      yield "{d}:{a}/{s}/{ok}"
+    }
+  }
+  return seen.join(" ")
+}
+
+test "two arrivals before any security check: the second is kept back" {
+  run gate_by_signals(rounds: 2) as guard
+  signal arrival("France")
+  signal arrival("Peru")
+  answer ok with provide "yes"
+  expect waiting
+  expect event ask.waiting in ok 1 times
+}
+
+test "reset once each has come; the one kept back then goes through" {
+  run gate_by_signals(rounds: 2) as guard
+  signal arrival("France")
+  signal arrival("Peru")
+  answer ok with provide "yes"
+  signal security("France")
+  answer ok with provide "sure"
+  signal security("Peru")
+  expect result == "France/France:yes Peru/Peru:sure"
+  expect event ask.waiting in ok 2 times
+}
+
+test "threads: the second one asks nothing before the first has reset" {
+  run gate_by_threads(delegations: ["France", "Peru"]) as guard
+  answer a when d == "France" with provide "here"
+  answer ok when d == "France" with provide "yes"
+  expect waiting
+  expect event ask.waiting in a 1 times
+  expect event ask.waiting in ok 1 times
+}
+
+test "threads: both through, one after the other" {
+  run gate_by_threads(delegations: ["France", "Peru"]) as guard
+  answer a when d == "France" with provide "here"
+  answer ok when d == "France" with provide "yes"
+  answer s when d == "France" with provide "clean"
+  answer s when d == "Peru" with provide "clean"
+  answer ok when d == "Peru" with provide "yes"
+  answer a when d == "Peru" with provide "here"
+  expect result == "France:here/clean/yes Peru:here/clean/yes"
+}

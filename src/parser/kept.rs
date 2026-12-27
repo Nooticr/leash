@@ -42,18 +42,29 @@ impl<'s> Parser<'s> {
                 keep,
                 redact,
                 erasable,
-                recall,
+                recall_of: recall.as_ref().map_or(vec![], |r| r.1.clone()),
+                recall: recall.map(|r| r.0),
                 line,
             });
         } else if self.eat_kw("lessons") {
             // `lessons copy_lessons { window 5  keep 90d }`: a session the
             // engine writes, one turn for each result refused.
             let name = self.ident()?;
-            let (keep, redact, erasable, window, _, summarized) =
+            let (keep, redact, erasable, window, _, (summarized, calls, names)) =
                 self.kept_body(line, &name, true)?;
-            if summarized {
+            if summarized || calls || names {
                 return Err(format!(
-                    "line {line}: `summarized` is for a session: a lessons store keeps examples, and lets the oldest go"
+                    "line {line}: `{}` is for a session: a lessons store keeps examples{}",
+                    match (calls, names) {
+                        (true, _) => "calls",
+                        (_, true) => "names",
+                        _ => "summarized",
+                    },
+                    if calls || names {
+                        ", and no conversation"
+                    } else {
+                        ", and lets the oldest go"
+                    },
                 ));
             }
             f.sessions.push(SessionDecl {
@@ -64,6 +75,8 @@ impl<'s> Parser<'s> {
                 redact,
                 erasable,
                 summarized: false,
+                calls: false,
+                names: false,
                 lessons: true,
                 line,
             });
@@ -71,7 +84,7 @@ impl<'s> Parser<'s> {
             let name = self.ident()?;
             self.expect_kw("by")?;
             let by = self.ident()?;
-            let (keep, redact, erasable, window, _, summarized) =
+            let (keep, redact, erasable, window, _, (summarized, calls, names)) =
                 self.kept_body(line, &name, true)?;
             f.sessions.push(SessionDecl {
                 name,
@@ -81,6 +94,8 @@ impl<'s> Parser<'s> {
                 redact,
                 erasable,
                 summarized,
+                calls,
+                names,
                 lessons: false,
                 line,
             });
@@ -148,13 +163,20 @@ impl<'s> Parser<'s> {
         Vec<(Vec<String>, String)>,
         bool,
         Option<usize>,
-        Option<String>,
-        bool,
+        Option<(String, Vec<String>)>,
+        (bool, bool, bool),
     )> {
         let (mut keep, mut redact, mut erasable, mut window) = (None, vec![], false, None);
-        let (mut recall, mut summarized) = (None, false);
+        let (mut recall, mut summarized, mut calls, mut names) = (None, false, false, false);
         if !self.eat_sym("{") {
-            return Ok((keep, redact, erasable, window, recall, summarized));
+            return Ok((
+                keep,
+                redact,
+                erasable,
+                window,
+                recall,
+                (false, false, false),
+            ));
         }
         while !self.is_sym("}") {
             let l = self.line();
@@ -201,7 +223,15 @@ impl<'s> Parser<'s> {
                 // `recall by embedder`: subjects found by what they mean.
                 self.bump();
                 self.expect_kw("by")?;
-                recall = Some(self.ident()?);
+                let by = self.ident()?;
+                let mut of = vec![];
+                if self.eat_kw("of") {
+                    of.push(self.ident()?);
+                    while self.eat_sym(",") {
+                        of.push(self.ident()?);
+                    }
+                }
+                recall = Some((by, of));
             } else if session && self.is_kw("window") {
                 self.bump();
                 let n = self.int()?;
@@ -217,12 +247,18 @@ impl<'s> Parser<'s> {
                 // summarize them (`reads: [chat(t) leaving]`).
                 self.bump();
                 summarized = true;
+            } else if session && self.is_kw("calls") {
+                self.bump();
+                calls = true;
+            } else if session && self.is_kw("names") {
+                self.bump();
+                names = true;
             } else {
                 return Err(format!(
                     "line {l}: {} `{name}` takes {}, found {}",
                     if session { "session" } else { "memory" },
                     if session {
-                        "`window 20 turns`, `summarized`, `keep 30d`, `redact emails after 7d` and `erase on request`"
+                        "`window 20 turns`, `calls`, `names`, `summarized`, `keep 30d`, `redact emails after 7d` and `erase on request`"
                     } else {
                         "`keep 365d`, `redact emails after 30d`, `erase on request` and `recall by <agent>`"
                     },
@@ -233,7 +269,14 @@ impl<'s> Parser<'s> {
         }
         let _ = line;
         self.expect_sym("}")?;
-        Ok((keep, redact, erasable, window, recall, summarized))
+        Ok((
+            keep,
+            redact,
+            erasable,
+            window,
+            recall,
+            (summarized, calls, names),
+        ))
     }
 
     /// `reads: [ticket, customer(c.id)]`: names of values, and memories or
@@ -246,13 +289,25 @@ impl<'s> Parser<'s> {
             let name = self.ident()?;
             if self.is_sym("(") {
                 self.bump();
+                if self.is_sym(")") {
+                    return self.stop(&format!(
+                        "`reads: [{name}()]`: `reads` names what the task is shown whole. What a function gives is said in the goal, `{{{name}()}}`, or named above the task, `let {name}_said = {name}()`, and read by that name"
+                    ));
+                }
                 let (key, src) = self.expr_src()?;
                 self.expect_sym(")")?;
+                let vouched = self.reads_vouched()?;
                 // `chat(t) leaving`: the turns that left the window and wait
                 // to be summarized.
                 let leaving = matches!(self.peek(), Tok::Ident(w) if w == "leaving");
                 if leaving {
                     self.bump();
+                }
+                let when = self.reads_when()?;
+                if leaving && when.is_some() {
+                    return Err(format!(
+                        "line {line}: `leaving` takes no `when`: the turns a task summarizes are let go once it is done, so put the task itself in an `if`"
+                    ));
                 }
                 kept.reads.push(KeptRef {
                     name,
@@ -260,35 +315,30 @@ impl<'s> Parser<'s> {
                     src,
                     similar: None,
                     leaving,
+                    when,
+                    vouched,
+                    filter: None,
+                    any: false,
                     line,
                 });
-            } else if matches!(self.peek(), Tok::Ident(w) if w == "similar")
-                && matches!(self.peek_n(1), Tok::Sym("("))
-            {
-                // `customer similar(q) top 3`: the subjects nearest `q`.
-                self.bump();
-                self.bump();
-                let (key, src) = self.expr_src()?;
-                self.expect_sym(")")?;
-                let top = if self.eat_kw("top") {
-                    let n = self.int()?;
-                    if !(1..=50).contains(&n) {
-                        return Err(format!(
-                            "line {line}: `top` takes a number of subjects from 1 to 50: `{name} similar(q) top 3`"
-                        ));
-                    }
-                    n as usize
-                } else {
-                    3
-                };
-                kept.reads.push(KeptRef {
-                    name,
-                    key,
-                    src,
-                    similar: Some(top),
-                    leaving: false,
-                    line,
-                });
+            } else if self.several() {
+                let mut read = self.recalled(name, line)?;
+                read.when = self.reads_when()?;
+                kept.reads.push(read);
+            } else if matches!(self.peek(), Tok::Ident(w) if w == "when") {
+                return Err(format!(
+                    "line {line}: `reads: [{name} when ...]`: `when` is for what the program keeps (`chat(thread) when forked`); a value of the run is read or not by the task you write: put it in an `if`, or read `let shown = if ... {{ {name} }} else {{ ... }}`"
+                ));
+            } else if let (".", Tok::Ident(field)) = (
+                match self.peek() {
+                    Tok::Sym(s) => *s,
+                    _ => "",
+                },
+                self.peek_n(1),
+            ) {
+                return self.stop(&format!(
+                    "`reads: [{name}.{field}]`: `reads` names what the task is shown whole. A part of it is said in the goal, `{{{name}.{field}}}`, or named above the task, `let {field} = {name}.{field}`, and read by that name"
+                ));
             } else {
                 names.push(name);
             }
@@ -296,6 +346,190 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("]")?;
         Ok(names)
+    }
+
+    /// Whether several subjects of a memory are read here: `similar(q)`,
+    /// `top 20`, `where ...`.
+    fn several(&self) -> bool {
+        match self.peek() {
+            Tok::Ident(w) if w == "similar" => matches!(self.peek_n(1), Tok::Sym("(")),
+            Tok::Ident(w) => w == "top" || w == "where",
+            _ => false,
+        }
+    }
+
+    /// `customer similar(q) top 3 where customer.kind == "shop"`: the
+    /// subjects nearest `q`, or, with no `similar`, the last written.
+    fn recalled(&mut self, name: String, line: usize) -> PResult<KeptRef> {
+        let (mut key, mut src, mut any) = (Expr::Lit(serde_json::Value::Null), String::new(), true);
+        let mut vouched = None;
+        let (mut top, mut filter) = (None, None);
+        loop {
+            if any && matches!(self.peek(), Tok::Ident(w) if w == "similar") {
+                self.bump();
+                self.expect_sym("(")?;
+                (key, src) = self.expr_src()?;
+                self.expect_sym(")")?;
+                vouched = self.reads_vouched()?;
+                any = false;
+            } else if top.is_none() && self.eat_kw("top") {
+                top = Some(self.int()?);
+            } else if filter.is_none() && self.eat_kw("where") {
+                filter = Some(self.expr_src()?);
+            } else {
+                break;
+            }
+        }
+        let top = top.unwrap_or(if any { 100 } else { 3 });
+        // What a task is shown stays short; a step may take as many as it likes.
+        let most = 10_000;
+        if !(1..=most).contains(&top) {
+            let how = if any { "" } else { " similar(q)" };
+            return Err(format!(
+                "line {line}: `top` takes a number of subjects from 1 to {most}: `{name}{how} top 3`"
+            ));
+        }
+        Ok(KeptRef {
+            name,
+            key,
+            src,
+            similar: Some(top as usize),
+            leaving: false,
+            when: None,
+            vouched,
+            filter,
+            any,
+            line,
+        })
+    }
+
+    /// `recall users(id) -> found`, `recall docs similar(q) top 3 -> near`,
+    /// `remember users(id) { name: name }`, `forget users(id)`: what the
+    /// program remembers, read and written by a step.
+    #[inline(never)]
+    pub(super) fn step_memory(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        let verb = self.ident()?;
+        let op = match verb.as_str() {
+            "remember" => {
+                let mut write = self.remembers()?;
+                // `name` alone: the field of that name takes the value of it.
+                for (field, e, _) in &mut write.fields {
+                    if matches!(e, Expr::Var(v) if v.is_empty()) {
+                        *e = Expr::Var(field.clone());
+                    }
+                }
+                KeepOp::Remember { write }
+            }
+            "forget" => {
+                let name = self.ident()?;
+                self.expect_sym("(")?;
+                let (key, src) = self.expr_src()?;
+                self.expect_sym(")")?;
+                KeepOp::Forget { name, key, src }
+            }
+            _ => {
+                let name = self.ident()?;
+                let read = if self.eat_sym("(") {
+                    let (key, src) = self.expr_src()?;
+                    self.expect_sym(")")?;
+                    // `recall chat(id) leaving`: those that wait to be summarized.
+                    let leaving = matches!(self.peek(), Tok::Ident(w) if w == "leaving");
+                    if leaving {
+                        self.bump();
+                    }
+                    KeptRef {
+                        name,
+                        key,
+                        src,
+                        similar: None,
+                        leaving,
+                        when: None,
+                        vouched: None,
+                        filter: None,
+                        any: false,
+                        line,
+                    }
+                } else {
+                    self.recalled(name, line)?
+                };
+                if !self.eat_sym("->") {
+                    return Err(format!(
+                        "line {line}: `recall {}` says what it is called from here on: `recall {} -> found`, found {}",
+                        read.shown(),
+                        read.shown(),
+                        super::describe(self.peek())
+                    ));
+                }
+                let bind = self.ident()?;
+                KeepOp::Recall { read, bind }
+            }
+        };
+        Ok(Step::Keep(Keep {
+            was: false,
+            op,
+            line,
+            num: super::next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// `chat`, `chat(ticket.id)`, `chat.vouch("...")`: the session that keeps
+    /// what a workflow's steps say, after `conversation:`.
+    pub(super) fn shares(&mut self, line: usize) -> PResult<crate::ast::Conversation> {
+        if !matches!(self.peek(), Tok::Ident(w) if w != "none") {
+            return self.stop("a workflow shares a conversation that a session keeps: `session talk by run { window 40 turns }`, then `conversation: talk` in its head, or `conversation: talk(ticket.id)` for one that goes on from run to run");
+        }
+        let session = self.ident()?;
+        let mut key = None;
+        if self.eat_sym("(") {
+            key = Some(self.expr_src()?);
+            self.expect_sym(")")?;
+        }
+        let vouched = self.reads_vouched()?;
+        Ok(crate::ast::Conversation {
+            session,
+            key,
+            vouched,
+            line,
+        })
+    }
+
+    /// `chat(t).vouch("why")`: what is kept is safe to read beside tools that
+    /// act, and why.
+    fn reads_vouched(&mut self) -> PResult<Option<String>> {
+        if !self.eat_sym(".") {
+            return Ok(None);
+        }
+        let line = self.line();
+        let refused = || {
+            Err(format!(
+                "line {line}: what a task reads is named here, and not worked on: only `.vouch(\"why it is safe\")` may follow it"
+            ))
+        };
+        if !matches!(self.peek(), Tok::Ident(w) if w == "vouch") {
+            return refused();
+        }
+        self.bump();
+        self.expect_sym("(")?;
+        let why = match self.expr()? {
+            Expr::Str(parts) => match parts.as_slice() {
+                [Part::Lit(t)] if !t.trim().is_empty() => t.clone(),
+                _ => return refused(),
+            },
+            Expr::Lit(serde_json::Value::String(t)) if !t.trim().is_empty() => t,
+            _ => return refused(),
+        };
+        self.expect_sym(")")?;
+        Ok(Some(why))
+    }
+
+    /// `chat(t) when forked`: read only where it holds.
+    fn reads_when(&mut self) -> PResult<Option<Expr>> {
+        match self.eat_kw("when") {
+            true => Ok(Some(self.expr()?)),
+            false => Ok(None),
+        }
     }
 
     /// `remembers: customer(c.id) { language, last_issue: r.summary }`
@@ -357,6 +591,10 @@ impl<'s> Parser<'s> {
             src: format!("\"{task}\""),
             similar: None,
             leaving: false,
+            when: None,
+            vouched: None,
+            filter: None,
+            any: false,
             line,
         });
         kept.learns = Some(Learns { store, last, line });
@@ -389,6 +627,7 @@ impl<'s> Parser<'s> {
                 source,
                 top,
                 about,
+                of: None,
                 line,
             });
             self.eat_sym(",");
@@ -420,7 +659,7 @@ impl<'s> Parser<'s> {
                     let n = self.int()?;
                     let tail = self.limit_tail(l)?;
                     match tail {
-                        (Some(w), false, None, None) => q.runs.push((w, n)),
+                        (Some(w), false, None, None, false) => q.runs.push((w, n)),
                         _ => {
                             return Err(format!(
                                 "line {l}: `runs N per hour|day|week|month|30d`: the runs a tenant may begin in a window"
@@ -430,6 +669,11 @@ impl<'s> Parser<'s> {
                 } else if self.eat_kw("concurrent") {
                     q.concurrent = Some(self.int()?);
                 } else if self.eat_kw("weight") {
+                    if self.eat_kw("tenant") {
+                        self.expect_sym(".")?;
+                        q.weight_of = Some(self.ident()?);
+                        continue;
+                    }
                     q.weight = self.int()?;
                     if q.weight < 1 {
                         return Err(format!("line {l}: a weight is 1 or more"));
@@ -441,7 +685,7 @@ impl<'s> Parser<'s> {
                     f.policy.push(pol);
                 } else {
                     return Err(format!(
-                        "line {l}: a quota holds `runs N per hour`, `concurrent N`, `weight N` and `money \"50.00\" USD per day`, found {}",
+                        "line {l}: a quota holds `runs N per hour`, `concurrent N`, `weight N` (or `weight tenant.share`, a number of each tenant's profile) and `money \"50.00\" USD per day`, found {}",
                         super::describe(self.peek())
                     ));
                 }
@@ -483,6 +727,7 @@ impl<'s> Parser<'s> {
                     default,
                     untrusted: false,
                     labels: Default::default(),
+                    doc: None,
                 });
             }
             self.eat_sym(",");
@@ -490,6 +735,9 @@ impl<'s> Parser<'s> {
         self.expect_sym("}")?;
         // The profile is a record: its type is declared under its name.
         f.types.push(TypeDecl {
+            held: Default::default(),
+            guards: vec![],
+            from: None,
             name: name.clone(),
             params: vec![],
             origin: None,

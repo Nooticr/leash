@@ -1,0 +1,4 @@
+workspace loans {
+  goal: "The best rate, from whichever bank is interested"
+  members: ["broker", "acme", "best", "slowb"]
+}

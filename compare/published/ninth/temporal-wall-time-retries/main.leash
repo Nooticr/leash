@@ -1,0 +1,129 @@
+// A payment is authorised, or fails, within a fixed time, however many attempts that takes.
+
+use roles { payments, operator }
+
+api psp {
+  url:   PSP_URL
+  key:   PSP_KEY
+  tries: 1                                  // the attempts are counted here, not in the engine
+  tool authorize(transaction_id: Text) -> Text  once  post "/authorize/{transaction_id}"  "Authorise a payment."
+  tool void_hold(transaction_id: Text) -> Text  once  post "/void/{transaction_id}"  "Let go of what an attempt may have held."
+}
+
+// How long to wait after the n-th attempt, in milliseconds: one and a half times the last wait.
+fn pause_ms(n: Int, first: Int, most: Int) -> Int {
+  if n <= 1 { min(first, most) } else { min(pause_ms(n - 1, first, most) * 3 / 2, most) }
+}
+
+enum Try { Said(text: Text)  Failed(why: Text)  Over(why: Text) }
+
+/// Authorises a payment in `budget_s` seconds, all attempts and waits counted, or fails saying that the time ran out.
+workflow within_budget(transaction_id: Text, budget_s: Int, attempt_s: Int, first_ms: Int, most_ms: Int) -> Try {
+  let began = now("ms")
+  let ends = began.add_seconds(budget_s)
+  last = repeat until ended {
+    let at = now("ms")
+    let left = at.ms_until(ends)
+    let cap = min(attempt_s * 1000, left)
+    call authorize(transaction_id: transaction_id) -> said: Text? {
+      within: cap * 1ms
+      on fail other { abort }               // the program's own no, not the service's: not tried again
+      on fail { skip }
+    }
+    let after = now("ms")
+    let pause = pause_ms(round, first_ms, most_ms)
+    let why = work(said).failed ?? ""
+    let tried = if said != none { Said(said) }
+      else if !after.is_before(ends) { Over("an attempt was still running after {budget_s}s") }
+      else if after.ms_until(ends) <= pause { Over("no time for another attempt; the last one: {why}") }
+      else { Failed(why) }
+    let ended = match tried { Failed(_) => false  _ => true }
+    if !ended { wait pause * 1ms }
+    yield tried
+  }
+  return last
+}
+
+workflow authorize_payment(transaction_id: Text) -> Text {
+  run within_budget(transaction_id, budget_s: 120, attempt_s: 30, first_ms: 5000, most_ms: 30000) -> tried
+  match tried {
+    Said(text) => { return text }
+    Over(why) => {
+      notify operator "Authorization failed — 2-minute SLA breached: transaction_id={transaction_id}: {why}"
+      call void_hold(transaction_id: transaction_id) { on fail { retry 2  notify operator "What {transaction_id} may hold was not let go of"  skip } }
+      fail "SLA_BREACHED: {why}"
+    }
+    Failed(why) => { fail "{why}" }
+  }
+}
+
+// Thirty seconds in all, and no other limit on one attempt.
+workflow authorize_quickly(transaction_id: Text) -> Text {
+  run within_budget(transaction_id, budget_s: 30, attempt_s: 30, first_ms: 3000, most_ms: 30000) -> tried
+  match tried {
+    Said(text) => { return text }
+    Over(why) => {
+      notify operator "Authorization failed — 30-second SLA breached: transaction_id={transaction_id}: {why}"
+      fail "SLA_BREACHED: {why}"
+    }
+    Failed(why) => { fail "{why}" }
+  }
+}
+
+test "authorised the first time" {
+  run authorize_payment(transaction_id: "t1") as payments
+  tool authorize returns "A-1"
+  expect result == "A-1"
+  expect !notified operator
+}
+
+test "two failures, then the answer, after 12.5 seconds" {
+  run authorize_payment(transaction_id: "t1") as payments
+  tool authorize fails "503 busy" then fails "503 busy" then returns "A-1"
+  expect result == "A-1"
+  expect !notified operator
+}
+
+test "a service that is down for two minutes: it stops when no attempt fits, and says what the last one said" {
+  clock "2027-01-10T09:00:00Z"
+  run authorize_payment(transaction_id: "t1") as payments
+  tool authorize fails "503 down for repairs"
+  tool void_hold returns "ok"
+  expect failed "SLA_BREACHED: no time for another attempt"
+  expect failed "down for repairs"
+  expect event tool.called in said 7 times
+  expect notified operator "2-minute SLA breached: transaction_id=t1"
+  expect called void_hold(transaction_id: "t1")
+}
+
+test "attempts that hang are cut at 30 seconds, and the last one at two minutes" {
+  clock "2027-01-10T09:00:00Z"
+  run authorize_payment(transaction_id: "t1") as payments
+  tool authorize takes 50s returns "late"
+  tool void_hold returns "ok"
+  later 5m
+  expect failed "SLA_BREACHED: an attempt was still running after 120s"
+  expect called authorize 4 times
+}
+
+test "a refusal of the program's own is no breach" {
+  run authorize_payment(transaction_id: "") as payments
+  tool authorize fails "refused by policy"
+  expect failed
+  expect !notified operator
+}
+
+test "in the short one, a slow answer may take the whole time" {
+  run authorize_quickly(transaction_id: "t1") as payments
+  tool authorize takes 28s returns "A-1"
+  later 30s
+  expect result == "A-1"
+  expect called authorize 1 times
+}
+
+test "in the short one, waits of 3, 4.5, 6.75 and 10.1 seconds" {
+  run authorize_quickly(transaction_id: "t1") as payments
+  tool authorize fails "503 busy"
+  expect failed "SLA_BREACHED"
+  expect event tool.called 5 times
+}

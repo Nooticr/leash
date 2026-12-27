@@ -1,0 +1,24 @@
+use roles { owner }
+type Pet { id: Int, name: Text }
+api store {
+  url: "http://127.0.0.1:22601"
+  tool pet(id: Int) -> Pet get "/pet/{id}" "Content."
+  tool reply(id: Int) -> HttpReply get "/pet/{id}" "Whole response."
+  tool png() -> HttpReply get "/png" "bytes"
+  tool img() -> File get "/png" "bytes"
+}
+workflow get_pet(pet_id: Int) -> Text {
+  call pet(id: pet_id) -> p: Pet? { on fail capability { skip }  on fail { abort } }
+  return p?.name ?? "none: {work(p).failure?.reason ?? ""}"
+}
+workflow whole(pet_id: Int) -> Text {
+  call reply(id: pet_id) -> r: HttpReply
+  if r.status >= 300 { return "{r.status}: {Json.from_json(r.body).at("code")?.text ?? "?"}" }
+  return "{r.status} {r.headers?.get("x-rate") ?? "-"}"
+}
+workflow raw() -> File { call img() -> f: File  return f }
+workflow raw2() -> Text { call png() -> f: HttpReply  return f.body }
+test "found" { tool pet returns Pet { id: 7, name: "Rex" }  run get_pet(pet_id: 7) as owner  expect result == "Rex"  expect called pet(id: 7) 1 times }
+test "not there" { tool pet fails "404 no pet"  run get_pet(pet_id: 7) as owner  expect result.contains("none") }
+test "another failure fails it" { tool pet fails "403 no"  run get_pet(pet_id: 7) as owner  expect failed "403" }
+test "whole answer" { tool reply returns HttpReply { status: 404, body: "\{\"code\":\"NO\"}", type: "application/json" }  run whole(pet_id: 7) as owner  expect result == "404: NO" }

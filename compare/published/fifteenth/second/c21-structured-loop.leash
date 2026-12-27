@@ -1,0 +1,47 @@
+// WCP21: post-test (repeat … until) and pre-test (looked at before the first round) loops.
+use roles { clerk }
+
+// post-test: paint, then look
+workflow post_test() -> Int {
+  coats = repeat until good {
+    ask clerk -> good: Bool { label: "Is this coat covered?"  show: round }
+    yield round
+  }
+  return coats
+}
+
+// pre-test: while there are bags left, load one; none at the start: no round
+workflow pre_test(bags: Int) -> Int {
+  let left = bags
+  loaded = if left > 0 {
+    n = repeat until rest == 0 {
+      let rest = bags - round
+      ask clerk -> on: Bool { label: "Load this bag"  show: round }
+      yield round
+    }
+    yield n
+  } else { yield 0 }
+  return loaded
+}
+
+test "post-test: at least once, until it holds" {
+  run post_test() as clerk
+  answer good with provide false
+  answer good with provide false
+  answer good with provide true
+  expect result == 3
+}
+
+test "pre-test: three rounds" {
+  run pre_test(bags: 3) as clerk
+  answer on with provide true
+  answer on with provide true
+  answer on with provide true
+  expect result == 3
+}
+
+test "pre-test: not once" {
+  run pre_test(bags: 0) as clerk
+  expect result == 0
+  expect event ask.waiting 0 times
+}

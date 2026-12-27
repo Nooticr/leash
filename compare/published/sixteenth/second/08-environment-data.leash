@@ -1,0 +1,28 @@
+// Data 8 Environment Data: System Monitoring reads the temperature sensor;
+// a file, an API, a tool server and a program of the machine all give data.
+use roles { owner }
+use tools { read_file }
+
+type Reading { sensor: Text, celsius: Number }
+
+api plant {
+  url: "http://127.0.0.1:21601"
+  tool temperature(sensor: Text) -> Reading reads get "/sensors/{sensor}" "The reading of a sensor."
+}
+tools cli { allow: [cat] root: "." }
+
+workflow system_monitoring(sensor: Text) -> Text {
+  call temperature(sensor: sensor) -> now: Reading
+  call read_file(path: "limits.txt") -> limit: Text
+  call cat(args: ["limits.txt"]) -> again: Text
+  return "{now.celsius} against {limit.trim} / {again.trim}"
+}
+
+test "the task reads the sensor, a file and a program" {
+  run system_monitoring(sensor: "t1") as owner
+  tool temperature when sensor == "t1" returns { sensor: "t1", celsius: 81.5 }
+  tool read_file returns "80\n"
+  tool cat returns "80\n"
+  expect result == "81.5 against 80 / 80"
+  expect called temperature(sensor: "t1")
+}

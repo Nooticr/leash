@@ -1,0 +1,85 @@
+// Data 29, Copy In/Copy Out: Review Witness Statements copies the statement in as it starts, works on the
+// copy, and copies what it changed back as it completes.
+use roles { owner, clerk }
+
+agent reviewer { provider: openai  url: "http://127.0.0.1:21202/v1"  key: STANDIN_KEY  model: "m" }
+
+type Statement { id: Text, words: Text, state: Text }
+type Reviewed  { words: Text, state: Text }
+
+// Where the statements live: outside every case.
+memory statements: Statement by id
+
+// (a) An agent's task: `reads` copies in, `remembers` copies back once it is done.
+workflow review(id: Text) -> Text {
+  agent: reviewer
+  on fail { retry 1  notify owner "statement {id} is not reviewed"  abort }
+  task look -> r: Reviewed {
+    goal:      "Correct the spelling of: {statements.words}"
+    reads:     [statements(id)]
+    remembers: statements(id) { words, state }
+    ensure r.state == "reviewed" else "say that it is reviewed"
+    ensure r.words.words == statements.words.words else "change no word"
+  }
+  return r.words
+}
+
+test "copied in, worked on, copied back" {
+  given statements("w1") = Statement { id: "w1", words: "I saw teh car", state: "raw" }
+  run review(id: "w1") as owner
+  task look when statements.words == "I saw teh car" returns Reviewed { words: "I saw the car", state: "reviewed" }
+  expect done
+  expect event memory.read
+  expect statements.first.words == "I saw the car"
+  expect statements.first.state == "reviewed"
+}
+
+test "nothing is copied back when it does not complete" {
+  given statements("w1") = Statement { id: "w1", words: "I saw teh car", state: "raw" }
+  run review(id: "w1") as owner
+  task look returns Reviewed { words: "I saw", state: "reviewed" }
+  expect failed
+  expect statements.first.words == "I saw teh car"
+  expect !event memory.written
+}
+
+// (b) A component of the case (a workflow played by `run`) and the data of the case: by input and result.
+workflow tidy(all: List<Statement>) -> List<Statement> {
+  ask clerk -> good: List<Statement> { label: "Correct these statements"  show: all }
+  return good.map(s => Statement { ...s, state: "reviewed" })
+}
+
+workflow hearing(first: Statement) -> Text {
+  let held = [first]
+  run tidy(held) -> back
+  return "{held.first?.words ?? ""} -> {back.first?.words ?? ""} ({back.first?.state ?? ""})"
+}
+
+test "a block copies in by its inputs and out by its result" {
+  run hearing(first: Statement { id: "w1", words: "teh", state: "raw" }) as owner
+  answer good with provide [Statement { id: "w1", words: "the", state: "raw" }] as clerk
+  expect result == "teh -> the (reviewed)"
+}
+
+// (c) A source outside the process environment: two calls that the program writes itself.
+api court {
+  url: "http://127.0.0.1:21203"
+  tool get_statement(id: Text) -> Statement reads get "/statements/{id}" "One statement of a witness."
+  tool put_statement(id: Text, words: Text, state: Text) -> Text put "/statements/{id}" "Writes it back."
+}
+
+workflow outside(id: Text) -> Text {
+  call get_statement(id: id) -> mine: Statement
+  ask clerk -> good: Text { label: "Correct this statement"  show: mine }
+  call put_statement(id: id, words: good, state: "reviewed") -> said: Text
+  return said
+}
+
+test "the program copies in and out with its own calls" {
+  run outside(id: "w1") as owner
+  tool get_statement returns { id: "w1", words: "teh", state: "raw" }
+  answer good with provide "the" as clerk
+  tool put_statement returns "written"
+  expect called get_statement then put_statement
+  expect called put_statement(words: "the", state: "reviewed")
+}

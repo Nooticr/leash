@@ -1,0 +1,68 @@
+// Pattern 5, Case Data: "The employee assessment results can be accessed by all of the tasks during this
+// execution instance of the Performance Assessment workflow." Also 30, by reference, unlocked: nothing is
+// passed along; every part names the place (`assessment.results`).
+use roles { owner, manager, hr }
+
+agent writer { provider: anthropic  model: "claude-haiku-5-5" }
+
+notes assessment per run {
+  results: List<Text> = []
+  grade:   Text = "none yet"
+}
+
+// a component two levels down, given nothing
+workflow deep() -> Int {
+  note assessment.results += "from the deepest"
+  return assessment.results.len
+}
+
+workflow interview(about: Text) -> Text {
+  ask manager -> said: Text { label: "How is it?"  show: { about: about, before: assessment.results } }
+  note assessment.results += "{about}: {said}"
+  run deep() -> n
+  return "{n}"
+}
+
+// an agent's task, written once at the top of the file, that names the case's data itself
+task sum_up() -> line: Text {
+  goal: "One line on these results: {assessment.results.join("; ")}"
+  ensure line.words <= 20
+}
+
+workflow grade() -> Text {
+  ask hr -> g: Text { label: "The grade?"  show: assessment }
+  note assessment.grade = g
+  return g
+}
+
+main(name: Text = "Ana") -> Text {
+  agent: writer
+  run interview("punctual") -> _a
+  run interview("careful") -> _b
+  run sum_up() -> line
+  run grade() -> _g
+  return "{name}: {assessment.grade}, {assessment.results.len} results, {line}"
+}
+
+test "every task of the case has the results before it, and none was given them" {
+  run main() as owner
+  answer said when about == "punctual" with provide "always" as manager
+  answer said when about == "careful" with provide "mostly" as manager
+  task sum_up returns "Always on time, mostly careful."
+  answer g with provide "B" as hr
+  expect told sum_up "punctual: always; from the deepest; careful: mostly; from the deepest"
+  expect assessment.grade == "B"
+  expect result == "Ana: B, 4 results, Always on time, mostly careful."
+}
+
+test "another case begins with its own" {
+  run main() as owner
+  answer said with provide "x" as manager
+  answer said with provide "y" as manager
+  task sum_up returns "All is well."
+  answer g with provide "A" as hr
+  expect result == "Ana: A, 4 results, All is well."
+  run main(name: "Bo") as owner
+  expect waiting
+  expect assessment.results == []
+}

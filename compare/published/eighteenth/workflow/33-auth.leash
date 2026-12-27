@@ -1,0 +1,42 @@
+// O33 Authentication: each policy of the schema that Leash has, played for real against standin.py. No name or key is written here.
+use roles { owner }
+
+api basic_one  { url: "http://127.0.0.1:22200"  basic { user: "ana"  password: PW_BASIC }   tool t_basic() -> Json get "/basic" "x" }
+api bearer_one { url: "http://127.0.0.1:22200"  key: TOK_BEARER                               tool t_bearer() -> Json get "/bearer" "x" }
+api digest_one { url: "http://127.0.0.1:22200"  digest { user: "ana"  password: PW_DIGEST }  tool t_digest() -> Json get "/digest" "x" }
+
+// OAuth2, client_credentials, client_secret_basic, _post, _jwt and private_key_jwt
+api cc_basic { url: "http://127.0.0.1:22200"  oauth { token: "http://127.0.0.1:22200/cc-basic/token" client: CID secret: CSEC secret_in: header scopes: ["a", "b"] audience: "aud-1" }  tool t1() -> Json get "/r1" "x" }
+api cc_post  { url: "http://127.0.0.1:22200"  oauth { token: "http://127.0.0.1:22200/cc-post/token" client: CID secret: CSEC secret_in: form }  tool t2() -> Json get "/r2" "x" }
+api cc_jwt   { url: "http://127.0.0.1:22200"  oauth { token: "http://127.0.0.1:22200/cc-jwt/token" client: CID secret: CSEC secret_in: signature }  tool t3() -> Json get "/r3" "x" }
+api cc_key   { url: "http://127.0.0.1:22200"  oauth { token: "http://127.0.0.1:22200/cc-key/token" client: CID signs: PRIVATE_PEM kid: "k1" }  tool t4() -> Json get "/r4" "x" }
+// password, refresh_token, token-exchange with an actor
+api pw       { url: "http://127.0.0.1:22200"  oauth { token: "http://127.0.0.1:22200/pw/token" client: CID secret: CSEC user: WHO password: PW_BASIC }  tool t5() -> Json get "/r5" "x" }
+api refresh_ { url: "http://127.0.0.1:22200"  oauth { token: "http://127.0.0.1:22200/refresh/token" client: CID refresh: REFRESH }  tool t6() -> Json get "/r6" "x" }
+api exchange { url: "http://127.0.0.1:22200"  oauth { token: "http://127.0.0.1:22200/exchange/token" client: CID secret: CSEC subject: SUBJECT as jwt actor: ACTOR as access_token audience: "aud-2" }  tool t7() -> Json get "/r7" "x" }
+// OpenID Connect: the issuer says itself where its token address is
+api oidc     { url: "http://127.0.0.1:22200"  oauth { issuer: "http://127.0.0.1:22200" client: CID secret: CSEC scopes: ["openid"] }  tool t8() -> Json get "/r8" "x" }
+
+main() -> Text {
+  call t_basic() -> a: Json
+  call t_bearer() -> b: Json
+  call t_digest() -> c: Json
+  call t1() -> d: Json
+  call t2() -> e: Json
+  call t3() -> f: Json
+  call t4() -> g: Json
+  call t5() -> h: Json
+  call t6() -> i: Json
+  call t7() -> j: Json
+  call t8() -> k: Json
+  call t1() -> d2: Json          // the token is asked for once
+  return "digest {c.at("ok")?.bool ?? false}"
+}
+
+test "in a test nobody signs in" {
+  run main() as owner
+  tool t_basic returns { ok: true }  tool t_bearer returns { ok: true }  tool t_digest returns { ok: true }
+  tool t1 returns { ok: true }  tool t2 returns { ok: true }  tool t3 returns { ok: true }  tool t4 returns { ok: true }
+  tool t5 returns { ok: true }  tool t6 returns { ok: true }  tool t7 returns { ok: true }  tool t8 returns { ok: true }
+  expect result == "digest true"
+}

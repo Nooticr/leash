@@ -1,0 +1,9 @@
+// The domain: knows nothing of messages.
+use roles { system, clerk }
+type Customer { id: Text, first: Text, last: Text, cents: Int }
+memory customers: Customer by id { keep 3650d }
+workflow rename(id: Text, last: Text) -> Text {
+  recall customers(id) -> c
+  remember customers(id) { last }
+  return "{c?.first ?? "?"} {last}"
+}

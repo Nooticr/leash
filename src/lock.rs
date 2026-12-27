@@ -6,7 +6,8 @@
 //!
 //! ```text
 //! "locks": { "held":    { slot: [{id, run, by, shared, at, until?}] },
-//!            "waiting": [ {id, run, by, on: [[slot, shared, most]], since, next} ] }
+//!            "waiting": [ {id, run, by, on: [[slot, shared, most, among?]], since, next} ],
+//!            "chosen":  { slot: n } }
 //! ```
 //!
 //! A slot is a lock with its key, as a program writes it: `account("A-17")`.
@@ -26,10 +27,20 @@
 //! counts for a lock only if nothing else keeps its owner from going on:
 //! otherwise it would hold a free lock back for one it does not have, and
 //! make the ring that the order of the locks rules out.
+//!
+//! **One of several.** `hold desk(one of team) -> who { ... }` asks for any of
+//! a few slots (`among`). It is given the one that the fewest hold, of those
+//! with room; of two alike, the one it was given to longest ago (`chosen`).
+//! In line it stands for each of them, and takes the place of one.
+//!
+//! **A lock of the workspace** is a `public lock`, which the members that
+//! `use` it hold too: it is held where they all look (`meet.rs`), under the
+//! name of the member that declares it. Every program takes those first, in
+//! one order for the whole workspace (`LockOf`), and then its own.
 
 use crate::ast::{File, Hold, HoldOn, LockDecl, Step, Type, Workflow};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// How long a `hold` waits when it does not say (`within 10m`).
 pub const PATIENCE: &str = "1h";
@@ -45,9 +56,24 @@ const GONE: u64 = 3_600_000;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Want {
     pub slot: String,
+    /// Any one of these will do, and `slot` is the first of them.
+    pub among: Vec<String>,
     pub shared: bool,
     pub most: Option<i64>,
+    /// Held where the members of the workspace meet, and not on the board.
+    pub workspace: bool,
 }
+
+impl Want {
+    /// The slots it may come to hold.
+    pub fn slots(&self) -> impl Iterator<Item = &str> {
+        let one = std::iter::once(&self.slot).filter(|_| self.among.is_empty());
+        one.chain(&self.among).map(String::as_str)
+    }
+}
+
+/// How many slots `chosen` remembers: what the lists of a program name.
+const CHOSEN: usize = 5000;
 
 /// A lock with its key, as a program writes it: `deploy`, `account("A-17")`.
 pub fn slot(lock: &str, key: &[Value]) -> String {
@@ -68,13 +94,24 @@ pub enum Lop {
         by: String,
         on: Vec<Want>,
         next: Option<u64>,
+        /// The journal does not say yet that it holds them: had already,
+        /// they are held from now (see `Done`).
+        fresh: bool,
     },
-    /// The step `id` lets go of what it holds, and gives up its place.
+    /// The step `id` lets go of what it holds, and gives up its place:
+    /// `{released, next}`, the second the steps whose turn it is now.
     Go { id: String },
+    /// The same, said later by another than the step, which was done at
+    /// `at`: what the step has taken again since then is left to it.
+    Done { id: String, at: u64 },
     /// Which of these waiting steps would have theirs now: see `ready`.
     Ready { ids: Vec<String>, next: u64 },
     /// Who holds and waits for what.
     All,
+    /// The holds of the runs whose name begins so, as `[{id, run}]`.
+    Held { of: String },
+    /// A run is over: whatever its steps still held or waited for.
+    Over { run: String },
     /// A person lets go of a slot whose run died.
     Free { slot: String },
     /// Held by another run before a test begins.
@@ -87,7 +124,7 @@ pub enum Lop {
 
 impl Lop {
     pub fn changes(&self) -> bool {
-        !matches!(self, Lop::All)
+        !matches!(self, Lop::All | Lop::Held { .. })
     }
 }
 
@@ -99,10 +136,23 @@ pub fn run(m: &mut Map<String, Value>, op: &Lop, now: u64) -> Value {
             by,
             on,
             next,
-        } => take(m, id, run, by, on, *next, now),
-        Lop::Go { id } => json!({"released": drop_all(m, |h| h["id"] == id.as_str())}),
+            fresh,
+        } => {
+            let got = take(m, id, run, by, on, *next, now);
+            if *fresh && got["again"] == true {
+                held_from(m, id, now);
+            }
+            got
+        }
+        Lop::Done { id, at } => json!({"released": drop_all(m, |h| {
+            let since = h["at"].as_u64().or(h["since"].as_u64()).unwrap_or(0);
+            h["id"] == id.as_str() && since < *at
+        })}),
+        Lop::Go { id } => go(m, id, now),
         Lop::Ready { ids, next } => ready(m, ids, *next, now),
         Lop::All => all(m, now),
+        Lop::Held { of } => held_by(m, of),
+        Lop::Over { run } => json!({"released": run_over(m, run)}),
         Lop::Free { slot } => freed(m, slot),
         Lop::Given {
             slot,
@@ -110,6 +160,52 @@ pub fn run(m: &mut Map<String, Value>, op: &Lop, now: u64) -> Value {
             until,
         } => given(m, slot, *shared, *until, now),
     }
+}
+
+/// What an asking answers, where a look at the locks tells: one that stands
+/// in line, or comes to stand at its end, and is told who is in its way. That
+/// is what nearly every asking is, where many wait.
+pub fn glance(kept: &Value, op: &Lop, now: u64) -> Option<crate::board::Glance> {
+    let Lop::Take {
+        id,
+        run,
+        by,
+        on,
+        next,
+        ..
+    } = op
+    else {
+        return None;
+    };
+    let (held, waiting) = (&kept["locks"]["held"], &kept["locks"]["waiting"]);
+    let mine = |w: &Want| held_of(held, w, id).is_some();
+    let gone = |t: &Value| t["next"].as_u64().unwrap_or(0) + GONE <= now;
+    if !held.is_object() || on.iter().any(mine) || list(waiting).iter().any(gone) {
+        return None;
+    }
+    let found = in_the_way(&kept["locks"], id, on, now).err()?;
+    let change = next.and_then(|next| {
+        let mut one = match list(waiting).iter().find(|t| t["id"] == id.as_str()) {
+            Some(t) if stays(t, next, now) => return None,
+            Some(t) => t.clone(),
+            None => in_line(id, run, by, on, next, now),
+        };
+        one["next"] = json!(next);
+        Some(crate::parts::put_in_line(&one))
+    });
+    Some((json!({"held": false, "by": found}), change))
+}
+
+/// A step that waits, as the board holds it.
+fn in_line(id: &str, run: &str, by: &str, on: &[Want], next: u64, now: u64) -> Value {
+    let on: Vec<Value> = on
+        .iter()
+        .map(|w| match w.among.is_empty() {
+            true => json!([w.slot, w.shared, w.most]),
+            false => json!([w.slot, w.shared, w.most, w.among]),
+        })
+        .collect();
+    json!({"id": id, "run": run, "by": by, "on": on, "since": now, "next": next})
 }
 
 fn part<'a>(m: &'a mut Map<String, Value>, name: &str) -> &'a mut Value {
@@ -121,6 +217,51 @@ fn part<'a>(m: &'a mut Map<String, Value>, name: &str) -> &'a mut Value {
 
 fn list(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or(&[])
+}
+
+/// The slots one line of a waiting step's `on` stands for.
+fn slots_of(o: &Value) -> impl Iterator<Item = &str> {
+    let one = o[0].as_str().filter(|_| !o[3].is_array());
+    one.into_iter()
+        .chain(list(&o[3]).iter().filter_map(Value::as_str))
+}
+
+/// The slot of `w` that the step `id` holds.
+fn held_of<'w>(held: &Value, w: &'w Want, id: &str) -> Option<&'w str> {
+    w.slots()
+        .find(|slot| list(&held[*slot]).iter().any(|h| h["id"] == id))
+}
+
+/// Of each slot, how many stand before the one looked at, and how many of
+/// them would not share it.
+type Ahead<'v> = HashMap<&'v str, (usize, usize)>;
+
+/// Of several slots, the one a step that will take any of them is given: of
+/// those with room, those who stand before it counted, the one the fewest
+/// hold, and of two alike the one given out longest ago.
+fn choose<'v>(
+    locks: &Value,
+    among: impl Iterator<Item = &'v str>,
+    (shared, most): (bool, Option<i64>),
+    before: &Ahead,
+    now: u64,
+) -> Option<&'v str> {
+    among
+        .filter_map(|slot| {
+            let have = holders(&locks["held"], slot, now);
+            let (all, alone) = before.get(slot).copied().unwrap_or_default();
+            let free = room(&have, shared, most)
+                && match most {
+                    Some(n) => ((have.len() + all) as i64) < n,
+                    None if shared => alone == 0,
+                    None => all == 0,
+                };
+            let last = locks["chosen"][slot].as_u64().unwrap_or(0);
+            free.then_some((have.len() + all, last, slot))
+        })
+        // The first of those that are alike: `min_by_key` gives it.
+        .min_by_key(|(n, last, _)| (*n, *last))
+        .map(|(_, _, slot)| slot)
 }
 
 /// Who holds a slot now: one a test gave for a time holds it no longer once
@@ -141,21 +282,29 @@ fn room(holders: &[&Value], shared: bool, most: Option<i64>) -> bool {
     }
 }
 
-/// Who keeps the step `id` from having all of `on`: those who hold one of
-/// them, and those who wait for one and came first.
-fn in_the_way(held: &Value, waiting: &Value, id: &str, on: &[Want], now: u64) -> Vec<Value> {
-    let before: Vec<&Value> = list(waiting)
+/// Of those who came first, how many are named to one who waits: the next in
+/// line, and not a thousand of them to each of a thousand.
+const AHEAD_SAID: usize = 20;
+
+/// The slots the step `id` would have, one for each of `on`; or who keeps it
+/// from having all of them: those who hold one, and those who wait for one
+/// and came first.
+fn in_the_way(locks: &Value, id: &str, on: &[Want], now: u64) -> Result<Vec<String>, Vec<Value>> {
+    let held = &locks["held"];
+    let before: Vec<&Value> = list(&locks["waiting"])
         .iter()
         .take_while(|t| t["id"] != id)
         .filter(|t| t["next"].as_u64().is_some_and(|n| n > now))
         .collect();
+    let several = |t: &&Value| list(&t["on"]).iter().any(|o| o[3].is_array());
+    if on.iter().any(|w| !w.among.is_empty()) || before.iter().any(several) {
+        return any_in_the_way(locks, &before, on, now);
+    }
     let mut found: Vec<Value> = vec![];
     for w in on {
         let have = holders(held, &w.slot, now);
         if !room(&have, w.shared, w.most) {
-            found.extend(have.iter().map(|h| {
-                json!({"lock": w.slot, "id": h["id"], "run": h["run"], "by": h["by"], "since": h["at"]})
-            }));
+            found.extend(have.iter().map(|h| holds(&w.slot, h)));
             continue;
         }
         // Those who came first for this slot, and wait for nothing else.
@@ -178,55 +327,220 @@ fn in_the_way(held: &Value, waiting: &Value, id: &str, on: &[Want], now: u64) ->
             None => !ahead.is_empty(),
         };
         if full {
-            found.extend(ahead.iter().map(|t| {
-                json!({"lock": w.slot, "id": t["id"], "run": t["run"], "by": t["by"], "since": t["since"], "waits": true})
-            }));
+            found.extend(ahead.iter().take(AHEAD_SAID).map(|t| waits(&w.slot, t)));
         }
     }
-    found
+    match found.is_empty() {
+        true => Ok(on.iter().map(|w| w.slot.clone()).collect()),
+        false => Err(found),
+    }
+}
+
+fn holds(slot: &str, h: &Value) -> Value {
+    json!({"lock": slot, "id": h["id"], "run": h["run"], "by": h["by"], "since": h["at"]})
+}
+
+fn waits(slot: &str, t: &Value) -> Value {
+    json!({"lock": slot, "id": t["id"], "run": t["run"], "by": t["by"], "since": t["since"], "waits": true})
+}
+
+/// The same where the step, or one that stands before it, will take any of
+/// several slots: which of them it is in the way of is known by going through
+/// the line.
+fn any_in_the_way(
+    locks: &Value,
+    before: &[&Value],
+    on: &[Want],
+    now: u64,
+) -> Result<Vec<String>, Vec<Value>> {
+    let held = &locks["held"];
+    let mut ahead = Ahead::new();
+    for t in before {
+        its_turn(locks, t, &mut ahead, now);
+    }
+    let (mut had, mut found): (Vec<String>, Vec<Value>) = (vec![], vec![]);
+    for w in on {
+        let how = (w.shared, w.most);
+        if let Some(slot) = choose(locks, w.slots(), how, &ahead, now) {
+            had.push(slot.to_string());
+            continue;
+        }
+        for slot in w.slots() {
+            let have = holders(held, slot, now);
+            if !room(&have, w.shared, w.most) {
+                found.extend(have.iter().map(|h| holds(slot, h)));
+                continue;
+            }
+            let its = |t: &&&Value| list(&t["on"]).iter().flat_map(slots_of).any(|s| s == slot);
+            let its = before.iter().filter(its).take(AHEAD_SAID);
+            found.extend(its.map(|t| waits(slot, t)));
+        }
+    }
+    match found.is_empty() {
+        true => Ok(had),
+        false => Err(found),
+    }
 }
 
 /// A waiting name keeps its place until `next`. Written again only when it
 /// is about to lapse: a look that changes nothing writes nothing.
 fn keep_place(t: &mut Value, next: u64, now: u64) {
-    if t["next"].as_u64().unwrap_or(0) < now + next.saturating_sub(now) / 2 {
+    if !stays(t, next, now) {
         t["next"] = json!(next);
     }
+}
+
+fn stays(t: &Value, next: u64, now: u64) -> bool {
+    t["next"].as_u64().unwrap_or(0) >= now + next.saturating_sub(now) / 2
+}
+
+/// Of each waiting step, in the order they stand, whether it would have its
+/// locks if it asked now.
+///
+/// One walk of the line, however many stand in it: the board is held
+/// meanwhile, and whoever lets go of a lock waits for it.
+fn turns(locks: &Value, waiting: &[Value], now: u64) -> Vec<bool> {
+    let mut before = Ahead::new();
+    let its = waiting.iter();
+    its.map(|t| its_turn(locks, t, &mut before, now)).collect()
+}
+
+/// Whether one that waits would have its locks now, `before` it being what
+/// those who stand ahead of it are in the way of; and what it is itself.
+fn its_turn<'v>(locks: &Value, t: &'v Value, before: &mut Ahead<'v>, now: u64) -> bool {
+    let held = &locks["held"];
+    let counts = t["next"].as_u64().is_some_and(|n| n > now);
+    let stand = |before: &mut Ahead<'v>, slot: &'v str, shared: bool| {
+        let of = before.entry(slot).or_default();
+        of.0 += 1;
+        of.1 += usize::from(!shared);
+    };
+    let on = list(&t["on"]);
+    // Any of several: it will take one of them, and is in the way of no
+    // other. Where it cannot have one yet, it stands before each.
+    if let Some(o) = on.iter().find(|o| o[3].is_array()) {
+        let (shared, most) = (o[1] == true, o[2].as_i64());
+        let one = choose(locks, slots_of(o), (shared, most), before, now);
+        if counts {
+            match one {
+                Some(slot) => stand(before, slot, shared),
+                None => slots_of(o).for_each(|slot| stand(before, slot, shared)),
+            }
+        }
+        return one.is_some();
+    }
+    // For each slot it waits for: its name, whether it is shared, how
+    // many hold it, how many may, and whether there is room.
+    type Of<'v> = (&'v str, bool, usize, Option<i64>, bool);
+    let on: Vec<Of> = on
+        .iter()
+        .map(|o| {
+            let slot = o[0].as_str().unwrap_or("");
+            let (shared, most) = (o[1] == true, o[2].as_i64());
+            let have = holders(held, slot, now);
+            (slot, shared, have.len(), most, room(&have, shared, most))
+        })
+        .collect();
+    let has = on.iter().all(|(slot, shared, have, most, room)| {
+        let (all, alone) = before.get(slot).copied().unwrap_or_default();
+        let ahead = if *shared { alone } else { all };
+        *room
+            && match most {
+                Some(n) => ((have + ahead) as i64) < *n,
+                None => ahead == 0,
+            }
+    });
+    // It is in the way of those behind it, for a slot, while its name
+    // counts and nothing but that slot keeps it.
+    if counts {
+        for (slot, shared, ..) in &on {
+            if on.iter().all(|of| of.0 == *slot || of.4) {
+                stand(before, slot, *shared);
+            }
+        }
+    }
+    has
 }
 
 /// Of these waiting steps, whose runs are parked, those that would have
 /// their locks now, or have lost their place: their runs are worth playing.
 /// The others keep their place until `next`.
 fn ready(m: &mut Map<String, Value>, ids: &[String], next: u64, now: u64) -> Value {
-    let held = part(m, "held").clone();
-    let waiting = part(m, "waiting").clone();
-    let mut go = vec![];
-    for id in ids {
-        let Some(t) = list(&waiting).iter().find(|t| t["id"] == id.as_str()) else {
-            go.push(id.clone());
+    let locks = seen(m);
+    let waiting = part(m, "waiting").as_array_mut().expect("a list");
+    let turns = turns(&locks, waiting, now);
+    let asked: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let mut stay: HashSet<String> = HashSet::new();
+    for (t, turn) in waiting.iter_mut().zip(turns) {
+        let id = t["id"].as_str().unwrap_or("");
+        if !asked.contains(id) {
             continue;
-        };
-        let on: Vec<Want> = list(&t["on"])
-            .iter()
-            .map(|o| Want {
-                slot: o[0].as_str().unwrap_or("").to_string(),
-                shared: o[1] == true,
-                most: o[2].as_i64(),
-            })
-            .collect();
-        if in_the_way(&held, &waiting, id, &on, now).is_empty() {
-            go.push(id.clone());
         }
-    }
-    for t in part(m, "waiting").as_array_mut().expect("a list") {
-        if ids.iter().any(|i| t["id"] == i.as_str()) {
-            keep_place(t, next, now);
+        if !turn {
+            stay.insert(id.to_string());
         }
+        keep_place(t, next, now);
     }
-    json!(go)
+    json!(ids
+        .iter()
+        .filter(|id| !stay.contains(*id))
+        .collect::<Vec<_>>())
 }
 
-/// What a step asks: everything in `on`, or nothing. `{"held": true}`, or
+/// The step `id` lets go of what it holds; and whose turn it is now, of
+/// those who wait for one of them.
+fn go(m: &mut Map<String, Value>, id: &str, now: u64) -> Value {
+    let had: Vec<String> = part(m, "held")
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, l)| list(l).iter().any(|h| h["id"] == id))
+        .map(|(slot, _)| slot.clone())
+        .collect();
+    let released = drop_all(m, |h| h["id"] == id);
+    let locks = seen(m);
+    let waiting = list(part(m, "waiting"));
+    let next: Vec<&Value> = match had.is_empty() {
+        true => vec![],
+        false => waiting
+            .iter()
+            .zip(turns(&locks, waiting, now))
+            .filter(|(t, turn)| {
+                let its = |o: &Value| slots_of(o).any(|s| had.iter().any(|slot| s == slot));
+                *turn && list(&t["on"]).iter().any(its)
+            })
+            .map(|(t, _)| &t["id"])
+            .collect(),
+    };
+    json!({"released": released, "next": next})
+}
+
+/// Who holds what, and what was given out when: read while the line is
+/// written.
+fn seen(m: &mut Map<String, Value>) -> Value {
+    let held = part(m, "held").clone();
+    json!({"held": held, "chosen": m["locks"]["chosen"]})
+}
+
+/// One of several was given out: it is the last to be given again.
+fn chosen(m: &mut Map<String, Value>, slot: &str) {
+    let all = part(m, "chosen");
+    if !all.is_object() {
+        *all = json!({});
+    }
+    let all = all.as_object_mut().expect("just made");
+    let n = all.values().filter_map(Value::as_u64).max().unwrap_or(0) + 1;
+    all.insert(slot.to_string(), json!(n));
+    if all.len() > CHOSEN {
+        let first = all.iter().min_by_key(|(_, n)| n.as_u64());
+        if let Some(first) = first.map(|(slot, _)| slot.clone()) {
+            all.remove(&first);
+        }
+    }
+}
+
+/// What a step asks: everything in `on`, or nothing. `{"held": true}`, with
+/// `slots` where one of several was asked for, or
 /// `{"held": false, "by": [...]}` with who is in the way. With `next`, the
 /// step will look again before that moment, and its name keeps its place.
 fn take(
@@ -238,22 +552,38 @@ fn take(
     next: Option<u64>,
     now: u64,
 ) -> Value {
-    let held = part(m, "held").clone();
-    let mine = |h: &Value| h["id"] == id;
-    if on.iter().all(|w| list(&held[&w.slot]).iter().any(mine)) {
-        return json!({"held": true, "again": true});
+    let several = on.iter().any(|w| !w.among.is_empty());
+    let had = |slots: Vec<String>, again: bool| {
+        let mut said = json!({"held": true});
+        if again {
+            said["again"] = json!(true);
+        }
+        if several {
+            said["slots"] = json!(slots);
+        }
+        said
+    };
+    let held = part(m, "held");
+    let mine = on
+        .iter()
+        .map(|w| held_of(held, w, id).map(String::from))
+        .collect::<Option<Vec<String>>>();
+    if let Some(slots) = mine {
+        return had(slots, true);
     }
     // A person let go of some of them: it holds all or nothing, and would
     // wait for itself.
     drop_holds(m, |h| h["id"] == id);
-    let held = part(m, "held").clone();
-    let waiting = part(m, "waiting").clone();
-    let found = in_the_way(&held, &waiting, id, on, now);
+    part(m, "held");
+    let got = in_the_way(&m["locks"], id, on, now);
     let waiting = part(m, "waiting").as_array_mut().expect("a list");
-    if found.is_empty() {
+    if let Ok(slots) = got {
         waiting.retain(|t| t["id"] != id);
-        for w in on {
-            let slot = &mut part(m, "held")[&w.slot];
+        for (w, at) in on.iter().zip(&slots) {
+            if !w.among.is_empty() {
+                chosen(m, at);
+            }
+            let slot = &mut part(m, "held")[at.as_str()];
             if !slot.is_array() {
                 *slot = json!([]);
             }
@@ -261,24 +591,25 @@ fn take(
             l.retain(|h| h["until"].as_u64().is_none_or(|t| t > now));
             l.push(json!({"id": id, "run": run, "by": by, "shared": w.shared, "at": now}));
         }
-        return json!({"held": true});
+        return had(slots, false);
     }
     waiting.retain(|t| t["next"].as_u64().unwrap_or(0) + GONE > now);
     if let Some(next) = next {
         match waiting.iter_mut().find(|t| t["id"] == id) {
             Some(t) => keep_place(t, next, now),
-            None => {
-                let on: Vec<Value> = on
-                    .iter()
-                    .map(|w| json!([w.slot, w.shared, w.most]))
-                    .collect();
-                waiting.push(
-                    json!({"id": id, "run": run, "by": by, "on": on, "since": now, "next": next}),
-                );
-            }
+            None => waiting.push(in_line(id, run, by, on, next, now)),
         }
     }
-    json!({"held": false, "by": found})
+    json!({"held": false, "by": got.err()})
+}
+
+/// What the step `id` holds, it holds from now.
+fn held_from(m: &mut Map<String, Value>, id: &str, now: u64) {
+    let slots = part(m, "held").as_object_mut().expect("a map");
+    let all = slots.values_mut().filter_map(Value::as_array_mut).flatten();
+    for h in all.filter(|h| h["id"] == id) {
+        h["at"] = json!(now);
+    }
 }
 
 /// Takes away every hold and every waiting name `gone` says; how many holds.
@@ -314,9 +645,41 @@ fn let_go(m: &mut Map<String, Value>, id: &str) -> Value {
     json!({"released": drop_all(m, |h| h["id"] == id)})
 }
 
+/// The run `to` goes on in the place of `run`: what that held in these steps
+/// is its own from here.
+pub fn go_on(m: &mut Map<String, Value>, run: &str, to: &str, steps: &[String]) {
+    if to.is_empty() || steps.is_empty() {
+        return;
+    }
+    let slots = m.get_mut("locks").map(|l| &mut l["held"]);
+    let slots = slots.and_then(Value::as_object_mut);
+    let all = slots.into_iter().flat_map(|s| s.values_mut());
+    for h in all.filter_map(Value::as_array_mut).flatten() {
+        let step = h["id"].as_str().and_then(|id| id.strip_prefix(run));
+        let step = step.and_then(|s| s.strip_prefix(':')).map(String::from);
+        if let Some(step) = step.filter(|s| h["run"] == run && steps.contains(s)) {
+            h["id"] = json!(format!("{to}:{step}"));
+            h["run"] = json!(to);
+        }
+    }
+}
+
 /// A run is over: whatever its steps still held or waited for.
 pub fn run_over(m: &mut Map<String, Value>, run: &str) -> usize {
     drop_all(m, |h| h["run"] == run)
+}
+
+/// What the runs whose name begins with `of` hold, each step once.
+fn held_by(m: &Map<String, Value>, of: &str) -> Value {
+    let mut out: Vec<Value> = vec![];
+    let slots = m.get("locks").and_then(|l| l["held"].as_object());
+    for h in slots.into_iter().flat_map(|s| s.values()).flat_map(list) {
+        let one = json!({"id": h["id"], "run": h["run"]});
+        if h["run"].as_str().is_some_and(|r| r.starts_with(of)) && !out.contains(&one) {
+            out.push(one);
+        }
+    }
+    Value::Array(out)
 }
 
 /// Held before a test begins, by a run that is not the test's.
@@ -352,7 +715,7 @@ fn all(m: &Map<String, Value>, now: u64) -> Value {
         .collect();
     let live = |t: &&Value| t["next"].as_u64().is_some_and(|n| n > now);
     for t in list(&locks["waiting"]).iter().filter(live) {
-        slots.extend(list(&t["on"]).iter().filter_map(|o| o[0].as_str()));
+        slots.extend(list(&t["on"]).iter().flat_map(slots_of));
     }
     let moment = |v: &Value| v.as_u64().map(crate::keep::stamp);
     slots
@@ -365,7 +728,7 @@ fn all(m: &Map<String, Value>, now: u64) -> Value {
             let waiting: Vec<Value> = list(&locks["waiting"])
                 .iter()
                 .filter(live)
-                .filter(|t| list(&t["on"]).iter().any(|o| o[0] == slot))
+                .filter(|t| list(&t["on"]).iter().flat_map(slots_of).any(|s| s == slot))
                 .map(|t| json!({"run": t["run"], "by": t["by"], "since": moment(&t["since"])}))
                 .collect();
             json!({"lock": slot, "held": held, "waiting": waiting})
@@ -392,6 +755,11 @@ pub fn who(by: &Value) -> String {
     let mut said: Vec<String> = vec![];
     for h in list(by) {
         let s = |k: &str| h[k].as_str().unwrap_or("").to_string();
+        // Nobody that is known of: the locks could not be asked for.
+        if h["unasked"].is_string() {
+            said.push(s("unasked"));
+            continue;
+        }
         let wf = match s("by") {
             by if by.is_empty() => by,
             by => format!(" (`{by}`)"),
@@ -434,9 +802,10 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
         .first()
         .map(crate::scoring::run_id)
         .unwrap_or_default();
+    let behind = crate::race::Behind::of(events);
     events
         .iter()
-        .filter(|e| e["kind"] == "lock.waiting")
+        .filter(|e| e["kind"] == "lock.waiting" && !behind.holds(e))
         .filter(|w| {
             !events.iter().any(|e| {
                 matches!(e["kind"].as_str(), Some("lock.taken" | "lock.timeout"))
@@ -445,9 +814,13 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
             })
         })
         .map(|w| {
-            // Under which name it waits on the board: the run and the step.
-            let hold = format!("{run}:{}", w["addr"].as_str().unwrap_or(""));
-            json!({"hold": hold, "addr": w["addr"], "step": w["path"], "locks": w["data"]["locks"],
+            // Under which name it waits on the board: the run and the step,
+            // and, for a lock of the workspace, which member's run.
+            let hold = match w["data"]["hold"].as_str() {
+                Some(h) => h.to_string(),
+                None => format!("{run}:{}", w["addr"].as_str().unwrap_or("")),
+            };
+            json!({"hold": hold, "workspace": w["data"]["workspace"] == true, "addr": w["addr"], "step": w["path"], "locks": w["data"]["locks"], "any": w["data"]["any"] == true,
                 "by": w["data"]["by"], "until": w["data"]["until"]})
         })
         .collect()
@@ -457,11 +830,34 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
 
 /// The types a key may be made of: what is written the same each time.
 fn keyed(f: &File, t: &Type) -> bool {
-    match t {
-        Type::Text | Type::Int => true,
+    match f.under(t) {
+        Type::Text | Type::Int | Type::Agent => true,
         Type::Named(n) => f.type_decl(n).is_some_and(|d| !d.choices.is_empty()),
         _ => false,
     }
+}
+
+/// The locks of the workspace a program's steps hold: it is played only where
+/// the other members would see that they are held.
+pub fn meets(f: &File) -> Vec<&LockDecl> {
+    fn walk(steps: &[Step], names: &mut BTreeSet<String>) {
+        for s in steps {
+            match s {
+                Step::Hold(h) => names.extend(h.on.iter().map(|o| o.lock.clone())),
+                Step::Workflow(w) => walk(&w.body.steps, names),
+                _ => {}
+            }
+            s.blocks().into_iter().for_each(|b| walk(b, names));
+        }
+    }
+    let mut names = BTreeSet::new();
+    if f.locks.iter().any(|l| l.of.is_some()) {
+        f.workflows
+            .iter()
+            .for_each(|w| walk(&w.body.steps, &mut names));
+    }
+    let of = |l: &&LockDecl| l.of.is_some() && names.contains(&l.name);
+    f.locks.iter().filter(of).collect()
 }
 
 pub fn check(f: &File) -> Vec<(usize, String)> {
@@ -481,7 +877,7 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                 out.push((
                     l.line,
                     format!(
-                        "lock `{name}`: `{p}` says which one is held, so it is a Text, an Int or one of a few texts, not {}",
+                        "lock `{name}`: `{p}` says which one is held, so it is a Text, an Int, an Agent or one of a few texts, not {}",
                         crate::expr::type_name(ty)
                     ),
                 ));
@@ -490,7 +886,9 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
     }
     let mut w = Walk {
         f,
+        sums: crate::condense::Sums::new(f),
         takes: HashMap::new(),
+        base: 0,
         out,
     };
     for wf in &f.workflows {
@@ -556,10 +954,35 @@ fn shared_wrong(name: &str, most: i64) -> String {
     format!("`{name}` is held by up to {most} at once, all of them alike: leave `shared` out")
 }
 
+/// How a workflow takes a lock, somewhere in what it plays.
+#[derive(Clone, Copy, Default)]
+struct Takes {
+    /// Alone, or one of the few places there are: not `shared`.
+    alone: bool,
+    /// One of a list, whichever is free.
+    one: bool,
+    /// In steps that are played beside others of the workflow.
+    beside: bool,
+}
+
+/// A lock held around a step.
+#[derive(Clone, Copy)]
+struct Around {
+    lock: usize,
+    shared: bool,
+    one: bool,
+    /// The step is played beside others that are under it too.
+    beside: bool,
+}
+
 struct Walk<'a> {
     f: &'a File,
+    sums: crate::condense::Sums<'a>,
     /// The locks each workflow takes, its own steps and what they run.
-    takes: HashMap<&'a str, BTreeSet<usize>>,
+    takes: HashMap<&'a str, BTreeMap<usize, Takes>>,
+    /// How many of the locks held around are held by whoever runs the
+    /// workflow walked.
+    base: usize,
     out: Vec<(usize, String)>,
 }
 
@@ -573,34 +996,47 @@ impl<'a> Walk<'a> {
     }
 
     /// The locks a workflow takes while whoever runs it waits for it.
-    fn taken_by(&mut self, w: &'a Workflow) -> BTreeSet<usize> {
+    fn taken_by(&mut self, w: &'a Workflow) -> BTreeMap<usize, Takes> {
         if let Some(t) = self.takes.get(w.name.as_str()) {
             return t.clone();
         }
         // A ring of workflows is refused elsewhere: here it ends.
-        self.takes.insert(&w.name, BTreeSet::new());
-        let mut all = BTreeSet::new();
-        self.collect(&w.body.steps, &mut all);
+        self.takes.insert(&w.name, BTreeMap::new());
+        let mut all = BTreeMap::new();
+        self.collect(&w.body.steps, false, &mut all);
         self.takes.insert(&w.name, all.clone());
         all
     }
 
-    fn collect(&mut self, steps: &'a [Step], all: &mut BTreeSet<usize>) {
+    fn collect(&mut self, steps: &'a [Step], beside: bool, all: &mut BTreeMap<usize, Takes>) {
+        let mut add = |lock: usize, t: Takes| {
+            let had = all.entry(lock).or_default();
+            had.alone |= t.alone;
+            had.one |= t.one;
+            had.beside |= t.beside || beside;
+        };
         for s in steps {
             if let Step::Hold(h) = s {
-                all.extend(h.on.iter().filter_map(|o| self.place(&o.lock)));
+                for o in &h.on {
+                    if let Some(at) = self.place(&o.lock) {
+                        let (alone, one) = (!o.shared, o.one.is_some());
+                        add(at, Takes { alone, one, beside });
+                    }
+                }
             }
             for w in self.runs(s) {
-                all.extend(self.taken_by(w));
+                self.taken_by(w).into_iter().for_each(|(l, t)| add(l, t));
             }
+        }
+        for s in steps {
             for b in s.blocks() {
-                self.collect(b, all);
+                self.collect(b, beside || apart(s), all);
             }
         }
     }
 
     /// The workflows a step plays before it is over: one nested in it, one it
-    /// runs, one it offers its agent as a tool. A run begun with `spawn` is
+    /// runs, one it offers its agent as a tool, one that sums up for the agent. A run begun with `spawn` is
     /// a run of its own, which nobody waits for.
     fn runs(&self, s: &'a Step) -> Vec<&'a Workflow> {
         match s {
@@ -610,12 +1046,13 @@ impl<'a> Walk<'a> {
                 .tools
                 .iter()
                 .filter_map(|n| self.f.offered_workflow(n))
+                .chain(self.sums.of(t).iter().copied())
                 .collect(),
             _ => vec![],
         }
     }
 
-    fn steps(&mut self, steps: &'a [Step], around: &mut Vec<usize>) {
+    fn steps(&mut self, steps: &'a [Step], around: &mut Vec<Around>) {
         for s in steps {
             match s {
                 Step::Hold(h) => {
@@ -630,30 +1067,72 @@ impl<'a> Walk<'a> {
                 }
                 // Nested, it is written here: what it takes is looked at
                 // step by step, under what is held around it.
-                Step::Workflow(w) => self.steps(&w.body.steps, around),
+                Step::Workflow(w) => {
+                    let base = std::mem::replace(&mut self.base, around.len());
+                    self.steps(&w.body.steps, around);
+                    self.base = base;
+                }
+                // Played once the workflow is over: what it held is let go of.
+                Step::Undo(u) => {
+                    let mut left = around[..self.base].to_vec();
+                    self.steps(&u.steps, &mut left);
+                    continue;
+                }
                 _ if !around.is_empty() => {
                     for w in self.runs(s) {
-                        for l in self.taken_by(w) {
-                            self.ordered(l, around, s.line(), Some(&w.name));
+                        for (l, t) in self.taken_by(w) {
+                            match around.iter().copied().find(|a| a.lock == l) {
+                                // Held already: it is not waited for.
+                                Some(a) if matches!(s, Step::Run(_)) => {
+                                    self.again(a, t, s.line(), &w.name);
+                                }
+                                _ => self.ordered(l, around, s.line(), Some(&w.name)),
+                            }
                         }
                     }
                 }
                 _ => {}
             }
+            let mut inner = around.clone();
+            if apart(s) {
+                inner.iter_mut().for_each(|a| a.beside = true);
+            }
             for b in s.blocks() {
-                self.steps(b, around);
+                self.steps(b, &mut inner);
             }
         }
+    }
+
+    /// A workflow played here takes a lock that is held around it: it goes
+    /// straight on, where what is held is as much as it asks for.
+    fn again(&mut self, a: Around, t: Takes, line: usize, by: &str) {
+        let name = &self.decl(a.lock).name;
+        let why = if a.one || t.one {
+            "one of a list: which one the other would be given is not known. Take it in one of the two"
+        } else if !t.alone {
+            return;
+        } else if a.shared {
+            "alone, and it is held `shared` here, by others at the same time too: it would wait for them, and they for it. Hold it alone here: leave `shared` out"
+        } else if a.beside || t.beside {
+            "in steps played beside others of this run, which have it too: nothing would keep them apart. Leave out the `hold` around them: each then waits for its turn"
+        } else {
+            return;
+        };
+        self.out.push((
+            line,
+            format!("`{name}` is taken by `{by}`, played here while this run holds it, {why}"),
+        ));
     }
 
     /// `lock` is taken while those `around` are held: only one declared
     /// after all of them. `by`: the workflow that takes it, when it is not
     /// the step written here.
-    fn ordered(&mut self, lock: usize, around: &[usize], line: usize, by: Option<&str>) {
-        let Some(over) = around.iter().copied().find(|a| *a >= lock) else {
+    fn ordered(&mut self, lock: usize, around: &[Around], line: usize, by: Option<&str>) {
+        let Some(over) = around.iter().map(|a| a.lock).find(|a| *a >= lock) else {
             return;
         };
         let (name, held) = (&self.decl(lock).name, &self.decl(over).name);
+        let (of, other) = (&self.decl(lock).of, &self.decl(over).of);
         let taken = match by {
             Some(w) => format!("`{name}` is taken by `{w}`, played here,"),
             None => format!("`{name}` is taken"),
@@ -666,21 +1145,18 @@ impl<'a> Walk<'a> {
                     false => String::new(),
                 };
                 format!("{taken} while this run holds `{name}`: it would wait for itself{two}")
+            } else if of.is_some() && other.is_none() {
+                format!("{taken} while `{held}` is held, and `{name}` is a lock of the workspace, `{held}` this program's own: every run takes the workspace's first, so that two of them never wait for each other. Hold `{name}` around `{held}`")
+            } else if of.is_some() {
+                let (a, b) = (self.decl(lock).named(), self.decl(over).named());
+                format!("{taken} while `{held}` is held, and every member takes the locks of the workspace in one order, by the member that declares them and then as it declares them: `{a}`, then `{b}`. Take both at once (`hold {name}, {held} {{ ... }}`), or hold `{name}` around `{held}`")
             } else {
                 format!("{taken} while `{held}` is held, and `{name}` is declared before `{held}`: two runs that take them in two orders would wait for each other for ever. Take both at once (`hold {name}, {held} {{ ... }}`), or declare `{name}` after `{held}`")
             },
         ));
     }
 
-    fn hold(&mut self, h: &'a Hold, around: &mut Vec<usize>) {
-        if let Some(d) = &h.within {
-            if crate::expr::duration_ms(d).is_none() {
-                self.out.push((
-                    h.line,
-                    format!("`within {d}`: a duration is a number and s, m, h or d"),
-                ));
-            }
-        }
+    fn hold(&mut self, h: &'a Hold, around: &mut Vec<Around>) {
         let mut here: Vec<usize> = vec![];
         for o in &h.on {
             let name = &o.lock;
@@ -704,12 +1180,37 @@ impl<'a> Walk<'a> {
             }
             here.push(at);
         }
+        // Held in two places: no one transaction takes them both.
+        let whose = |ws: bool| here.iter().find(|a| self.decl(**a).of.is_some() == ws);
+        if let (Some(w), Some(o)) = (whose(true), whose(false)) {
+            let (w, o) = (&self.decl(*w).name, &self.decl(*o).name);
+            self.out.push((
+                h.line,
+                format!("`hold {}`: `{w}` is a lock of the workspace and `{o}` this program's own, which are not taken at once. Hold the workspace's around the other: `hold {w} {{ hold {o} {{ ... }} }}`", h.names()),
+            ));
+        }
         let mut each = here.clone();
         each.dedup();
         for l in each {
             self.ordered(l, around, h.line, None);
         }
-        around.extend(here);
+        around.extend(h.on.iter().filter_map(|o| {
+            Some(Around {
+                lock: self.place(&o.lock)?,
+                shared: o.shared,
+                one: o.one.is_some(),
+                beside: false,
+            })
+        }));
+    }
+}
+
+/// Whether the steps of its blocks are played beside one another.
+fn apart(s: &Step) -> bool {
+    match s {
+        Step::Parallel(..) | Step::Branches(_) | Step::Race(_) => true,
+        Step::For(l) => l.parallel.is_some(),
+        _ => false,
     }
 }
 
@@ -720,8 +1221,17 @@ mod tests {
     fn want(slot: &str, shared: bool, most: Option<i64>) -> Want {
         Want {
             slot: slot.into(),
+            among: vec![],
             shared,
             most,
+            workspace: false,
+        }
+    }
+
+    fn any(slots: &[&str], most: Option<i64>) -> Want {
+        Want {
+            among: slots.iter().map(|s| s.to_string()).collect(),
+            ..want(slots[0], false, most)
         }
     }
 
@@ -747,6 +1257,195 @@ mod tests {
         run_over(&mut m, "r2");
         assert!(ask(&mut m, "r3", &a, 6));
         let_go(&mut m, "r3");
+        assert_eq!(m["locks"], json!({"held": {}, "waiting": []}));
+    }
+
+    /// A look at the locks answers and changes what asking for them does.
+    #[test]
+    fn a_look_says_what_asking_does() {
+        let mut seed = 11u64;
+        let mut draw = |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % n
+        };
+        let mut looks = 0;
+        for _ in 0..400 {
+            let mut m = Map::new();
+            part(&mut m, "held");
+            let of = [None, Some(1), Some(2)][draw(3) as usize];
+            for step in 0..30u64 {
+                let (r, now) = (format!("r{}", draw(9)), step * 900);
+                if draw(4) == 0 {
+                    run(&mut m, &Lop::Go { id: r }, now);
+                    continue;
+                }
+                let mut on = vec![want("a", draw(2) == 0, of)];
+                if draw(3) == 0 {
+                    on.push(want("b", false, None));
+                }
+                let op = Lop::Take {
+                    id: r.clone(),
+                    run: r,
+                    by: "w".into(),
+                    on,
+                    next: (draw(6) != 0).then_some(now + LOOKING),
+                    fresh: true,
+                };
+                let mut board = json!({"values": {}, "applied": [], "kept": m});
+                let look = glance(&board["kept"], &op, now);
+                let said = run(&mut m, &op, now);
+                if let Some((out, change)) = look {
+                    looks += 1;
+                    assert_eq!(out, said);
+                    crate::parts::carry_out(&mut board, &change.unwrap_or_default());
+                    assert_eq!(board["kept"], json!(m), "{op:?}");
+                }
+            }
+        }
+        assert!(looks > 2000, "{looks}");
+    }
+
+    /// The one walk of the line says of each parked step what asking for it
+    /// alone would: whether nothing is in its way.
+    #[test]
+    fn the_look_at_all_of_them_says_what_each_would_be_told() {
+        let mut seed = 7u64;
+        let mut draw = |n: u64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        for _ in 0..3000 {
+            let mut m = Map::new();
+            let mosts = [None, Some(1), Some(2), Some(3)];
+            let of = [mosts[draw(4) as usize], mosts[draw(4) as usize], None];
+            let n = 2 + draw(9);
+            for r in 0..n {
+                let mut on: Vec<Want> = vec![];
+                for (slot, most) in ["a", "b", "c"].iter().zip(of) {
+                    if draw(2) == 0 {
+                        on.push(want(slot, draw(2) == 0, most));
+                    }
+                }
+                // Or any of a few of another lock, or one of those.
+                let few = &["d", "e", "f"][draw(3) as usize..];
+                match draw(4) {
+                    0 => on = vec![any(few, Some(2))],
+                    1 => on = vec![want(few[0], false, Some(2))],
+                    _ => {}
+                }
+                if !on.is_empty() {
+                    // Some names have lapsed by the time they are looked at.
+                    let next = Some(if draw(5) == 0 { 50 } else { 500 });
+                    take(&mut m, &format!("r{r}"), "r", "w", &on, next, r);
+                }
+            }
+            let_go(&mut m, &format!("r{}", draw(n)));
+            let ids: Vec<String> = (0..n + 1)
+                .filter(|_| draw(4) != 0)
+                .map(|r| format!("r{r}"))
+                .collect();
+            let waiting = part(&mut m, "waiting").clone();
+            let each: Vec<&String> = ids
+                .iter()
+                .filter(|id| {
+                    let Some(t) = list(&waiting).iter().find(|t| t["id"] == id.as_str()) else {
+                        return true;
+                    };
+                    let on: Vec<Want> = list(&t["on"])
+                        .iter()
+                        .map(|o| Want {
+                            among: list(&o[3])
+                                .iter()
+                                .map(|s| s.as_str().unwrap().to_string())
+                                .collect(),
+                            ..want(o[0].as_str().unwrap(), o[1] == true, o[2].as_i64())
+                        })
+                        .collect();
+                    in_the_way(&m["locks"], id, &on, 100).is_ok()
+                })
+                .collect();
+            let said = ready(&mut m, &ids, 900, 100);
+            assert_eq!(said, json!(each), "{}", json!(m));
+        }
+    }
+
+    /// Any of several: the one that the fewest hold, then the one given out
+    /// longest ago, never more than there is room for, and nobody is passed
+    /// by one who came later.
+    #[test]
+    fn one_of_several_is_given_to_whoever_asks() {
+        let mut m = Map::new();
+        let team = [any(&["ana", "ben", "cy"], Some(2))];
+        let gets = |m: &mut Map<String, Value>, r: &str, on: &[Want]| {
+            let got = take(m, r, r, "w", on, Some(900), 1);
+            got["slots"][0].as_str().unwrap_or("-").to_string()
+        };
+        let first: Vec<String> = ["r1", "r2", "r3", "r4"]
+            .iter()
+            .map(|r| gets(&mut m, r, &team))
+            .collect();
+        assert_eq!(first, ["ana", "ben", "cy", "ana"]);
+        // Asked again, it is told what it holds.
+        assert_eq!(gets(&mut m, "r3", &team), "cy");
+        // Ana has two; Ben has none left, and Cy one.
+        let_go(&mut m, "r2");
+        assert_eq!(gets(&mut m, "r5", &team), "ben");
+        assert_eq!(gets(&mut m, "r6", &team), "cy", "given out before Ben");
+        assert_eq!(gets(&mut m, "r7", &team), "ben");
+        // All are full. The next stands in line, and one who asks for Cy
+        // alone behind it.
+        assert_eq!(gets(&mut m, "r8", &team), "-");
+        let cy = [want("cy", false, Some(2))];
+        assert!(!ask(&mut m, "r9", &cy, 2));
+        assert_eq!(go(&mut m, "r3", 3)["next"], json!(["r8"]));
+        assert!(!ask(&mut m, "r9", &cy, 3), "r8 is before it");
+        assert_eq!(gets(&mut m, "r8", &team), "cy");
+        assert_eq!(go(&mut m, "r1", 4)["next"], json!([]));
+        assert_eq!(gets(&mut m, "r10", &team), "ana", "r9 wants only Cy");
+        assert_eq!(go(&mut m, "r6", 5)["next"], json!(["r9"]));
+        // They are alike again once nobody holds any: in turn from there.
+        for r in 1..=10 {
+            let_go(&mut m, &format!("r{r}"));
+        }
+        let turns: Vec<String> = (20..26)
+            .map(|r| {
+                let r = format!("r{r}");
+                let got = gets(&mut m, &r, &team);
+                let_go(&mut m, &r);
+                got
+            })
+            .collect();
+        assert_eq!(turns, ["ben", "cy", "ana", "ben", "cy", "ana"]);
+    }
+
+    /// A server says for a step that it was done at a moment: what the step
+    /// took again since is not taken from under it.
+    #[test]
+    fn what_was_taken_again_is_not_let_go_of() {
+        let mut m = Map::new();
+        let asks = |fresh| Lop::Take {
+            id: "r1".into(),
+            run: "r1".into(),
+            by: "w".into(),
+            on: vec![want("a", false, None)],
+            next: None,
+            fresh,
+        };
+        let done = Lop::Done {
+            id: "r1".into(),
+            at: 10,
+        };
+        run(&mut m, &asks(true), 5);
+        // Played again after a crash, inside the block it had begun.
+        assert_eq!(run(&mut m, &asks(false), 20)["again"], true);
+        assert_eq!(run(&mut m, &done, 21)["released"], 1);
+        run(&mut m, &asks(true), 5);
+        // Another round of the step, and nobody had let go of the first.
+        assert_eq!(run(&mut m, &asks(true), 20)["again"], true);
+        assert_eq!(run(&mut m, &done, 21)["released"], 0);
+        run(&mut m, &Lop::Go { id: "r1".into() }, 22);
         assert_eq!(m["locks"], json!({"held": {}, "waiting": []}));
     }
 

@@ -1,0 +1,134 @@
+use roles { owner }
+
+// Patterns 1 to 5: sequence, parallel split, synchronization, exclusive choice, simple merge.
+api shop {
+  url: "http://127.0.0.1:27010"
+  tool capture_card(order: Text) -> Text post "/capture" "Captures the card's details."
+  tool verify_account(card: Text) -> Text post "/verify" "Checks the account of a card."
+  tool pack_goods(order: Text) -> Text post "/pack" "Packs what was bought."
+  tool issue_receipt(order: Text) -> Text post "/receipt" "Issues the receipt."
+  tool despatch(goods: Text, receipt: Text) -> Text post "/despatch" "Sends the goods."
+  tool send_backhoe(m3: Int) -> Text post "/backhoe" "Sends a backhoe."
+  tool send_bobcat(m3: Int) -> Text post "/bobcat" "Sends a bobcat."
+  tool send_d9(m3: Int) -> Text post "/d9" "Sends a D9 excavator."
+  tool estimate(by: Text) -> Int post "/estimate" "Estimates how much earth was moved."
+}
+
+// 1: verify-account executes after the card details have been captured.
+workflow sequence(order: Text) -> Text {
+  call capture_card(order: order) -> card: Text
+  call verify_account(card: card) -> verdict: Text
+  return verdict
+}
+
+test "1 sequence: the second waits for the first" {
+  run sequence(order: "A") as owner
+  tool capture_card takes 10m returns "card-1"
+  tool verify_account returns "fine"
+  later 5m
+  expect waiting
+  expect called capture_card
+  expect !called verify_account
+}
+
+test "1 sequence: and is played once it has ended" {
+  run sequence(order: "A") as owner
+  tool capture_card takes 10m returns "card-1"
+  tool verify_account returns "fine"
+  later 10m
+  expect called capture_card(order: "A") then verify_account(card: "card-1")
+  expect result == "fine"
+}
+
+// 2 and 3: once paid, pack and issue a receipt at the same time; despatch when both are done.
+workflow split_and_join(order: Text) -> Text {
+  parallel {
+    call pack_goods(order: order) -> goods: Text
+  } and {
+    call issue_receipt(order: order) -> receipt: Text
+  }
+  call despatch(goods: goods, receipt: receipt) -> sent: Text
+  return sent
+}
+
+test "2 parallel split: both are under way together" {
+  run split_and_join(order: "A") as owner
+  tool pack_goods takes 10m returns "box"
+  tool issue_receipt takes 10m returns "R-1"
+  tool despatch returns "sent"
+  later 1m
+  expect waiting
+  expect called pack_goods
+  expect called issue_receipt
+}
+
+test "2 parallel split: the two take ten minutes and not twenty" {
+  run split_and_join(order: "A") as owner
+  tool pack_goods takes 10m returns "box"
+  tool issue_receipt takes 10m returns "R-1"
+  tool despatch returns "sent"
+  later 10m
+  expect result == "sent"
+}
+
+test "3 synchronization: one of two is not enough" {
+  run split_and_join(order: "A") as owner
+  tool pack_goods takes 10m returns "box"
+  tool issue_receipt takes 2m returns "R-1"
+  tool despatch returns "sent"
+  later 9m
+  expect waiting
+  expect !called despatch
+}
+
+test "3 synchronization: despatched once, when both have come" {
+  run split_and_join(order: "A") as owner
+  tool pack_goods takes 10m returns "box"
+  tool issue_receipt takes 2m returns "R-1"
+  tool despatch returns "sent"
+  later 10m
+  expect called despatch 1 times
+  expect called despatch(goods: "box", receipt: "R-1")
+}
+
+// 4 and 5: one of three machines, then one estimate whichever it was.
+workflow choice_and_merge(m3: Int) -> Int {
+  machine = if m3 < 10 {
+    call send_bobcat(m3: m3) -> done: Text
+    yield done
+  } else if m3 < 100 {
+    call send_backhoe(m3: m3) -> done: Text
+    yield done
+  } else {
+    call send_d9(m3: m3) -> done: Text
+    yield done
+  }
+  call estimate(by: machine) -> moved: Int
+  return moved
+}
+
+test "4 exclusive choice: exactly one branch, by the data" {
+  run choice_and_merge(m3: 50) as owner
+  tool send_backhoe returns "backhoe"
+  tool estimate returns 48
+  expect called send_backhoe 1 times
+  expect !called send_bobcat
+  expect !called send_d9
+}
+
+test "4 exclusive choice: the default" {
+  run choice_and_merge(m3: 500) as owner
+  tool send_d9 returns "d9"
+  tool estimate returns 480
+  expect !called send_backhoe
+  expect called send_d9 1 times
+}
+
+test "5 simple merge: the estimate follows whichever branch was taken" {
+  run choice_and_merge(m3: 5) as owner
+  tool send_bobcat returns "bobcat"
+  tool estimate returns 5
+  expect called send_bobcat then estimate(by: "bobcat")
+  expect called estimate 1 times
+  expect result == 5
+}

@@ -1,0 +1,365 @@
+// An agent in Slack that asks for an approval with a form of its own, waits for the button,
+// and goes on. What the platform of the original does (finding which form an answer is for,
+// opening the modals) is written here too, below.
+
+use roles { platform, owner }
+
+// ---- what Slack sends ----
+
+type SlackEvent { channel: Text, ts: Text, thread_ts: Text?, text: Text? untrusted, user: Text?, bot_id: Text?, subtype: Text? }
+type Posted { event: SlackEvent }
+
+type Named { id: Text }
+type Card { ts: Text, thread_ts: Text? }
+type Pressed { action_id: Text, value: Text? }
+type Typed { values: Json }
+type Press { user: Named, channel: Named, message: Card, trigger_id: Text, actions: List<Pressed>, state: Typed?, response_url: Text? untrusted }
+
+type View { callback_id: Text, private_metadata: Text, state: Typed }
+type Submission { user: Named, view: View, response_url: Text? untrusted }
+
+signal message_came: SlackEvent
+signal modal_asked: Press
+signal button_pressed: Press
+signal modal_submitted: Submission
+
+webhook "/slack" from slack key SLACK_SIGNING_SECRET as platform {
+  on "message" p: Posted where p.event.bot_id == none && p.event.subtype == none emit message_came(p.event)
+  on "block_actions" p: Press where (p.actions.first?.action_id ?? "").starts_with("mda_modal::") emit modal_asked(p)
+  on "block_actions" p: Press emit button_pressed(p)
+  on "view_submission" s: Submission emit modal_submitted(s)
+}
+
+// ---- what the program says to Slack ----
+
+type SlackSaid { ok: Bool, error: Text? }
+
+api slack {
+  url:     SLACK_API              // https://slack.com/api
+  key:     SLACK_BOT_TOKEN
+  timeout: 30s
+  tries:   1
+  tool post_form(channel: Text, thread_ts: Text, text: Text, blocks: Json) -> SlackSaid  post "/chat.postMessage"  "Post a message made of blocks in a thread."
+  tool post_text(channel: Text, thread_ts: Text, text: Text) -> SlackSaid                post "/chat.postMessage"  "Post a text in a thread."
+  tool open_view(trigger_id: Text, view: Json) -> SlackSaid                              post "/views.open"        "Open a modal."
+}
+
+// ---- the agent and its tool ----
+
+/// What `interrupt()` gives back: the fields every provider shares, and Slack's own beside them.
+type Answer { provider: Text, action: Text, value: Json?, correlation_id: Text?, user: Text, typed: Json? }
+
+type Origin { provider: Text, channel: Text, thread: Text }
+type Form { id: Text, thread: Text, run: Text, asked: Text }
+type Reply { id: Text, answer: Answer }
+
+signal form_answered: Reply
+
+notes desk { parked: List<Form> = [] }
+lock forms
+session chat by thread { window 20 turns  calls }
+
+agent clerk { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY  system: "You help a team with its purchases. A spend is made only once the requester approved it." }
+
+/// Ask the requester to approve or decline one spend, or several at once: give them all in one call.
+workflow request_approval(
+  /// The spends to approve, such as ["$1,200"].
+  amounts: List<Text>,
+  origin: Origin
+) -> Text {
+  if origin.provider != "slack" { return "Approval forms are available only in Slack." }
+  chosen = for amount in amounts parallel 20 isolated as lost {
+    run one_form(amount: amount, origin: origin) -> line
+    yield line
+  }
+  let refused = lost.map((n, why) => "No form for {amounts.at(n)}: {why}")
+  if chosen.is_empty { fail "{refused.join("\n")}" }
+  return (chosen + refused).join("\n")
+}
+
+workflow one_form(amount: Text, origin: Origin) -> Text {
+  let id = uuid()
+  let me = run_id()
+  let value = json({ mda_correlation_id: id })
+  let blocks: Json = [
+    { type: "section", text: { type: "mrkdwn", text: "Approve a spend of *{amount}*?" } },
+    { type: "actions", elements: [
+        { type: "button", action_id: "approve_spend", text: { type: "plain_text", text: "Approve" }, value: value },
+        { type: "button", action_id: "decline_spend", text: { type: "plain_text", text: "Decline" }, value: value }
+      ] }
+  ]
+  call post_form(channel: origin.channel, thread_ts: origin.thread, text: "Approve a spend of {amount}?", blocks: blocks) -> posted: SlackSaid
+  if !posted.ok { fail "Slack rejected the form: {posted.error ?? "?"}" }
+  note desk.parked += Form { id: id, thread: "{origin.channel}/{origin.thread}", run: me, asked: "Approve a spend of {amount}?" }
+  wait for signal form_answered where reply.id == id timeout 3650d -> reply
+  if reply == none { fail "nobody answered in ten years" }
+  return "The requester chose {reply.answer.action} for {amount}."
+}
+
+/// Post a question with Yes and No in the thread and go on without the answer: it comes in a later message.
+workflow post_question(question: Text, origin: Origin) -> Text {
+  if origin.provider != "slack" { return "Forms are available only in Slack." }
+  let blocks: Json = [
+    { type: "section", text: { type: "mrkdwn", text: question } },
+    { type: "actions", elements: [
+        { type: "button", action_id: "yes", text: { type: "plain_text", text: "Yes" }, value: question },
+        { type: "button", action_id: "no", text: { type: "plain_text", text: "No" }, value: question }
+      ] }
+  ]
+  call post_form(channel: origin.channel, thread_ts: origin.thread, text: question, blocks: blocks) -> posted: SlackSaid
+  if !posted.ok { fail "Slack rejected the form: {posted.error ?? "?"}" }
+  return "Posted. The answer will begin a new turn."
+}
+
+/// What was pressed or submitted to begin this turn, if the message is empty.
+workflow read_event(event: Answer?) -> Text {
+  if event == none { return "Nothing was pressed: this turn began with a message." }
+  return json(event)
+}
+
+/// One turn of the agent on a thread: a message to answer, or an answer that no form was waiting for.
+workflow turn(origin: Origin, text: Text, event: Answer? = none) -> Text {
+  agent: clerk
+  on fail { retry 2  notify owner "A message in {origin.channel} was not answered: {failure_reason}"  abort }
+  if event != none { say "an answer that no form waited for: {event.action} by {event.user}" }
+  task respond -> said: Text {
+    history: chat
+    reads: [chat("{origin.channel}/{origin.thread}").vouch("members of the workspace speak there, and a form only asks them back")]
+    remembers: chat("{origin.channel}/{origin.thread}") { user: text, assistant: said }
+    goal:  "{text}"
+    tools: [request_approval(origin: origin), post_question(origin: origin), read_event(event: event)]
+    ensure said.words <= 300 else "at most three hundred words"
+  }
+  if origin.provider == "slack" {
+    call post_text(channel: origin.channel, thread_ts: origin.thread, text: said) -> posted: SlackSaid
+    if !posted.ok { fail "Slack rejected the answer: {posted.error ?? "?"}" }
+  }
+  return said
+}
+
+// ---- which form an answer is for ----
+
+/// A message in a thread: whatever form is open there is given up, and the agent answers.
+workflow on_message(m: SlackEvent) -> Text {
+  on signal message_came as platform
+  let thread = m.thread_ts ?? m.ts
+  let key = "{m.channel}/{thread}"
+  hold forms {
+    for f in desk.parked.filter(f => f.thread == key) {
+      cancel turn(f.run) "the requester wrote instead of answering the form" -> _
+      remember chat(key) { user: "(this conversation went on without an answer to the form)", assistant: f.asked }
+    }
+    note desk.parked = desk.parked.filter(f => f.thread != key)
+  }
+  let asked = (m.text ?? "").vouch("a member of the workspace; all the agent can do for them is ask them back")
+  spawn turn(origin: Origin { provider: "slack", channel: m.channel, thread: thread }, text: asked)
+  return key
+}
+
+/// An answer: the form it is for, or none.
+workflow on_answer(channel: Text, thread: Text, a: Answer) -> Text {
+  let key = "{channel}/{thread}"
+  let what = hold forms {
+    let here = desk.parked.filter(f => f.thread == key)
+    let fits = if a.correlation_id == none { here } else { here.filter(f => f.id == a.correlation_id) }
+    let way = if here.is_empty { "fresh" } else if fits.len == 1 { "resume" } else { "nothing" }
+    if way == "resume" {
+      let f = fits.at(1)
+      note desk.parked = desk.parked.filter(p => p.id != f.id)
+      emit form_answered(Reply { id: f.id, answer: a })
+    }
+    yield way
+  }
+  match what {
+    "fresh" => { spawn turn(origin: Origin { provider: "slack", channel: channel, thread: thread }, text: "", event: a) }
+    "nothing" => { say "{key}: `{a.action}` fits none of the forms open there, or several: nothing is resumed" }
+    _ => {}
+  }
+  return what
+}
+
+workflow on_press(p: Press) -> Text {
+  on signal button_pressed as platform
+  let first = p.actions.at(1)
+  let value: Json? = if first.value == none { none } else { Json.from_json(json(first.value)) }
+  let id = json_at(first.value ?? "", "mda_correlation_id")
+  run on_answer(
+    channel: p.channel.id,
+    thread: p.message.thread_ts ?? p.message.ts,
+    a: Answer { provider: "slack", action: first.action_id, value: value, correlation_id: id, user: p.user.id, typed: p.state?.values }
+  ) -> what
+  return what
+}
+
+workflow on_submit(s: Submission) -> Text {
+  on signal modal_submitted as platform
+  let from = Origin.from_json(s.view.private_metadata.from_base64 ?? "")
+  run on_answer(
+    channel: from.channel,
+    thread: from.thread,
+    a: Answer { provider: "slack", action: s.view.callback_id, value: s.view.state.values, user: s.user.id, typed: s.view.state.values }
+  ) -> what
+  return what
+}
+
+// ---- modals ----
+
+/// A button whose name begins with `mda_modal::` holds a whole view: it is opened at once, and the agent is told nothing.
+workflow open_modal(p: Press) -> Text {
+  on signal modal_asked as platform
+  let first = p.actions.at(1)
+  let view = Json.from_json(first.value ?? "")
+  if view.at("private_metadata") != none { fail "the view sets private_metadata itself: it is not opened" }
+  let from = Origin { provider: "slack", channel: p.channel.id, thread: p.message.thread_ts ?? p.message.ts }
+  let whole = view.with("callback_id", first.action_id).with("private_metadata", json(from).to_base64)
+  call open_view(trigger_id: p.trigger_id, view: whole) -> opened: SlackSaid
+  if !opened.ok { fail "Slack did not open the view: {opened.error ?? "?"}" }
+  return "opened"
+}
+
+test "a message begins a turn, in its thread" {
+  run on_message from webhook "/slack" { type: "event_callback", event_id: "Ev1", event: { type: "message", user: "U1", text: "Please buy the desk, $1,200", channel: "C1", ts: "170.1" } }
+  expect begun turn(origin: { provider: "slack", channel: "C1", thread: "170.1" }, text: "Please buy the desk, $1,200")
+}
+
+test "what a bot says begins nothing" {
+  run on_message from webhook "/slack" { type: "event_callback", event_id: "Ev2", event: { type: "message", bot_id: "B1", text: "Approve?", channel: "C1", ts: "170.2" } }
+  expect refused
+}
+
+test "the form is posted once, the button pressed, the agent goes on" {
+  run turn(origin: Origin { provider: "slack", channel: "C1", thread: "170.1" }, text: "Buy the desk, $1,200") as platform
+  given id = "c-1"
+  tool post_form returns { ok: true }
+  task respond calls request_approval(amounts: ["$1,200"]) returns "Approved: I am ordering the desk."
+  tool post_text returns { ok: true }
+  expect called post_form(channel: "C1", thread_ts: "170.1", text: "Approve a spend of $1,200?") 1 time
+  expect waiting
+  run on_press from webhook "/slack" {
+    type: "block_actions", trigger_id: "t1", user: { id: "U1" }, channel: { id: "C1" }, message: { ts: "170.2", thread_ts: "170.1" },
+    actions: [{ action_id: "approve_spend", value: "\{\"mda_correlation_id\": \"c-1\"\}" }], state: { values: {} }
+  }
+  expect result == "resume"
+  expect emitted form_answered(id: "c-1")
+  expect desk.parked == []
+}
+
+test "the answer reaches the agent as the tool's own" {
+  run turn(origin: Origin { provider: "slack", channel: "C1", thread: "170.1" }, text: "Buy the desk, $1,200") as platform
+  given id = "c-1"
+  tool post_form returns { ok: true }
+  task respond calls request_approval(amounts: ["$1,200"]) returns "Declined: the desk is not bought."
+  tool post_text returns { ok: true }
+  signal form_answered(Reply { id: "c-1", answer: Answer { provider: "slack", action: "decline_spend", correlation_id: "c-1", user: "U1" } })
+  expect done
+  expect called post_form 1 time
+  expect called post_text(text: "Declined: the desk is not bought.") 1 time
+}
+
+test "Slack refuses the form: the agent hears of it, and nothing waits" {
+  run turn(origin: Origin { provider: "slack", channel: "C1", thread: "170.1" }, text: "Buy the desk") as platform
+  tool post_form returns { ok: false, error: "invalid_blocks" }
+  task respond calls request_approval(amounts: ["$1,200"]) returns "The form could not be posted."
+  tool post_text returns { ok: true }
+  expect done
+  expect event workflow.failed
+  expect desk.parked == []
+}
+
+test "from elsewhere than Slack there is no form" {
+  run turn(origin: Origin { provider: "studio", channel: "", thread: "" }, text: "Buy the desk") as platform
+  task respond calls request_approval(amounts: ["$1,200"]) returns "Approval forms are available only in Slack."
+  expect done
+  expect !called post_form
+}
+
+test "two forms open: the id says which, and without one nothing runs" {
+  run turn(origin: Origin { provider: "slack", channel: "C1", thread: "170.1" }, text: "Buy the desk and the lamp") as platform
+  given id = ["c-1", "c-2"]
+  tool post_form returns { ok: true }
+  task respond calls request_approval(amounts: ["$1,200", "$80"]) returns "Both are settled."
+  tool post_text returns { ok: true }
+  expect waiting
+  run on_answer(channel: "C1", thread: "170.1", a: Answer { provider: "slack", action: "mda_modal::spend", user: "U1" }) as platform
+  expect result == "nothing"
+  expect said "nothing is resumed"
+  expect desk.parked.len == 2
+  run on_answer(channel: "C1", thread: "170.1", a: Answer { provider: "slack", action: "approve_spend", correlation_id: "c-9", user: "U1" }) as platform
+  expect result == "nothing"
+  run on_answer(channel: "C1", thread: "170.1", a: Answer { provider: "slack", action: "approve_spend", correlation_id: "c-2", user: "U1" }) as platform
+  expect result == "resume"
+  expect desk.parked.len == 1
+  run on_answer(channel: "C1", thread: "170.1", a: Answer { provider: "slack", action: "decline_spend", correlation_id: "c-1", user: "U1" }) as platform
+  expect result == "resume"
+  expect event task.done in respond
+}
+
+test "a button pressed when no form is open begins a fresh turn" {
+  run on_press from webhook "/slack" {
+    type: "block_actions", trigger_id: "t1", user: { id: "U2" }, channel: { id: "C1" }, message: { ts: "170.2", thread_ts: "170.1" },
+    actions: [{ action_id: "approve_spend", value: "\{\"mda_correlation_id\": \"c-1\"\}" }]
+  }
+  expect result == "fresh"
+  expect begun turn(text: "")
+}
+
+test "a message in the thread gives the form up" {
+  given turn("r-1") waiting
+  given desk.parked = [Form { id: "c-1", thread: "C1/170.1", run: "r-1", asked: "Approve a spend of $80?" }]
+  run on_message from webhook "/slack" { type: "event_callback", event_id: "Ev3", event: { type: "message", user: "U1", text: "never mind", channel: "C1", ts: "170.9", thread_ts: "170.1" } }
+  expect cancelled turn("r-1") "instead of answering"
+  expect begun turn(text: "never mind")
+  expect desk.parked == []
+}
+
+test "the next message in the thread knows what was said" {
+  run turn(origin: Origin { provider: "slack", channel: "C1", thread: "170.1" }, text: "Which desk is the cheapest?") as platform
+  task respond returns "The oak one."
+  tool post_text returns { ok: true }
+  expect done
+  run turn(origin: Origin { provider: "slack", channel: "C1", thread: "170.1" }, text: "And the largest?") as platform
+  task respond returns "The steel one."
+  tool post_text returns { ok: true }
+  expect told respond "The oak one."
+}
+
+test "a question posted without waiting: the button begins a turn that can read it" {
+  run turn(origin: Origin { provider: "slack", channel: "C1", thread: "170.1" }, text: "Ask them if they come on Friday") as platform
+  tool post_form returns { ok: true }
+  task respond calls post_question(question: "Do you come on Friday?") returns "I asked."
+  tool post_text returns { ok: true }
+  expect done
+  run turn(origin: Origin { provider: "slack", channel: "C1", thread: "170.1" }, text: "", event: Answer { provider: "slack", action: "yes", value: "Do you come on Friday?", user: "U1" }) as platform
+  task respond calls read_event() returns "They come on Friday."
+  tool post_text returns { ok: true }
+  expect done
+}
+
+test "a button that holds a view opens it, and the agent is told nothing" {
+  run open_modal from webhook "/slack" {
+    type: "block_actions", trigger_id: "t7", user: { id: "U1" }, channel: { id: "C1" }, message: { ts: "170.2", thread_ts: "170.1" },
+    actions: [{ action_id: "mda_modal::approve_spend", value: "\{\"type\": \"modal\", \"title\": \"Approve spend\"\}" }]
+  }
+  tool open_view returns { ok: true }
+  expect called open_view(trigger_id: "t7")
+  expect !begun turn
+}
+
+test "a view that sets private_metadata itself is not opened" {
+  run open_modal from webhook "/slack" {
+    type: "block_actions", trigger_id: "t7", user: { id: "U1" }, channel: { id: "C1" }, message: { ts: "170.2" },
+    actions: [{ action_id: "mda_modal::approve_spend", value: "\{\"private_metadata\": \"mine\"\}" }]
+  }
+  expect failed "private_metadata"
+  expect !called open_view
+}
+
+test "a modal submitted answers the one form that is open" {
+  given desk.parked = [Form { id: "c-1", thread: "C1/170.1", run: "r-1", asked: "Approve a spend of $80?" }]
+  run on_submit from webhook "/slack" {
+    type: "view_submission", user: { id: "U1" },
+    view: { callback_id: "mda_modal::approve_spend", private_metadata: "eyJwcm92aWRlciI6InNsYWNrIiwiY2hhbm5lbCI6IkMxIiwidGhyZWFkIjoiMTcwLjEifQ==", state: { values: { why: { t: { value: "for Bo" } } } } }
+  }
+  expect result == "resume"
+  expect emitted form_answered(id: "c-1")
+}

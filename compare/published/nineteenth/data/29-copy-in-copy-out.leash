@@ -1,0 +1,58 @@
+use roles { owner, clerk }
+
+agent reviewer { provider: openai  url: "http://127.0.0.1:22800/v1"  model: "m"  key: MADE_UP_KEY }
+
+type Record { id: Text, statements: List<Text>, verdict: Text }
+memory witness: Record by id
+
+// Copied in as the task begins, copied back as it ends: `reads` and `remembers`.
+workflow review(id: Text) -> Text {
+  agent: reviewer
+  on fail { retry 1  notify owner "not reviewed"  abort }
+  task check -> r: Record {
+    goal:      "Put these witness statements in order and give a verdict: {witness.statements}"
+    reads:     [witness(id)]
+    remembers: witness(id) { statements: r.statements, verdict: r.verdict }
+    ensure r.verdict.words >= 1
+  }
+  return r.verdict
+}
+
+test "in at the start, back at the end" {
+  given witness("w1") = Record { id: "w1", statements: ["b", "a"], verdict: "" }
+  run review(id: "w1") as owner
+  task check when witness.statements == ["b", "a"] returns Record { id: "w1", statements: ["a", "b"], verdict: "sound" }
+  expect witness.first.statements == ["a", "b"]
+  expect witness.first.verdict == "sound"
+}
+
+test "a task that comes to nothing copies nothing back" {
+  given witness("w1") = Record { id: "w1", statements: ["b", "a"], verdict: "old" }
+  run review(id: "w1") as owner
+  task check returns Record { id: "w1", statements: [], verdict: "" }
+  expect failed
+  expect witness.first.verdict == "old"
+}
+
+// A person's task, and a source outside: by steps of the program's own.
+api registry {
+  url: "https://registry.example/api"
+  tool load(id: Text) -> Record reads get "/records/{id}" "Reads a record."
+  tool save(id: Text, record: Record) -> Text acts put "/records/{id}" "Writes it back."
+}
+
+workflow by_hand(id: Text) -> Text {
+  call load(id: id) -> before: Record
+  ask clerk -> after: Record { label: "Review the statements"  show: before }
+  call save(id: id, record: after) -> saved: Text
+  return after.verdict
+}
+
+test "an outside source: a step before, a step after" {
+  run by_hand(id: "w1") as owner
+  tool load returns Record { id: "w1", statements: ["b"], verdict: "" }
+  tool save returns "ok"
+  answer after with provide Record { id: "w1", statements: ["b"], verdict: "sound" }
+  expect called load then save
+  expect called save(id: "w1")
+}

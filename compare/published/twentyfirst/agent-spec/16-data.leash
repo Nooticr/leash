@@ -1,0 +1,63 @@
+// P16: a value goes from one node to the next by an edge, by its name, and from several nodes into one input: the last one played counts.
+use roles { owner }
+agent w { provider: http  url: "http://127.0.0.1:30100/w" }
+
+type Pair { a: Int, b: Text, unused: Text = "" }
+
+workflow make(n: Int) -> Pair { return Pair { a: n + 1, b: "made {n}", unused: "nobody reads it" } }
+workflow take(amount: Int, note: Text = "no note", unit: Text = "g") -> Text { return "{amount}{unit} {note}" }
+
+/// By edges: `a` goes into `amount`, `b` into `note`, a static value into `unit`, and one output goes nowhere.
+workflow by_edges(n: Int) -> Text {
+  run make(n: n) -> p
+  run take(amount: p.a, note: p.b, unit: "kg") -> t
+  return t
+}
+/// By name: the goal and the checks read what was made before under its name; nothing is connected.
+workflow by_name(topic: Text) -> Text {
+  agent: w
+  on fail { retry 0  notify owner "no"  abort }
+  task write -> text: Text { goal: "Write of {topic}"  ensure text.words >= 1 }
+  task sum_up -> short: Text { goal: "Sum up: {text}"  ensure short.words <= text.words }
+  return short
+}
+/// Two outputs into one input, after a branch; and an input whose output was never made: its default.
+workflow one_of_two(way: Text) -> Text {
+  let note = match way {
+    "first"  => { run make(n: 1) -> x  yield x.b }
+    "second" => { run make(n: 2) -> y  yield y.b }
+    _        => { yield none }
+  }
+  run take(amount: 1, note: note ?? "no note") -> t
+  return t
+}
+/// Three outputs into the input `count` of `add`: at first the start's, then its own, or that of `double`, whichever was played last.
+workflow round_and_round(start: Int = 1) -> List<Int> {
+  stages at most 20 {
+    add(count: Int = start, seen: List<Int> = []) {
+      let next = count + 1
+      if next > 9 { return seen + [next] }
+      if next % 2 == 0 { go to double(count: next, seen: seen + [next]) } else { go to add(count: next, seen: seen + [next]) }
+    }
+    double(count: Int, seen: List<Int>) { go to add(count: count * 2, seen: seen + [count * 2]) }
+  }
+}
+/// A value kept from round to round.
+workflow total(xs: List<Int>) -> Int {
+  let sums = for x in xs { let sum = (previous(sum) ?? 0) + x  yield sum }
+  return sums.last ?? 0
+}
+
+test "by edges" { run by_edges(n: 4) as owner  expect result == "5kg made 4" }
+test "by name" {
+  run by_name(topic: "tea") as owner
+  task write returns "a b c d"
+  task sum_up when text == "a b c d" returns "a b"
+  expect result == "a b"
+  expect told sum_up "Sum up: a b c d"
+}
+test "the first" { run one_of_two(way: "first") as owner  expect result == "1g made 1" }
+test "the second" { run one_of_two(way: "second") as owner  expect result == "1g made 2" }
+test "neither: the default" { run one_of_two(way: "x") as owner  expect result == "1g no note" }
+test "the last one played" { run round_and_round() as owner  expect result == [2, 4, 5, 6, 12, 13] }
+test "kept" { run total(xs: [1, 2, 3]) as owner  expect result == 6 }

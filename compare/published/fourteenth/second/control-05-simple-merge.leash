@@ -1,0 +1,37 @@
+use roles { owner }
+
+type Digger = "bobcat" | "D9"
+
+api site {
+  url: "https://site.example"
+  tool bobcat_excavation() -> Int once post "/bobcat" "Digs with the bobcat, answers cubic metres."
+  tool d9_excavation() -> Int once post "/d9" "Digs with the D9, answers cubic metres."
+  tool bill(m3: Int) -> Text once post "/bills" "Bills the earth moved."
+}
+
+main(by: Digger) -> Text {
+  moved = match by {
+    "bobcat" => { call bobcat_excavation() -> a: Int  yield a }
+    "D9"     => { call d9_excavation() -> b: Int  yield b }
+  }
+  call bill(m3: moved) -> receipt: Text
+  return receipt
+}
+
+test "after the bobcat, the estimate" {
+  run main(by: "bobcat") as owner
+  tool bobcat_excavation returns 12
+  tool bill when m3 == 12 returns "billed 12"
+  expect !called d9_excavation
+  expect called bill 1 times
+  expect result == "billed 12"
+}
+
+test "after the D9, the same estimate" {
+  run main(by: "D9") as owner
+  tool d9_excavation returns 80
+  tool bill when m3 == 80 returns "billed 80"
+  expect !called bobcat_excavation
+  expect called bill 1 times
+  expect result == "billed 80"
+}

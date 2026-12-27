@@ -1,0 +1,59 @@
+use roles { owner }
+agent m { provider: openai  url: MODEL_URL  model: "m"  key: MODEL_KEY }
+
+type One { summary: Text, words: Int, share: Number }
+type Collected { summaries: List<Text>, total: Int, average: Number, longest: Int, shortest: Int, share: Number }
+
+/// The flow applied to each: one input is iterated, one is the same for all.
+workflow summarize(article: Text, tone: Text, weight: Number) -> One {
+  agent: m
+  on fail { retry 1  notify owner "no"  abort }
+  task s -> summary: Text { goal: "Summarise in a {tone} tone: {article}"  ensure summary.words <= 50 }
+  return One { summary, words: article.words, share: weight / 2 }
+}
+fn collected(all: List<One>) -> Collected = Collected {
+  summaries: all.map(o => o.summary),
+  total:     all.map(o => o.words).sum,
+  average:   all.map(o => o.words.to_number).average ?? 0,
+  longest:   all.map(o => o.words).max ?? 0,
+  shortest:  all.map(o => o.words).min ?? 0,
+  share:     all.map(o => o.share).sum
+}
+workflow map_node(articles: List<Text>, weights: List<Number>, tone: Text = "dry") -> Collected {
+  ensure articles.len == weights.len else "{articles.len} articles and {weights.len} weights"
+  let pairs = articles.zip(weights)
+  all = for (article, weight) in pairs { run summarize(article, tone, weight) -> o  yield o }
+  return collected(all)
+}
+workflow parallel_map(articles: List<Text>, weights: List<Number>, tone: Text = "dry") -> Collected {
+  ensure articles.len == weights.len else "{articles.len} articles and {weights.len} weights"
+  let pairs = articles.zip(weights)
+  all = for (article, weight) in pairs parallel 3 { run summarize(article, tone, weight) -> o  yield o }
+  return collected(all)
+}
+test "append, sum, average, max, min" {
+  run map_node(articles: ["a b c", "d e f g", "h"], weights: [1, 2, 0.5]) as owner
+  task s when article == "a b c" returns "first"
+  task s returns "other"
+  expect told s "dry"
+  expect result.summaries == ["first", "other", "other"]
+  expect result.total == 8
+  expect result.average.rounded(2) == 2.67
+  expect result.longest == 4
+  expect result.shortest == 1
+  expect result.share == 1.75
+}
+test "the same side by side, in the order of the list" {
+  run parallel_map(articles: ["a b c", "d e f g", "h"], weights: [1, 2, 0.5]) as owner
+  task s when article == "a b c" returns "first"
+  task s returns "other"
+  expect result.summaries == ["first", "other", "other"]
+}
+test "lists of two lengths" {
+  run map_node(articles: ["a", "b"], weights: [1]) as owner
+  expect failed "2 articles and 1 weights"
+}
+test "an empty list" {
+  run map_node(articles: [], weights: []) as owner
+  expect result.total == 0
+}

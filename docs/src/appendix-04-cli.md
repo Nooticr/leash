@@ -29,7 +29,12 @@ leash: a workflow language for agents
                                        program's snapshots/ (a new or changed one fails and
                                        is written beside as .snap.new); `accept`: write them
                                        for each test that passes, and remove the unused ones
-  leash eval   <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B,C] [--out REPORT.json]
+  leash test   <program> --from RUN.jsonl [--name "..."] [--into FILE]
+                                         write the run of this journal as a test of the program:
+                                         what each agent, tool, judge and person answered, in their
+                                         order, and what came of it. Played before it is printed;
+                                         `--into`: added at the end of that file of the program
+  leash eval   <program> [--eval NAME] [--times N] [--case ID] [--parallel N] [--model MODEL] [--against A,B,C] [--out REPORT.json|.csv]
                                          play the program's `eval` blocks on the real models: each case,
                                          as many times as asked, scored; how often each score held, what
                                          it cost, how long it took. Exits 1 when a score is under its
@@ -77,21 +82,53 @@ leash: a workflow language for agents
                With no program, the one in this directory; with no workflow,
                `main`; with no role, the first that may run it.
   leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
-                --as ROLE [--who NAME] [--value JSON] [--edits JSON]
-                [--always] [--when COND] [--program DIR]
+                --as ROLE [--who NAME] [--value JSON] [--reason TEXT] [--edits JSON]
+                [--always [run]] [--when COND] [--then alike|case|any] [--program DIR]
+                                         `--reason`: with `reject`, why: on record, and what an
+                                         agent hears where the policy says `refused skip`
                                          `--edits`: a queued call approved with these inputs changed
                                          `approve --always`: yes, and from now on calls like it go
-                                         alone (`reject --always`: never), as far as the rule lets
+                                         alone (`reject --always`: never), as far as the rule lets;
+                                         `--always run`: for the rest of this run only
+                                         `--then`: the next piece of work, theirs and begun: another
+                                         of the same question, the next of this run, or the first
+  leash answer <RUN.jsonl> <ask-id> <claim|begin|pass NAME|release|note WORDS|draft JSON
+                |share NAME|suspend|resume> --as ROLE --who NAME [--fresh yes]
+                                         what a person does with a question besides answering it:
+                                         `claim`: nobody else answers it then; `begin`: they are at
+                                         it; `pass`: to somebody; `draft`: half an answer, kept
+                                         with it; `share`: with somebody who helps; `suspend`: its
+                                         time stands still, where it says `suspend up to`;
+                                         `--fresh`: passed on, given back or begun with no draft
   leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
-                                         stop a run: nothing more is done in it, and each
-                                         workflow under way plays its `on cancel`
-  leash status <RUN.jsonl> [program] [--watch yes] [--view tree|lines] [--format text|json]
+  leash cancel <program> --workflow NAME --as ROLE [--reason TEXT] [--runs DIR] [--spawned yes]
+                                         stop a run, or every run of a workflow that has not
+                                         ended: nothing more is done in it, and each workflow
+                                         under way plays its `on cancel`
+  leash pause  <program> [RUN.jsonl] --as ROLE [--reason TEXT] [--workflow NAME] [--runs DIR]
+                                         a run, every run of a workflow, or every run of the program
+                                         does nothing new until it is resumed: what is under way is
+                                         let to finish, and runs that begin wait at their first step.
+                                         With no --as: say what is paused
+  leash resume <program> [RUN.jsonl] --as ROLE [--workflow NAME] [--runs DIR]
+                                         let it go on, each run from where it stopped
+  leash tell   <program> <RUN.jsonl> TEXT --as ROLE [--step NAME] [--by PERSON]
+                                         say something to the agents at work in a run, or to
+                                         the one of a task: read before its next turn, and
+                                         kept in the journal
+  leash runs   [DIR] [--state STATE] [--workflow NAME] [--tag TAG] [--since 7d] [--last 50] [--json yes]
+                                         the runs of a folder (runs/), the last written to first:
+                                         where each stands, what it waits for or why it ended,
+                                         and what it cost
+  leash status <RUN.jsonl> [program] [--watch yes] [--view tree|lines] [--format text|json] [--values yes]
                                          the run; in a terminal, as the tree `leash run`
                                          draws (its program named, or this directory's);
                                          --watch: kept up to date until the run ends;
                                          json: every step's state, attempts, model, tokens,
                                          checks and output, and with its program, the whole
-                                         plan as the run played it (`graph`)
+                                         plan as the run played it (`graph`); --values yes
+                                         with it: what the run was given, and what each step
+                                         gave, whole
   leash audit  <program> <RUN.jsonl> [--verify] [--pubkey HEX] [--format json]
                                          was the whole plan played? And is the journal as the run wrote
                                          it: each line carries the hash of the line before it, and a
@@ -111,6 +148,14 @@ leash: a workflow language for agents
                                          the program's `eval live` blocks: score the sample of finished
                                          runs under DIR that has not been scored yet, with the judge
                                          the eval names (the only model call; kept in a journal of its own)
+  leash trial  <program> [name] [--runs DIR] [--since DATE] [--format json]
+                                         a `trial` gives a share of the runs another agent: what each
+                                         gave, and whether more than chance tells them apart
+                                         (`leash run ... --trial name=agent`: this run, by hand)
+  leash scores <program> [--runs DIR] [--format json]
+                                         what the live scoring found: for each `eval live`, how many
+                                         runs were scored and how often each criterion held. Exits 1
+                                         when one is under its `at least`
   leash costs  <program> [--runs DIR] [--by workflow|step|agent|model|version|tenant|day]
                [--since DATE] [--until DATE] [--format text|json|csv]
                                          what runs spent, across every run in DIR: per group the runs,
@@ -122,10 +167,13 @@ leash: a workflow language for agents
                                          turns, tokens read afresh, written to and read back from the
                                          provider's cache, tokens written, money. --turns: every turn
                                          in the order it was taken
-  leash scores <program> [--runs DIR] [--format json]
-                                         what the live scoring found: for each `eval live`, how many
-                                         runs were scored and how often each criterion held. Exits 1
-                                         when one is under its `at least`
+  leash tune   <program> <task|agent> --limit '2.00 USD' | --plays N [--by AGENT]
+               [--eval TITLE] [--tries 8] [--times N] [--parallel N] [--runs DIR] [--format json]
+                                         other words for a task's `goal` or an agent's `system`, tried
+                                         on half the cases of an eval: right answers as examples, and
+                                         texts AGENT writes from what went wrong. The best
+                                         is played beside today's on the other half; one that does
+                                         better there is a proposal of `leash learn`
   leash learn  <program> [list | show ID | approve ID | reject ID | apply ID]
                [--runs DIR] [--since 30d] [--min 3] [--workflow NAME] [--all-versions yes]
                [--judge AGENT] [--json yes]
@@ -166,17 +214,34 @@ leash: a workflow language for agents
                                          or the one a `new_task` stood for) as workflows/NAME.leash,
                                          for a person to read and keep in the program; never writes
                                          over a file. --workflow picks one when the run made several
+  leash shard  <tenant> <n>               the shard of n that serves the tenant (`serve --shard i/n`)
+  leash mcp    <program> [--runs DIR] [--model MODEL]
+                                         the workflows that say `mcp: yes` as tools of an assistant
+                                         on this machine, which starts this command and speaks to
+                                         it (Model Context Protocol, on its input and output); runs
+                                         are kept in the program's folder, under runs/
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
-               [--transport nats://host:4222] [--max-runs N] [--max-connections 1024]
-               [--drain-timeout 25] [--log text|json] [--metrics token|open|off]
+               [--transport nats://host:4222] [--max-runs N] [--shard i/n] [--max-connections 1024]
+               [--drain-timeout 25] [--log text|json] [--says yes] [--metrics token|open|off]
                [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s [--rate-burst N]]
-               [--tls-cert cert.pem --tls-key key.pem] [--model MODEL]
+               [--tls-cert cert.pem --tls-key key.pem] [--model MODEL] [--view yes]
+               [--trace http://collector:4318 [--trace-words yes] [--trace-events yes] [--service NAME]]
+                                         --view yes: a page at /view to look at the runs and answer
+                                         what they ask, off unless asked for; it calls the
+                                         server's own routes, with LEASH_TOKEN if there is one;
                                          --model: every agent that asks a provider's model on
                                          MODEL, as `leash run --model` says, while it serves;
+                                         --trace: what the runs do, sent to an OpenTelemetry collector
+                                         while they do it; --trace-words yes: with what the models
+                                         and the tools were given and said; --trace-events yes: each
+                                         step's beginning and what happens in it too, as log records;
                                          --tls-cert, --tls-key (or LEASH_TLS_CERT, LEASH_TLS_KEY):
                                          HTTPS, off unless both are given;
                                          --max-runs: runs played at once, shared by the tenants in a
                                          fair queue (a tenant with the least for its weight goes next)
+                                         --shard i/n: this process serves the tenants of shard i of n
+                                         (`leash shard <tenant> n` says which; the default tenant is
+                                         shard 0's); a call for another's is 421
                                          --max-connections: one more is answered 503 + Retry-After;
                                          --keep-alive: seconds a connection waits idle for its next
                                          request (0: one request a connection), at most
@@ -186,7 +251,8 @@ leash: a workflow language for agents
                                          SIGTERM/SIGINT drain: /ready 503, writes 503, what is under way
                                          has --drain-timeout seconds to end, then the process exits
                                          (a run still walking resumes from its journal at the next start);
-                                         --log json: one JSON object a line, each request with its
+                                         --says yes: what the runs `say`, in the log too, with the id
+                                         of each; --log json: one JSON object a line, each request with its
                                          x-request-id; GET /metrics (Prometheus), behind LEASH_TOKEN
                                          unless --metrics open; LEASH_TOKEN_PREVIOUS is let in too
                                          a member of a workspace served alone, on a machine of its own:
@@ -201,13 +267,14 @@ leash: a workflow language for agents
                                          by state, and quota used; `check` holds every profile file
                                          to the declaration. `--tenant ID` on status, audit, answer,
                                          cancel, scores, steps, judges, learn, memory, notes, carried,
-                                         emit, tick, rules, team and versions reads that tenant's folder
+                                         locks, emit, tick, rules, team and versions reads that tenant's folder
   leash history <RUN.jsonl>              the points of a run one can go back to
-  leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME]
+  leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME] [--trace-words yes]
+               [--trace-events yes]
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
                                          or sent to a collector. `leash run --trace URL` sends it
-                                         when the run ends
-  leash fork   <program> <RUN.jsonl> --to NEW.jsonl (--at EVENT | --set STEP=JSON) [--as ROLE]
+                                         when the run ends, `leash serve --trace URL` as its runs go on
+  leash fork   <program> <RUN.jsonl> --to NEW.jsonl [--failed | --before STEP | --at EVENT] [--set STEP=JSON ...] [--instead yes] [--as ROLE]
                                          a new run: this one as it stood after an event, or with a
                                          step's result changed; `leash run --journal NEW.jsonl` plays it on
   leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]
@@ -252,13 +319,25 @@ leash: a workflow language for agents
                                          write a Dockerfile, a .dockerignore and a compose.yaml
                                          beside the program: its image, served in a container
   leash tools lock  <program>            write tools.lock: each MCP tool as its server describes it today
-  leash fetch  [program] [--update yes]  fetch the program's packages from git into .leash/packages and
-                                         write packages.lock (each at its commit, with a sha256 of its
-                                         files); the only command that fetches them. --update yes: look
-                                         each tag and branch up again
+  leash fetch  [program] [--update yes] [--key HOST[:PORT]=VARIABLE ...]
+                                         fetch the program's packages from git, and the documents it
+                                         names by an https:// address (schemas, OpenAPI, .proto, texts),
+                                         into .leash and write packages.lock (each package at its commit,
+                                         each with a sha256); the only command that fetches them.
+                                         --update yes: look each one up again. --key: the variable that
+                                         holds the key of a host, sent to it alone
   leash tools add   <program> <package> --from npm|pypi|crates [--as NAME] [--version V]
                                          a packaged MCP server as a set of tools, its version pinned, every tool listed
+  leash tools add   <program> <document> --from openapi [--as NAME] [--only WHAT,WHAT]
+                                         a service as its OpenAPI document (a file or an address) describes it:
+                                         an `api` with its tools and their types, in a file of the program.
+                                         --only: a tag, a path (/pets), an operation's id, or `GET /pets`
+  leash tools add   <program> <file>.proto [--as NAME] [--only WHAT,WHAT]
+                                         the same for a service that speaks gRPC, from its `.proto`, a file in
+                                         the program's folder
   leash tools check <program>            has a locked tool changed on its server?
+                                         --for WHO, with either: a server that people sign in to
+                                         themselves is asked as this person
   leash schedule <program>               when each scheduled workflow begins next
   leash team   <program> [--runs DIR]    the team's goal, figures, targets and runs
   leash emit   <program> <signal> --as ROLE [--value JSON] [--id ID] [--runs DIR] [--transport URL]
@@ -266,20 +345,58 @@ leash: a workflow language for agents
                                          listens and wakes the runs waiting for it (given a workspace,
                                          in every member that listens; with --transport, published
                                          to the log for members on other machines)
+  leash webhook <program> <path> --body FILE [--event NAME] [--to URL] [--id ID]
+                                         what a `webhook` makes of a call: the line that hears it and
+                                         the signal it says; with --to, the call signed as its
+                                         service would sign it, and sent to a server
   leash tick   <program> [--runs DIR]    begin the runs of signals gathered over their window
                                          (`leash serve` does it by itself)
   leash notes  <program> [workflow] [set NAME JSON | clear [NAME]] [--runs DIR]
                                          what workflows keep between runs: show, edit, clear
   leash carried <program> [queue [state]] [--runs DIR] [--figures]
-                                         work carried to later runs; `queue add JSON [until DATE]`,
+                                         work carried to later runs; `queue add JSON [replacing] [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`;
+                                         on a queue that is `for` people also `queue take|begin|suspend|resume ID`,
+                                         `queue pass|share ID NAME`, `queue note ID WORDS` and
+                                         `queue draft ID JSON`, each with --as ROLE --who NAME (and
+                                         `close` with --evidence JSON);
+                                         `queue drop --where 'size > 10'`: each item that is so;
                                          `--figures`: time to take and close, reopened, overdue, approvals
-  leash locks  <program> [release NAME [KEY]] [--runs DIR]
+  leash signals <program> [NAME | drop NAME [ID]] [--where CONDITION] [--runs DIR] [--json yes]
+                                         the signals that are kept for runs under way that wait for
+                                         one, or have not come to their wait;
+                                         `drop`: taken back, so that none hears them
+  leash worklist <program> [--as ROLE] [--who NAME] [--workflow NAME] [--run RUN.jsonl] [--queue NAME]
+                [--step NAME] [--state offered|taken|suspended] [--where COND] [--limit N]
+                [--sort pressing|priority|due|oldest|newest|FIELD|-FIELD] [--runs DIR] [--json yes]
+                                         what waits for people: the open questions of every run, and
+                                         the items of the queues people work, the most pressing first;
+                                         `--where 'cents > 1000'`, `--sort -cents`: by what it is about
+  leash next   <program> --as ROLE --who NAME [--workflow NAME] [--run RUN.jsonl] [--queue NAME]
+                [--step NAME] [--where COND] [--sort ...] [--begin yes] [--runs DIR] [--json yes]
+                                         the first of them that nobody has, theirs from now on
+  leash away   <program> [NAME [--until DATE | --for 3d] [--cover NAME] [--fresh yes]] [--as ROLE --who NAME]
+                [--runs DIR] [--json yes]
+                                         somebody is away: what they have in hand goes to who stands in for
+                                         them (`--cover`) or back to all it is for, and so does what is put
+                                         to them; with no NAME, who is away now
+  leash back   <program> NAME [--as ROLE --who NAME] [--runs DIR]
+                                         they are there again
+  leash locks  <program> [release NAME [KEY]] [--runs DIR] [--transport URL]
                                          the locks runs hold (`hold`) and wait for, since when; `release`
                                          lets go of one whose run died and will not be played again
   leash once   <program> [tool] [--runs DIR]
                                          what was done once by an input (`once by`), by which run, and
                                          what it answered; `clear TOOL [VALUE]`: the next run does it again
+  leash reuse  <program> [task] [--runs DIR]
+                                         the results tasks keep to be used again (`reuse: 30d`), from which
+                                         run, until when; `clear [TASK]`: the next run asks the agent
+  leash connect <program> <tools> --for WHO [--port 7700] [--runs DIR]
+                                         signs a person in to a service on their own account
+                                         (`account: per person`), in a browser of this machine
+  leash accounts <program> [drop <tools> WHO] [--runs DIR]
+                                         who is signed in to what, since when; `drop` forgets it
+                                         and tells the service
   leash policy show <program>            what each agent may do with each tool: the program's policy and the
                                          `policy for` of each agent, auto / notify / ask / never
   leash memory <program> [list MEMORY | show MEMORY KEY | erase MEMORY KEY] [--runs DIR]
@@ -327,34 +444,48 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 |---|---|
 | `leash new <name>` | a program to start from |
 | `leash check [program]` | what the compiler refuses: every error, as `path:line:column: message` with the line under it (with no program, the one in this directory; given a file of a program, the program it is part of). On a program it accepts, it also warns of each task that can be tried again and is offered a tool that acts and is not `once` ([Done once](ch08-01-declaring.md#done-once-across-attempts-and-across-runs)), and of each `isolated as` loop whose name nothing reads |
+| `leash reuse <program> [task]`, `leash reuse <program> clear [task]` | the results that tasks with `reuse:` keep for later runs: what, from which run, until when |
 | `leash once <program> [tool]`, `leash once <program> clear <tool> [value]` | what tools done `once by` an input have done (the value, the run, the state, the version, the answer); `clear` forgets one value, or every value of the tool, and the next run that asks does it again. The server: `GET /once[/{tool}]`, `DELETE /once/{tool}[/{value}]` |
+| `leash connect <program> <tools> --for WHO [--port 7700]` | signs a person in to a service [on their own account](ch08-06-accounts.md), in a browser of this machine; `http://localhost:7700/connected` is where the service sends them back |
+| `leash accounts <program> [drop <tools> WHO]` | who is signed in to what, since when, allowed what; `drop` forgets it and tells the service. The server: `GET /accounts`, `POST` and `DELETE /accounts/{tools}` |
 | `leash test [program] [--holes fail\|off\|ask]` | plays the tests written in Leash, then says which wrong results each task's checks would let through; `ask` puts them to the program's judges, for real |
 | `leash test [program] [--filter TEXT] [--coverage yes\|json] [--coverage-out FILE] [--coverage-min N]` | `--filter`: only the tests whose name holds the text (repeated, or `a,b`: any of them), and how many were left out. `--coverage`: what of the plan the tests played, workflow by workflow: the steps never played and the branches never taken (an `if` never true or never false, a `match` arm, a loop never entered, a `break` or `continue` never hit, an `on fail`, `on error` or `on cancel` never played, an approval never answered no, a timeout), each at its file and line, and a total percentage ([Which tests, and what they played](ch14-01-tests.md#which-tests-and-what-they-played)). `json`: the report alone on stdout, the tests on stderr; `--coverage-out FILE` writes it to a file; `--coverage-min N` exits 1 under N percent |
+| `leash test <program> --from RUN.jsonl [--name NAME] [--into FILE]` | writes the run of that journal as a `test`: what each agent, tool, judge and person answered, and what came of it. It is played before it is given, and one that does not pass is not kept (exit 1). `--into`: added at the end of that file of the program ([A run that happened, as a test](ch14-01-tests.md#a-run-that-happened-as-a-test)) |
 | `leash test [program] [--snapshots check\|accept]` | `expect snapshot`: each snapshot compared with its file of `snapshots/`; a new or changed one fails the test (with a line-by-line diff) and is written beside as `.snap.new`; `accept` writes the snapshots of every test that passes otherwise and removes the files no test keeps; the last lines say how many were checked, new, changed ([Snapshots](ch14-01-tests.md#snapshots-expect-snapshot)) |
 | `leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, then what each agent is sent, word for word, as the tests play it: the task as the engine words it, the shape it hands in, what it is told after a refusal |
 | `leash plan <program> [--workflow NAME] [--format text\|json]` | the plan, its addresses and its fingerprint; `json`: `{"plan", "workflows": [...]}`, each workflow a tree of steps, each with `addr`, `name`, `kind`, `file`, `line`, what its kind holds (a task's `agent`, `ensure`, `ensures`, `tools`; an ask's `role` and `type`; a call's `tool`; an `if`'s `condition`) and its `children` ([The plan and a run as data](ch04-02-the-plan.md#the-plan-and-a-run-as-data)) |
-| `leash run [program] [workflow] [name=value…]` | plays a workflow; `name=@file` gives the text of a file; `--journal` keeps the run so it can resume, `--background yes` returns at once, `--view tree\|lines` the live tree (the default in a terminal) or one line an event, `--stream yes` the models' answers as they come (`thinking`: their thinking too; one line an event then) |
-| `leash answer <journal> <ask> <answer> --as <role> [--who <name>]` | a person's answer to a waiting question; `--who` names the person, for a policy that separates duties |
+| `leash run [program] [workflow] [name=value…]` | plays a workflow; `name=@file` gives the text of a file, and for a `Secret` `token=SHOP_KEY` names the variable that holds it; a text that could not be a name (`leash run . "Ana Lee"`) goes to the one input of `main`; `--journal` keeps the run so it can resume, `--background yes` returns at once, `--view tree\|lines` the live tree (the default in a terminal) or one line an event, `--stream yes` the models' answers as they come (`thinking`: their thinking too; one line an event then) |
+| `leash worklist <program> --as <role> --who <name>`, `leash next …` | what waits for a person, the most pressing first; the first that nobody has, theirs from now on ([Work given to people](ch11-08-people.md#what-waits-for-me)) |
+| `leash away <program> <name> [--cover <name>]`, `leash back <program> <name>` | somebody is not there: what they have goes on, with whoever stands in or anyone it is for ([Somebody is away](ch11-08-people.md#somebody-is-away)) |
+| `leash answer <journal> <ask> <answer> --as <role> [--who <name>] [--reason <text>]` | a person's answer to a waiting question; `--who` names the person, for a policy that separates duties; `--reason` says why with a `reject` |
 | `leash policy show <program>` | what each agent may do with each tool, and the lines of each `policy for` |
 | `leash cancel <program> <journal> --as <role>` | tells a run to stop; `--reason`, and `--spawned yes` for the runs it began |
-| `leash status <journal> [program] [--format text\|json]` | where a run stands, who is awaited, what it cost; `json`: the same as data, each step played with its `state`, `attempts`, `agent`, `model`, `turns`, tokens, `ms`, `ensures` with their verdicts, `output` (500 characters at most) and open `asks`; with the program, `graph`, the whole plan with each step's state (`done`, `running`, `waiting`, `failed`, `cancelled`, `skipped`, `not played`) |
+| `leash cancel <program> --workflow NAME --as <role>` | the same for every run of a workflow in `--runs` that has not ended |
+| `leash pause <program> [journal] --as <role>` | a run, every run of a workflow (`--workflow NAME`) or of the program does nothing new until it is resumed; `--reason`, `--runs DIR`; with no `--as`, what is paused |
+| `leash resume <program> [journal] --as <role>` | lets it go on, each run from where it was; `--workflow NAME`, `--runs DIR` |
+| `leash tell <program> <journal> TEXT --as <role>` | says something to the agents at work in a run, read before their next turn and kept in the journal; `--step NAME` for one task, `--by PERSON` for who speaks |
+| `leash runs [DIR]` | the runs of a folder (`runs/`), the last written to first; `--state`, `--workflow NAME`, `--tag TAG` (one of the [tags](ch15-03-versions.md#what-a-program-says-it-is) of the program or the workflow), `--since 7d`, `--last 50`, `--json yes` |
+| `leash status <journal> [program] [--format text\|json] [--values yes]` | where a run stands, who is awaited, what it cost; `json`: the same as data, each step played with its `state`, `attempts`, `agent`, `model`, `turns`, tokens, `ms`, `ensures` with their verdicts, `output` (500 characters at most) and open `asks`; with the program, `graph`, the whole plan with each step's state (`done`, `running`, `waiting`, `failed`, `cancelled`, `skipped`, `not played`) |
 | `leash audit <program> <journal> [--verify] [--pubkey HEX] [--format json]` | whether the whole plan was played, and how the journal's chain of hashes stands; exits 1 on the first line edited, removed or added, 2 for a run not ended; `--verify` also exits 1 on a journal not chained, or a signature that does not verify |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs: refused, asked, notified or let through, against what happened; nothing is called |
+| `leash trial <program> [name] [--runs DIR] [--since DATE] [--format json]` | what each agent of a `trial` gave on the runs that drew it, and whether more than chance tells them apart; `leash run ... --trial name=agent` and `leash eval ... --trial name=agent` play the one named |
 | `leash score <program> [--runs DIR] [--eval NAME]` | scores the share of finished runs an `eval live` names, with its judge |
 | `leash costs <program> [--runs DIR] [--by workflow\|step\|agent\|model\|version\|tenant\|day] [--since DATE] [--until DATE] [--format text\|json\|csv]` | what runs spent across every run in DIR: per group the runs, model turns, input, output and cache-read tokens, money (each currency apart) and tool calls, most money first, with a total (read-only; no model) |
 | `leash costs <RUN.jsonl> [--turns yes] [--format text\|json\|csv]` | what one run spent, step by step, the dearest first: turns, tokens read afresh, written to and read back from the provider's cache, tokens written, money; `--turns`: every turn in order |
 | `leash scores <program> [--runs DIR] [--format json]` | what the live scoring found; exits 1 when a score is under its `at least` |
+| `leash tune <program> <task\|agent> --limit "2.00 USD"\|--plays N [--by AGENT] [--eval TITLE] [--tries 8] [--times N] [--parallel N] [--runs DIR] [--format json]` | other words for a task's `goal` or an agent's `system`, tried on half the cases of an eval and judged on the other half; one that does better is a proposal of `leash learn` |
 | `leash learn <program> [list\|show ID\|approve ID\|reject ID\|apply ID] [--runs DIR] [--since 30d] [--min 3] [--judge AGENT]` | what keeps being refused and one proposed change for each group (a computed `ensure`, or a criterion); nothing applies until approved (§9); reads journals, no model unless `--judge` |
 | `leash judges <program> [--runs DIR] [--since 30d] [--max-false-yes 10] [--min 5] [--check yes]` | each judge and criterion against what the owner decided: agreement, false yes, false no; flags a judge that passes what the owner rejects (§9); read-only |
 | `leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]` | per task across finished runs: attempts, first-try pass rate, refusing `ensure`s, judge refusals, escalations, tokens and money per agent, and whether the small model holds it; thresholds `--holds-first-try 80`, `--holds-escalation 10`, `--hand-over-escalation 50`, `--hand-over-first-try 30`, `--min-runs 5` (§9); read-only |
 | `leash trace <journal> [--to URL] [--out FILE]` | the run as OpenTelemetry spans (OTLP/JSON, `gen_ai.*` attributes): printed, written, or sent to a collector; `leash run --trace URL` sends it when the run ends |
 | `leash tenants <program> [list\|show ID\|check] [--runs DIR] [--format json]` | the client businesses a program serves: profile, runs by state, quota used; `check` holds each `tenants/ID.json` to the `tenant` declaration; `token ID` issues a tenant's own token for `leash serve` (shown once), `tokens ID` lists them, `revoke ID --token TOKEN_ID` takes one back and `revoke ID --all` every one. `--tenant ID` on `run`, `status`, `audit`, `emit`, `memory`, `steps`… reads that tenant's folder, `<runs>/tenants/ID` (§8) |
 | `leash history <journal>` | the points a run can go back to: each step that ended, each question, each round |
-| `leash fork <program> <journal> --to NEW --at N` | a new run of the run as it stood after event N, or with `--set STEP=JSON` a step's result changed; played on, it asks only what comes after |
+| `leash fork <program> <journal> --to NEW --before STEP` | a new run of the run as it stood before that step (`--at N`: after event N), with an input or a step's result changed by `--set NAME=JSON`; played on, it asks only what comes after. `--failed`: a failed run goes on, with every step that ended kept and those that failed tried again. `--instead yes`: in the place of the old run, which [ends and puts right what it did after that point](ch15-01-runs.md#the-same-case-again---instead) |
 | `leash serve <program-or-workspace> [--transport URL]` | the HTTP server, which also fires schedules (a workspace: every member, in one process, each with its own folder of runs); `--stream yes` sends the models' answers on the owner's feed as they come |
 | `leash schedule <program>` | when each schedule fires next |
 | `leash team <program>` | the team's goal and figures |
 | `leash emit <program-or-workspace> <signal> --as <role> [--transport URL]` | a signal from outside (with a transport, published to the log for members on other machines) |
+| `leash signals <program> [NAME \| drop NAME [ID]] [--where CONDITION] [--json yes]` | the signals kept for runs under way that wait for one, or have not come to their wait; `drop`: taken back, so that none hears them |
 | `leash new --list` | the examples that are inside `leash`, each with a line on what it is |
 | `leash new <dir> --from <example>` | that example, written into `<dir>` (new, or empty), then the next steps: `cd`, `leash check`, `leash test`, and `cp .env.example .env` when it has one; refused with `--agent` |
 | `leash new --workspace <dir>` | an organization to start from: a workspace of two members that talk by a signal, with their tests |
@@ -368,13 +499,15 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash doc [program] --check` | writes nothing; exits 1 listing each `public` declaration of the program with no `///`, for CI |
 | `leash analyze <program>` | every error at once, then what is legal but probably not meant; `--json yes` for a tool |
 | `leash lsp` | the same, as a language server for an editor |
+| `leash webhook <program> <path> --body FILE [--event NAME] [--id ID] [--to URL]` | what a `webhook` makes of a call: the line that hears it, the signal, what begins; with `--to`, signs the body and sends it to a server ([What another service says](ch15-02-serving.md#what-another-service-says-webhook)) |
+| `leash mcp <program> [--runs DIR] [--model MODEL]` | the workflows that say `mcp: yes` as the tools of an assistant on this machine, which starts the command ([On your own machine](ch15-02-serving.md#on-your-own-machine-leash-mcp)) |
 | `leash dap` | a step debugger for an editor (Debug Adapter Protocol): a test played with its script, or a run on its models, stopped at breakpoints, stepped through, its values read where it stands ([Debugging](ch14-03-debugging.md)) |
 | `leash repl [program]` | Leash a line at a time: each expression printed with its value and its type, `let` and declarations (`fn`, `type`, `enum`) kept for the lines after; the program's declarations are there; `:type`, `:list`, `:load`, `:reset`, `:quit`. Nothing reaches a model, a tool or a person |
 | `leash doctor <program>` | the keys and addresses this machine must hold, and the model servers it needs |
 | `leash models` | the models a program can name: `hub::text::qwen_0_5b`, … |
 | `leash prepare <program>` | builds the servers of its models and fetches the models, ahead of the first run |
 | `leash tools lock <program>` | writes `tools.lock`: each MCP tool as its server describes it today |
-| `leash tools check <program>` | whether a locked tool has changed on its server |
+| `leash tools check <program>` | whether a locked tool has changed on its server; `--for u-7`, for this and `lock`: a server that people [sign in to themselves](ch08-06-accounts.md) is asked as this person |
 | `leash docker <program>` | writes a `Dockerfile`, a `.dockerignore` and a `compose.yaml` beside the program |
 | `leash deploy <dir> --target compose\|kubernetes` | writes a Dockerfile and compose or Kubernetes files from `deploy.toml`; `--check yes` holds it to the programs first |
 
@@ -407,7 +540,8 @@ warning[open-door]: `/desk` is open to anyone and has no `limit`: nothing bounds
 
 It finds what is declared and never used, inputs and `let`s nothing reads,
 conditions that are always the same, a key pasted into the program or sent
-over plain http, an open endpoint with no limit, and workflows no test
+over plain http, an open endpoint with no limit or whose callers' text reaches a tool that acts
+(`open-input`), a goal that shows a part of a text the agent then reads whole (`shown-whole`), a script in a page that no browser will run, and workflows no test
 plays. `--json yes` gives the same to a tool, and `--deny warnings` fails a
 build on them.
 

@@ -25,6 +25,7 @@ const TIMEOUT: u8 = 6;
 const RECEIVED: u8 = 7;
 const ON_ERROR: u8 = 8;
 const ON_CANCEL: u8 = 9;
+const HANDED: u8 = 10;
 
 fn key<T>(node: &T, what: u8) -> Key {
     (node as *const T as usize, what)
@@ -119,15 +120,15 @@ pub fn at_least((covered, total): (usize, usize), min: u32) -> bool {
 pub fn of(file: &File, files: &[String], reports: &[TestReport]) -> Coverage {
     let mut covered: HashSet<Key> = HashSet::new();
     let mut ran: HashSet<String> = HashSet::new();
-    for r in reports {
-        let ix = Index::of(&r.journal);
+    for run in reports.iter().flat_map(|r| runs(&r.journal)) {
+        let ix = Index::of(run);
         let mut m = Marker {
             file,
             ix: &ix,
             covered: &mut covered,
             ran: &mut ran,
         };
-        m.roots(&r.journal);
+        m.roots(run);
     }
     let workflows = file
         .workflows
@@ -163,6 +164,14 @@ pub fn of(file: &File, files: &[String], reports: &[TestReport]) -> Coverage {
         })
         .collect();
     Coverage { workflows, files }
+}
+
+/// The journals of a test's runs, one after the other: each begins with its
+/// `run.started`, and its addresses are those of its own workflow.
+fn runs(events: &[Value]) -> impl Iterator<Item = &[Value]> {
+    events
+        .chunk_by(|_, next| next["kind"] != "run.started")
+        .filter(|run| !run.is_empty())
 }
 
 /// An address with the items of loops taken out: `1.3[2].1` is `1.3.1`.
@@ -211,6 +220,14 @@ impl Index {
             let seq = ev["data"]["seq"].as_u64().unwrap_or(0);
             let at = (addr.clone(), seq);
             match kind.as_str() {
+                "race.won" => {
+                    let k = ev["data"]["won"].to_string();
+                    ix.taken.entry(at).or_default().insert(k);
+                }
+                "branch.begun" => {
+                    let k = ev["data"]["branch"].to_string();
+                    ix.taken.entry(at).or_default().insert(k);
+                }
                 "branch.taken" => {
                     let t = ev["data"]["taken"].as_str().unwrap_or("").to_string();
                     ix.taken.entry(at).or_default().insert(t);
@@ -218,7 +235,11 @@ impl Index {
                 "loop.expanded" if ev["data"]["count"].as_u64().unwrap_or(0) > 0 => {
                     ix.entered.insert(at);
                 }
-                "repeat.round" => {
+                "stage.begun" => {
+                    let stage = ev["data"]["stage"].as_str().unwrap_or("").to_string();
+                    ix.taken.entry(at).or_default().insert(stage);
+                }
+                "repeat.round" | "listen.round" => {
                     ix.entered.insert(at);
                 }
                 "loop.broke" => {
@@ -323,10 +344,12 @@ impl<'a> Marker<'a> {
                 Step::Task(t) => {
                     let a = num(t.num);
                     self.mark(key(t, STEP), self.ix.at.contains(&a));
+                    self.steps(&t.needs, addr, entered, looped);
                     let failed = ["task.attempt_failed", "task.failed", "task.escalated"]
                         .iter()
                         .any(|k| self.ix.has(&a, k));
                     self.mark(key(t, FAILED), failed);
+                    self.mark(key(t, HANDED), self.ix.has(&a, "task.handed"));
                 }
                 Step::Ask(k) => {
                     let a = num(k.num);
@@ -357,7 +380,14 @@ impl<'a> Marker<'a> {
                 Step::Wait(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
                 Step::Emit(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
                 Step::Post(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
+                Step::Stop(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
                 Step::Keep(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
+                Step::WaitHeld(w) => {
+                    let a = num(w.num);
+                    self.mark(key(&**w, STEP), self.ix.at.contains(&a));
+                    self.mark(key(&**w, RECEIVED), self.ix.has(&a, "until.held"));
+                    self.mark(key(&**w, TIMEOUT), self.ix.has(&a, "until.timeout"));
+                }
                 Step::WaitSignal(w) => {
                     let a = num(w.num);
                     self.mark(key(w, STEP), self.ix.at.contains(&a));
@@ -378,10 +408,16 @@ impl<'a> Marker<'a> {
                     self.steps(&w.look, addr, entered && here, looped);
                 }
                 Step::Seq(list) => self.steps(list, addr, entered, looped),
+                Step::Undo(u) => {
+                    let a = num(u.num);
+                    self.mark(key(u, STEP), self.ix.at.contains(&a));
+                    let played = self.ix.has(&a, "undo.done") || self.ix.has(&a, "undo.failed");
+                    self.steps(&u.steps, addr, entered && played, looped);
+                }
                 Step::Hold(h) => {
                     let a = num(h.num);
                     let (had, late) = (
-                        self.ix.has(&a, "lock.taken"),
+                        self.ix.has(&a, "lock.taken") || self.ix.has(&a, "together.kept"),
                         self.ix.has(&a, "lock.timeout"),
                     );
                     self.mark(key(h, STEP), had);
@@ -391,8 +427,39 @@ impl<'a> Marker<'a> {
                         self.steps(els, addr, entered && late, looped);
                     }
                 }
-                Step::Uuid(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
+                Step::Made(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
                 Step::Parallel(list, _) => self.steps(list, addr, entered, looped),
+                Step::Branches(b) => {
+                    let begun = self.ix.taken.get(&(addr.to_string(), b.seq as u64));
+                    for (k, one) in b.list.iter().enumerate() {
+                        let begun = begun.is_some_and(|w| w.contains(&k.to_string()));
+                        let maybe = one.maybe && one.waits();
+                        if maybe {
+                            self.mark(key(&one.steps, THEN), begun);
+                        }
+                        let inside = entered && (begun || !maybe);
+                        self.steps(&one.steps, addr, inside, looped);
+                    }
+                }
+                Step::Race(r) => {
+                    let won = self.ix.taken.get(&(addr.to_string(), r.seq as u64));
+                    for (k, way) in r.ways.iter().enumerate() {
+                        let won = won.is_some_and(|w| w.contains(&k.to_string()));
+                        self.mark(key(way, THEN), won);
+                        self.steps(way, addr, entered, looped);
+                    }
+                }
+                Step::Listen(l) => {
+                    for ear in &l.ears {
+                        let came = |w: &crate::ast::WaitSignal| {
+                            let a = format!("{addr}.{}", w.num);
+                            self.ix.has(&a, "signal.received")
+                        };
+                        let came = ear.wait().is_some_and(came);
+                        let looped = Some((l.seq as u64, false));
+                        self.steps(&ear.steps, addr, entered && came, looped);
+                    }
+                }
                 Step::If(i) => {
                     let taken = self.ix.taken.get(&(addr.to_string(), i.seq as u64));
                     let then = taken.is_some_and(|t| t.contains("then"));
@@ -434,7 +501,20 @@ impl<'a> Marker<'a> {
                     };
                     self.mark(key(s, STEP), entered && hit);
                 }
-                Step::Let(..) | Step::Fail(..) | Step::Return(..) | Step::Yield(..) => {}
+                Step::Stages(g) => {
+                    let went = self.ix.taken.get(&(addr.to_string(), g.seq as u64));
+                    for s in &g.list {
+                        let begun = went.is_some_and(|w| w.contains(&s.name));
+                        self.mark(key(&s.steps, THEN), begun);
+                        self.steps(&s.steps, addr, entered && begun, None);
+                    }
+                }
+                Step::Go(_)
+                | Step::Noted(_)
+                | Step::Let(..)
+                | Step::Fail(..)
+                | Step::Return(..)
+                | Step::Yield(..) => {}
             }
         }
     }
@@ -518,6 +598,7 @@ impl<'a> Lister<'a, '_> {
         for s in list {
             match s {
                 Step::Task(t) => {
+                    self.steps(&t.needs, policy, in_loop);
                     self.push(key(t, STEP), false, format!("task `{}`", t.name), t.line);
                     let agent = match &t.by {
                         Some(r) if !r.handed => Some(r.name.clone()),
@@ -527,6 +608,14 @@ impl<'a> Lister<'a, '_> {
                     let handled = t.on_fail.is_some()
                         || policy.on_fail
                         || agent.is_some_and(|a| self.agent_has_policy(&a));
+                    if t.hands.is_some() {
+                        self.push(
+                            key(t, HANDED),
+                            true,
+                            format!("task `{}` going to another agent", t.name),
+                            t.line,
+                        );
+                    }
                     if handled {
                         self.push(
                             key(t, FAILED),
@@ -586,7 +675,7 @@ impl<'a> Lister<'a, '_> {
                 Step::Call(c) => {
                     self.push(key(c, STEP), false, format!("call `{}`", c.tool), c.line)
                 }
-                Step::Say(x) => self.push(key(x, STEP), false, "say".into(), x.line),
+                Step::Say(x) => self.push(key(x, STEP), false, x.word().into(), x.line),
                 Step::Wait(x) => self.push(key(x, STEP), false, format!("wait {}", x.time), x.line),
                 Step::Emit(x) => {
                     self.push(key(x, STEP), false, format!("emit `{}`", x.signal), x.line)
@@ -595,11 +684,25 @@ impl<'a> Lister<'a, '_> {
                     self.push(key(x, STEP), false, format!("post `{}`", x.metric), x.line)
                 }
                 Step::Keep(x) => self.push(key(x, STEP), false, x.label(), x.line),
+                Step::Stop(x) => self.push(key(x, STEP), false, format!("`{}`", x.said()), x.line),
+                Step::WaitHeld(w) => {
+                    let of = match w.connect {
+                        Some(_) => format!("`{}`", w.cond_src),
+                        None => format!("wait until `{}`", w.cond_src),
+                    };
+                    self.push(key(&**w, STEP), false, of.clone(), w.line);
+                    let held = format!("{of}: it never held");
+                    self.push(key(&**w, RECEIVED), true, held, w.line);
+                    if !w.open {
+                        let late = format!("{of}: its timeout {} never came", w.timeout);
+                        self.push(key(&**w, TIMEOUT), true, late, w.line);
+                    }
+                }
                 Step::WaitSignal(w) => {
                     self.push(
                         key(w, STEP),
                         false,
-                        format!("wait for signal `{}`", w.signal),
+                        format!("wait for signal `{}`", w.signals()),
                         w.line,
                     );
                     self.push(
@@ -608,6 +711,9 @@ impl<'a> Lister<'a, '_> {
                         format!("wait for signal `{}`: no signal ever came", w.signal),
                         w.line,
                     );
+                    if w.open {
+                        continue;
+                    }
                     self.push(
                         key(w, TIMEOUT),
                         true,
@@ -628,8 +734,40 @@ impl<'a> Lister<'a, '_> {
                     self.steps(&w.look, policy, in_loop);
                 }
                 Step::Seq(list) | Step::Parallel(list, _) => self.steps(list, policy, in_loop),
+                Step::Branches(b) => {
+                    for one in &b.list {
+                        if one.maybe && one.waits() {
+                            let head = one.head(&b.list);
+                            self.push(
+                                key(&one.steps, THEN),
+                                true,
+                                format!("the branch `{head}` of this `parallel`: it was always left out"),
+                                one.line,
+                            );
+                        }
+                        self.steps(&one.steps, policy, in_loop);
+                    }
+                }
+                Step::Race(r) => {
+                    for (k, way) in r.ways.iter().enumerate() {
+                        let what = match (&r.limit, k) {
+                            (Some(_), 0) => "its steps, done within their time".to_string(),
+                            (Some(t), _) => format!("`within {t}`: its time never ran out"),
+                            _ => format!("way {} of this `race`: it never came in first", k + 1),
+                        };
+                        self.push(key(way, THEN), true, what, r.lines[k]);
+                        self.steps(way, policy, in_loop);
+                    }
+                }
+                Step::Undo(u) => {
+                    self.push(key(u, STEP), false, "undo".to_string(), u.line);
+                    self.steps(&u.steps, policy, in_loop);
+                }
                 Step::Hold(h) => {
-                    let what = format!("hold `{}`", h.names());
+                    let what = match h.whole {
+                        true => h.called(),
+                        false => format!("hold `{}`", h.names()),
+                    };
                     self.push(key(h, STEP), false, what.clone(), h.line);
                     self.steps(&h.steps, policy, in_loop);
                     if let Some(els) = &h.els {
@@ -642,7 +780,7 @@ impl<'a> Lister<'a, '_> {
                         self.steps(els, policy, in_loop);
                     }
                 }
-                Step::Uuid(u) => {
+                Step::Made(u) => {
                     self.push(key(u, STEP), false, format!("let `{}`", u.name), u.line)
                 }
                 Step::If(i) => {
@@ -692,15 +830,31 @@ impl<'a> Lister<'a, '_> {
                     self.steps(&i.els, policy, in_loop);
                 }
                 Step::For(f) => {
-                    self.push(
-                        key(f, BODY),
-                        true,
-                        format!("`for {} in ...`: never had an item", f.var),
-                        f.line,
-                    );
-                    self.steps(&f.steps, policy, true);
+                    let mut policy = policy.clone();
+                    policy.on_fail |= f.again.is_some();
+                    if f.again.is_none() {
+                        self.push(
+                            key(f, BODY),
+                            true,
+                            format!("`for {} in ...`: never had an item", f.var),
+                            f.line,
+                        );
+                    }
+                    self.steps(&f.steps, &policy, true);
                 }
                 Step::Repeat(r) => self.steps(&r.steps, policy, true),
+                Step::Listen(l) => {
+                    for ear in &l.ears {
+                        self.steps(&ear.steps, policy, true);
+                    }
+                }
+                Step::Stages(g) => {
+                    for s in &g.list {
+                        let what = format!("stage `{}`: the run never went there", s.name);
+                        self.push(key(&s.steps, THEN), true, what, s.line);
+                        self.steps(&s.steps, policy, false);
+                    }
+                }
                 Step::Ensure(en, line, _, _) => {
                     self.push(key(s, STEP), false, format!("ensure {}", en.src()), *line)
                 }
@@ -712,6 +866,8 @@ impl<'a> Lister<'a, '_> {
                 }
                 Step::Break(_)
                 | Step::Continue(_)
+                | Step::Go(_)
+                | Step::Noted(_)
                 | Step::Let(..)
                 | Step::Fail(..)
                 | Step::Return(..)

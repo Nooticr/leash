@@ -1,0 +1,29 @@
+// Pattern 2, Role-Based Distribution: "Approve Travel Requisition must be executed by a Manager"; and several roles.
+use roles { mechanic, manager, partner }
+type Staff { name: Text, role: Text, can: List<Text>, years: Int, under: Text? }
+import "staff.json" as staff: List<Staff>
+people: staff
+
+workflow travel(who: Text, to: Text) -> Text {
+  access { run: [mechanic] }
+  ask manager -> ok: Bool { label: "Approve the travel requisition?"  show: "{who} to {to}" }
+  ask manager, partner -> booked: Text { label: "Which card pays?" }
+  return "{ok} by {work(ok).who}, {booked} by {work(booked).who} ({work(booked).role})"
+}
+
+test "any manager, and no mechanic" {
+  run travel(who: "fred", to: "Crewe") as mechanic who fred
+  answer ok with provide true as mechanic who gil refused "manager"
+  answer ok with provide true as manager who gil refused
+  answer ok with provide true as manager who nia
+  answer booked with provide "gold" as mechanic who gil refused
+  answer booked with provide "gold" as partner who zoe
+  expect result == "true by nia, gold by zoe (partner)"
+}
+
+test "or the other manager" {
+  run travel(who: "fred", to: "Crewe") as mechanic who fred
+  answer ok with provide false as manager who mo
+  answer booked with provide "gold" as manager who mo
+  expect result == "false by mo, gold by mo (manager)"
+}

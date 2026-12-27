@@ -7,6 +7,9 @@ A fenced block in docs/src/**/*.md is checked by its info string:
     ```leash,fails      a whole program the compiler must refuse; the block
                         that follows it, ```text, holds the refusal as printed
     ```leash,fragment   part of a program, shown for its shape: not checked
+    ```leash,with=a.json  a whole program that reads a file beside it, which
+                        the nearest block above it that is no program and
+                        no output holds
 
     python3 docs/check-listings.py [LEASH] [FILE.md ...]
 """
@@ -42,6 +45,10 @@ for f in files:
         checked += 1
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "main.leash").write_text(body + "\n")
+            for beside in (x[5:] for x in kind if x.startswith("with=")):
+                # The nearest block above that is no program and no output.
+                held = next(b for b in reversed(bs[:k]) if b[0].split(",")[0] not in ("leash", "text", "bash"))
+                (Path(d) / beside).write_text(held[2] + "\n")
             r = subprocess.run([leash, "check", d], capture_output=True, text=True)
         said = (r.stdout + r.stderr).replace(d + "/", "").replace(d, ".")
         where = f"{f.relative_to(ROOT)}:{line}"
@@ -53,8 +60,9 @@ for f in files:
             if not nxt or nxt[0] != "text":
                 bad += 1; print(f"{where}: a `fails` listing needs the refusal in a ```text block after it")
                 continue
-            first = next((l for l in nxt[2].split("\n") if l.strip()), "")
-            if first.strip() not in said:
+            # Every line the book shows is one the compiler said; `…` leaves some out.
+            shown = [l.strip() for l in nxt[2].split("\n") if l.strip() not in ("", "…", "...")]
+            if not shown or any(l not in said for l in shown):
                 bad += 1; print(f"{where}: the compiler says\n{said.strip()}\n  but the book shows\n{nxt[2].strip()}")
         elif r.returncode != 0:
             bad += 1; print(f"{where}: refused by the compiler (mark it ```leash,fragment if it is a part):\n{said.strip()}")

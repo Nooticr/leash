@@ -8,8 +8,9 @@ which the owner approves before it is sent.
 ## Roles: `use roles`
 
 A **role** is a kind of person the program knows: `owner`, `admin`,
-`clerk`. People are told, asked and allowed things by role, never by name,
-so the program does not change when a person does.
+`clerk`. The file names roles and no person, so the program does not change when a
+person does. Where one person is meant, whoever has the case, a question is for the name the
+run holds: [Work given to people](ch11-08-people.md) is about that.
 
 ```leash,fragment
 use roles { <role>, ... }
@@ -54,8 +55,9 @@ access {
   that may run it, unless `--as ROLE` says who. With no `access`, that is
   the first role of `use roles { ... }`, as written.
 - `watch`: who may follow it (its status, its feed on the server).
-- `decide`: who answers its questions, and who is told when something is
-  notified.
+- `decide`: who answers what a policy or a failure asks where neither names a role
+  (`autonomy: ask`), who is told when something is notified, and who may speak to its agents. An
+  `ask` step names the role it asks itself, which need not be one of these.
 
 A nested workflow may narrow its parent's access, never widen it, and a
 workflow that runs another cannot be started by a role the other does not
@@ -114,7 +116,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:3:3: a label is plain text: it cannot hold `{...}` (put values in `goal` or `show`)
+main.leash:3:3: a label is plain text, the same in every run: it cannot hold `{...}`. What differs goes in `show:` (or in the `goal` of a task)
        3 |   ask owner -> ok: Approval { label: "Send to {name}?" }
          |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
@@ -191,7 +193,7 @@ The form of the command:
 
 ```leash,fragment
 leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
-             --as <ROLE> [--who <NAME>] [--value <JSON>] [--always] [--when <COND>]
+             --as <ROLE> [--who <NAME>] [--value <JSON>] [--reason <TEXT>] [--always] [--when <COND>]
 ```
 
 `--who` names the person, for a policy that must tell two people of one role
@@ -202,9 +204,13 @@ by itself once it is answered. In a terminal, `leash run` without `--view
 lines` draws the run as a tree and lets you answer its questions right
 there.
 
-A `reject` ends the step failed, and with it the run, unless an `on fail`
-says otherwise ([Failures](ch10-00-failures.md)): nothing after the
-question is played.
+A `reject` ends the step failed, and with it the run: nothing after the
+question is played. An `on fail` is for the work of agents and does not take a
+person's no for a failure of theirs. Who is to hear of it is told by a hook,
+`on error { notify owner "{failure_reason}" }`
+([Hooks](ch10-01-on-fail.md#hooks)), and a run that goes on without the answer asks for one that may be missing, below, or
+asks in a workflow of its own: `run review(id) -> ok { on fail { skip } }`. `--reason "too early"` says why, and is in the journal and in the
+failure.
 
 ## Questions with other answers
 
@@ -245,13 +251,13 @@ leash run . --journal run.jsonl --view lines
 
 ```text
 -- waiting for a human
-   1.1  owner: How should the welcome note sound?  [provide]
+   1.1  owner: How should the welcome note sound?  [provide | reject]
 recorded: owner answered `provide` to 1.1. Run again with the same journal to continue.
 -- resuming: 4 event(s) already in the journal
 #5    1.1           wanted           output.rejected     Changes.tone: expected a Tone, one of "warm", "formal", got loud
 #6    1.1           wanted           ask.waiting         owner: How should the welcome note sound?  [provide]
 -- waiting for a human
-   1.1  owner: How should the welcome note sound?  [provide]
+   1.1  owner: How should the welcome note sound?  [provide | reject]
 ```
 
 In a second run, the owner gives a right value, the run goes on to the
@@ -268,7 +274,7 @@ leash run . --journal run.jsonl --view lines
 
 ```text
 -- waiting for a human
-   1.1  owner: How should the welcome note sound?  [provide]
+   1.1  owner: How should the welcome note sound?  [provide | reject]
 recorded: owner answered `provide` to 1.1. Run again with the same journal to continue.
 -- resuming: 4 event(s) already in the journal
 #5    1.1           wanted           ask.done            
@@ -281,12 +287,45 @@ recorded: owner answered `reject` to 1.2. Run again with the same journal to con
 #9    1             main             workflow.failed     main/ok: rejected by owner
 #10   1             main             run.failed          main/ok: rejected by owner
 -- failed: main/ok: rejected by owner
+   at main.leash:14, in main/ok
 ```
 
 A question whose answer is a choice type (`ask owner -> kind: Kind { ... }`)
 is how a person sorts what a model could not. With `teaches: <task>`, what
 the person says is also kept as an example for that task to learn from
 ([Best of N, lessons and learning](ch06-04-learning.md)).
+
+### What an answer must be
+
+A type says a number; `ensure` says which:
+
+*Listing 9-4b: nights that are free (main.leash)*
+
+```leash
+use roles { customer }
+
+main(left: Int = 6) -> Text {
+  access { run: [customer]  decide: [customer] }
+  ask customer -> nights: Int {
+    label: "How many nights?"
+    ensure nights >= 1 && nights <= left else "Between 1 and {left}: that is what is free"
+  }
+  ask customer -> phone: Text? { label: "A number to reach you?" }
+  return "{nights} night(s), {phone ?? "no number"}"
+}
+
+test "nine nights are not free, and no number is given" {
+  run main() as customer
+  answer nights with provide 9
+  answer nights with provide 3
+  answer phone with reject
+  expect result == "3 night(s), no number"
+}
+```
+
+The words after `else` are shown with the question. An answer that does not hold is asked
+for again, with those words. A question that gives a `T?` may be declined: it is `none`, and
+the run goes on.
 
 ## When nobody answers: `timeout`
 
@@ -329,6 +368,8 @@ test "nobody answers" {
 - `timeout 48h then notify admin "..."`: after 48 hours, the admins are told
   once, and the question stays open.
 - `timeout 2d then abort`: after two days the run stops, failed.
+- `timeout 2d then skip`: after two days the run goes on without an answer. The question has to give a `T?`, which is then `none`, and
+  nobody can answer it any more. `timeout 2d then notify admin "..." skip` tells somebody first.
 
 A duration is a number and a unit: `30s`, `10m`, `48h`, `3d`. In a test,
 `later 49h` moves the run's clock on, as if the time had passed, and
@@ -347,29 +388,30 @@ ok    nobody answers  (5 events)
 ## Telling someone: `notify`
 
 `notify <role> "<message>"` tells the people of a role, and does not wait
-for them. The message may read any value of the workflow. It is an *action*,
-written where something happens: after a `timeout ... then`, in an `on fail`,
-or in a hook such as `after workflow { notify owner "Finished" }`. It is not
-a step on its own:
+for them. The message may read any value of the workflow. It is a step, and
+also an *action*, written where something happens: after a `timeout ... then`,
+in an `on fail`, or in a hook such as `after workflow { notify owner
+"Finished" }`:
 
-*Listing 9-6: `notify` written as a step*
+*Listing 9-6: telling the owner, and going on*
 
-```leash,fails
+```leash
 use roles { owner }
-main {
-  notify owner "Done"
+
+main(order: Text = "A-17") {
+  notify owner "Order {order} is on its way"
+  return order
+}
+
+test "the owner is told" {
+  run main() as owner
+  expect notified owner "A-17 is on its way"
+  expect result == "A-17"
 }
 ```
 
-```text
-main.leash:3:3: `notify` is no step, but an action of a hook or an `on fail`: `say` tells whoever follows the run, `ask` asks a person
-       3 |   notify owner "Done"
-         |   ^^^^^^
-not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
-1 error(s): nothing was run
-```
-
-A step that speaks is `say`, a line for whoever follows the run, or `ask`.
+`say` is for whoever follows the run, `notify` for the people of a role, and
+`ask` waits for their answer.
 A notification is an event of the run, `notify.sent`, on the journal and on
 the server's feed, where the application that serves the people of a role
 picks it up.
@@ -406,10 +448,10 @@ is one of three: `retry` (one more attempt), `provide` (the person writes
 the note, held to the same `ensure`s) or `abort`. [`on fail`](ch10-01-on-fail.md)
 covers it in full.
 
-## A whole workflow or task held: `autonomy`
+## A task, or every task of a workflow, held: `autonomy`
 
-`ask` puts one question at one place. `autonomy` holds a whole workflow, or
-a task, and is written as a setting:
+`ask` puts one question at one place. `autonomy` is a setting. On a task it
+holds that task; on a workflow, each of its tasks:
 
 ```leash,fragment
 autonomy: auto | notify | ask
@@ -420,6 +462,12 @@ autonomy: auto | notify | ask
 | `auto` | runs and goes on |
 | `notify` | runs, goes on, and tells those who decide |
 | `ask` | waits for a person's approval before running |
+
+It speaks of the work of agents. A `call` the program makes itself is no task,
+and goes out as it is written, `autonomy: ask` or not: `leash check` warns of
+one that acts and that nobody was asked about. To hold it, put an `ask` before
+it, or say `approve tool_call shop.refund by clerk` in the policy
+([Approvals](ch09-02-approvals.md)).
 
 `notify` and `ask` need someone to tell or ask, so the compiler refuses them
 with no `decide` role in force:
@@ -468,8 +516,8 @@ say "{sent.len} repl(ies) sent three days ago; {lost.len} left for a person"
 
 Each question waits for the owner, with a reminder after two days. The
 `wait 3d` that follows parks the run: the moment it ends is written to the
-journal, the run says `waiting`, and nothing sleeps. `leash serve` looks at
-its waiting runs every thirty seconds and takes each up when its moment has
+journal, the run says `waiting`, and nothing sleeps. `leash serve` takes each
+waiting run up when its moment has
 come; `leash run --journal` does it by hand; a restart of the machine
 changes nothing. Its tests, run on a copy:
 

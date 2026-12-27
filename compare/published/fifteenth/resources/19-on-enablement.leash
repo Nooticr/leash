@@ -1,0 +1,35 @@
+use roles { depot, paperboy }
+
+type Staff { name: Text, role: Text }
+import "round.json" as staff: List<Staff>
+people: staff
+
+// Pattern 19: Delivery Round is put to a paper boy when the papers are there, and not before
+workflow morning(street: Text) -> Text {
+  access { run: [depot] }
+  ask depot -> papers: Int { label: "Papers in?"  show: street }
+  let who = in_turn(["kid", "lad"])
+  ask paperboy(who) -> done: Text { label: "Delivery round"  show: "{papers} for {street}" }
+  return "{done} by {work(done).who}"
+}
+
+workflow load() -> Text {
+  access { run: [depot] }
+  let w = worked(["kid", "lad"])
+  return w.map(p => "{p.who} {p.open}").join(", ")
+}
+
+test "nothing before the papers, and at once after" {
+  run morning(street: "High St") as depot who dep
+  expect !event turn.given
+  run load() as depot who dep
+  expect result == "kid 0, lad 0"
+}
+
+test "at once after" {
+  run morning(street: "High St") as depot who dep
+  answer papers with provide 40 as depot who dep
+  expect waiting
+  run load() as depot who dep
+  expect result == "kid 1, lad 0"
+}

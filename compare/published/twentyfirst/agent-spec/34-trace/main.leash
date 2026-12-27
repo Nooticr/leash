@@ -1,0 +1,31 @@
+// One run with a flow, an agent, a model's generation, a tool, a swarm, a manager with a worker, a person's yes, a failure that is caught.
+use roles { owner }
+program round.trace { version: "1.0.0" }
+
+api shop { url: "http://127.0.0.1:30201/api"
+  tool square(x: Int) -> Int reads get "/square/{x}" "Squares."
+  tool denied(id: Text) -> Text reads get "/denied/{id}" "401."
+  tool pay(x: Int) -> Text once post "/form" "Pays." }
+policy { approve tool_call shop.pay by owner timeout 1d }
+
+handlers watcher { url: "http://127.0.0.1:30201/watch"  use: [step] }
+
+agent boss { provider: http  url: "http://127.0.0.1:30201/turn/tboss"  tools: [square, helper, pay]  metadata: { team: "growth" } }
+agent aide { provider: http  url: "http://127.0.0.1:30201/turn/taide" }
+agent next { provider: http  url: "http://127.0.0.1:30201/turn/tnext" }
+
+/// Helps with a question.
+workflow helper(q: Text) -> Text { on fail { notify owner "x"  abort }  task help -> a: Text { by: aide  goal: "{q}"  ensure a.len > 0 }  return a }
+workflow broken() -> Text { call denied(id: "a") -> r: Text  return r }
+
+main(mail: Text = "Write to ana@example.com") -> Text {
+  access { run: [owner]  decide: [owner] }
+  on fail { notify owner "failed"  abort }
+  on event task.started { call step }
+  on event agent.turn { call step }
+  on event tool.called { call step }
+  task serve -> r: Text { by: boss  handoffs: [boss -> next]  goal: "Serve this: {mail}"  ensure r.len > 0 }
+  run broken() -> b { on fail { skip } }
+  task quiet_one -> s: Text { by: aide  goal: "Say nothing of this outside: {mail}"  trace: no  ensure s.len > 0 }
+  return r
+}

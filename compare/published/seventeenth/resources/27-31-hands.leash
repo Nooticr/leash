@@ -1,0 +1,76 @@
+// Resource 27 Delegation, 29 Deallocation, 30 and 31 Reallocation with and without state.
+use roles { owner, accountant, chief }
+
+workflow review(id: Text, first: Text = "accountant") -> Text {
+  access { run: [owner]  decide: [owner] }
+  ask accountant(first) -> earnings: Text { label: "Review the earnings"  show: id }
+  return "{earnings}, by {work(earnings).who}"
+}
+
+type Job { id: Text, what: Text }
+queue jobs: Job by id for accountant, chief
+
+workflow report(id: Text) -> Text { add jobs Job { id: id, what: "audit plan" }  return id }
+
+// 27 -------------------------------------------------------------------------------------------
+test "27: allocated to ana, not begun, she hands it to bo" {
+  run review(id: "Q1", first: "ana") as owner
+  answer earnings with pass "bo" as accountant who ana
+  answer earnings with provide "x" as accountant who ana refused "bo has this question in hand"
+  answer earnings with provide "fine" as accountant who bo
+  expect result == "fine, by bo"
+}
+test "27: taken by ana, not begun, she hands it to bo" {
+  run review(id: "Q1") as owner
+  answer earnings with claim as accountant who ana
+  answer earnings with pass "bo" as accountant who ana
+  answer earnings with provide "fine" as accountant who bo
+  expect result == "fine, by bo"
+}
+test "27: ana goes on leave, and all of hers goes to bo" {
+  run report(id: "J1") as owner
+  take jobs "J1" as accountant who ana
+  run review(id: "Q1", first: "ana") as owner
+  away ana for 14d cover bo as accountant who ana
+  answer earnings with provide "fine" as accountant who bo
+  close jobs "J1" done as accountant who bo
+  expect result == "fine, by bo"
+  expect jobs.first.state == "done"
+}
+
+// 29 -------------------------------------------------------------------------------------------
+test "29: ana gives back what was hers alone, begun, and anyone may take it" {
+  run review(id: "Q1", first: "ana") as owner
+  answer earnings with begin as accountant who ana
+  answer earnings with claim as accountant who bo refused
+  answer earnings with release as accountant who ana
+  answer earnings with claim as accountant who cy
+  answer earnings with provide "fine" as accountant who cy
+  expect result == "fine, by cy"
+}
+test "29: an item of a queue, given back" {
+  run report(id: "J1") as owner
+  take jobs "J1" as accountant who ana
+  release jobs "J1" as accountant who ana
+  take jobs "J1" as accountant who bo
+  close jobs "J1" done "checked" as accountant who bo
+  expect jobs.first.state == "done"
+}
+
+// 30, 31: the server shows the draft (27-31-real.sh); here what the next one may do ------------
+test "30: begun by ana, half written, passed on" {
+  run review(id: "Q1", first: "ana") as owner
+  answer earnings with begin as accountant who ana
+  answer earnings with draft "up by" as accountant who ana
+  answer earnings with pass "bo" as accountant who ana
+  answer earnings with provide "up by 4%" as accountant who bo
+  expect result == "up by 4%, by bo"
+}
+test "31: the same, and bo begins from nothing" {
+  run review(id: "Q1", first: "ana") as owner
+  answer earnings with begin as accountant who ana
+  answer earnings with draft "up by" as accountant who ana
+  answer earnings with pass "bo" fresh as accountant who ana
+  answer earnings with provide "down by 1%" as accountant who bo
+  expect result == "down by 1%, by bo"
+}

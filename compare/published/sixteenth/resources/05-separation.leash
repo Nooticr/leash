@@ -1,0 +1,57 @@
+// Pattern 5, Separation of Duties: Countersign cheque is for another than who did Prepare cheque.
+use roles { clerk, manager }
+
+workflow cheque(payee: Text) -> Text {
+  access { run: [clerk] }
+  ask clerk -> prepared: Text { label: "Prepare the cheque"  show: payee }
+  ask clerk(not work(prepared).who) -> countersigned: Approval {
+    label: "Countersign the cheque"
+    show: prepared
+    else manager after 1d
+  }
+  return "{work(prepared).who} / {work(countersigned).who}"
+}
+
+// the preceding task ran more than once: all who did it are left out
+workflow round(payees: List<Text>) -> Text {
+  access { run: [clerk] }
+  let by = for p in payees {
+    ask clerk -> prepared: Text { label: "Prepare the cheque"  show: p }
+    yield work(prepared).who
+  }
+  ask clerk(not by) -> countersigned: Approval { label: "Countersign them all" }
+  return "{by.join("+")} / {work(countersigned).who}"
+}
+
+test "not the same, whatever the letters, the role or the way round" {
+  run cheque(payee: "Acme") as clerk who cy
+  answer prepared with provide "no 7" as clerk who ana
+  answer countersigned with approve as clerk who ana refused "ana"
+  answer countersigned with approve as clerk who Ana refused
+  answer countersigned with approve as clerk refused
+  answer countersigned with claim as clerk who ana refused
+  answer countersigned with claim as clerk who bo
+  answer countersigned with pass "ana" as clerk who bo refused
+  answer countersigned with share "ana" as clerk who bo refused
+  answer countersigned with approve as clerk who bo
+  expect result == "ana / bo"
+}
+
+test "nor as a manager" {
+  run cheque(payee: "Acme") as clerk who cy
+  answer prepared with provide "no 7" as clerk who ana
+  later 1d
+  answer countersigned with approve as manager who ana refused
+  answer countersigned with approve as manager who mo
+  expect result == "ana / mo"
+}
+
+test "all who prepared one are out" {
+  run round(payees: ["a", "b"]) as clerk who cy
+  answer prepared with provide "1" as clerk who ana
+  answer prepared with provide "2" as clerk who bo
+  answer countersigned with approve as clerk who ana refused
+  answer countersigned with approve as clerk who bo refused
+  answer countersigned with approve as clerk who di
+  expect result == "ana+bo / di"
+}

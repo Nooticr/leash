@@ -1,0 +1,45 @@
+use roles { owner, adviser }
+
+agent lea  { provider: http  url: "http://127.0.0.1:9"  on fail { notify owner "lea stopped"  abort } }
+agent pam  { provider: http  url: "http://127.0.0.1:9"  on fail { notify owner "pam stopped"  abort } }
+
+// People: whose case it is is settled as it begins, and then named in each question.
+workflow prepare_defence(client: Text, team: List<Text>) -> Text {
+  let mine = in_turn(team)
+  ask adviser(mine) -> facts: Text { label: "What are the facts?"  show: client }
+  ask adviser(mine) -> plea: Text { label: "What is the plea?"  show: facts }
+  return "{work(facts).who} {work(plea).who}: {plea}"
+}
+
+test "both questions are for the one the case was given to" {
+  run prepare_defence(client: "C", team: ["ida", "bo"]) as owner
+  answer facts with provide "none" as adviser who bo refused
+  answer facts with provide "none" as adviser who ida
+  answer plea with provide "x" as adviser who bo refused
+  answer plea with provide "not guilty" as adviser who ida
+  expect result == "ida ida: not guilty"
+}
+
+// Agents: one line of the workflow, and every task of the case is theirs.
+workflow defence_by_agent(client: Text, who: Agent) -> Text {
+  agent: who
+  task facts -> f: Text { goal: "The facts of {client}"  ensure f.words >= 1 }
+  task plea -> p: Text { goal: "A plea, given {f}"  ensure p.words >= 1 }
+  return "{work(facts).by?.name ?? "?"} {work(plea).by?.name ?? "?"}: {p}"
+}
+workflow open_case(client: Text) -> Text {
+  let who = in_turn([lea, pam])
+  run defence_by_agent(client: client, who: who) -> out
+  return out
+}
+
+test "all tasks of a case are the same agent's, and the next case is another's" {
+  run open_case(client: "C") as owner
+  task facts returns "one fact"
+  task plea returns "not guilty"
+  expect result == "lea lea: not guilty"
+  run open_case(client: "D") as owner
+  task facts returns "one fact"
+  task plea returns "not guilty"
+  expect result == "pam pam: not guilty"
+}

@@ -1,0 +1,86 @@
+// Resource 1 Direct Distribution, 4 Authorization, 6 Case Handling, 7 Retain Familiar
+use roles { owner, mechanic, manager, senior_manager, advisor, umpire, finance_director, senior_loans, accountant, clerk, auditor }
+type Staff { name: Text, roles: List<Text>, under: Text? }
+import "staff.json" as staff: List<Staff>
+people: staff
+
+// R1: Fix Bentley is only for Fred
+workflow bentley(car: Text) -> Text {
+  ask mechanic("fred") -> fixed: Text { label: "Fix the Bentley"  show: car }
+  return "{fixed} by {work(fixed).who}"
+}
+test "R1 only Fred" {
+  run bentley(car: "B-1") as owner
+  answer fixed with provide "done" as mechanic who gus refused "fred"
+  answer fixed with provide "done" as mechanic who fred
+  expect result == "done by fred"
+}
+
+// R4: who may do Finalise Loan, and who may suspend Conduct Audit
+workflow finalise(loan: Text, first: Text = "accountant") -> Text {
+  access { run: [owner]  pass: [senior_loans]  release: [finance_director]  offered: [auditor]  taken: [auditor] }
+  ask accountant(first), finance_director, senior_loans -> final: Text { label: "Finalise the loan"  show: loan }
+  return "{final} by {work(final).who}"
+}
+workflow audit(loan: Text) -> Text {
+  access { run: [owner]  suspend: [senior_manager] }
+  ask auditor -> report: Text { label: "Conduct the audit"  show: loan }
+  return report
+}
+main(loan: Text) -> Text {
+  access { run: [owner] }
+  run finalise(loan) -> f
+  run audit(loan) -> a
+  return "{f}; {a}"
+}
+test "R4 only the three may finalise, and only a senior manager may suspend the audit" {
+  run main(loan: "L-1") as owner
+  answer final with provide "ok" as clerk who cai refused "accountant"
+  answer final with claim as accountant who fin
+  answer final with pass "ann" as accountant who fin refused "senior_loans"
+  answer final with pass "cai" as senior_loans who sol refused "cai"
+  answer final with pass "ann" as senior_loans who sol
+  answer final with provide "ok" as accountant who ann
+  answer report with claim as auditor who ada
+  answer report with suspend as auditor who ada refused "senior_manager"
+  answer report with suspend as senior_manager who mo
+  answer report with resume as senior_manager who mo
+  answer report with provide "clean" as auditor who ada
+  expect result == "ok by ann; clean"
+}
+
+// R6: every work item of the case for one legal advisor, said once for the process
+workflow evidence(case_id: Text) -> Text {
+  ask advisor -> found: Text { label: "Collect the evidence"  show: case_id }
+  return found
+}
+workflow prepare_defence(case_id: Text, who: Text) -> Text {
+  person: advisor(who)
+  ask advisor -> plan: Text { label: "The line of defence"  show: case_id }
+  run evidence(case_id) -> found
+  ask advisor -> brief: Text { label: "The brief"  show: found }
+  return "{work(plan).who} {work(brief).who}"
+}
+test "R6 the whole case is Lea's" {
+  run prepare_defence(case_id: "K", who: "lea") as owner
+  answer plan with provide "p" as advisor who lou refused "lea"
+  answer plan with provide "p" as advisor who lea
+  answer found with provide "f" as advisor who lou refused "lea"
+  answer found with provide "f" as advisor who lea
+  answer brief with provide "b" as advisor who lea
+  expect result == "lea lea"
+}
+
+// R7: whoever umpired the match writes its report
+workflow match_day(teams: Text) -> Text {
+  ask umpire -> score: Text { label: "Umpire the match"  show: teams }
+  ask umpire(work(score).who) -> report: Text { label: "The match report"  show: score }
+  return "{work(score).who} {work(report).who}"
+}
+test "R7 the same umpire" {
+  run match_day(teams: "A-B") as owner
+  answer score with provide "2:1" as umpire who uma
+  answer report with provide "r" as umpire who ulf refused "uma"
+  answer report with provide "r" as umpire who uma
+  expect result == "uma uma"
+}

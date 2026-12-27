@@ -1,0 +1,15 @@
+/// Answers questions about the weather.
+agent weather_agent {
+  provider: openai
+  url:      MODEL_URL
+  model:    MODEL_NAME
+  key:      MODEL_KEY
+  system:   "You are a helpful weather assistant."
+}
+
+/// The same agent, on the production model and with its generation settings.
+agent weather_prod from weather_agent {
+  model:       "llm_model_prod"
+  temperature: 0.1
+  max_tokens:  300
+}

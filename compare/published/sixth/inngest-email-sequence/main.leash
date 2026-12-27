@@ -1,0 +1,127 @@
+// A drip campaign: a welcome email, then what the user does decides the rest.
+
+use roles { owner, app, mailer }
+
+type User { email: Text, first_name: Text }
+type Signup { user: User }
+type Sent { id: Text }
+type DbUser { email: Text, plan: Text }
+
+type Click { email_id: Text }
+type ClickEvent { data: Click }
+
+signal signup_completed: Signup
+signal email_clicked: Click
+
+api mail {
+  url: RESEND_URL
+  key: RESEND_API_KEY
+  tool send_email(to: Text, subject: Text, html: Text) -> Sent once post "/emails" "Sends one email."
+}
+
+api users {
+  url: USERS_URL
+  key: USERS_TOKEN
+  tool user_by_email(email: Text) -> DbUser get "/users/by-email/{email}" "The user with this email."
+}
+
+webhook "/resend" from standard key RESEND_WEBHOOK_SECRET as mailer {
+  on "email.clicked" e: ClickEvent emit email_clicked(e.data)
+}
+
+workflow signup_drip_campaign(event: Signup) -> Text {
+  label: "signup-drip-campaign"
+  on signal signup_completed as app
+  access { run: [app, owner] decide: [owner] }
+    calls {
+      on fail transient, unavailable { retry 4 backoff 30s up to 30m jitter }
+      on fail { retry 4 notify owner "The campaign of {event.user.email} stopped: {failure_reason}" abort }
+    }
+
+  let email = event.user.email
+  let name = event.user.first_name.escape_html
+
+  call send_email(to: email, subject: "Welcome to ACME", html: "<div><h1>Welcome to ACME, {name}</h1></div>") -> welcome_email: Sent
+
+  wait for signal email_clicked where click.email_id == welcome_email.id timeout 3d -> click
+
+  if click != none {
+    wait 1d
+    call send_email(to: email, subject: "Supercharge your ACME experience", html: "<h1>Hello {name}, here are tips to get the most out of ACME</h1>") -> power_user_tips: Sent
+    wait 1d
+  }
+
+  call user_by_email(email: email) -> db_user: DbUser
+  if db_user.plan == "pro" { return "already pro" }
+
+  call send_email(to: email, subject: "Free ACME Pro trial", html: "<h1>Hello {name}, try our Pro features for 30 days for free</h1>") -> trial_offer_email: Sent
+  return "trial offered"
+}
+
+test "a click brings the tips a day later, and the offer a day after that" {
+  run signup_drip_campaign(event: Signup { user: User { email: "ana@example.com", first_name: "Ana" } }) as app
+  tool send_email when subject == "Welcome to ACME" returns { id: "em_1" }
+  tool send_email returns { id: "em_x" }
+  tool user_by_email returns { email: "ana@example.com", plan: "free" }
+  signal email_clicked(Click { email_id: "em_1" })
+  later 1d
+  expect called send_email(subject: "Supercharge your ACME experience")
+  later 1d
+  expect done
+  expect result == "trial offered"
+  expect called send_email 3 times
+}
+
+test "no click in three days: straight to the offer" {
+  run signup_drip_campaign(event: Signup { user: User { email: "ana@example.com", first_name: "Ana" } }) as app
+  tool send_email returns { id: "em_1" }
+  tool user_by_email returns { email: "ana@example.com", plan: "free" }
+  signal email_clicked(Click { email_id: "em_of_bo" })
+  later 3d
+  expect result == "trial offered"
+  expect called send_email 2 times
+  expect !called send_email(subject: "Supercharge your ACME experience")
+}
+
+test "a user who went pro meanwhile gets no offer" {
+  run signup_drip_campaign(event: Signup { user: User { email: "ana@example.com", first_name: "Ana" } }) as app
+  tool send_email returns { id: "em_1" }
+  tool user_by_email returns { email: "ana@example.com", plan: "pro" }
+  signal email_clicked(Click { email_id: "em_1" })
+  later 2d
+  expect result == "already pro"
+  expect !called send_email(subject: "Free ACME Pro trial")
+}
+
+test "two days and no click: still waiting" {
+  run signup_drip_campaign(event: Signup { user: User { email: "ana@example.com", first_name: "Ana" } }) as app
+  tool send_email returns { id: "em_1" }
+  later 2d
+  expect waiting
+}
+
+test "a mail service that is down for a moment is asked again" {
+  run signup_drip_campaign(event: Signup { user: User { email: "ana@example.com", first_name: "<b>Ana" } }) as app
+  tool send_email when subject == "Welcome to ACME" fails "503 down" then returns { id: "em_1" }
+  tool send_email returns { id: "em_x" }
+  tool user_by_email returns { email: "ana@example.com", plan: "free" }
+  later 3d
+  expect done
+  expect called send_email(html: "<div><h1>Welcome to ACME, &lt;b&gt;Ana</h1></div>")
+}
+
+test "one that refuses for good fails the run, and the owner is told" {
+  run signup_drip_campaign(event: Signup { user: User { email: "nobody", first_name: "Ana" } }) as app
+  tool send_email fails "422 bad address"
+  expect failed
+  expect notified owner "nobody"
+}
+
+test "Resend's own call wakes the run" {
+  run signup_drip_campaign(event: Signup { user: User { email: "ana@example.com", first_name: "Ana" } }) as app
+  tool send_email returns { id: "em_1" }
+  tool user_by_email returns { email: "ana@example.com", plan: "free" }
+  webhook "/resend" { type: "email.clicked", data: { email_id: "em_1", click: { link: "https://acme.example" } } }
+  later 2d
+  expect called send_email 3 times
+}

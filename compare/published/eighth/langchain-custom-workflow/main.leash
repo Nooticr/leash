@@ -1,0 +1,180 @@
+// A WNBA assistant: it rewrites the question, finds the five nearest texts of its knowledge base,
+// and hands them to an agent that can also look up the news.
+
+use roles { fan, owner }
+
+agent rewriter {
+  provider: openai
+  model:    "gpt-6.1-sol"
+  key:      OPENAI_API_KEY
+}
+
+agent assistant from rewriter {}
+
+agent embedder {
+  provider: openai
+  does:     embedding
+  model:    "text-embedding-ada-002"
+  key:      OPENAI_API_KEY
+}
+
+type Fact { id: Text, text: Text }
+type RewrittenQuery { query: Text }
+type Block { type: Text, text: Text }
+type State { question: Text, rewritten_query: Text, documents: List<Text>, answer: List<Block> }
+
+// The store outlives the process: it is filled by the first run that finds it empty.
+memory facts: Fact by id { recall by embedder }
+
+fn wnba() -> List<Text> = [
+  // Rosters
+  "New York Liberty 2024 roster: Breanna Stewart, Sabrina Ionescu, Jonquel Jones, Courtney Vandersloot.",
+  "Las Vegas Aces 2024 roster: A'ja Wilson, Kelsey Plum, Jackie Young, Chelsea Gray.",
+  "Indiana Fever 2024 roster: Caitlin Clark, Aliyah Boston, Kelsey Mitchell, NaLyssa Smith.",
+  // Game results
+  "2024 WNBA Finals: New York Liberty defeated Minnesota Lynx 3-2 to win the championship.",
+  "June 15, 2024: Indiana Fever 85, Chicago Sky 79. Caitlin Clark had 23 points and 8 assists.",
+  "August 20, 2024: Las Vegas Aces 92, Phoenix Mercury 84. A'ja Wilson scored 35 points.",
+  // Player stats
+  "A'ja Wilson 2024 season stats: 26.9 PPG, 11.9 RPG, 2.6 BPG. Won MVP award.",
+  "Caitlin Clark 2024 rookie stats: 19.2 PPG, 8.4 APG, 5.7 RPG. Won Rookie of the Year.",
+  "Breanna Stewart 2024 stats: 20.4 PPG, 8.5 RPG, 3.5 APG."
+]
+
+/// Get the latest WNBA news and updates.
+workflow get_latest_news(query: Text) -> Text {
+  return "Latest: The WNBA announced expanded playoff format for 2025..."
+}
+
+workflow fill_store() -> Int {
+  recall facts top 1 -> held
+  if held.is_empty {
+    for (n, text) in wnba().enumerate {
+      remember facts("doc-{n}") { text: text }
+    }
+  }
+  return wnba().len
+}
+
+workflow main(question: Text = "Who won the 2024 WNBA Championship?") -> State {
+  run fill_store()
+
+  task rewrite -> rewritten: RewrittenQuery {
+    by:     rewriter
+    system: """
+      Rewrite this query to retrieve relevant WNBA information.
+      The knowledge base contains: team rosters, game results with scores, and player statistics (PPG, RPG, APG).
+      Focus on specific player names, team names, or stat categories mentioned.
+      """
+    prompt: "{question}"
+    ensure rewritten.query.exists
+  }
+
+  recall facts similar(rewritten.query) top 5 -> near
+  let documents = near.map(f => f.text)
+
+  task answer -> said: Text {
+    by:     assistant
+    prompt: "Context:\n{documents.join("\n\n")}\n\nQuestion: {question}"
+    tools:  [get_latest_news]
+    ensure said.exists
+  }
+
+  return State {
+    question,
+    rewritten_query: rewritten.query,
+    documents,
+    answer: [Block { type: "text", text: said }]
+  }
+}
+
+// The page's "basic implementation": the question goes straight to the agent.
+workflow basic(query: Text) -> Text {
+  task reply -> answer: Text {
+    by:     assistant
+    prompt: "{query}"
+    tools:  [get_latest_news]
+    ensure answer.exists
+  }
+  return answer
+}
+
+// The page's drawing: a condition on the input, a deterministic step on one path, an agent on the other.
+workflow either(input: Text) -> Text {
+  output = if input.lower.contains("roster") {
+    yield wnba().filter(t => t.contains("roster")).join("\n")
+  } else {
+    run basic(input) -> answer
+    yield answer
+  }
+  return output
+}
+
+test "the question is rewritten, five texts are found, and the agent answers" {
+  run main() as fan
+  task rewrite returns { query: "2024 WNBA Finals championship winner New York Liberty" }
+  task answer returns "The New York Liberty won the 2024 WNBA championship, beating the Minnesota Lynx 3-2."
+  expect done
+  expect result.question == "Who won the 2024 WNBA Championship?"
+  expect result.rewritten_query == "2024 WNBA Finals championship winner New York Liberty"
+  expect result.documents.len == 5
+  expect result.documents.first?.contains("Finals") == true
+  expect result.answer.first?.text.starts_with("The New York Liberty") == true
+  expect facts.len == 9
+  expect told answer "Context:\n2024 WNBA Finals"
+  expect told answer "Question: Who won the 2024 WNBA Championship?"
+  expect !told answer "Rewrite this query"
+}
+
+test "the agent looks up the news when it needs them, then answers" {
+  run main(question: "What is new in the playoffs?") as fan
+  task rewrite returns { query: "WNBA playoffs format" }
+  task answer calls get_latest_news(query: "playoffs") then returns "The playoffs are longer from 2025."
+  expect done
+  expect begun get_latest_news
+  expect result.answer.first?.text == "The playoffs are longer from 2025."
+}
+
+test "when the model is down, the caller is given the failure" {
+  run main() as fan
+  task rewrite fails "503 service unavailable"
+  expect failed "503"
+  expect !event task.done
+}
+
+test "a rewriting of another shape is refused" {
+  run main() as fan
+  task rewrite returns { text: "liberty" } then returns { query: "Liberty 2024" }
+  task answer returns "The Liberty."
+  expect done
+  expect result.rewritten_query == "Liberty 2024"
+}
+
+test "the second question finds the store filled" {
+  run main() as fan
+  task rewrite returns { query: "Finals" }
+  task answer returns "The Liberty."
+  run main(question: "How many points for A'ja Wilson?") as fan
+  task rewrite returns { query: "A'ja Wilson season stats PPG" }
+  task answer returns "26.9 a game."
+  expect facts.len == 9
+  expect result.documents.first?.contains("26.9") == true
+}
+
+test "basic: straight to the agent" {
+  run basic(query: "Hello?") as fan
+  task reply returns "Hello."
+  expect result == "Hello."
+}
+
+test "either: the roster path asks no model" {
+  run either(input: "Give me the rosters") as fan
+  expect result.contains("Sabrina Ionescu")
+  expect !event task.started
+}
+
+test "either: the other path does" {
+  run either(input: "Who is the MVP?") as fan
+  task reply returns "A'ja Wilson."
+  expect result == "A'ja Wilson."
+}

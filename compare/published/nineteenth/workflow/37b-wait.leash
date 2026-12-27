@@ -1,0 +1,6 @@
+// `extend: wait` and `extend: all`, in a program that has no `listen` (see bug-around-wait.leash).
+around step { say "[{step.kind}"  proceed  say "{step.kind}]" }
+main(x: Int = 1) -> Int { wait 1s  let y = x + 1  if y > 1 { for i in [1] { wait 1s } } else { say "small" }  if y > 9 { fail "no" }  return y }
+// Changed since: an `around step` is around `let`, `if` and `fail` too now. These two tests said that it was not.
+test "all of them, but `return`" { run main()  expect result == 2  expect said "[wait" 2 times  expect said "wait]" 2 times  expect said "[for" 1 times  expect said "[let" 1 times  expect said "[if" 2 times }
+test "around a fail too" { run main(x: 9)  expect failed "no"  expect said "[fail" 1 times  expect said "[if" 2 times }

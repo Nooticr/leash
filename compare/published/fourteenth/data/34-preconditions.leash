@@ -1,0 +1,55 @@
+// 34 Precondition, data existence: Run Backup only when the tape is loaded.
+// 35 Precondition, data value: Rocket Initiation when the countdown is 2.
+// `require` belongs to a workflow; a `task` takes none (refused/34-*, refused/35-*).
+use roles { owner }
+agent operator { provider: http  url: "http://agent.invalid" }
+notes robot { tape_loaded: Text? = none  countdown: Int = 10 }
+
+task write_backup(tape: Text) -> report: Text { goal: "Back up to {tape}"  ensure report.contains(tape) else "says the tape" }
+
+workflow run_backup(tape: Text?) -> Text {
+  require tape.exists else "no tape is loaded"
+  agent: operator
+  run write_backup(tape: tape ?? "?") -> report
+  return report
+}
+workflow rocket_initiation(countdown: Int) -> Text {
+  require countdown == 2 else "the countdown is at {countdown}"
+  return "ignition"
+}
+
+// left out: the branch is not played
+workflow night(tape: Text?) -> Text {
+  agent: operator
+  parallel backup if tape.exists { run run_backup(tape: tape) -> report }
+  and clean { say "cleaned" }
+  return report ?? "no backup"
+}
+// refused by the called workflow, and skipped by the caller
+workflow launch(countdown: Int) -> Text {
+  run rocket_initiation(countdown: countdown) -> how { on fail { skip } }
+  return how ?? "not yet"
+}
+// put off until the data is there
+workflow night_later() -> Text {
+  agent: operator
+  wait until robot.tape_loaded.exists timeout 1d
+  run write_backup(tape: robot.tape_loaded ?? "?") -> report
+  say "backup {report}"
+  return report
+}
+workflow load(tape: Text) -> Text { note robot.tape_loaded = tape anyway  return tape }
+
+test "34 with a tape" { run night(tape: "T1") as owner  task write_backup returns "on T1"  expect result == "on T1" }
+test "34 without, the task is left out" { run night(tape: none) as owner  expect result == "no backup" }
+test "34 without, it is refused" { run run_backup(tape: none) as owner  expect refused "no tape" }
+test "34 put off until there is one" {
+  run night_later() as owner
+  expect waiting
+  run load(tape: "T9") as owner
+  task write_backup when tape == "T9" returns "on T9"
+  later 1m
+  expect said "backup on T9"
+}
+test "35 at two" { run launch(countdown: 2) as owner  expect result == "ignition" }
+test "35 at three" { run launch(countdown: 3) as owner  expect result == "not yet" }

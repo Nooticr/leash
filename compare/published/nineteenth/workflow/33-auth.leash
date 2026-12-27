@@ -1,0 +1,49 @@
+// O33 Authentication, against the stand-in at 22400.
+use roles { owner }
+
+basic by_name  { user: "ana"  password: ANA_PASSWORD }
+digest proved  { user: ANA_USER  password: ANA_PASSWORD }
+
+api k_bearer { url: "http://127.0.0.1:22400"  key: PLAIN_TOKEN  tool bearer() -> Text get "/whoami" "Who." }
+api k_basic  { url: "http://127.0.0.1:22400"  basic: by_name    tool basic_() -> Text get "/basic" "Who." }
+api k_digest { url: "http://127.0.0.1:22400"  digest: proved    tool digest_() -> Text get "/digest?alg=SHA-256" "Who."  tool digest_md5() -> Text get "/digest?alg=MD5" "Who." }
+
+// client_credentials, with each way the client says who it is
+api k_cc_header { url: "http://127.0.0.1:22400"  oauth { token: "http://127.0.0.1:22400/oauth/token" client: CID secret: CSEC secret_in: header scopes: ["a", "b"] audience: ["x", "y"] }  tool cc_header() -> Text get "/whoami" "Who." }
+api k_cc_form   { url: "http://127.0.0.1:22400"  oauth { token: "http://127.0.0.1:22400/oauth/token" client: CID secret: CSEC secret_in: form scopes: ["a"] audience: "x" resource: "https://r.example" }  tool cc_form() -> Text get "/whoami" "Who." }
+api k_cc_jwt    { url: "http://127.0.0.1:22400"  oauth { token: "http://127.0.0.1:22400/oauth/token" client: CID secret: CSEC secret_in: signature }  tool cc_jwt() -> Text get "/whoami" "Who." }
+api k_cc_pkey   { url: "http://127.0.0.1:22400"  oauth { token: "http://127.0.0.1:22400/oauth/token" client: CID signs: PKEY kid: "k1" }  tool cc_pkey() -> Text get "/whoami" "Who." }
+api k_cc_assert { url: "http://127.0.0.1:22400"  oauth { token: "http://127.0.0.1:22400/oauth/token" client: CID assertion: CASSERT }  tool cc_assert() -> Text get "/whoami" "Who." }
+api k_cc_none   { url: "http://127.0.0.1:22400"  oauth { token: "http://127.0.0.1:22400/oauth/token" client: CID refresh: REFRESH }  tool cc_none() -> Text get "/whoami" "Who." }
+api k_cc_json   { url: "http://127.0.0.1:22400"  oauth { token: "http://127.0.0.1:22400/oauth/token" client: CID secret: CSEC body: json }  tool cc_json() -> Text get "/whoami" "Who." }
+// OpenID Connect: the place says itself where its sign-in is
+api k_oidc      { url: "http://127.0.0.1:22400"  oauth { issuer: "http://127.0.0.1:22400" client: CID secret: CSEC scopes: ["openid"] }  tool oidc() -> Text get "/whoami" "Who." }
+api k_password  { url: "http://127.0.0.1:22400"  oauth { token: "http://127.0.0.1:22400/oauth/token" client: CID secret: CSEC user: ANA_USER password: ANA_PASSWORD }  tool password_() -> Text get "/whoami" "Who." }
+api k_refresh   { url: "http://127.0.0.1:22400"  oauth { token: "http://127.0.0.1:22400/oauth/token" client: CID secret: CSEC refresh: REFRESH }  tool refresh_() -> Text get "/whoami" "Who." }
+api k_exchange  { url: "http://127.0.0.1:22400"  oauth { token: "http://127.0.0.1:22400/oauth/token" client: CID secret: CSEC subject: SUBJ as jwt actor: ACTOR as access_token audience: "x" }  tool exchange() -> Text get "/whoami" "Who." }
+
+workflow all() -> Text {
+  access { run: [owner] }
+  call bearer() -> a: Text
+  call basic_() -> b: Text
+  call digest_() -> c: Text
+  call digest_md5() -> c5: Text
+  call cc_header() -> d: Text
+  call cc_form() -> e: Text
+  call cc_jwt() -> f: Text
+  call cc_pkey() -> g: Text
+  call cc_assert() -> h: Text
+  call cc_none() -> i: Text
+  call cc_json() -> j: Text
+  call oidc() -> k: Text
+  call password_() -> l: Text
+  call refresh_() -> m: Text
+  call exchange() -> n: Text
+  return [a, b, c, c5, d, e, f, g, h, i, j, k, l, m, n].join("\n")
+}
+test "in a test nobody signs in, and no secret is needed" {
+  tool bearer returns "a"  tool basic_ returns "b"  tool digest_ returns "c"  tool digest_md5 returns "c"  tool cc_header returns "d"  tool cc_form returns "e"  tool cc_jwt returns "f"
+  tool cc_pkey returns "g"  tool cc_assert returns "h"  tool cc_none returns "i"  tool cc_json returns "j"  tool oidc returns "k"  tool password_ returns "l"  tool refresh_ returns "m"  tool exchange returns "n"
+  run all() as owner
+  expect result.lines.len == 15
+}

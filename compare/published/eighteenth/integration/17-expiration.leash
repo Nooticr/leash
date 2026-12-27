@@ -1,0 +1,133 @@
+use roles { owner, trader, ops }
+
+// E17 Message Expiration: the sender says until when; expired -> a dead letter queue, or dropped.
+
+type Quote { id: Text, price: Int }
+
+queue quotes: Quote by id expires in 1h to dead       // the channel's own limit, and where the stale go
+queue dead:   Quote by id
+queue ticks:  Quote by id                              // no dead letter channel: the stale are only closed
+
+signal offered: Quote
+signal gone: Quote
+
+/// The sender: how long this message is viable.
+workflow send(q: Quote, minutes: Int = 0) -> Text {
+  access { run: [trader, owner] }
+  if minutes > 0 {
+    let t = now()
+    add quotes q expires t.add_minutes(minutes) else emit gone(q)
+  } else {
+    add quotes q
+  }
+  return q.id
+}
+
+workflow send_tick(q: Quote) -> Text {
+  add ticks q expires in 10m
+  return q.id
+}
+
+/// The receiver: what is stale by the time it is to be handled is thrown away.
+workflow buy(slow: Bool = false) -> List<Text> {
+  bought = for q in quotes.ready {
+    if slow { wait 20m }
+    let t = now()
+    if q.expires != "" && !t.is_before(q.expires) {
+      close quotes q blocked "stale in our hands"
+      continue
+    }
+    close quotes q done
+    yield q.id
+  }
+  return bought
+}
+
+/// The same for a message that is a signal.
+workflow publish(q: Quote) -> Text {
+  emit offered(q) { id: q.id  expires: 30m }
+  return "said"
+}
+
+workflow wait_for_offer(id: Text) -> Text {
+  wait 40m
+  wait for signal offered where o.id == id timeout 1m -> o
+  return if o == none { "never heard" } else { "heard {o.price}" }
+}
+
+test "in time" {
+  run send(q: Quote { id: "a", price: 1 }, minutes: 10) as trader
+  later 9m
+  run buy() as owner
+  expect result == ["a"]
+  expect dead.len == 0
+}
+
+test "after its time: as if never sent, and in the dead letter queue" {
+  run send(q: Quote { id: "a", price: 1 }, minutes: 10) as trader
+  later 11m
+  expect emitted gone 1 times
+  run buy() as owner
+  expect result == []
+  expect quotes.first.state == "blocked"
+  expect quotes.first.reason == "expired"
+  expect dead.first.state == "ready"
+  expect dead.first.price == 1
+}
+
+test "the channel's own limit, where the sender says none" {
+  run send(q: Quote { id: "b", price: 1 }) as trader
+  later 61m
+  run buy() as owner
+  expect result == []
+  expect dead.len == 1
+}
+
+test "without a dead letter queue it is dropped" {
+  run send_tick(q: Quote { id: "c", price: 1 }) as owner
+  later 11m
+  expect ticks.first.state == "blocked"
+  expect dead.len == 0
+}
+
+test "received in time, stale before it could be processed" {
+  run send(q: Quote { id: "a", price: 1 }, minutes: 10) as trader
+  run buy(slow: true) as owner
+  later 21m
+  expect result == []
+  expect quotes.first.reason == "stale in our hands"
+}
+
+test "a signal that has expired is heard by nobody" {
+  run wait_for_offer(id: "a") as owner
+  signal offered(Quote { id: "a", price: 5 }) { expires: 30m }
+  later 45m
+  expect result == "never heard"
+}
+
+test "one that has not is heard" {
+  run wait_for_offer(id: "a") as owner
+  signal offered(Quote { id: "a", price: 5 }) { expires: 2h }
+  later 45m
+  expect result == "heard 5"
+}
+
+workflow stumble() -> Text {
+  for q in quotes.ready {
+    wait 20m
+    fail "the till is down"
+  }
+  return "nothing"
+}
+
+test "stale while a run that then failed had it: it is not offered again" {
+  run send(q: Quote { id: "a", price: 1 }, minutes: 10) as trader
+  run stumble() as owner
+  later 21m
+  expect failed "the till is down"
+  later 1h
+  run buy() as owner
+  expect result == []
+  expect quotes.first.reason == "expired"
+  expect dead.first.state == "ready"
+}

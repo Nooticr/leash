@@ -1,0 +1,218 @@
+// Early return: a client is told at once whether its transaction could be begun, while the slow
+// part goes on in a run of its own.
+
+use roles { owner, client }
+
+type Request     { from: Text, to: Text, cents: Int }
+type Transaction { id: Text, from: Text, to: Text, cents: Int }
+
+// What others may see of a transaction, and what is said once its first phase is over.
+type Opened { id: Text, done: Bool, tx: Transaction?, error: Text? }
+signal initialized: Opened
+
+lock starting(id: Text)
+lock asking(id: Text) at most 10
+
+// The bank's side. One request a call: how often to try again is said below.
+api bank {
+  url: BANK_URL
+  key: BANK_KEY
+  tries: 1
+  tool init_transaction(id: Text, request: Request) -> Transaction post "/init" "Validates a transaction and reserves its money."
+  tool complete_transaction(tx: Transaction) -> Json post "/complete" body tx "Settles a transaction."
+  tool cancel_transaction(tx: Transaction) -> Json post "/cancel" body tx "Lets go of a transaction."
+}
+
+// The transaction itself. One lives for each id.
+workflow transaction(id: Text, request: Request) -> Transaction? {
+  one per id
+  shows Opened
+    calls {
+      within: 30s
+      on fail transient, unavailable, auth, quota, validation, capability, other { retry unlimited backoff 1s up to 100s }
+    }
+
+  let tx_id = uuid()                                  // minted first, so that a cancel can name it
+
+  // Phase 1: five seconds in all, however often it is tried
+  let began = now()
+  phase1 = repeat until o.tx != none || o.left <= 0 {
+    let asked = now()
+    let time = max(5 - began.seconds_until(asked), 1)
+    call init_transaction(id: tx_id, request: request) -> tx: Transaction? {
+      within: time * 1s
+      on fail { retry 0  skip }
+    }
+    let answered = now()
+    let o = { tx: tx, error: work(tx).failed, left: 5 - began.seconds_until(answered) - round }
+    if o.tx == none && o.left > 0 { wait round * 1s }
+    yield o
+  }
+  let opened = Opened { id: id, done: true, tx: phase1.tx, error: phase1.error }
+  show opened
+  emit initialized(opened)
+
+  // Phase 2: as long as it takes
+  if opened.tx == none {
+    call cancel_transaction(tx: Transaction { id: tx_id, from: request.from, to: request.to, cents: request.cents })
+    return none
+  }
+  call complete_transaction(tx: opened.tx)
+  return opened.tx
+}
+
+// ---- the doors
+
+fn told(o: Opened?) -> HttpReply = match o {
+  none => HttpReply { status: 504, body: { error: "no answer yet: the transaction goes on, ask again" }.to_json }
+  x => match x.tx {
+    none => HttpReply { status: 422, body: { error: x.error ?? "not initialized" }.to_json }
+    tx => HttpReply { status: 200, body: tx.to_json }
+  }
+}
+
+// Starts it and gives back the result of its first phase, in one request.
+workflow start_transaction(id: Text, request: Request, patience: Int = 10) -> HttpReply {
+  route post "/transactions/{id}" as client { key: CLIENT_KEY  body: request  wait: 1m }
+  begun = hold starting(id) {
+    let s = transaction.status(id)
+    if !s.alive { spawn transaction(id: id, request: request) }
+    yield !s.alive
+  }
+  if !begun {
+    return HttpReply { status: 409, body: { error: "a transaction `{id}` is already at work" }.to_json }
+  }
+  wait for signal initialized where i.id == id timeout patience * 1s -> i
+  return told(i)
+}
+
+// The same question, asked by anybody else of a transaction at work (or over).
+workflow init_result(id: Text, patience: Int = 10) -> HttpReply {
+  route get "/transactions/{id}/init" as client { key: CLIENT_KEY  wait: 1m }
+  let s = transaction.status(id)
+  if s.state == "none" { return HttpReply { status: 404, body: { error: "no transaction `{id}`" }.to_json } }
+  if s.shown != none { return told(s.shown) }
+  answer = hold asking(id) within 0s {
+    wait for signal initialized where i.id == id timeout patience * 1s -> i
+    yield told(i)
+  } else {
+    yield HttpReply { status: 429, body: { error: "ten are waiting for `{id}` already" }.to_json }
+  }
+  return answer
+}
+
+// How it ended.
+workflow final_result(id: Text) -> Json {
+  route get "/transactions/{id}" as client { key: CLIENT_KEY }
+  let s = transaction.status(id)
+  return { state: s.state, result: s.result, error: s.error }
+}
+
+// ---- a client
+
+api service {
+  url: SERVICE_URL
+  key: CLIENT_KEY
+  tool begin(id: Text, request: Request) -> Transaction post "/transactions/{id}" body request "Starts a transaction."
+}
+
+main(id: Text = "tx-1", from: Text = "ana", to: Text = "bo", cents: Int = 1200) -> Transaction {
+  call begin(id: id, request: Request { from: from, to: to, cents: cents }) -> tx: Transaction
+  say "Transaction initialized: {tx.id}"
+  return tx
+}
+
+// ---- tests
+
+fn asked_for() -> Request = Request { from: "ana", to: "bo", cents: 1200 }
+fn made() -> Transaction = Transaction { id: "t-9", from: "ana", to: "bo", cents: 1200 }
+
+test "initialized, said so, then completed" {
+  run transaction(id: "a", request: asked_for()) as client
+  given tx_id = "t-9"
+  tool init_transaction returns made()
+  tool complete_transaction takes 20s returns {}
+  later 20s
+  expect done
+  expect result == made()
+  expect emitted initialized(id: "a", done: true)
+  expect called init_transaction(id: "t-9") then complete_transaction(tx: made())
+  expect !called cancel_transaction
+}
+
+test "a refusal is said after five seconds, and the transaction is cancelled" {
+  run transaction(id: "a", request: asked_for()) as client
+  given tx_id = "t-9"
+  tool init_transaction fails "422 not enough money"
+  tool cancel_transaction returns {}
+  later 10s
+  expect done
+  expect result == none
+  expect emitted initialized(done: true)
+  expect called cancel_transaction(tx: made())
+  expect !called complete_transaction
+}
+
+test "a hiccup in the first phase is tried again within its five seconds" {
+  run transaction(id: "a", request: asked_for()) as client
+  tool init_transaction fails "503 busy" then returns made()
+  tool complete_transaction returns {}
+  later 5s
+  expect result == made()
+  expect !called cancel_transaction
+}
+
+test "completing is tried until it works" {
+  run transaction(id: "a", request: asked_for()) as client
+  tool init_transaction returns made()
+  tool complete_transaction fails "503 down" then fails "500 down" then fails "422 locked" then returns {}
+  later 1h
+  expect result == made()
+}
+
+test "the client hears of the first phase while the second goes on" {
+  given transaction("a") running
+  run start_transaction(id: "b", request: asked_for()) as client
+  signal initialized(Opened { id: "b", done: true, tx: made(), error: none })
+  expect result.status == 200
+  expect result.body == made().to_json
+}
+
+test "the client hears why it could not be begun" {
+  run start_transaction(id: "b", request: asked_for()) as client
+  signal initialized(Opened { id: "b", done: true, tx: none, error: "HTTP 422: not enough money" })
+  expect result.status == 422
+  expect result.body.contains("not enough money")
+}
+
+test "an id at work is refused" {
+  given transaction("a") running
+  run start_transaction(id: "a", request: asked_for()) as client
+  expect result.status == 409
+  expect !begun transaction
+}
+
+test "nobody answers in time" {
+  run start_transaction(id: "b", request: asked_for(), patience: 3) as client
+  later 3s
+  expect result.status == 504
+}
+
+test "one who asks late is told at once" {
+  given transaction("a") running shows Opened { id: "a", done: true, tx: made(), error: none }
+  run init_result(id: "a") as client
+  expect result.status == 200
+}
+
+test "one who asks early waits for it" {
+  given transaction("a") running
+  run init_result(id: "a") as client
+  signal initialized(Opened { id: "a", done: true, tx: made(), error: none })
+  expect result.status == 200
+}
+
+test "the client uses the id at once" {
+  run main(id: "a") as client
+  tool begin returns made()
+  expect said "Transaction initialized: t-9"
+}

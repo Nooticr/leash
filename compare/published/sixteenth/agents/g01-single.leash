@@ -1,0 +1,68 @@
+// G1: one agent, a set of tools, a system prompt that says what it is, what it does and when to use each tool.
+// The model decides which tools, in which order; the program holds the answer and bounds the turns.
+use roles { owner, support }
+
+agent care {
+  provider:  http
+  url:       MODEL_URL
+  max_turns: 6
+  system: """
+    You are the customer care desk of Nord, a small furniture shop. You are kind and brief.
+    You answer questions about orders and deliveries, and nothing else.
+    Use find_order when the customer gives an order number.
+    Use find_customer_orders when they give only an email address.
+    Use track_parcel only once you know a parcel number.
+    Use calc for every sum.
+    """
+  on fail { retry 1  notify owner "A customer got no answer"  abort }
+}
+
+type Order { id: Text, status: Text, parcel: Text?, cents: Int }
+
+api shop {
+  url: SHOP_URL
+  tool find_order(id: Text) -> Order                    get "/orders/{id}"      "One order, by its number."
+  tool find_customer_orders(email: Text) -> List<Order> get "/orders"           "All the orders of a customer, by email."
+}
+api carrier {
+  url: SHOP_URL
+  tool track_parcel(number: Text) -> Text get "/parcels/{number}" "Where a parcel is now."
+}
+
+workflow desk(message: Text) -> Text {
+  agent: care
+  access { run: [support, owner] }
+  task answer -> reply: Text {
+    goal:  "Answer this customer: {message}"
+    tools: [find_order, find_customer_orders, track_parcel]
+    ensure reply.words >= 5   else "a sentence, not a word"
+    ensure reply.words <= 80  else "at most eighty words"
+  }
+  return reply
+}
+
+test "it picks its tools: the order, then its parcel" {
+  run desk(message: "Where is my order A-17?") as support
+  tool find_order returns Order { id: "A-17", status: "sent", parcel: "P-9", cents: 4500 }
+  tool track_parcel returns "In Lyon since this morning"
+  task answer calls find_order(id: "A-17") then calls track_parcel(number: "P-9")
+    then returns "Your order A-17 is in Lyon since this morning and comes tomorrow."
+  expect done
+  expect called find_order then track_parcel
+  expect !called find_customer_orders
+}
+
+test "another message, another plan" {
+  run desk(message: "I am ana@nord.example, what did I order?") as support
+  tool find_customer_orders returns [Order { id: "A-17", status: "sent", cents: 4500 }, Order { id: "A-18", status: "paid", cents: 900 }]
+  task answer calls find_customer_orders(email: "ana@nord.example") then returns "You have two orders with us, A-17 and A-18."
+  expect called find_customer_orders 1 time
+  expect !called track_parcel
+}
+
+test "a tool that fails is read by the agent, which goes on" {
+  run desk(message: "Where is my order A-99?") as support
+  tool find_order fails "404 no such order"
+  task answer calls find_order(id: "A-99") then returns "I find no order A-99: could you check the number for me?"
+  expect done
+}

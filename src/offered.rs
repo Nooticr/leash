@@ -20,9 +20,9 @@ use std::collections::{HashMap, HashSet};
 /// The name of the set: `approve tool_call workflow.make_banner by owner`.
 pub const SET: &str = "workflow";
 
-/// How many workflows started as tools may be open inside one another. A
-/// workflow cannot offer itself, directly or not (the compiler refuses it):
-/// this holds a program whose ring the compiler could not see.
+/// How many workflows started as tools may be open inside one another. One
+/// that offers itself says its own (`depth`, `deep.rs`); this holds the others,
+/// and a program whose ring the compiler could not see.
 pub const DEPTH: usize = 8;
 
 /// A workflow's path as the program writes it: the one workflow of a file
@@ -40,20 +40,22 @@ pub fn short(full: &str) -> &str {
     full.rsplit("::").next().unwrap_or(full)
 }
 
-/// What a model is told a workflow offered as a tool is called: its own
-/// name after `workflow_`, so that it can tell one from a tool that answers
-/// at once (`workflow_make_banner`). The program, the policy, the journal
-/// and the tests speak of it as before (`make_banner`,
-/// `workflow.make_banner`).
+/// Before the name of a workflow offered as a tool, where the engine has a
+/// tool of that name (`workflow_calc`). It once stood before each of them, so
+/// a call by such a name is read as one by the workflow's own.
 pub const SHOWN: &str = "workflow_";
 
-/// The name the model sees for a workflow offered as a tool.
+/// The name the model sees for a workflow offered as a tool: its own, as the
+/// program and the words of its goal have it.
 pub fn shown(name: &str) -> String {
-    format!("{SHOWN}{name}")
+    match crate::builtin::names().contains(&name) {
+        true => format!("{SHOWN}{name}"),
+        false => name.to_string(),
+    }
 }
 
-/// The name a model wrote, read back: `workflow_make_banner` is
-/// `make_banner`. Any other name is itself.
+/// The name a model wrote, read back: `workflow_calc` is the workflow `calc`.
+/// Any other name is itself.
 pub fn unshown(name: &str) -> Option<&str> {
     name.strip_prefix(SHOWN).filter(|n| !n.is_empty())
 }
@@ -65,10 +67,11 @@ pub fn own<'n>(file: &File, name: &'n str) -> &'n str {
         .unwrap_or(name)
 }
 
-/// The name the model is shown for a tool of a task: `workflow_` before a
-/// workflow of the program, any other as it is.
-pub fn to_model(file: &File, name: &str) -> String {
-    if !name.contains('.') && file.offered_workflow(name).is_some() {
+/// The name the model is shown for a tool of a task: its own, but for a
+/// workflow named as one of the engine's (`shown`). Beside a `prompt:`, which
+/// goes to the model as it is written (`exact`), it is its own there too.
+pub fn to_model(file: &File, name: &str, exact: bool) -> String {
+    if !exact && !name.contains('.') && file.offered_workflow(name).is_some() {
         shown(name)
     } else {
         name.to_string()
@@ -132,6 +135,8 @@ pub fn link(file: &mut File) -> Vec<String> {
     let workflows: HashSet<String> = file.workflows.iter().map(|w| w.name.clone()).collect();
     let mut map: Vec<(String, String)> = offered(file);
     let mut found: Vec<(String, usize)> = vec![];
+    // Those a model reads of: not one that only answers a `remote` agent.
+    let mut told: HashSet<String> = HashSet::new();
     {
         let file_workflow = |name: &str| -> Option<String> {
             if workflows.contains(name) {
@@ -142,6 +147,7 @@ pub fn link(file: &mut File) -> Vec<String> {
             workflows.contains(&longer).then_some(longer)
         };
         let mut settle = |t: &mut Task| {
+            let answers = t.questions.clone();
             for list in [&mut t.tools, &mut t.requires, &mut t.answer_from] {
                 for name in list.iter_mut() {
                     if tools.contains(name.as_str()) {
@@ -150,13 +156,46 @@ pub fn link(file: &mut File) -> Vec<String> {
                     let Some(full) = file_workflow(name) else {
                         continue;
                     };
+                    if answers.as_ref() != Some(&*name) {
+                        told.insert(full.clone());
+                    }
                     found.push((full.clone(), t.line));
+                    *name = short(&full).to_string();
+                }
+            }
+            // It is one of its `tools`, and has the name it has there.
+            if let Some(name) = &mut t.questions {
+                if let Some(full) = file_workflow(name) {
                     *name = short(&full).to_string();
                 }
             }
         };
         for w in &mut file.workflows {
             each_task(&mut w.body.steps, &mut settle);
+        }
+        // Those an agent brings with it, and those that sum up for it.
+        for a in &mut file.agents {
+            let sums = [
+                &mut a.long_messages,
+                &mut a.long_answers,
+                &mut a.long_conversation,
+            ];
+            for c in sums.into_iter().flatten() {
+                if let Some(full) = file_workflow(&c.by) {
+                    found.push((full.clone(), c.line));
+                    c.by = full;
+                }
+            }
+            for name in &mut a.tools {
+                if tools.contains(name.as_str()) {
+                    continue;
+                }
+                if let Some(full) = file_workflow(name) {
+                    told.insert(full.clone());
+                    found.push((full.clone(), a.line));
+                    *name = short(&full).to_string();
+                }
+            }
         }
     }
     for (full, line) in &found {
@@ -182,7 +221,7 @@ pub fn link(file: &mut File) -> Vec<String> {
         .iter()
         .map(|(n, full)| (full.clone(), n.clone()))
         .collect();
-    // The name the model is shown (`workflow_make_banner`) will do too.
+    // `workflow_make_banner`, as models were once shown it, will do too.
     let rename = |n: &mut String| {
         if let Some(s) = paths.get(n.as_str()) {
             *n = s.clone();
@@ -193,19 +232,21 @@ pub fn link(file: &mut File) -> Vec<String> {
         }
     };
     for t in &mut file.tests {
-        for s in &mut t.steps {
-            match s {
-                TestStep::Task(_, attempts, _) => {
-                    for a in attempts {
-                        for (name, _) in &mut a.calls {
-                            rename(name);
+        t.plays_mut(&mut |t| {
+            for s in &mut t.steps {
+                match s {
+                    TestStep::Task(_, attempts, _) => {
+                        for a in attempts {
+                            for (name, _) in &mut a.calls {
+                                rename(name);
+                            }
                         }
                     }
+                    TestStep::Tool(name, _, _) => rename(name),
+                    _ => {}
                 }
-                TestStep::Tool(name, _, _) => rename(name),
-                _ => {}
             }
-        }
+        });
     }
     file.tools.retain(|e| !e.workflows);
     if map.is_empty() {
@@ -222,7 +263,13 @@ pub fn link(file: &mut File) -> Vec<String> {
         };
         let mut inputs = vec![];
         let mut optional = vec![];
+        let mut about = vec![];
+        let mut own = vec![];
         for p in &wf.params {
+            // Not for a model to say, nor to know of.
+            if crate::secrets::within(&p.ty, file) {
+                own.push(p.name.clone());
+            }
             if crate::expr::holds_agent(&p.ty, file) {
                 if p.default.is_none() {
                     errs.push(format!(
@@ -235,6 +282,9 @@ pub fn link(file: &mut File) -> Vec<String> {
             if p.default.is_some() {
                 optional.push(p.name.clone());
             }
+            if let Some(d) = &p.doc {
+                about.push((p.name.clone(), d.clone()));
+            }
             inputs.push((p.name.clone(), p.ty.clone()));
         }
         if wf.from_task {
@@ -243,8 +293,15 @@ pub fn link(file: &mut File) -> Vec<String> {
                 wf.line
             ));
         }
+        if let Some(at) = crate::ast::begins_again(&wf.body.steps) {
+            errs.push(format!(
+                "line {}: workflow `{full}` is offered as a tool, and ends with `begin again` (line {at}): it ends a whole run, and a tool is a part of the agent's. Offer a workflow that begins it with `spawn`",
+                wf.line
+            ));
+        }
         let describe = match wf.doc.clone().or_else(|| wf.body.label.clone()) {
             Some(d) => d,
+            None if !told.contains(full) => "Is called by the program, not by an agent.".into(),
             None => {
                 errs.push(format!(
                     "line {}: workflow `{full}` is offered as a tool, and says nothing of what it does: write what it is for in `///` lines just above it (or a `label:`), which is what the agent is told",
@@ -252,6 +309,22 @@ pub fn link(file: &mut File) -> Vec<String> {
                 ));
                 String::new()
             }
+        };
+        // What a call must meet is told ahead, where its words are fixed ones.
+        let held: Vec<String> = (wf.body.requires.iter())
+            .filter_map(|r| match &r.says {
+                Expr::Str(parts) => (parts.iter())
+                    .map(|p| match p {
+                        Part::Lit(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Option<String>>(),
+                _ => None,
+            })
+            .collect();
+        let describe = match held.is_empty() {
+            true => describe,
+            false => crate::expr::told_rules(&describe, held.iter().map(String::as_str).collect()),
         };
         let acts = acts(file, &map, full, &mut HashSet::new()).is_some();
         set.names.push(name.clone());
@@ -262,6 +335,8 @@ pub fn link(file: &mut File) -> Vec<String> {
             inputs,
             has_input: true,
             optional,
+            own,
+            about,
             output: Some(wf.out_type.clone()),
             acts,
             reads: !acts,
@@ -325,6 +400,18 @@ fn steps_act(
             }
             Step::Run(r) => acts(file, map, &r.target, seen),
             Step::Emit(e) => Some(format!("it says the signal `{}`", e.signal)),
+            Step::Keep(k) => match &k.op {
+                crate::ast::KeepOp::Stop { workflow, .. } => {
+                    Some(format!("it stops a run of `{workflow}`"))
+                }
+                crate::ast::KeepOp::StopEvery { workflow, .. } => {
+                    Some(format!("it stops every run of `{workflow}`"))
+                }
+                crate::ast::KeepOp::Tell { workflow, .. } => {
+                    Some(format!("it speaks to the agents of a run of `{workflow}`"))
+                }
+                _ => None,
+            },
             Step::Workflow(w) => steps_act(file, map, &w.body.steps, seen),
             _ => s
                 .blocks()
@@ -336,78 +423,6 @@ fn steps_act(
         }
     }
     None
-}
-
-/// Rings of workflows that start one another as tools: a workflow offered
-/// to a task it starts itself, directly or through what it runs, would
-/// never end.
-pub fn cycles(file: &File) -> Vec<String> {
-    let map = offered(file);
-    if map.is_empty() {
-        return vec![];
-    }
-    fn next<'a>(map: &'a [(String, String)], steps: &'a [Step], out: &mut Vec<String>) {
-        for s in steps {
-            match s {
-                Step::Run(r) => out.push(r.target.clone()),
-                Step::Workflow(w) => next(map, &w.body.steps, out),
-                Step::Task(t) => {
-                    for n in &t.tools {
-                        if let Some((_, full)) = map.iter().find(|(x, _)| x == n) {
-                            out.push(full.clone());
-                        }
-                    }
-                }
-                _ => {
-                    for b in s.blocks() {
-                        next(map, b, out);
-                    }
-                }
-            }
-        }
-    }
-    let mut graph: HashMap<String, Vec<String>> = HashMap::new();
-    for w in &file.workflows {
-        let mut out = vec![];
-        next(&map, &w.body.steps, &mut out);
-        let out = out
-            .into_iter()
-            .filter_map(|n| file.workflow(&n).map(|w| w.name.clone()))
-            .collect();
-        graph.insert(w.name.clone(), out);
-    }
-    let mut errs = vec![];
-    for (_, full) in &map {
-        let Some(wf) = file.workflow(full) else {
-            continue;
-        };
-        let mut stack = vec![(wf.name.clone(), vec![wf.name.clone()])];
-        let mut seen = HashSet::new();
-        while let Some((at, path)) = stack.pop() {
-            for n in graph.get(&at).into_iter().flatten() {
-                if *n == wf.name {
-                    let mut ring = path.clone();
-                    ring.push(n.clone());
-                    errs.push(format!(
-                        "line {}: workflow `{}` is offered as a tool to a task it starts itself ({}): it would never end",
-                        wf.line,
-                        wf.name,
-                        ring.join(" -> ")
-                    ));
-                    stack.clear();
-                    break;
-                }
-                if seen.insert(n.clone()) {
-                    let mut p = path.clone();
-                    p.push(n.clone());
-                    stack.push((n.clone(), p));
-                }
-            }
-        }
-    }
-    errs.sort();
-    errs.dedup();
-    errs
 }
 
 /// Which agent can start which workflow, by workflow of the program: for
@@ -487,6 +502,57 @@ pub fn offers<'a>(file: &'a File) -> Vec<(&'a Workflow, &'a Task, &'a Workflow)>
     out
 }
 
+/// Whether a run of this workflow is done at once, in steps that ask nobody
+/// anything: no task, no question, no wait, and no call that a policy may
+/// hold for a person. It is a tool like any other, and nothing is said of it
+/// beside its own words.
+pub fn at_once(file: &File, workflow: &Workflow) -> bool {
+    fn all(f: &File, held: bool, steps: &[Step], seen: &mut Vec<String>) -> bool {
+        steps.iter().all(|s| {
+            let here = match s {
+                Step::Let(..)
+                | Step::Return(..)
+                | Step::Yield(..)
+                | Step::Break(_)
+                | Step::Continue(_)
+                | Step::Fail(..)
+                | Step::Say(_)
+                | Step::Noted(_)
+                | Step::If(_)
+                | Step::For(For {
+                    more: None,
+                    again: None,
+                    ..
+                })
+                | Step::Repeat(_)
+                | Step::Stages(_)
+                | Step::Go(_)
+                | Step::Parallel(..)
+                | Step::Branches(_)
+                | Step::Stop(_)
+                | Step::Made(_)
+                | Step::Seq(_) => true,
+                Step::Ensure(e, ..) => !matches!(e, crate::ast::Ensure::Judge(..)),
+                Step::Call(c) => !held && c.on_fail.is_none(),
+                Step::Run(r) => named(f, held, &r.target, seen),
+                _ => false,
+            };
+            here && s.blocks().into_iter().all(|b| all(f, held, b, seen))
+        })
+    }
+    fn named(f: &File, held: bool, name: &str, seen: &mut Vec<String>) -> bool {
+        if seen.iter().any(|n| n == name) {
+            return true;
+        }
+        seen.push(name.to_string());
+        let w = f.workflow(name);
+        w.is_some_and(|w| all(f, held, &w.body.steps, seen))
+    }
+    let lines = format!("{:?}{:?}", file.policy, file.agent_policies);
+    let held = lines.contains("Approve(") || !file.autonomy_rules.is_empty();
+    all(file, held, &workflow.body.steps, &mut vec![])
+}
+
 /// What the model is told of a workflow offered as a tool: its `///` words,
 /// then that calling it starts a workflow.
 pub fn described(words: &str) -> String {
@@ -539,6 +605,16 @@ pub struct Called {
     pub made: String,
 }
 
+/// How a workflow played inside a task was begun, before the words for whom:
+/// as a tool its agent called, or by the engine, to sum up what it reads
+/// (`crate::condense`).
+pub fn begun_by(key: &str) -> &'static str {
+    match key.starts_with(crate::condense::KEY) {
+        true => "started to sum up for",
+        false => "started as a tool by",
+    }
+}
+
 impl Called {
     pub fn json(&self) -> serde_json::Value {
         serde_json::json!({
@@ -588,9 +664,10 @@ impl Called {
                 self.state_said()
             ),
             _ => format!(
-                "workflow {} at {}, started as a tool by task {task}{agent}, call {}: {}{result}",
+                "workflow {} at {}, {} task {task}{agent}, call {}: {}{result}",
                 written(&self.workflow),
                 self.child,
+                begun_by(&self.key),
                 self.key,
                 self.state_said()
             ),

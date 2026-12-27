@@ -1,0 +1,51 @@
+// O19 For: each, in, at, while. The page's example: a check-up is waited for, for each pet, as long as there is a vet.
+use roles { owner }
+
+type Pet { id: Int, name: Text }
+type Checked { pet: Int, vet: Text? }                // who is the vet from now on
+signal checked: Checked
+
+workflow checkup(pets: List<Pet>, vet: Text? = "Ida") -> List<Text> {
+  access { run: [owner] }
+  done = for (index, pet) in pets.enumerate {
+    let now = if index == 1 { vet } else { previous(c)?.vet }
+    if now == none { break }                         // while: .vet != null
+    wait for signal checked where c.pet == pet.id timeout 1d -> c
+    yield "{index}: {pet.name}"                      // what each gives, in a list
+  }
+  return done
+}
+
+test "one after the other, with its place" {
+  run checkup(pets: [{ id: 7, name: "Rex" }, { id: 8, name: "Tom" }]) as owner
+  signal checked({ pet: 8, vet: "Ida" })
+  expect waiting
+  signal checked({ pet: 7, vet: "Ida" })
+  expect done
+  expect result == ["1: Rex", "2: Tom"]
+}
+
+test "the vet leaves after the second: the third is not begun" {
+  run checkup(pets: [{ id: 7, name: "Rex" }, { id: 8, name: "Tom" }, { id: 9, name: "Kit" }]) as owner
+  signal checked({ pet: 7, vet: "Ida" })
+  signal checked({ pet: 8, vet: none })
+  expect done
+  expect result == ["1: Rex", "2: Tom"]
+}
+
+test "no vet at all: nothing is waited for" {
+  run checkup(pets: [{ id: 7, name: "Rex" }], vet: none) as owner
+  expect result == []
+}
+
+// a list written out, and what is carried from one item to the next
+workflow total() -> Int {
+  access { run: [owner] }
+  sums = for n in [3, 4, 5] {
+    let sum = (previous(sum) ?? 0) + n
+    if sum > 10 { break }
+    yield sum
+  }
+  return sums.last ?? 0
+}
+test "until it is too much" { run total() as owner  expect result == 7 }

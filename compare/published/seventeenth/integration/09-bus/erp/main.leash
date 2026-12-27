@@ -1,0 +1,5 @@
+// The adapter of a system that is not written in Leash: a ledger with a REST API and words of its own.
+use roles { owner, erp }
+use bus { order_placed }
+api ledger { url: "http://127.0.0.1:21492"  tool book(belegnr: Text, betrag: Int) -> Text once by belegnr post "/buchungen" "Book it." }
+workflow book_it(o: Order) -> Text { on signal order_placed as erp  call book(belegnr: o.id, betrag: o.cents) -> said: Text  return said }

@@ -1,0 +1,87 @@
+// O17 Fork: branches at once; together, or in competition.
+use roles { owner }
+api ward {
+  url: "http://127.0.0.1:23160"
+  tries: 1
+  tool call_nurse(n: Int, room: Text) -> Text  post "/slow/{n}?nurse" "Call the nurse."
+  tool call_doctor(n: Int, room: Text) -> Text post "/slow/{n}?doctor" "Call the doctor."
+  tool look(n: Int, room: Text) -> Text        get "/slow/{n}?look" "Look at the monitor."
+  tool look_too(n: Int, room: Text) -> Text    get "/slow/{n}?look_too" "Look at the other one."
+}
+
+// Together: the output is that of all.
+workflow together_(room: Text, a: Int = 1, b: Int = 2, night: Bool = false) -> List<Text> {
+  if room == "" { return [] }                                              // the task's `if`
+  got = try within 10s {                                                   // the task's timeout
+    parallel nurse {
+      call call_nurse(n: a, room: room) -> n: Text
+      say "nurse done"
+    } and doctor {
+      call call_doctor(n: b, room: room) -> d: Text
+    } and porter if night {
+      call look(n: 0, room: room) -> p: Text
+    }
+    yield [n, d, p ?? "no porter"]
+  } on fail { abort }
+  return got
+}
+test "all of them, whichever is first" {
+  run together_(room: "12") as owner
+  tool call_nurse takes 5s returns "Kim"
+  tool call_doctor takes 2s returns "Dr Ode"
+  later 6s
+  expect result == ["Kim", "Dr Ode", "no porter"]
+}
+test "one that fails stops the others, and the task has failed" {
+  run together_(room: "12") as owner
+  tool call_nurse takes 5s returns "Kim"
+  tool call_doctor fails "500 no"
+  later 6s
+  expect failed "no"
+  expect !said "nurse done"
+}
+test "too long" {
+  run together_(room: "12") as owner
+  tool call_nurse takes 5s returns "Kim"
+  tool call_doctor takes 1m returns "Dr Ode"
+  later 11s
+  expect failed "10s"
+}
+test "not run" { run together_(room: "") as owner  expect result == [] }
+
+// In competition: the first to end sets the output, and the others are stopped.
+workflow compete(room: Text, a: Int = 1, b: Int = 2) -> Text {
+  who = race {
+    call look(n: a, room: room) -> x: Text
+    yield "one: {x}"
+  } or {
+    call look_too(n: b, room: room) -> y: Text
+    say "the other is done"
+    yield "two: {y}"
+  }
+  return who
+}
+test "one winner" {
+  run compete(room: "12") as owner
+  tool look takes 5s returns "late"
+  tool look_too takes 1s returns "early"
+  later 10s
+  expect result == "two: early"
+}
+test "a branch that fails is out of the race where the program says so" {
+  run compete_on(room: "12") as owner
+  tool look fails "500 no"
+  tool look_too takes 1s returns "early"
+  later 10s
+  expect result == "early, without 1"
+}
+workflow compete_on(room: Text) -> Text {
+  who = race isolated as lost {
+    call look(n: 1, room: room) -> x: Text
+    yield x
+  } or {
+    call look_too(n: 1, room: room) -> y: Text
+    yield y
+  }
+  return "{who}, without {lost.len}"
+}

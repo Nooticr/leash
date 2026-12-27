@@ -1,0 +1,109 @@
+use roles { owner, clerk }
+
+// E39 Transactional Client: what is sent is on the channel only once the client commits;
+// what is received is off the channel only once it commits.
+
+type Order  { id: Text, sku: Text, count: Int }
+type Parcel { id: Text, order: Text, part: Int }
+
+queue orders:  Order by id
+queue parcels: Parcel by id
+signal packed: Order
+notes shop { left: Int = 10 }
+
+api press { url: PRESS_URL  tries: 1
+  tool print_label(order: Text) -> Text once by order post "/label/{order}" "Prints a label." }
+
+/// A sender: three messages, all of them or none.
+workflow send_three(id: Text, last_ok: Bool = true) -> Text {
+  together {
+    add parcels Parcel { id: "{id}-1", order: id, part: 1 }
+    add parcels Parcel { id: "{id}-2", order: id, part: 2 }
+    emit packed(Order { id: id, sku: "x", count: 1 })
+    if !last_ok { mark orders Order { id: "no such", sku: "", count: 0 } stage "never" }
+    add parcels Parcel { id: "{id}-3", order: id, part: 3 }
+  }
+  return "sent"
+}
+
+/// A receiver that also sends: receive, work, then commit the receipt and what it sends as one.
+workflow pack(pause: Int = 0) -> List<Text> {
+  on fail { notify owner "Not packed: {failure_reason}"  abort }
+  done = for o in orders.ready limit 1 {
+    call print_label(order: o.id) -> label: Text       // the work: outside of the transaction
+    if pause > 0 { wait pause * 1s }
+    ensure o.count <= shop.left else "only {shop.left} left"
+    together {
+      close orders o done "{label}"
+      note shop.left -= o.count
+      add parcels Parcel { id: "p-{o.id}", order: o.id, part: 1 }
+      emit packed(Order { ...o })
+    }
+    yield o.id
+  }
+  return done
+}
+
+/// The receiver rolls back: the message is on the channel again, at once.
+workflow look_and_put_back() -> Text {
+  seen = for o in orders.ready limit 1 { yield o.id }
+  return seen.join(",")
+}
+
+workflow label_it(o: Order) -> Text { on signal packed as clerk  return o.id }
+
+test "a sender commits three, and a signal" {
+  run send_three(id: "A") as owner
+  expect parcels.map(p => p.id) == ["A-1", "A-2", "A-3"]
+  expect emitted packed 1 times
+}
+test "one step of it is refused: none was sent" {
+  run send_three(id: "A", last_ok: false) as owner
+  expect failed
+  expect parcels.len == 0
+  expect !emitted packed
+}
+test "received, worked on, committed" {
+  given queue orders has [{ id: "A7", sku: "lamp", count: 2 }]
+  run pack() as owner
+  tool print_label returns "label"
+  expect orders.first.state == "done"
+  expect shop.left == 8
+  expect parcels.first.order == "A7"
+  expect emitted packed 1 times
+}
+test "the work fails: the message is still on the channel, and nothing was sent" {
+  given queue orders has [{ id: "A7", sku: "lamp", count: 2 }]
+  run pack() as owner
+  tool print_label fails "503 down"
+  expect failed
+  expect orders.first.state != "done"
+  expect parcels.len == 0
+  expect !emitted packed
+  expect shop.left == 10
+}
+test "and is received again, later" {
+  given queue orders has [{ id: "A7", sku: "lamp", count: 2 }]
+  run pack() as owner
+  tool print_label fails "503 down"
+  expect failed
+  later 6m
+  run pack() as owner
+  tool print_label returns "label"
+  expect done
+  expect parcels.len == 1
+  expect orders.first.attempts == 2
+}
+test "a refusal inside: the receipt is taken back too" {
+  given queue orders has [{ id: "A7", sku: "lamp", count: 20 }]
+  run pack() as owner
+  tool print_label returns "label"
+  expect failed "only 10 left"
+  expect orders.first.state != "done"
+}
+test "taken, looked at, not committed: on the channel again" {
+  given queue orders has [{ id: "A7", sku: "lamp", count: 2 }]
+  run look_and_put_back() as owner
+  expect result == "A7"
+  expect orders.first.state == "ready"
+}

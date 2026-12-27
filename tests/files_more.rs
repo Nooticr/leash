@@ -140,13 +140,18 @@ fn the_writers_act_and_the_new_inputs_may_be_left_out() {
             .optional
             .clone()
     };
-    assert_eq!(optional("read_file"), ["from_line", "lines"]);
-    assert_eq!(optional("edit_file"), ["all"]);
+    assert_eq!(optional("read_file"), ["from_line", "lines", "folder"]);
+    assert_eq!(optional("edit_file"), ["all", "folder"]);
     assert_eq!(
         optional("grep"),
-        ["regex", "ignore_case", "files", "context"]
+        ["regex", "ignore_case", "files", "context", "folder"]
     );
-    assert!(optional("write_file").is_empty());
+    assert_eq!(optional("write_file"), ["folder"]);
+    // The folder is the program's to say, and no agent is shown it.
+    for c in &e.contracts {
+        let takes = c.inputs.iter().any(|(n, _)| n == "folder");
+        assert_eq!(takes, c.own.contains(&"folder".to_string()), "{}", c.name);
+    }
 }
 
 #[test]
@@ -404,19 +409,19 @@ fn append_make_move_and_delete() {
         "move_file",
         json!({"from": "project/main.leash", "to": "m.txt"})
     )
-    .contains("not written by an agent"));
+    .contains("is written by no tool"));
     assert!(err(
         root,
         "move_file",
         json!({"from": "taken.md", "to": "x.leash"})
     )
-    .contains("not written by an agent"));
+    .contains("is written by no tool"));
     assert!(err(
         root,
         "move_file",
         json!({"from": "taken.md", "to": ".git/hooks/pre-commit"})
     )
-    .contains("not written by an agent"));
+    .contains("is written by no tool"));
     assert!(err(root, "move_file", json!({"from": ".", "to": "x"})).contains("not moved"));
     // A delete takes a file, or an empty folder; never a kept file.
     assert!(err(root, "delete_file", json!({"path": "papers"})).contains("holds 1 entries"));
@@ -430,7 +435,7 @@ fn append_make_move_and_delete() {
     );
     assert!(
         err(root, "delete_file", json!({"path": "project/main.leash"}))
-            .contains("not written by an agent")
+            .contains("is written by no tool")
     );
     assert!(err(root, "delete_file", json!({"path": "."})).contains("not deleted"));
     assert!(err(root, "delete_file", json!({"path": "gone.md"})).contains("gone.md"));
@@ -526,7 +531,7 @@ fn nothing_outside_the_directory_nothing_kept_and_nothing_in_a_test() {
             ("move_file", json!({"from": p, "to": "moved"})),
         ] {
             let e = tool(root, name, args.clone(), true).unwrap_err();
-            assert!(e.contains("not written by an agent"), "{name} {args}: {e}");
+            assert!(e.contains("is written by no tool"), "{name} {args}: {e}");
         }
     }
     assert_eq!(

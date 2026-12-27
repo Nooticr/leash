@@ -1,0 +1,7 @@
+[
+  {"name": "ann", "roles": ["manager"]},
+  {"name": "bob", "roles": ["manager"]},
+  {"name": "cat", "roles": ["manager", "clerk"]},
+  {"name": "dan", "roles": ["clerk"]},
+  {"name": "eve", "roles": ["director"]}
+]

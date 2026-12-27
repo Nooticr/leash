@@ -38,9 +38,11 @@ test "lists are written in brackets" {
   expect ["Ana", "Louis"] + ["Mia"] == ["Ana", "Louis", "Mia"]
   expect [1, 2] != [2, 1]
   expect range(1, 3) == [1, 2, 3]
+  expect ["Ana", ...["Louis", "Mia"], "Zoe"] == ["Ana", "Louis", "Mia", "Zoe"]
 }
 ```
 
+`+` joins two lists, and `...` puts the items of one among those written: `[first, ...others]`.
 Two lists are equal when they hold equal items in the same order. A list of
 numbers from one to another is made by [`range`](functions.md#rangefrom-int-to-int---listint).
 A list is never changed in place: every method gives a new one. Inside an
@@ -277,6 +279,24 @@ test "sum" {
   run main()
   expect [1250, 899, 40].sum == 2189
   expect range(1, 0).sum == 0
+}
+```
+
+### `average(self) -> Int?`
+
+What the items of a `List<Int>` come to on average, to the nearest whole number, or `none` when the list is empty. That of a `List<Number>` is a
+[`Number`](number.md), with its decimals.
+
+```leash
+main(days: List<Int> = [3, 12, 7]) {
+  say "{days.average ?? 0} days on average"
+}
+
+test "average" {
+  run main()
+  expect [3, 12, 7].average == 7
+  expect [1, 2].average == 2
+  expect range(1, 0).average == none
 }
 ```
 
@@ -658,6 +678,26 @@ test "take" {
 }
 ```
 
+### `take_last(self, n: Int) -> List<T>`
+
+The last `n` items, in the order they stand; the whole list when it has
+fewer; none for `n` of 0 or below. It is how a conversation is kept to a
+length: `history: turns.take_last(20)`
+([What was said before](../ch05-03-variants.md#what-was-said-before-history)).
+
+```leash
+main(readings: List<Int> = [18, 19, 23, 22]) {
+  say "the last two: {readings.take_last(2)}"
+}
+
+test "take_last" {
+  run main()
+  expect [1, 2, 3, 4].take_last(2) == [3, 4]
+  expect [1, 2].take_last(9) == [1, 2]
+  expect [1, 2].take_last(-1) == []
+}
+```
+
 ### `skip(self, n: Int) -> List<T>`
 
 The items after the first `n`; the empty list when it has `n` or fewer; the
@@ -723,6 +763,48 @@ test "chunks" {
   run main()
   expect [1, 2, 3, 4, 5].chunks(2) == [[1, 2], [3, 4], [5]]
   expect [1, 2].chunks(5) == [[1, 2]]
+}
+```
+
+### `chunks_by_bytes(self, n: Int) -> List<List<T>>`
+
+The list cut into lists that are each at most `n` bytes when written as JSON,
+brackets and commas counted: for a service that takes no more in one request.
+An item that is larger by itself stands alone. `n` below 1 stops the run.
+
+```leash
+main(notes: List<Text> = ["aaaa", "bbbb", "é", "c"]) {
+  for batch in notes.chunks_by_bytes(15) {
+    say "{batch.len} in one request"
+  }
+}
+
+test "chunks_by_bytes" {
+  run main()
+  expect ["aaaa", "bbbb", "é", "c"].chunks_by_bytes(15) == [["aaaa", "bbbb"], ["é", "c"]]
+  expect [100000000, 1].chunks_by_bytes(3) == [[100000000], [1]]
+}
+```
+
+For at most so many items and so many bytes, both:
+`rows.chunks_by_bytes(500000).flat_map(b => b.chunks(100))`.
+
+### `windows(self, n: Int) -> List<List<T>>`
+
+Every run of `n` items side by side, in order: each with the ones after it.
+A list shorter than `n` has none.
+
+```leash
+main(stops: List<Text> = ["Lille", "Paris", "Lyon"]) {
+  for leg in stops.windows(2) {
+    say leg.join(" to ")
+  }
+}
+
+test "windows" {
+  run main()
+  expect [1, 2, 3].windows(2) == [[1, 2], [2, 3]]
+  expect [1].windows(2) == []
 }
 ```
 
@@ -792,6 +874,27 @@ test "to_map" {
 ```
 
 ---
+
+## Two lists as sets
+
+### `intersect(self, other: List<T>) -> List<T>`, `minus(self, other: List<T>) -> List<T>`, `union(self, other: List<T>) -> List<T>`
+
+`intersect` gives the items that are in both lists, once each, in the order of the
+first. `minus` gives those that are not in the other, in order. `union` gives the
+items of both, once each: those of the first, then what the other adds.
+
+```leash
+main(asked: List<Text> = ["ana", "ben"], came: List<Text> = ["ben", "cleo"]) {
+  say "missing: {asked.minus(came).join(", ")}"
+}
+
+test "two lists as sets" {
+  run main()
+  expect [1, 2, 2, 3].intersect([3, 2]) == [2, 3]
+  expect [1, 2, 3].minus([2]) == [1, 3]
+  expect [1, 2].union([2, 3]) == [1, 2, 3]
+}
+```
 
 ## Writing a list
 

@@ -1,0 +1,36 @@
+// O24 Run a shell command: arguments, input, directory, environment; on the machine itself, and in the sandbox. O26: what it gives back.
+use roles { owner }
+use tools { run_shell }
+sandbox { root: "work"  timeout: 30s }
+
+tools machine { allow: [bash, ls]  root: "work"  paths: any  env: [HOSTNAME_FOR_TEST]  timeout: 5m }
+
+main(dir: Text = "/usr/share") -> Text {
+  // the machine's own shell: a pipe, arguments, input, a directory worked out by the run, variables
+  call bash(
+    args: ["-c", "cd \"$1\" && echo \"$PWD $GREETING $HOSTNAME_FOR_TEST $2\" && cat && id -u && mkdir -p made && echo gone >&2; rmdir made; exit 3", "sh", dir, "two words"],
+    env: Map { "GREETING": "hello" }, stdin: "typed in\n") -> r: ProcessReply
+  say machine: r
+
+  // a command alone, started directly
+  call ls(args: ["-1"]) -> names: Text
+  say ls: names
+
+  // in the sandbox, in a folder the run names
+  call run_shell(script: "pwd; echo $1 > made.txt; ls; echo $GREETING; cat; curl -s -m 2 http://127.0.0.1:22200/x || echo no network", args: ["x"], env: Map { "GREETING": "hello" }, stdin: "in\n", folder: "work/sub") -> s: ProcessReply
+  say sandbox: s
+  return "{r.code}: {r.errors.trim}"
+}
+
+workflow stdout_alone() -> Text { call bash(args: ["-c", "echo out; echo err >&2"]) -> t: Text  return t }
+workflow fails_loudly() -> Text { call bash(args: ["-c", "echo out; echo err >&2; exit 9"]) -> t: Text  return t }
+
+test "each apart" {
+  run main() as owner
+  tool bash returns ProcessReply { code: 3, output: "x", errors: "gone\n" }
+  tool ls returns "a.txt"
+  tool run_shell returns ProcessReply { code: 0, output: "", errors: "" }
+  expect result == "3: gone"
+  expect called bash(env: Map { "GREETING": "hello" }, stdin: "typed in\n")
+}
+test "an exit code other than 0 fails the call where nobody reads it" { run fails_loudly() as owner  tool bash fails "ended with 9: err"  expect failed "ended with 9" }

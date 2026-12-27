@@ -1,0 +1,70 @@
+// C7: the one who has the task is away. A message to the open task takes it from them; who is next says a service, a rule or an expression.
+use roles { clerk, manager, hr, owner }
+type Staff { name: Text, role: Text, can: List<Text>, deputy: Text? }
+type Away { who: Text }
+signal unavailable: Away
+api planner { url: PLANNER_URL  tool next_for(task: Text, away: List<Text>) -> Text post "/assign" "Who does a task instead." }
+
+type Way = "service" | "rules" | "expression"
+type Turn { who: Text, away: List<Text>, said: Text? }
+type Rule { kind: Text, over: Int, who: Text }
+fn table() -> List<Rule> { [Rule { kind: "claim", over: 100000, who: "mia" }, Rule { kind: "claim", over: 0, who: "bo" }, Rule { kind: "letter", over: 0, who: "cy" }] }
+fn by_rules(kind: Text, cents: Int, away: List<Text>) -> Text {
+  table().find(r => r.kind == kind && cents >= r.over && !away.contains(r.who))?.who ?? "clerk"
+}
+
+workflow handle(kind: Text, cents: Int, first: Text, team: List<Text> = ["ana", "bo", "cy"], how: Way) -> Text {
+  access { run: [clerk, manager]  decide: [clerk]  pass: [holder, manager] }
+  done = repeat up to 20 until now_turn.said != none untold {
+    let t = previous(now_turn) ?? Turn { who: first, away: [], said: none }
+    now_it = race {
+      ask clerk(t.who) -> said: Text { label: "Please handle this"  show: kind }
+      yield Turn { ...t, said: said }
+    } or {
+      wait for signal unavailable where u.who == t.who -> u
+      let away = t.away + [t.who]
+      next = match how {
+        "service"    => { call next_for(task: kind, away: away) -> n: Text  yield n }
+        "rules"      => { yield by_rules(kind, cents, away) }
+        "expression" => { let n = least_busy(team.filter(p => !away.contains(p)))  yield n }
+      }
+      yield Turn { who: next, away: away, said: none }
+    }
+    let now_turn = now_it
+    yield now_turn
+  }
+  return "{done.said ?? ""} ({done.who})"
+}
+
+test "a service says who is next, twice" {
+  run handle(kind: "claim", cents: 5, first: "ana", how: "service") as manager who mia
+  signal unavailable(Away { who: "bo" })            // said before the task is ever bo's: heard when it is
+  signal unavailable(Away { who: "ana" })
+  tool next_for when away.len == 1 returns "cy"
+  signal unavailable(Away { who: "cy" })
+  tool next_for when away.len == 2 returns "bo"
+  answer said with provide "done" as clerk who ana refused
+  tool next_for when away.len == 3 returns "dee"
+  answer said with provide "done" as clerk who dee
+  expect result == "done (dee)"
+}
+test "the rules say who" {
+  run handle(kind: "claim", cents: 200000, first: "ana", how: "rules") as manager who mia
+  signal unavailable(Away { who: "ana" })
+  answer said with provide "done" as clerk who bo refused
+  answer said with provide "done" as clerk who mia
+  expect result == "done (mia)"
+}
+test "an expression: whoever has least to do" {
+  run handle(kind: "letter", cents: 0, first: "bo", how: "expression") as manager who mia
+  expect waiting
+  run handle(kind: "claim", cents: 0, first: "ana", how: "expression") as manager who mia
+  signal unavailable(Away { who: "ana" })
+  answer said with provide "done" as clerk who cy
+  expect result == "done (cy)"
+}
+test "nobody is away: the first keeps it" {
+  run handle(kind: "claim", cents: 0, first: "ana", how: "rules") as manager who mia
+  answer said with provide "done" as clerk who ana
+  expect result == "done (ana)"
+}

@@ -15,7 +15,7 @@ audited, never depends on the setting of the day.
 
 ## A rule in the policy
 
-*Listing 9-13: refunds an agent may give alone, and how far the owner may
+*Listing 9-15: refunds an agent may give alone, and how far the owner may
 let it (main.leash)*
 
 ```leash
@@ -74,7 +74,7 @@ The four levels, from the loosest to the strictest:
 | `auto` | is made |
 | `notify` | is made, and the workflow's `decide` roles are told |
 | `ask <role>` | waits until a person of that role says yes to this very call, as with `approve`; a no fails the task, not tried again |
-| `never` | is refused, as by a shut gate |
+| `never` | is refused, as by a shut gate: the task that made it fails, not tried again |
 
 The program has no agent: the `call` step goes through the same rule an
 agent's call would. Three runs, against the test server of
@@ -116,6 +116,7 @@ leash run . --as clerk --view lines order=A-5 cents=90000
 #6    1             main             notify.sent         -> owner: `main` failed: `shop.refund` blocked by gate: rule `refunds` does not allow this call
 #7    1             main             run.failed          `shop.refund` blocked by gate: rule `refunds` does not allow this call
 -- failed: `shop.refund` blocked by gate: rule `refunds` does not allow this call
+   at main.leash:20, in main/receipt
 ```
 
 Each call writes `rule.applied` first: the rule, the level, and where the
@@ -128,7 +129,7 @@ someone: the owner.
 
 A rule is checked like the rest of the policy. A rule with no `otherwise`:
 
-*Listing 9-14: a rule that leaves calls with no level*
+*Listing 9-16: a rule that leaves calls with no level*
 
 ```leash,fails
 use roles { owner, clerk }
@@ -160,7 +161,7 @@ line for a role not in `use roles`, a ceiling of `never` (it would let
 nothing more), and a ceiling no looser than the arms already are. And a
 ceiling must not reach the calls the code says `never` to:
 
-*Listing 9-15: a ceiling that would reach what the code forbids*
+*Listing 9-17: a ceiling that would reach what the code forbids*
 
 ```leash,fails
 use roles { owner, clerk }
@@ -322,6 +323,100 @@ answered; otherwise it is refused with the ceiling named, and the question
 stays open for a plain `approve`. `reject --always` does the opposite: this
 call is refused, and calls like it are set to `never`.
 
+### "Yes, for this run": `--always run`
+
+A yes that lasts for ever is often more than a person wants to give. A storm holds up
+forty parcels, and one run refunds them all: the owner wants to say yes once for the
+forty, and be asked again next week. `approve --always run` answers this call and lets
+calls like it go alone until the run ends.
+
+*Listing 9-17a: a yes that lasts as long as the run (main.leash)*
+
+```leash
+use roles { owner, clerk }
+
+api shop {
+  url: SHOP_URL
+  tool refund(order: Text, cents: Int) -> Text   once post "/orders/{order}/refund"  "Refund an order, in cents."
+}
+
+policy {
+  rule refunds for shop.refund {
+    auto       when cents <= 2000
+    ask owner  otherwise
+    owner may change it up to auto in one run when cents <= 50000
+  }
+}
+
+type Late { order: Text, cents: Int }
+
+workflow settle(late: List<Late>) -> Int {
+  access { run: [owner, clerk]  decide: [owner] }
+  done = for l in late {
+    call refund(order: l.order, cents: l.cents) -> receipt: Text
+    yield receipt
+  }
+  return done.len
+}
+
+test "one yes for all the parcels of a storm" {
+  tool refund returns "refunded"
+  run settle(late: [Late { order: "A-1", cents: 4500 }, Late { order: "A-2", cents: 9000 }, Late { order: "A-3", cents: 12000 }]) as clerk
+  answer receipt with approve always this run
+  expect result == 3
+}
+
+test "but not for a larger one" {
+  tool refund returns "refunded"
+  run settle(late: [Late { order: "A-1", cents: 4500 }, Late { order: "A-2", cents: 90000 }]) as clerk
+  answer receipt with approve always this run
+  expect waiting
+  expect called refund 1 time
+}
+```
+
+The first test has one answer and three refunds: the second and the third go
+alone. Where several calls wait at once (three refunds of one turn of an
+agent, steps side by side), a "yes, always" also answers the questions that
+the rule would no longer ask, and nobody is asked them again.
+
+`in one run`, after the level, makes this a bound for one run only: here the owner may
+let refunds go for a run, up to 500.00 each, and may not change the rule for good. A
+`may change` line without the words covers both. The first refund waits, and the two
+answers show the difference:
+
+```bash
+leash run . settle late='[{"order":"A-1","cents":4500},{"order":"A-2","cents":9000},{"order":"A-3","cents":90000}]' --as clerk --journal runs/r1.jsonl --quiet yes
+leash answer runs/r1.jsonl '1.1[0]!5a012137~refunds' approve --always --as owner
+leash answer runs/r1.jsonl '1.1[0]!5a012137~refunds' approve --always run --as owner
+leash run . --journal runs/r1.jsonl --view lines
+```
+
+```text
+-- waiting for a human
+   1.1[0]!5a012137~refunds  owner: Allow this call to shop.refund? {"order":"A-1","cents":4500} (rule `refunds`; answer `approve always` for this run to let calls like it go alone for the rest of it)  [approve | reject]
+not recorded: rule `refunds` lets owner loosen this call up to `ask owner` at most (owner up to `auto` in one run when cents <= 50000). Answer `always` for this run alone (`--always run`, or `"always": "run"`), or without it to let this one call through
+recorded: owner answered `approve` to 1.1[0]!5a012137~refunds, and for the rest of this run: auto for calls under `otherwise`. Run again with the same journal to continue.
+-- resuming: 6 event(s) already in the journal
+#7    1.1[0]        receipt[0]       tool.called         shop.refund({"order":"A-1","cents":4500})
+#8    1.1[0]        receipt[0]       tool.returned       ok  refunded A-1
+#9    1.1[0]        receipt[0]       call.done           
+#10   1.1[1]        receipt[1]       rule.applied        refunds shop.refund: auto (for this run, set by owner)
+#11   1.1[1]        receipt[1]       tool.called         shop.refund({"order":"A-2","cents":9000})
+#12   1.1[1]        receipt[1]       tool.returned       ok  refunded A-2
+#13   1.1[1]        receipt[1]       call.done           
+#14   1.1[2]        receipt[2]       rule.applied        refunds shop.refund: ask owner (for this run, set by owner): set to `auto` by owner, held to `ask owner`: the most the code lets owner set for this call
+#15   1.1[2]        receipt[2]       ask.waiting         owner: Allow this call to shop.refund? {"order":"A-3","cents":90000} (rule `refunds`)  [approve | reject]
+-- waiting for a human
+   1.1[2]!30cb9a8c~refunds  owner: Allow this call to shop.refund? {"order":"A-3","cents":90000} (rule `refunds`)  [approve | reject]
+```
+
+The second parcel went alone. The third, of 900.00, is past the bound, and waits. The
+yes is written in the run's journal and nowhere else: `leash rules` shows the rule as
+the code has it, and the next run asks again. `reject --always run` refuses calls like it
+for the rest of the run. In a test, the words are `answer receipt with approve always this
+run`, with a `when` if it is for some of the calls only.
+
 ## A run proposes, a person decides: `propose rule`
 
 A workflow can notice that a rule is stricter than it needs to be (thirty
@@ -334,7 +429,7 @@ propose rule <rule> <level> [when <condition>] because "<why>"
 `propose rule` is a step. It asks the roles of the rule's `may change`
 lines, with the change and the reason. A yes sets the rule as `leash rules
 set` would, held to the bounds of whoever said yes; a no sets nothing. The
-run goes on either way. Added to Listing 9-13:
+run goes on either way. Added to Listing 9-15:
 
 ```leash,fragment
 workflow calm() -> Text {
@@ -530,6 +625,21 @@ workflow reply() -> Text {
 A line that keeps to `ask` (or a rule nobody may loosen) needs nothing more,
 and `even untrusted` on such a line is refused: it says nothing.
 
+The same words go on an arm that lets calls go alone, in a rule that asks a
+person of the others. An assistant that reads customers' mail may answer most
+of it by itself, and asks about anything over 50.00:
+
+```leash,fragment
+rule refunds for shop.refund {
+  ask owner when cents > 5000
+  auto      otherwise even untrusted
+}
+```
+
+Without them the program is refused, because the mail decides which calls the
+agent makes, and nobody would see the small ones. With them the rule says that
+this is meant. A rule that asks nobody cannot say it.
+
 In a test, `rule actions set auto for send as owner` (and `for agent care`,
 `for workflow reply`, `for set mail`) sets the rule for the test's tenant
 before the run.
@@ -610,8 +720,8 @@ The policy puts a person before every call of a tool with `approve`, holds
 calls to conditions with gates and limits, and narrows each agent's reach.
 Autonomy rules grade each call by what it carries, from `auto` to `never`,
 and let the owner move those grades within bounds the code sets, by `leash
-rules`, by answering `approve --always`, or by saying yes to a run's
-proposal.
+rules`, by answering `approve --always` (or `--always run`, for one run), or by
+saying yes to a run's proposal.
 
 The next chapter, [Failures](ch10-00-failures.md), is about what happens
 when a task, a tool or a person's answer does not go the way the plan

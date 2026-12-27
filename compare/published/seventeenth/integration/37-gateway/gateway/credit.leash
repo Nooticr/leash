@@ -1,0 +1,30 @@
+// The only file that knows of the messaging system: channels, ids, replies, times.
+type Request { id: Text, ssn: Text }
+type Reply { id: Text, score: Int }
+signal credit_requested: Request
+signal credit_replied: Reply
+
+/// The credit score of a person, from 0 to 999.
+public workflow get_credit_score(ssn: Text) -> Int {
+  let id = uuid()
+  emit credit_requested(Request { id: id, ssn: ssn })
+  wait for signal credit_replied where r.id == id timeout 10s -> r
+  if r == none { fail "the credit bureau did not answer" }
+  return r.score
+}
+
+// the messages go to another system's channel, by this adapter
+api bureau { url: "http://127.0.0.1:21510"  tries: 1  tool put_request(request: Request) -> Text once post "/ch/credit" body request "Puts a request in the bureau's channel." }
+workflow forward(r: Request) -> Text {
+  on signal credit_requested as system
+  call put_request(request: r) -> ok: Text
+  return ok
+}
+test "asked and answered" {
+  run get_credit_score(ssn: "123") as clerk
+  given id = "a"
+  signal credit_replied(Reply { id: "b", score: 1 })
+  signal credit_replied(Reply { id: "a", score: 700 })
+  expect result == 700
+  expect emitted credit_requested(ssn: "123")
+}

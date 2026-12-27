@@ -1,0 +1,82 @@
+// E49 Detour, E50 Wire Tap
+use roles { owner, app, ops }
+
+type Order { id: Text, sku: Text, count: Int }
+type Copy  { id: Text, sku: Text, count: Int, at: Text }
+
+// ---- E49. The state of the router is a shared note; the control bus (a signal, a person's `leash notes`) turns it.
+notes control { detour: Bool = false }
+type Switch { detour: Bool }
+signal detour_set: Switch
+
+signal order_in: Order
+queue destination: Order by id
+notes seen { inspected: List<Text> = [] }
+
+workflow turn(s: Switch) -> Bool { on signal detour_set as ops  note control.detour = s.detour  return s.detour }
+
+workflow validate(o: Order) -> Order {
+  note seen.inspected += o.id
+  ensure o.count < 1000 else "{o.count} is not believable"
+  return Order { id: o.id, sku: o.sku.upper, count: o.count }
+}
+
+workflow router(o: Order) -> Text {
+  on signal order_in as app
+  if control.detour {
+    run validate(o) -> checked
+    add destination checked "by the detour"
+    return "detour"
+  }
+  add destination o "straight"
+  return "straight"
+}
+
+test "straight, then through the detour, then straight again" {
+  run router(o: Order { id: "o1", sku: "tea", count: 1 }) as app
+  expect result == "straight"
+  run turn(s: Switch { detour: true }) as ops
+  run router(o: Order { id: "o2", sku: "tea", count: 1 }) as app
+  expect result == "detour"
+  expect destination.at(2)?.sku == "TEA"
+  run turn(s: Switch { detour: false }) as ops
+  run router(o: Order { id: "o3", sku: "tea", count: 1 }) as app
+  expect result == "straight"
+  expect destination.len == 3
+  expect seen.inspected == ["o2"]
+}
+
+// ---- E50. A tap on a point-to-point channel: a queue in, two queues out, the message as it was.
+queue input: Order by id
+queue output: Order by id
+queue tapped: Copy by id
+
+workflow put(o: Order) -> Text { add input o  return o.id }
+workflow tap() -> Int {
+  on ready input as app
+  let at = now()
+  n = for o in input.ready limit 50 {
+    let m = Order { id: o.id, sku: o.sku, count: o.count }
+    add output m
+    add tapped Copy { id: o.id, sku: o.sku, count: o.count, at: at }
+    close input o done
+    yield 1
+  }
+  return n.len
+}
+workflow consumer() -> List<Text> { on ready output as app  got = for o in output.ready { close output o done  yield o.id }  return got }
+workflow analyst() -> List<Text> { on ready tapped as ops  got = for c in tapped.ready { close tapped c done  yield "{c.id} {c.at}" }  return got }
+
+test "the consumer gets each once, the analyst a copy" {
+  clock "2026-12-15T10:00:00Z"
+  run put(o: Order { id: "o1", sku: "tea", count: 1 }) as app
+  run put(o: Order { id: "o2", sku: "tea", count: 1 }) as app
+  run tap() as app
+  run consumer() as app
+  expect result == ["o1", "o2"]
+  run analyst() as ops
+  expect result == ["o1 2026-12-15T10:00:00Z", "o2 2026-12-15T10:00:00Z"]
+}
+
+// On a signal a tap is one more listener, and nothing else is touched.
+workflow tap_orders(o: Order) -> Text { on signal order_in as ops  return o.to_json }

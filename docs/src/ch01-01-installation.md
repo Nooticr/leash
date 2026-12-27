@@ -66,11 +66,11 @@ curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh 
 | `--allow-root` | lets the script run as root |
 | `--help` | prints what the script does and its options |
 | `LEASH_HOME` | where Leash goes, instead of `~/.leash` |
-| `LEASH_VERSION` | a version to install, such as `1.0.0`, instead of the latest |
+| `LEASH_VERSION` | a version to install, such as `2.8.0`, instead of the latest |
 | `LEASH_DOWNLOAD_URL` | a base address that holds the archives and `SHA256SUMS`, instead of the GitHub release (a mirror inside a company network, for instance) |
 | `LEASH_TARGET` | the platform to fetch, instead of the one detected |
 
-The variables go before `sh`: `curl ... | LEASH_VERSION=1.0.0 sh`.
+The variables go before `sh`: `curl ... | LEASH_VERSION=2.8.0 sh`.
 
 ### Other platforms
 
@@ -246,6 +246,13 @@ Set them in the environment, in a `.env` file beside the program, or in a file g
 
 (The path in the last lines is the program's own directory, written out in
 full; here it is shortened to a home folder.)
+
+At a terminal on Linux or macOS, `leash run` first asks you for the key. What you type is not shown,
+serves this one run, and is written nowhere:
+
+```text
+ANTHROPIC_API_KEY, for agent writer (not shown, not kept):
+```
 
 ### A local model is fetched the first time
 

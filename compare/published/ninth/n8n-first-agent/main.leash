@@ -1,0 +1,157 @@
+// "Build your first AI agent": a public chat page, an agent with two tools, and a memory of the last messages.
+
+use roles { owner, visitor }
+
+import "system.md" as system_message(now: Text)
+import "chat.js"   as chat_js
+import "chat.html" as chat_html
+
+// Gemini, through the address where Google speaks the OpenAI protocol.
+agent gemini(now: Text) {
+  provider:    openai
+  url:         "https://generativelanguage.googleapis.com/v1beta/openai"
+  model:       "gemini-2.5-flash"
+  key:         GEMINI_API_KEY
+  temperature: 0
+  system:      "{system_message(now)}"
+  on fail { retry 1  notify owner "The chat did not answer: {failure_reason}"  abort }
+}
+
+session talk by thread { window 30 turns }
+lock turn(thread: Text)          // two messages at once on one thread: without it, the slower one fails
+
+api open_meteo {
+  url: "https://api.open-meteo.com"
+  /// The whole contract the model is told.
+  tool get_weather(
+    /// Latitude of the location, e.g. 45.75 for Lyon. Do not ask the user just infer it automatically.
+    latitude: Text,
+    /// Longitude of the location, e.g. 4.85 for Lyon. Do not ask the user just infer it automatically.
+    longitude: Text,
+    /// Comma-separated list of current weather variables (no whitespace). Example: temperature_2m,windspeed_10m,rain. Options: temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weathercode,cloudcover_total,pressure_msl,surface_pressure,windspeed_10m,winddirection_10m,windgusts_10m.
+    current: Text,
+    /// Comma-separated list of hourly weather variables (no whitespace). Hourly is only useful to get one day's information. For weakly overview please use daily. Example: temperature_2m,precipitation. Options: temperature_2m,relative_humidity_2m,dewpoint_2m,apparent_temperature,precipitation,rain,showers,snowfall,snow_depth,pressure_msl,surface_pressure,cloudcover_total,cloudcover_low,cloudcover_mid,cloudcover_high,windspeed_10m,winddirection_10m,windgusts_10m,visibility,is_day,sunshine_duration,soil_temperature,soil_moisture,PM10,PM2_5,carbon_monoxide,ozone,us_aqi,UV_index.
+    hourly: Text,
+    /// Comma-separated list of daily weather variables (no whitespace). Example: temperature_2m_max,precipitation_sum. Options: weathercode,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,rain_sum,showers_sum,snowfall_sum,precipitation_hours,sunrise,sunset,daylight_duration,sunshine_duration,pressure_msl_max,pressure_msl_min,surface_pressure_max,surface_pressure_min,windgusts_10m_max,windspeed_10m_max,winddirection_10m_dominant,shortwave_radiation_sum.
+    daily: Text,
+    /// Start date in YYYY-MM-DD format. Example: 2025-07-15
+    start_date: Text,
+    /// End date in YYYY-MM-DD format. Must be after start_date. Example: 2025-07-18
+    end_date: Text,
+    /// Unit for temperature. Options: celsius (default), fahrenheit.
+    temperature_unit: Text
+  ) -> Json get "/v1/forecast" "Get weather forecast anywhere, anytime. You can make requests by assuming most information, the only thing you need is the location (use the city name to infer lat and long automatically) and time period (assume today if not specified)"
+    fails 400 as ok      // the service says what is wrong with the values: the model reads it and asks again
+}
+
+api feeds {
+  headers { "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*" }
+  tool read_feed(address: Url) -> Text untrusted get "{address}" "The text of a feed."
+}
+
+// Two of the feeds are at plain http addresses.
+policy { egress allow ["http://*"] }
+
+type Post { title: Text untrusted, link: Text untrusted, date: Text untrusted, content: Text untrusted }
+
+fn plain(xml: Text?) -> Text =
+  (xml ?? "").replace_all(r"(?s)<!\[CDATA\[(.*?)\]\]>", "$1").from_html.trim
+
+// `from_html` breaks a line at 120 characters: a title is put back on one.
+fn line_of(xml: Text?) -> Text = plain(xml).replace("\n", " ")
+
+fn posts_of(xml: Text) -> List<Post> =
+  xml.find_all(r"(?s)<(?:item|entry)[ >].*?</(?:item|entry)>").map(one => Post {
+      title:   line_of(one.capture(r"(?s)<title[^>]*>(.*?)</title>"))
+      link:    line_of(one.capture(r"(?s)<link>(.*?)</link>") ?? one.capture("<link[^>]*href=\"([^\"]*)\""))
+      date:    line_of(one.capture(r"(?s)<(?:pubDate|published|updated|dc:date)>(.*?)</"))
+      content: plain(one.capture(r"(?s)<(?:description|summary|content)[^>]*>(.*?)</(?:description|summary|content)>")).from_html.trim
+  })
+
+/// Gets the latest blog posts about any rss feed.
+workflow get_news(
+  /// Use one of:
+  /// - https://feeds.bbci.co.uk/news/world/rss.xml (BBC World – global headlines)
+  /// - https://www.aljazeera.com/xml/rss/all.xml (Al Jazeera English – in‑depth global coverage)
+  /// - http://rss.cnn.com/rss/edition_world.rss (CNN World – breaking news worldwide)
+  /// - https://techcrunch.com/feed/ (TechCrunch – global tech & startup news)
+  /// - http://news.ycombinator.com/rss (Hacker News – tech community headlines)
+  /// - https://n8n.io/blog/rss (n8n Blog – updates & tutorials)
+  /// - https://www.bonappetit.com/feed/recipes-rss-feed/rss (Bon Appétit – recent recipes list)
+  /// - https://www.endsreport.com/rss/news-and-analysis (ENDS Report – environmental law & policy news)
+  /// - https://medlineplus.gov/groupfeeds/new.xml (MedlinePlus – health topics & wellness updates)
+  url: Url
+) -> List<Post> {
+  call read_feed(address: url) -> xml: Text
+  return posts_of(xml)
+}
+
+workflow chat_page() -> Text {
+  route get "/" as visitor { open: yes  reply: html  scripts: [chat_js] }
+  access { run: [visitor, owner]  decide: [owner] }
+  return chat_html
+}
+
+workflow chat(message: Text, thread: Text) -> Text {
+  route post "/chat" as visitor { open: yes  reply: text  wait: 10m }
+  access { run: [visitor, owner]  decide: [owner] }
+  let at = now()
+  hold turn(thread) {
+    task reply -> answer: Text {
+      by:        gemini(at)
+      reads:     [talk(thread)]
+      history:   talk
+      remembers: talk(thread) { user: message.shortened(1000), assistant: answer.shortened(1000) }   // a session over 64 KB fails every run after
+      prompt:    "{message}"
+      tools:     [get_weather, get_news]
+      ensure answer.exists
+    }
+  }
+  return answer
+}
+
+test "the weather in Paris, then a follow-up" {
+  run chat(message: "What's the weather in Paris?", thread: "t-1") as visitor
+  clock "2026-03-02T10:00:00Z"
+  task reply calls get_weather(latitude: "48.85", longitude: "2.35", current: "temperature_2m", hourly: "", daily: "", start_date: "2026-03-02", end_date: "2026-03-02", temperature_unit: "celsius")
+    then returns "It is 12 degrees in Paris."
+  tool get_weather returns { current: { temperature_2m: 12 } }
+  expect result == "It is 12 degrees in Paris."
+  expect told reply "2026-03-02T10:00"
+
+  run chat(message: "And tomorrow?", thread: "t-1") as visitor
+  task reply when talk.len == 1 returns "13 degrees."
+  expect told reply "It is 12 degrees in Paris."
+
+  run chat(message: "Hello", thread: "t-2") as visitor
+  task reply when talk.len == 0 returns "Hi!"
+  expect !told reply "Paris"
+}
+
+test "the news, read from a feed" {
+  run chat(message: "Get me the latest tech news.", thread: "t-1") as visitor
+  task reply calls get_news(url: "https://techcrunch.com/feed/") then returns "One headline: Robots & co."
+  tool read_feed returns "<rss><channel><title>TC</title><item><title><![CDATA[Robots & co]]></title><link>https://t.example/1</link><pubDate>Mon, 02 Mar 2026</pubDate><description>&lt;p&gt;They &amp;amp; us&lt;/p&gt;</description></item></channel></rss>"
+  expect result.contains("Robots")
+  expect posts_of("<item><description>&lt;p&gt;They &amp;amp; us&lt;/p&gt;</description></item>").first?.content == "They & us"
+}
+
+test "a feed that is down is told to the model, and the chat goes on" {
+  run chat(message: "News?", thread: "t-1") as visitor
+  task reply calls get_news(url: "https://techcrunch.com/feed/") then returns "TechCrunch does not answer now."
+  tool read_feed fails "503 down"
+  expect result == "TechCrunch does not answer now."
+}
+
+test "a feed is read into posts" {
+  run chat_page() as visitor
+  expect posts_of("<feed><entry><title>A</title><link href=\"https://a.example/1\"/><updated>2026-01-01</updated><summary>s</summary></entry></feed>").first?.link == "https://a.example/1"
+}
+
+test "the model does not answer: the visitor's message is not kept" {
+  run chat(message: "Hello", thread: "t-9") as visitor
+  task reply fails "401 bad key"
+  expect failed
+  expect notified owner
+  expect talk.len == 0
+}

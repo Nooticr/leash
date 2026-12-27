@@ -83,6 +83,7 @@ workflow look(store: Text) -> Text {
 workflow count() -> Text {
   agent: ops
   let w = fixes.figures()
+  if w.ready != w.ready_urgent + w.ready_high + w.ready_normal + w.ready_low { fail "{w}" }
   return "{w.open}/{w.done}/{w.reopened}/{w.overdue}"
 }
 "#;
@@ -459,7 +460,7 @@ fn the_compiler_holds_work_items_to_their_rules() {
     );
     refused(
         &wf("a", "hand q x to r else notify owner \"x\""),
-        "`else notify` is for a time that passes",
+        "is for a time that passes",
     );
     refused(
         &wf("b", "hand q x to r"),
@@ -688,7 +689,7 @@ fn the_compiler_holds_backups_and_skips_to_their_rules() {
     );
     refused(
         &APPROVALS.replace("timeout 24h skip", "skip"),
-        "once the `timeout` has passed",
+        "once the time has passed",
     );
     // An engine's own call cannot be let go: what follows needs its answer.
     let call = APPROVALS.replace(

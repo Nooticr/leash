@@ -1,0 +1,54 @@
+// G10: thought, action, observation, until the goal is reached, the turns run out, or an error ends it. A robot on a grid.
+use roles { owner }
+
+agent robot {
+  provider:  http
+  url:       MODEL_URL
+  max_turns: 12
+  system:    "You move a robot on a grid. Before each step say what you know and what you will do next; then make one move and look at what came of it."
+  on fail { notify owner "The robot stands still"  abort }
+}
+
+type Cell { x: Int, y: Int }
+type Seen { at: Cell, blocked: List<Cell>, battery: Int }
+
+api body { url: SHOP_URL
+  tool look() -> Seen          get "/look"           "Where the robot stands, what is blocked around it, and its battery."
+  tool move(x: Int, y: Int) -> Seen acts post "/move" "Go to a cell beside this one. Answers what is seen from there."
+}
+
+type Trip { reached: Bool, path: List<Cell>, why: Text }
+
+main(goal: Cell) -> Trip {
+  agent: robot
+  task drive -> trip: Trip {
+    goal:  "Bring the robot to {goal.x},{goal.y} with as few moves as you can."
+    tools: [look, move]
+    requires: [look]
+    ensure !trip.reached || (trip.path.last?.x ?? -1) == goal.x && (trip.path.last?.y ?? -1) == goal.y else "the path ends where the goal is"
+  }
+  say work(drive).log
+  return trip
+}
+
+test "an obstacle appears, and the plan changes" {
+  run main(goal: Cell { x: 2, y: 0 }) as owner
+  tool look returns Seen { at: Cell { x: 0, y: 0 }, blocked: [], battery: 9 }
+  tool move when x == 1 && y == 0 returns Seen { at: Cell { x: 1, y: 0 }, blocked: [Cell { x: 2, y: 0 }], battery: 8 }
+  tool move when x == 1 && y == 1 returns Seen { at: Cell { x: 1, y: 1 }, blocked: [], battery: 7 }
+  tool move when x == 2 && y == 1 returns Seen { at: Cell { x: 2, y: 1 }, blocked: [], battery: 6 }
+  tool move when x == 2 && y == 0 returns Seen { at: Cell { x: 2, y: 0 }, blocked: [], battery: 5 }
+  task drive calls look() then calls move(x: 1, y: 0) then calls move(x: 1, y: 1) then calls move(x: 2, y: 1) then calls move(x: 2, y: 0)
+    then returns Trip { reached: true, why: "there", path: [Cell { x: 1, y: 0 }, Cell { x: 1, y: 1 }, Cell { x: 2, y: 1 }, Cell { x: 2, y: 0 }] }
+  expect result.reached
+  expect called move 4 times
+  expect called move(x: 1, y: 0) then move(x: 1, y: 1)
+}
+
+test "an error it cannot get past ends it" {
+  run main(goal: Cell { x: 2, y: 0 }) as owner
+  tool look fails "500 the camera is dead"
+  task drive calls look() then fails "the camera is dead"
+  expect failed
+  expect notified owner "stands still"
+}

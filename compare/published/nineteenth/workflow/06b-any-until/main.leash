@@ -1,0 +1,24 @@
+// any of two events until a third: one run hears them all
+use roles { owner, robot }
+signal opened: Int
+signal added: Int
+signal closed: Text
+workflow collect(first: Int) -> Text {
+  one per "till"
+  on signal opened as robot
+  on signal added as robot
+  rest = listen timeout 1d {
+    on opened -> n { yield n }
+    on added -> n { yield n }
+    until signal closed
+  }
+  return "{[first, ...rest]}"
+}
+test "until another event" {
+  run collect from signal opened(1)
+  signal added(2)
+  signal opened(3)
+  expect waiting
+  signal closed("x")
+  expect result == "[1,2,3]"
+}

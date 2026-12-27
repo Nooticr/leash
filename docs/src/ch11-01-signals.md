@@ -63,6 +63,9 @@ $ leash run .
 This is the point of a signal: the workflow that knows what happened does not
 have to know who cares. Adding a listener later changes nothing in it.
 
+The step is done once the signal is on record. It does not wait for anybody to hear it. Where an [`events`](ch15-02-serving.md#events-between-programs-cloudevents)
+block sends the signal to another program, `emit signup_spike(s) sent within 10s` waits until that has happened, and [fails where it cannot](ch15-02-serving.md#until-it-has-gone-sent-within).
+
 ## Listening: `on signal`
 
 Now add a listener, and rename `main` to `count`, since the program has two
@@ -117,6 +120,9 @@ the run is started by nobody in particular, so the program says whose
 authority it runs under, and the role must be one that may run the workflow.
 The first input, `spike`, must have the signal's type. Any other input needs
 a default, since nobody is there to give it.
+
+Ten signals begin ten runs, side by side, and any of them may end first. Where what came first
+has to be done first, say `one per` what they are about: `one per spike.day` ([One for each](ch11-07-one-for-each.md)).
 
 The tests say what each run should do. `expect emitted signup_spike` holds
 when the run said the signal, whoever listens; `expect begun celebrate` holds
@@ -179,7 +185,9 @@ played again after a crash begins nobody twice.
 
 Many events happen outside the program: a payment, a web hook, a mail. The
 application says so with the same signal, from the command line or over
-HTTP, without naming who should care.
+HTTP, without naming who should care. A service that calls an address itself, as
+GitHub, Stripe and Slack do, is heard by a
+[`webhook`](ch15-02-serving.md#what-another-service-says-webhook).
 
 ```bash
 $ leash emit . signup_spike --as owner --value '{"day":"Friday","signups":300}' --runs runs
@@ -233,6 +241,207 @@ $ curl -s -X POST http://127.0.0.1:7731/signals -H 'Content-Type: application/js
 
 An `Idempotency-Key` header, or an `id` in the body, plays the part of
 `--id`.
+
+## What a signal says of itself
+
+Some of what is known of an event is not the event: which delivery this is, where it comes from, until when it matters. An
+`emit` says it beside the value, and a listener reads it with `received(…)`:
+
+*Listing 11-56: an offer that expires, and a listener that reads where it is from (offers/main.leash)*
+
+```leash
+use roles { owner, robot }
+
+type Offer { id: Text, price: Int }
+signal offered: Offer
+
+workflow publish(o: Offer) -> Text {
+  access { run: [owner] }
+  emit offered(o) {
+    id: o.id
+    source: "https://shop.example"
+    attributes: Map { "region": "eu" }
+    expires: 30m
+  }
+  return "published"
+}
+
+workflow answer(o: Offer) -> Text {
+  on signal offered as robot
+  skip o when (received(o).attributes.get("region") ?? "") == "us"
+  access { run: [owner, robot] }
+  let r = received(o)
+  if r == none { return "begun by hand" }
+  return "{o.id} from {r.source ?? "nowhere"}"
+}
+
+test "from the shop" {
+  run answer from signal offered(Offer { id: "A7", price: 5 }) { source: "https://shop.example" }
+  expect result == "A7 from https://shop.example"
+}
+
+test "one for the other side of the sea" {
+  run answer from signal offered(Offer { id: "A7", price: 5 }) { attributes: Map { "region": "us" } }
+  expect refused
+}
+```
+
+```bash
+$ leash test offers
+```
+
+```text
+ok    from the shop
+ok    one for the other side of the sea
+2 test(s), 0 failed
+```
+
+- **`id`** makes two of them one: whichever run says `offered` with the id `A7` again, nobody begins twice. Give one whenever the event has a name of its own
+  (an order, an invoice). Without it, the id is made of the run and the step.
+- **`expires`** takes a length of time (`30m`, or `hours * 1h`), a date or a moment. After it, nobody hears the signal: no run begins with it, and a run that waits does not take it.
+- **`type`** is what such an event is called elsewhere, `order.placed.v2`: [what goes to other programs](ch15-02-serving.md#events-between-programs-cloudevents) goes under it, and
+  `received(o).type` is what the sender of one that came in calls it.
+- **`subject`**, **`source`**, **`time`** and **`attributes`** are for whoever listens. They are [untrusted text](ch08-02-untrusted.md) where they are read, since a signal may come from another
+  service.
+- `received(o)` is none for a run that somebody began by hand, so the compiler asks you to say what happens then.
+
+A wait reads them too: `wait for signal paid where p.id == id && (received(p).source ?? "") == "https://bank.example" timeout 2d -> p`. From
+outside they are `--type`, `--subject`, `--source`, `--time` and `--expires` of `leash emit`, and fields of the same names in the body of `POST /signals`.
+
+A signal is kept a week, or as long as its declaration says, for a run that is under way and has not come to its wait yet
+([Exactly once](ch11-02-waiting.md#exactly-once)). `leash signals` shows those that are kept, and takes back one that was said by mistake:
+
+```text
+$ leash signals . paid --where 'cents > 100'
+paid             2026-12-25T11:22:24.901Z  A2  by owner  {"id":"A2","cents":200}
+1 kept
+$ leash signals . drop paid A2
+1 signal(s) `paid` taken back
+```
+
+No run hears it after that; a run that it began goes on. If it was still waiting to go to
+[another program](ch15-02-serving.md#events-between-programs-cloudevents), it does not go; if it had gone, the command says so. `drop paid --where '…'` takes back each of which the
+condition holds. A server does the same at `GET /signals?name=paid&where=…`, `DELETE /signals/paid/A2` and
+`DELETE /signals/paid?where=…`.
+
+Another program can hear your signals, and you its, in a format that is not of Leash: see
+[events between programs](ch15-02-serving.md#events-between-programs-cloudevents).
+
+## Where a signal has been: `trail`
+
+An order is placed, checked, booked and packed by four runs, each begun by what the one before it said. The last of them may want to know
+how the order came to it. The engine keeps that: `received(…).trail` is every signal and item that led to this one, the first one first and this one last.
+
+*Listing 11-58: what led to a parcel (past/main.leash)*
+
+```leash
+use roles { warehouse }
+
+type Order { id: Text, what: Text }
+signal order_placed: Order
+signal order_checked: Order
+queue parcels: Order by id
+
+workflow check(o: Order) -> Text {
+  on signal order_placed as warehouse
+  emit order_checked(o) { id: "checked-{o.id}" }
+  return "checked"
+}
+
+workflow book(o: Order) -> Text {
+  on signal order_checked as warehouse
+  add parcels o
+  return "to be packed"
+}
+
+workflow pack() -> List<Text> {
+  access { run: [warehouse] }
+  packed = for p in parcels.ready {
+    let past = received(p).trail.map(h => "{h.name} ({h.by})").join(" > ")
+    close parcels p done
+    yield "{p.what}: {past}"
+  }
+  return packed
+}
+
+test "an item that a test puts there begins its own" {
+  given queue parcels has [Order { id: "A7", what: "a mug" }]
+  run pack() as warehouse
+  expect result == ["a mug: parcels (a test)"]
+}
+```
+
+```bash
+$ leash emit past order_placed --as warehouse --id A7 --value '{"id":"A7","what":"a mug"}' --runs past/runs
+$ leash run past pack --as warehouse --runs past/runs
+```
+
+```text
+[
+  "a mug: order_placed (warehouse) > order_checked (check) > parcels (book)"
+]
+```
+
+Neither `check` nor `book` passes anything on, and neither can forget to. A line of the trail is a `Hop`:
+
+| Field | What it is |
+|---|---|
+| `name` | the signal, or the queue it was put on |
+| `id` | its id, or what names the item |
+| `by` | the workflow that said it or put it there; from outside, the role |
+| `run` | the run of that workflow; none from outside |
+| `at` | the moment |
+| `after` | the ids of what that run had been given by then: two or more where it had waited for several |
+| `source` | the program it is of, where another one sent it along; none for your own |
+
+- **The item of a queue has one too.** In a loop over `parcels.ready`, `received(p)` is what came with the item: `signal` is the queue's name, `id` what names it, `by` who put it there.
+- It goes on **through every way** one run leads to another: a signal, a wait, an item, a `spawn`, a workflow run by name or used as a tool, `begin again`, and what a queue
+  says by itself when an item expires or is closed. In a [workspace](ch13-02-workspaces.md) it goes on from member to member.
+- **What comes from outside begins a trail.** Nobody can send one along, so the lines in it are the engine's. An `id` in it may still be a stranger's words, and is
+  [untrusted text](ch08-02-untrusted.md). Two programs that hear each other's events may agree to send it: [`trail: shared`](ch15-02-serving.md#from-one-program-to-the-next-trail-shared).
+- It is **kept only where it is read**: in a program that says `.trail` somewhere, and in the members of a workspace. Of a trail longer than 100 lines, the last 100 are kept.
+
+## A run that several signals begin: `and`
+
+Goods leave once the order is there and has been paid, and the two are said by different services, in either order. A listener that
+names several signals begins one run when it has one of each:
+
+*Listing 11-57: a run that begins once two signals have come (both/main.leash)*
+
+```leash
+use roles { warehouse }
+
+type Order { id: Text, what: Text }
+type Payment { order: Text, cents: Int }
+signal order_placed: Order
+signal order_paid: Payment
+
+workflow ship(o: Order, p: Payment) -> Text {
+  access { run: [warehouse] }
+  on signal order_placed and order_paid where p.order == o.id within 3d as warehouse
+  return "{o.what}, paid {p.cents}"
+}
+
+test "the payment of that order" {
+  run ship from signal order_placed(Order { id: "a1", what: "a mug" }) and order_paid(Payment { order: "a1", cents: 1200 })
+  expect result == "a mug, paid 1200"
+}
+
+test "the payment of another" {
+  run ship from signal order_placed(Order { id: "a1", what: "a mug" }) and order_paid(Payment { order: "b2", cents: 900 })
+  expect refused
+}
+```
+
+- The **inputs** are the signals, in the order they are named.
+- **`where`** says which of them belong together, by the names of the inputs. It reads each of them; without it, the first of each go together.
+- **`within 3d`** is how far apart the first and the last may come. Without it, each waits for as long as its signal is kept.
+
+What comes first is kept until the others are there, and the run begins with the last of them. A signal is given to one run of the workflow at most. What
+is still waiting for its others is in `GET /follows`, by signal, and `received(o)` and `received(p)` are what came with each.
+
+Where the run has something to do as soon as the first one is there, begin it with that signal and
+[wait](ch11-02-waiting.md) for the other in it.
 
 ## What the compiler refuses
 
@@ -336,8 +545,14 @@ workflow share(spike: Spike) -> Text {
 ```
 
 ```text
-main.leash:5:10: workflow `celebrate` runs itself, directly or through a spawn or a signal: it would never end
+main.leash:5:10: workflow `celebrate` begins itself through a signal: it would never end (celebrate -> share -> celebrate). Say among the settings of one of them how many of it may begin one another, `depth: 4`, and with an `if` when the signal is not said. A run that goes on for ever ends with `begin again(input: value)`, and a fresh one goes on in its place
 ```
+
+An `if` around the `emit` may well end it, and the compiler cannot see that it does. So one of them says how far
+it may go: with `depth: 4` among the settings of `celebrate`, at most four of its runs begin one another, and the
+`emit` that would begin a fifth fails, in the run that says it. Work that comes back changed and ends by itself, as when
+two agents answer each other until one is content, needs no more than that. A ring in which a listener
+[gathers](ch11-02-waiting.md#signals-that-do-not-flood-gather-at-most-skip) stays refused: a run that answers many has no line to be counted in.
 
 `on signal` is also refused in a nested workflow (one that another `run`s),
 since a nested workflow does not begin runs of its own, and a signal that is
@@ -345,9 +560,10 @@ not declared is refused where it is emitted or heard.
 
 ## What a team cannot do
 
-No agent sends a message to another, and no workflow reads another's result
-except through a signal's value or a figure (the last section of this
-chapter). Everything that passes between workflows is typed, on record in
+No agent sends a message to another while both work: within one task they
+[hand it over, or talk](ch08-05-together.md), and between workflows none reads
+another's result except through a signal's value, a queue, notes or a figure (the
+last section of this chapter). Everything that passes between workflows is typed, on record in
 both journals, and in the audit. A signal is not a request: it does not ask
 anyone to do anything, it says what happened, and the listeners decide,
 each under its own role, policy and checks.

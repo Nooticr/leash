@@ -1,0 +1,322 @@
+use roles { owner, visitor }
+use tools { pass }
+
+import "chat.js" as chat_js
+import "page.html" as page_html
+
+type Role = "user" | "assistant" | "error"
+type Message { role: Role, text: Text untrusted }
+type State = "queued" | "running" | "done" | "failed" | "stopped" | "cancelled"
+type Strategy = "enqueue" | "interrupt"
+type Options { strategy: Strategy? }
+
+// One submission and what came of it. Its id is a uuid, which sorts in the order they were made.
+// A thread is the list of them: one record for the whole conversation is full at 64 KB.
+type Entry {
+  id: Text
+  thread: Text
+  text: Text untrusted
+  options: Options
+  created_at: Text
+  state: State?
+  run: Text?
+  answer: Text? untrusted
+  error: Text? untrusted
+}
+memory entries: Entry by id { keep 30d }
+
+// From one state to the next, unless another run moved it first.
+fn moved(now_is: State?, from: State, to: State) -> State {
+  let at = now_is ?? from
+  if at == from { to } else { at }
+}
+
+type Side = "user" | "assistant"
+type Said { role: Side, text: Text untrusted }
+
+fn of_thread(all: List<Entry>) -> List<Entry> =
+  all.filter(e => !["queued", "cancelled"].contains(e.state ?? "cancelled")).sort_by(e => e.id)
+
+fn conversation(all: List<Entry>) -> List<Message> =
+  of_thread(all).flat_map(e => [Message { role: "user", text: e.text }]
+    + (if e.answer.exists { [Message { role: "assistant", text: e.answer }] } else { [] })
+    + (if e.error.exists { [Message { role: "error", text: e.error }] } else { [] }))
+
+fn said_before(all: List<Entry>) -> List<Said> =
+  of_thread(all).flat_map(e => [Said { role: "user", text: e.text }]
+    + (if e.answer.exists { [Said { role: "assistant", text: e.answer }] } else { [] }))
+
+// Who holds it has the agent of that thread.
+lock turn(thread: Text)
+
+agent simple_agent {
+  provider: openai
+  url:      MODEL_URL
+  key:      MODEL_KEY
+  model:    "stand-in"
+  system:   "You answer in plain words."
+}
+
+// Said when an entry is out of the way: answered, failed, stopped or cancelled.
+type Over { id: Text }
+signal over: Over
+
+/// Answers one submission, once those before it in its thread are over.
+workflow answer(thread: Text, entry: Text) -> Text {
+  expose "/chat" as visitor { key: CHAT_KEY  streams: [play.reply] }
+  access { run: [visitor, owner]  decide: [owner] }
+  // A lock alone would not do: runs do not reach it in the order they were begun.
+  repeats = repeat until ahead == none untold {
+    recall entries where entries.thread == thread && ["queued", "running"].contains(entries.state ?? "done") top 1000 -> all
+    let ahead = all.sort_by(e => e.id).take_while(e => e.id != entry).last
+    if ahead.exists {
+      let its = answer.status(ahead.run ?? "")
+      if ahead.run.exists && !its.alive {            // stopped from elsewhere: it holds nobody back
+        remember entries(ahead.id) { state: "stopped" }
+      } else {
+        wait for signal over where o.id == ahead.id timeout 20s -> o
+      }
+    }
+    yield round
+  }
+  hold turn(thread) within 7d {
+    run play(thread, entry) -> said
+  }
+  return said
+}
+
+/// The turn itself, with the lock held.
+workflow play(thread: Text, entry: Text) -> Text {
+  agent: simple_agent
+  access { run: [visitor, owner]  decide: [owner] }
+  // One who cancels and this run may meet: the record says who was first.
+  remember entries(entry) { state: moved(entries.state, "queued", "running") }
+  recall entries(entry) -> e
+  if (e?.state ?? "cancelled") != "running" { return "" }
+  let text = e?.text ?? ""
+  recall entries where entries.thread == thread && entries.id != entry top 1000 -> before
+  task reply -> words: Text? {
+    history: said_before(before)
+    prompt:  "{text}"
+    ensure (words ?? "").words <= 4000 else "at most four thousand words"
+    on fail { retry 1  notify owner "No answer in {thread}: {failure_reason}"  skip }
+  }
+  if words.exists {
+    remember entries(entry) { state: "done"  answer: words }
+  } else {
+    remember entries(entry) { state: "failed"  error: work(reply).failed ?? "no answer" }
+  }
+  emit over(Over { id: entry })
+  return words ?? ""
+}
+
+/// Takes one entry out of the line; false when it does not wait there.
+workflow drop(id: Text) -> Bool {
+  access { run: [visitor, owner]  decide: [owner] }
+  recall entries(id) -> e
+  if !e.exists { return false }
+  if (e.state ?? "done") != "queued" { return false }
+  remember entries(id) { state: moved(entries.state, "queued", "cancelled") }
+  recall entries(id) -> now_is
+  if (now_is?.state ?? "queued") != "cancelled" { return false }
+  if e.run.exists { cancel answer(e.run) "taken out of the queue" -> _ }
+  emit over(Over { id: id })
+  return true
+}
+
+workflow clear_queue(thread: Text) -> Int {
+  access { run: [visitor, owner]  decide: [owner] }
+  recall entries where entries.thread == thread && (entries.state ?? "done") == "queued" top 1000 -> all
+  gone = for e in all {
+    run drop(e.id) -> ok
+    yield ok
+  }
+  return gone.count(ok => ok)
+}
+
+workflow halt(thread: Text) -> Bool {
+  access { run: [visitor, owner]  decide: [owner] }
+  recall entries where entries.thread == thread && (entries.state ?? "done") == "running" -> all
+  was = for e in all {
+    cancel answer(e.run ?? "") "stopped by the person" -> stopped
+    remember entries(e.id) { state: moved(entries.state, "running", "stopped") }
+    emit over(Over { id: e.id })
+    yield stopped
+  }
+  return was.any(s => s)
+}
+
+type Accepted { thread: Text, id: Text, run: Text }
+
+/// Takes a message at once, whatever the agent is doing.
+workflow submit(text: Text untrusted, thread: Text = "", strategy: Strategy = "enqueue") -> HttpReply {
+  route post "/messages" as visitor { open: yes  limit: 6000 per hour }
+  access { run: [visitor, owner]  decide: [owner] }
+  if text.is_blank { return HttpReply { status: 400  body: { error: "Write something first" }.to_json } }
+  if text.len > 30000 { return HttpReply { status: 413  body: { error: "At most 30,000 characters" }.to_json } }
+  let made = uuid()
+  let id = uuid()
+  let created_at = now()
+  let where_to = if thread == "" { made } else { thread }
+  if strategy == "interrupt" {
+    run clear_queue(where_to) -> _gone
+    run halt(where_to) -> _halted
+  }
+  remember entries(id) { thread: where_to  text  options: Options { strategy: strategy }  created_at  state: "queued" }
+  spawn answer(thread: where_to, entry: id) -> begun
+  remember entries(id) { run: begun }
+  return HttpReply { status: 201  body: Accepted { thread: where_to, id: id, run: begun }.to_json }
+}
+
+type Queued { id: Text, runId: Text?, text: Text, options: Options, createdAt: Text }
+type Look { thread: Text, messages: List<Message>, running: Text?, events: Text?, size: Int, queue: List<Queued> }
+
+/// The conversation, what the agent works on, and the line behind it, oldest first.
+workflow look(thread: Text) -> Look {
+  route get "/threads/{thread}" as visitor { open: yes }
+  access { run: [visitor, owner]  decide: [owner] }
+  recall entries where entries.thread == thread top 1000 -> all
+  let waiting = all.filter(e => (e.state ?? "done") == "queued").sort_by(e => e.id)
+  let queue = waiting.map(e => Queued { id: e.id, runId: e.run, text: e.text, options: e.options, createdAt: e.created_at })
+  let busy = all.filter(e => (e.state ?? "done") == "running")
+  let messages = conversation(all)
+  let at = busy.first?.run ?? ""
+  let s = answer.status(at)
+  if s.alive {
+    call pass(run: at, at: "/chat", minutes: 60) -> p: Text
+    return Look { thread, messages, running: at, events: "/chat/runs/{at}/events?pass={p}", size: queue.len, queue }
+  }
+  return Look { thread, messages, size: queue.len, queue }
+}
+
+workflow cancel_one(id: Text) -> Bool {
+  route delete "/queue/{id}" as visitor { open: yes }
+  access { run: [visitor, owner]  decide: [owner] }
+  run drop(id) -> ok
+  return ok
+}
+
+workflow cancel_all(thread: Text) -> Int {
+  route delete "/threads/{thread}/queue" as visitor { open: yes }
+  access { run: [visitor, owner]  decide: [owner] }
+  run clear_queue(thread) -> n
+  return n
+}
+
+workflow stop(thread: Text) -> Bool {
+  route post "/threads/{thread}/stop" as visitor { open: yes }
+  access { run: [visitor, owner]  decide: [owner] }
+  run halt(thread) -> ok
+  return ok
+}
+
+workflow page() -> Text {
+  route get "/" as visitor { open: yes  reply: html  scripts: [chat_js] }
+  access { run: [visitor, owner]  decide: [owner] }
+  return page_html
+}
+
+test "a message is answered in its thread, with what was said before in mind" {
+  given entries("e0") = Entry { id: "e0", thread: "t", text: "Hello", options: Options {}, created_at: "", state: "done", answer: "Good day" }
+  given entries("e1") = Entry { id: "e1", thread: "t", text: "Are you there?", options: Options {}, created_at: "", state: "failed", error: "down" }
+  given entries("e2") = Entry { id: "e2", thread: "t", text: "And you?", options: Options {}, created_at: "", state: "queued" }
+  run answer(thread: "t", entry: "e2") as visitor
+  task reply returns "Well, thanks."
+  expect done
+  expect told reply "Good day"
+  expect !told reply "down"
+  run look(thread: "t") as visitor
+  expect result.messages.map(m => m.text) == ["Hello", "Good day", "Are you there?", "down", "And you?", "Well, thanks."]
+}
+
+test "one that waits is not answered before the one in front of it" {
+  given entries("e1") = Entry { id: "e1", thread: "t", text: "One", options: Options {}, created_at: "", state: "queued" }
+  given entries("e2") = Entry { id: "e2", thread: "t", text: "Two", options: Options {}, created_at: "", state: "queued" }
+  run answer(thread: "t", entry: "e2") as visitor
+  later 2s
+  expect waiting
+  run answer(thread: "t", entry: "e1") as visitor
+  task reply returns "1"
+  expect done
+}
+
+test "one of another thread waits for nobody" {
+  given entries("e1") = Entry { id: "e1", thread: "t", text: "One", options: Options {}, created_at: "", state: "queued" }
+  given entries("e2") = Entry { id: "e2", thread: "u", text: "Two", options: Options {}, created_at: "", state: "queued" }
+  run answer(thread: "u", entry: "e2") as visitor
+  task reply returns "2"
+  expect done
+}
+
+test "a cancelled entry is never answered" {
+  given entries("e1") = Entry { id: "e1", thread: "t", text: "One", options: Options {}, created_at: "", state: "queued", run: "r1" }
+  given answer("r1") running
+  run cancel_one(id: "e1") as visitor
+  expect result == true
+  expect cancelled answer("r1")
+  run answer(thread: "t", entry: "e1") as visitor
+  expect done
+  expect result == ""
+}
+
+test "cancelling what is being worked on, or nothing, does nothing" {
+  given entries("e1") = Entry { id: "e1", thread: "t", text: "One", options: Options {}, created_at: "", state: "running", run: "r1" }
+  given answer("r1") running
+  run cancel_one(id: "e1") as visitor
+  expect result == false
+  expect !cancelled answer("r1")
+  run cancel_one(id: "nope") as visitor
+  expect result == false
+}
+
+test "clear empties the line, and the current run goes on" {
+  given entries("e1") = Entry { id: "e1", thread: "t", text: "One", options: Options {}, created_at: "", state: "running", run: "r1" }
+  given entries("e2") = Entry { id: "e2", thread: "t", text: "Two", options: Options {}, created_at: "", state: "queued", run: "r2" }
+  given entries("e3") = Entry { id: "e3", thread: "t", text: "Three", options: Options {}, created_at: "", state: "queued", run: "r3" }
+  given answer("r1") running
+  given answer("r2") running
+  given answer("r3") running
+  run cancel_all(thread: "t") as visitor
+  expect result == 2
+  expect cancelled answer("r2")
+  expect cancelled answer("r3")
+  expect !cancelled answer("r1")
+}
+
+test "an interrupt stops the current run and those in line, and begins the new one" {
+  given entries("e1") = Entry { id: "e1", thread: "t", text: "One", options: Options {}, created_at: "", state: "running", run: "r1" }
+  given entries("e2") = Entry { id: "e2", thread: "t", text: "Two", options: Options {}, created_at: "", state: "queued", run: "r2" }
+  given answer("r1") running
+  given answer("r2") running
+  given id = "e3"
+  run submit(text: "Stop, this instead", thread: "t", strategy: "interrupt") as visitor
+  expect cancelled answer("r1")
+  expect cancelled answer("r2")
+  expect begun answer(thread: "t", entry: "e3")
+  expect result.status == 201
+}
+
+test "one that fails says why, and lets the next go" {
+  given entries("e1") = Entry { id: "e1", thread: "t", text: "One", options: Options {}, created_at: "", state: "queued" }
+  given entries("e2") = Entry { id: "e2", thread: "t", text: "Two", options: Options {}, created_at: "", state: "queued" }
+  run answer(thread: "t", entry: "e1") as visitor
+  task reply fails "400 bad request"
+  expect done
+  run answer(thread: "t", entry: "e2") as visitor
+  task reply returns "2"
+  expect done
+  run look(thread: "t") as visitor
+  expect result.messages.map(m => m.role) == ["user", "error", "user", "assistant"]
+}
+
+test "a first message makes a thread, and tells its id and its run" {
+  given made = "t-new"
+  given id = "e1"
+  run submit(text: "Hello") as visitor
+  expect result.status == 201
+  expect json_at(result.body, "thread") == "t-new"
+  expect (json_at(result.body, "run") ?? "") != ""
+  run look(thread: "t-new") as visitor
+  expect result.size == 1
+  expect result.queue.at(1).text == "Hello"
+}

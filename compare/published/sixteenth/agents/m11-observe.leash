@@ -1,0 +1,57 @@
+// M11: two agents and a handover; each can be tried alone, the whole is scored by a judge against a rubric, all of it traced and measured.
+use roles { owner }
+agent base    { provider: http  url: MODEL_URL  on fail { retry 1  notify owner "stopped"  abort } }
+agent planner from base { model: "large"  system: "You plan." }
+agent worker  from base { model: "small"  system: "You write." }
+agent referee from base { model: "large"  system: "You grade strictly." }
+
+// Each agent behind a door of its own, with typed ends: played, tested and scored alone.
+workflow plan_it(ask_: Text) -> List<Text> {
+  task plan -> steps: List<Text> { by: planner  goal: "Plan: {ask_}"  ensure steps.len >= 1 && steps.len <= 5 }
+  return steps
+}
+workflow write_it(steps: List<Text>) -> Text {
+  task write -> text: Text { by: worker  goal: "Write it, step by step."  reads: [steps]  ensure text.words >= 3 }
+  return text
+}
+main(ask_: Text) -> Text {
+  run plan_it(ask_) -> steps
+  run write_it(steps) -> text
+  return text
+}
+
+// The whole, played on cases and graded by a model on a rubric.
+type Grades { clear: Int, complete: Int, true_to_plan: Int, why: Text }
+workflow graded(ask_: Text) -> Grades {
+  run main(ask_) -> text
+  task grade -> g: Grades { by: referee
+    goal: "Grade this answer to `{ask_}` from 1 to 5: clear (a customer understands it at once), complete (nothing asked for is missing), true to plan.\n{text}"
+    ensure [g.clear, g.complete, g.true_to_plan].all(n => n >= 1 && n <= 5) }
+  return g
+}
+eval "the answers are good enough" {
+  cases [{ ask_: "how to wash a bowl" }, { ask_: "how to mend a bowl" }]
+  run graded(ask_: case.ask_) as owner
+  times 2
+  score "clear": result.clear >= 4 at least 75%
+  score "complete": result.complete >= 4 at least 75%
+}
+// And the real runs, afterwards.
+eval live "tone" sample 100% {
+  workflow main
+  judge referee
+  score "polite": "The answer is polite" at least 90%
+}
+
+test "the planner alone" {
+  run plan_it(ask_: "wash a bowl") as owner
+  task plan returns ["water", "soap"]
+  expect result.len == 2
+}
+test "the two together: what one hands over is what the other reads" {
+  run main(ask_: "wash a bowl") as owner
+  task plan returns ["water", "soap"]
+  task write returns "First water, then soap."
+  expect told write "soap"
+  expect event workflow.done
+}

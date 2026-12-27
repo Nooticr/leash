@@ -1,0 +1,24 @@
+use roles { staff, mechanic, manager }
+type P { name: Text, roles: List<Text> }
+import "people.json" as team: List<P>
+people: team
+
+// Pattern 3 again: the data holds a role name or a person of any role; `staff` is a role everybody has.
+workflow damage(next: Text) -> Text {
+  access { run: [manager] }
+  let whom = if team.any(p => p.name == next) { [next] } else { team.filter(p => p.roles.contains(next)).map(p => p.name) }
+  ask staff(whom) -> x: Text { label: "Assess"  }
+  return "{x} by {work(x).who}"
+}
+test "a role by data" {
+  run damage(next: "mechanic") as manager who mo
+  answer x with provide "a" as staff who mo refused
+  answer x with provide "a" as staff who gil
+  expect result == "a by gil"
+}
+test "a name of any role by data" {
+  run damage(next: "mo") as manager who mo
+  answer x with provide "a" as staff who gil refused
+  answer x with provide "a" as staff who mo
+  expect result == "a by mo"
+}

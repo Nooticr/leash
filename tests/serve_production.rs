@@ -2,6 +2,8 @@
 //! killed, restarted, crowded, fed what is not HTTP, watched by `/metrics`.
 #![cfg(unix)]
 
+mod support_port;
+
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -27,6 +29,15 @@ workflow slow(secs: Text = "3") -> Text {
   return out
 }
 
+workflow long() -> Int {
+  access { run: [owner]  decide: [owner] }
+  all = for i in range(1, 12) {
+    call run_shell(script: "sleep 0.5; echo {i}") -> out: Text
+    yield out
+  }
+  return all.len
+}
+
 workflow twice() -> Text {
   access { run: [owner]  decide: [owner] }
   xs = for i in ["a", "b"] {
@@ -49,6 +60,53 @@ workflow nap() -> Text {
   access { run: [owner]  decide: [owner] }
   wait 2s
   return "rested"
+}
+
+workflow doze() -> Text {
+  access { run: [owner]  decide: [owner] }
+  wait 7s
+  return "rested"
+}
+
+signal go: Text
+
+workflow hears() -> Text {
+  access { run: [owner]  decide: [owner] }
+  wait for signal go timeout 2s -> heard
+  return heard ?? "nothing"
+}
+
+workflow beside() -> Text {
+  access { run: [owner]  decide: [owner] }
+  parallel {
+    call run_shell(script: "sleep 4; echo slept") -> out: Text
+    ask owner -> sure: Approval { label: "Now?" }
+  }
+  return out
+}
+
+workflow esc() -> Text {
+  access { run: [owner]  decide: [owner] }
+  x = race {
+    call run_shell(script: "sleep 6; echo slept") -> out: Text
+    yield out
+  } or {
+    wait for signal go -> heard
+    yield "stopped: {heard}"
+  } or {
+    ask owner -> said: Text { label: "Stop?" }
+    yield "told: {said}"
+  }
+  return x
+}
+
+workflow listens() -> Text {
+  access { run: [owner]  decide: [owner] }
+  parallel {
+    call run_shell(script: "sleep 6; echo slept") -> out: Text
+    wait for signal go timeout 1h -> heard
+  }
+  return "{out.trim} {heard ?? "nothing"}"
 }
 
 workflow deadline() -> Text {
@@ -76,11 +134,7 @@ fn project(name: &str) -> PathBuf {
 }
 
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    support_port::free_port()
 }
 
 struct Served {
@@ -427,7 +481,8 @@ fn two_servers_over_one_folder_never_walk_one_run_at_once() {
         1,
         "{k:?}"
     );
-    assert!(b.log().contains("another process"), "{}", b.log());
+    let left = format!("run {id} is left to process {}", a.child.id());
+    assert!(b.log().contains(&left), "{}", b.log());
     // Either replica answers; the run ends once.
     let (code, _, _) = call(
         "POST",
@@ -780,6 +835,75 @@ fn the_owner_feed_goes_on_from_the_last_event_it_sent() {
     assert_eq!(later, (3..=ids.len()).collect::<Vec<_>>(), "{rest}");
 }
 
+/// What a program counts is on the page beside what the engine does, and so
+/// are its team's figures; what is no counter is refused.
+#[test]
+fn a_programs_own_counters_and_figures_are_on_the_page() {
+    let dir = project("counters");
+    std::fs::write(
+        dir.join("main.leash"),
+        r#"
+use roles { app }
+use tools { count }
+
+team {
+  metric paid: Int = 3
+  metric open: Bool = true
+  metric word: Text = "x"
+}
+
+workflow pay(why: Text) -> Int {
+  access { run: [app] }
+  call count(name: "refusals_total", labels: Map { "reason": why }) -> n: Int
+  call count(name: "tries_total", by: 4, describe: "Payments tried, \\ refused ones too.") -> tries: Int
+  post paid += 2
+  return n + tries
+}
+
+workflow wrong(name: Text, by: Int) -> Int {
+  access { run: [app] }
+  call count(name: name, by: by) -> n: Int
+  return n
+}
+"#,
+    )
+    .unwrap();
+    let s = serve(&dir, &dir.join("runs"), &["--metrics", "open"], &[]);
+    let begin = |body: Value| call("POST", &s.url("/runs"), &[], Some(body)).0;
+    for why in ["la\"te", "slow", "slow"] {
+        let body = json!({"workflow": "pay", "as": "app", "inputs": {"why": why}});
+        assert_eq!(begin(body), 201);
+    }
+    for (name, by) in [("leash_x", 1), ("a-b", 1), ("ok", -1)] {
+        let inputs = json!({"name": name, "by": by});
+        let body = json!({"workflow": "wrong", "as": "app", "inputs": inputs});
+        assert_eq!(begin(body), 201);
+    }
+    let page = || {
+        let (_, m, _) = call("GET", &s.url("/metrics"), &[], None);
+        m.as_str().unwrap_or("").to_string()
+    };
+    let ended = "leash_runs_ended_total{outcome=\"failed\"} 3";
+    let until = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < until && !(page().contains(ended) && page().contains("\"paid\"} 9")) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let m = page();
+    for want in [
+        "# TYPE refusals_total counter\nrefusals_total{reason=\"la\\\"te\"} 1\nrefusals_total{reason=\"slow\"} 2\n",
+        "# HELP refusals_total Counted by the program.\n",
+        "# HELP tries_total Payments tried, \\\\ refused ones too.\n# TYPE tries_total counter\ntries_total 12\n",
+        "\nleash_figure{name=\"paid\"} 9\nleash_figure{name=\"open\"} 1\n",
+        ended,
+    ] {
+        assert!(m.contains(want), "{want}\n{m}");
+    }
+    assert!(
+        !m.contains("word") && !m.contains("a-b") && !m.contains("\nok"),
+        "{m}"
+    );
+}
+
 #[test]
 fn metrics_and_tokens_old_and_new() {
     let dir = project("metrics");
@@ -923,6 +1047,33 @@ fn a_second_signal_stops_at_once() {
     s.signal(libc::SIGINT);
     let st = s.ended_within(5).expect("a second signal stops it");
     assert_eq!(st.code(), Some(130));
+}
+
+/// In the last third of the time it is given, a server that stops begins no
+/// new step: what is under way ends, and nothing is cut.
+#[test]
+fn no_step_is_begun_that_the_drain_would_cut() {
+    let dir = project("last-step");
+    let runs = dir.join("runs");
+    let mut s = serve(&dir, &runs, &["--drain-timeout", "3"], &[]);
+    let id = start(&s, "long", json!({}));
+    let journal = runs.join(format!("{id}.jsonl"));
+    std::thread::sleep(Duration::from_millis(400));
+    s.signal(libc::SIGTERM);
+    assert!(s.ended_within(10).expect("stopped").success());
+    assert!(!s.log().contains("left in their journals"), "{}", s.log());
+    let of = |kind: &str| kinds(&journal).iter().filter(|k| *k == kind).count();
+    let (sent, back) = (of("tool.called"), of("tool.returned"));
+    assert_eq!(sent, back);
+    assert!((2..12).contains(&sent), "{sent}");
+    // The next one goes on from there, and sends nothing again.
+    let _next = serve(&dir, &runs, &[], &[]);
+    let until = Instant::now() + Duration::from_secs(20);
+    while of("run.done") == 0 {
+        assert!(Instant::now() < until, "{:?}", kinds(&journal));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(of("tool.called"), 12);
 }
 
 #[test]
@@ -1080,11 +1231,18 @@ fn kept_connections_leave_room_and_are_closed_when_the_server_stops() {
     );
     // Three of four places taken: an answer then closes its connection,
     // so that idle ones do not keep new callers out.
-    let mut a = Line::open(s.port);
+    // What asked whether the server had begun may still hold a place.
+    let began = Instant::now();
+    let mut a = loop {
+        let mut a = Line::open(s.port);
+        let first = a.ask(&get("/health", ""));
+        if first.contains("connection: keep-alive") {
+            break a;
+        }
+        assert!(began.elapsed() < Duration::from_secs(10), "{first}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
     let mut b = Line::open(s.port);
-    assert!(a
-        .ask(&get("/health", ""))
-        .contains("connection: keep-alive"));
     let crowded = b.ask(&get("/health", ""));
     assert!(crowded.contains("connection: keep-alive"), "{crowded}");
     let mut c = Line::open(s.port);
@@ -1272,6 +1430,288 @@ fn the_sweeper_watches_the_runs_not_over_and_still_finds_the_others() {
     assert!(full >= 2, "{m}");
 }
 
+/// Two servers over one folder, and one of them dies in the middle of its
+/// runs: the other takes each up where its journal ends, and does nothing
+/// twice.
+#[test]
+fn the_runs_of_a_server_that_dies_are_taken_up_by_another() {
+    let dir = project("dies");
+    let runs = dir.join("runs");
+    // At its next look, and not once it reads the whole folder again.
+    let env = [("LEASH_SWEEP_SECS", "1"), ("LEASH_RESCAN_SECS", "600")];
+    let mut a = serve(&dir, &runs, &[], &env);
+    let b = serve(&dir, &runs, &[], &env);
+    let naps: Vec<String> = (0..5).map(|_| start(&a, "nap", json!({}))).collect();
+    let asked = start(&a, "asks", json!({}));
+    until_state(&a, &asked, "waiting");
+    a.child.kill().unwrap();
+    a.child.wait().unwrap();
+    for id in &naps {
+        let v = until_state(&b, id, "done");
+        assert_eq!(v["output"], json!("rested"), "{v}");
+        let k = kinds(&runs.join(format!("{id}.jsonl")));
+        for once in ["run.started", "wait.started", "wait.done", "run.done"] {
+            assert_eq!(k.iter().filter(|k| *k == once).count(), 1, "{k:?}");
+        }
+        let said = format!("run {id} was left under way");
+        assert_eq!(b.log().matches(&said).count(), 1, "{}", b.log());
+    }
+    // One that waits for a person is nobody's to take up.
+    assert!(
+        !b.log().contains(&format!("run {asked} was left")),
+        "{}",
+        b.log()
+    );
+}
+
+/// A server that dies has accepted more than it had begun. The other begins
+/// those too, with what they were accepted with, and none that the living one
+/// still has in hand.
+#[test]
+fn what_a_server_that_dies_had_accepted_is_begun_by_another() {
+    let dir = project("accepted");
+    let runs = dir.join("runs");
+    let env = [("LEASH_SWEEP_SECS", "1"), ("LEASH_RESCAN_SECS", "600")];
+    let mut a = serve(&dir, &runs, &["--max-runs", "1"], &env);
+    let b = serve(&dir, &runs, &["--max-runs", "2"], &env);
+    let first = start(&a, "slow", json!({"secs": "60"}));
+    until_state(&a, &first, "running");
+    let left: Vec<String> = (0..4)
+        .map(|i| start(&a, "echo", json!({"word": format!("w{i}")})))
+        .collect();
+    // While the first lives, they are its own: it has no place for them yet.
+    std::thread::sleep(Duration::from_millis(2500));
+    for id in &left {
+        let len = std::fs::metadata(runs.join(format!("{id}.jsonl"))).unwrap();
+        assert_eq!(len.len(), 0);
+    }
+    a.child.kill().unwrap();
+    a.child.wait().unwrap();
+    for (i, id) in left.iter().enumerate() {
+        let v = until_state(&b, id, "done");
+        assert_eq!(v["output"], json!(format!("echo w{i}")), "{v}");
+        let k = kinds(&runs.join(format!("{id}.jsonl")));
+        assert_eq!(k.iter().filter(|k| *k == "run.started").count(), 1);
+        assert!(!runs.join(format!("{id}.jsonl.launch")).exists());
+        let said = format!("run {id} was accepted by a server that is gone");
+        assert_eq!(b.log().matches(&said).count(), 1, "{}", b.log());
+    }
+}
+
+/// What is said to a run while a step of it is at work is heard at once by
+/// the way, or the branch, that waits for it: not at its next look, which is
+/// two seconds away by then.
+#[test]
+fn what_is_said_beside_work_is_heard_at_once() {
+    let dir = project("at-once");
+    let runs = dir.join("runs");
+    let s = serve(&dir, &runs, &[], &[]);
+    let now = || {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        t.unwrap().as_millis() as u64
+    };
+    let when = |id: &str, kind: &str| -> Option<u64> {
+        let text = std::fs::read_to_string(runs.join(format!("{id}.jsonl"))).ok()?;
+        text.lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find(|e| e["kind"] == kind)?["ts"]
+            .as_u64()
+    };
+    let raced = start(&s, "esc", json!({}));
+    let told = start(&s, "esc", json!({}));
+    let beside = start(&s, "listens", json!({}));
+    // Long enough for the looks to be far apart.
+    std::thread::sleep(Duration::from_millis(2600));
+    let ask = until_state(&s, &told, "waiting")["pending"][0]["id"].clone();
+    let answered = now();
+    let url = s.url(&format!("/runs/{told}/answers"));
+    let (code, body, _) = call(
+        "POST",
+        &url,
+        &[],
+        Some(json!({"ask": ask, "answer": "provide", "value": "enough", "as": "owner"})),
+    );
+    assert_eq!(code, 200, "{body}");
+    let at = now();
+    let (code, body, _) = call(
+        "POST",
+        &s.url("/signals"),
+        &[],
+        Some(json!({"signal": "go", "value": "esc", "as": "owner"})),
+    );
+    assert_eq!(code, 201, "{body}");
+    // What was at work is let end, and only then does each run.
+    let v = until_state(&s, &told, "done");
+    assert_eq!(v["output"], json!("told: enough"));
+    assert!(when(&told, "race.won").unwrap() - answered < 900, "{v}");
+    let v = until_state(&s, &raced, "done");
+    assert_eq!(v["output"], json!("stopped: esc"));
+    for id in [&raced, &beside] {
+        let heard = when(id, "signal.received").unwrap_or_else(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            when(id, "signal.received").expect("heard")
+        });
+        assert!(heard - at < 900, "{} ms", heard - at);
+    }
+    assert_eq!(
+        until_state(&s, &beside, "done")["output"],
+        json!("slept esc")
+    );
+}
+
+/// A run that waits for a moment is played when its moment comes, and not at
+/// the next look of the sweeper: a wait, a wait for a signal, a question with
+/// a limit.
+#[test]
+fn a_parked_run_goes_on_at_its_moment() {
+    let dir = project("moment");
+    let runs = dir.join("runs");
+    let env = [("LEASH_SWEEP_SECS", "600")];
+    let s = serve(&dir, &runs, &[], &env);
+    let took = |id: &str| -> u64 {
+        let text = std::fs::read_to_string(runs.join(format!("{id}.jsonl"))).unwrap();
+        let at = |l: &str| serde_json::from_str::<Value>(l).unwrap()["ts"].as_u64();
+        at(text.lines().last().unwrap()).unwrap() - at(text.lines().next().unwrap()).unwrap()
+    };
+    let (hears, deadline, doze) = (
+        start(&s, "hears", json!({})),
+        start(&s, "deadline", json!({})),
+        start(&s, "doze", json!({})),
+    );
+    assert_eq!(until_state(&s, &hears, "done")["output"], json!("nothing"));
+    until_state(&s, &deadline, "failed");
+    assert_eq!(until_state(&s, &doze, "done")["output"], json!("rested"));
+    for (id, ms) in [(&hears, 2000), (&deadline, 2000), (&doze, 7000)] {
+        let t = took(id);
+        assert!((ms..ms + 2500).contains(&t), "{id} took {t} ms, not {ms}");
+    }
+    // One whose moment came while no server was there goes on at once.
+    let id = start(&s, "hears", json!({}));
+    until_state(&s, &id, "waiting");
+    drop(s);
+    std::thread::sleep(Duration::from_millis(2200));
+    let s = serve(&dir, &runs, &[], &env);
+    assert_eq!(until_state(&s, &id, "done")["output"], json!("nothing"));
+}
+
+/// A run that waits holds no place: with one place, and a run asleep in it,
+/// the next is played at once.
+#[test]
+fn a_run_that_waits_leaves_its_place_to_one_that_works() {
+    let dir = project("place");
+    let runs = dir.join("runs");
+    let s = serve(&dir, &runs, &["--max-runs", "1"], &[]);
+    let naps: Vec<String> = (0..3).map(|_| start(&s, "doze", json!({}))).collect();
+    let began = Instant::now();
+    let id = start(&s, "echo", json!({"word": "me"}));
+    assert_eq!(until_state(&s, &id, "done")["output"], json!("echo me"));
+    assert!(began.elapsed() < Duration::from_secs(4), "{}", s.log());
+    for id in &naps {
+        until_state(&s, id, "done");
+    }
+    // And they slept side by side, not one after the other.
+    assert!(began.elapsed() < Duration::from_secs(13), "{}", s.log());
+}
+
+/// A run that waits for a person while an agent, or a tool, is at work beside
+/// the question is one under way: cut off there, it is gone on with.
+#[test]
+fn a_run_cut_off_beside_an_open_question_goes_on() {
+    let dir = project("beside");
+    let runs = dir.join("runs");
+    let env = [("LEASH_SWEEP_SECS", "1"), ("LEASH_RESCAN_SECS", "2")];
+    let out = |id: &str| {
+        let k = kinds(&runs.join(format!("{id}.jsonl")));
+        k.iter().filter(|k| *k == "call.done").count()
+    };
+    let until_called = |s: &Served, id: &str| {
+        let began = Instant::now();
+        while out(id) == 0 {
+            assert!(began.elapsed() < Duration::from_secs(25), "{}", s.log());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    // By the next start, and by another server of the folder.
+    let mut a = serve(&dir, &runs, &[], &env);
+    let id = start(&a, "beside", json!({}));
+    until_state(&a, &id, "waiting");
+    a.child.kill().unwrap();
+    a.child.wait().unwrap();
+    assert_eq!(out(&id), 0);
+    let mut b = serve(&dir, &runs, &[], &env);
+    until_called(&b, &id);
+    let c = serve(&dir, &runs, &[], &env);
+    let other = start(&b, "beside", json!({}));
+    until_state(&b, &other, "waiting");
+    b.child.kill().unwrap();
+    b.child.wait().unwrap();
+    until_called(&c, &other);
+    // Parked for good, neither is played again and again.
+    std::thread::sleep(Duration::from_millis(1500));
+    let said = |id: &str| {
+        c.log()
+            .matches(&format!("run {id} was left under way"))
+            .count()
+    };
+    assert_eq!((said(&id), said(&other)), (0, 1), "{}", c.log());
+}
+
+/// A run that stands on a question time does nothing to is left alone until
+/// something changes: with thousands of them, to play each again every half
+/// minute is most of what the server would do.
+#[test]
+fn a_run_that_only_waits_for_a_person_is_not_played_again_and_again() {
+    let dir = project("still");
+    let runs = dir.join("runs");
+    let env = [("LEASH_SWEEP_SECS", "1"), ("LEASH_RESCAN_SECS", "600")];
+    let s = serve(&dir, &runs, &[], &env);
+    let walks = || -> u64 {
+        let (_, m, _) = call("GET", &s.url("/metrics"), &[], None);
+        let line = m.as_str().unwrap().lines();
+        let of = |l: &str| l.starts_with("leash_run_walks_total");
+        line.filter(|l| of(l))
+            .filter_map(|l| l.rsplit(' ').next()?.parse::<u64>().ok())
+            .sum()
+    };
+    let id = start(&s, "words", json!({}));
+    until_state(&s, &id, "waiting");
+    // Seen once more by the sweep at most, then no more.
+    std::thread::sleep(Duration::from_millis(2500));
+    let before = walks();
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(walks(), before, "{}", s.log());
+    // Beside it, one with a limit still ends when that has passed.
+    let late = start(&s, "deadline", json!({}));
+    until_state(&s, &late, "failed");
+    // Answered by another process, on its journal alone, it goes on: to its
+    // next question, and to its end.
+    let journal = runs.join(format!("{id}.jsonl"));
+    let journal = journal.to_string_lossy().to_string();
+    let answer = |word: &str, with: Value| {
+        let began = Instant::now();
+        let open = loop {
+            let open = leash::pending(&journal).unwrap();
+            if !open.is_empty() {
+                break open[0]["data"]["id"].as_str().unwrap().to_string();
+            }
+            assert!(began.elapsed() < Duration::from_secs(20), "{}", s.log());
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        leash::answer(&journal, &open, word, Some(with), "owner").unwrap();
+        open
+    };
+    let first = answer("provide", json!("sent"));
+    let began = Instant::now();
+    while leash::pending(&journal).unwrap().is_empty() {
+        assert!(began.elapsed() < Duration::from_secs(20), "{}", s.log());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let second = answer("provide", json!("today"));
+    assert_ne!(first, second);
+    let v = until_state(&s, &id, "done");
+    assert_eq!(v["output"], json!("sent today"), "{v}");
+}
+
 #[test]
 fn a_run_says_when_it_began_and_when_it_ended() {
     let dir = project("times");
@@ -1366,7 +1806,7 @@ fn an_answer_for_one_asking_never_answers_another() {
 }
 
 /// A question answered in words says what the words may be (`context.options`, or `text`), so
-/// a host can draw it; an answer outside the options is asked again, as the next asking.
+/// a host can draw it; an answer outside the options is refused to whoever gives it.
 #[test]
 fn a_question_in_words_says_what_it_takes() {
     let dir = project("words");
@@ -1402,18 +1842,21 @@ fn a_question_in_words_says_what_it_takes() {
             std::thread::sleep(Duration::from_millis(100));
         }
     };
+    // Refused to whoever gives it: the question stays as it was.
     let (code, body, _) = answer(&q, 0, "maybe");
-    assert_eq!(code, 200, "{body}");
-    let again = next(&|p| p["n"] == 0);
+    assert_eq!(code, 400, "{body}");
+    let why = body["error"].as_str().unwrap_or("");
+    assert!(why.contains("sent") && why.contains("not_yet"), "{body}");
+    let still = next(&|_| false);
     assert_eq!(
         (
-            again["pending"][0]["id"].as_str(),
-            again["pending"][0]["n"].as_u64()
+            still["pending"][0]["id"].as_str(),
+            still["pending"][0]["n"].as_u64()
         ),
-        (Some(q.as_str()), Some(1)),
-        "{again}"
+        (Some(q.as_str()), Some(0)),
+        "{still}"
     );
-    let (code, body, _) = answer(&q, 1, "sent");
+    let (code, body, _) = answer(&q, 0, "sent");
     assert_eq!(code, 200, "{body}");
     let words = next(&|p| p["id"] == q.as_str());
     let w = words["pending"][0].clone();

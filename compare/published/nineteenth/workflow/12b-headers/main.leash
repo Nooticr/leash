@@ -1,0 +1,27 @@
+// O12: headers of a message, out and in, and its correlation id, at each broker the language speaks to.
+use roles { owner }
+type P { petId: Text, status: Text }
+signal ask_nats: P
+signal ask_amqp: P
+signal ask_kafka: P
+signal came: P
+
+events n { url: "nats://127.0.0.1:24222"  form: plain
+  send ask_nats p to "r1.pets" headers { "x-status": p.status, "correlationId": p.petId }
+  hear "r1.back" as owner { on any p: P emit came(p) } }
+events a { url: "amqp://127.0.0.1:25672"  key: AMQP_KEY  form: plain
+  send ask_amqp p to "amq.topic/r1.pets" headers { "x-status": p.status, "correlationId": p.petId }
+  hear "amq.topic/r1.pets" as owner { on any p: P emit came(p) } }
+events k { url: "kafka://127.0.0.1:29092"  form: plain
+  send ask_kafka p to "r1-pets" headers { "x-status": p.status, "correlationId": p.petId }
+  hear "r1-pets" as owner { on any p: P emit came(p) } }
+
+workflow find(where: Text, id: Text) -> Text {
+  let p = P { petId: id, status: "available" }
+  if where == "nats" { emit ask_nats(p) }
+  if where == "amqp" { emit ask_amqp(p) }
+  if where == "kafka" { emit ask_kafka(p) }
+  wait for signal came where came.petId == id timeout 20s -> came
+  if came == none { return "nothing came" }
+  return "{came.petId} {received(came).attributes} {received(came).id}"
+}

@@ -1,0 +1,92 @@
+// E17 Message Expiration
+use roles { owner, robot, driver }
+
+type Ride { id: Text, from: Text }
+
+// the channel's own limit, and where what has expired goes (dead letters)
+queue rides: Ride by id expires in 2h to missed
+queue missed: Ride by id
+signal unserved: Ride
+
+signal offered: Ride
+signal wanted: Ride kept 1h
+
+events bus {
+  url:    BUS_URL
+  key:    BUS_KEY
+  source: "https://rides.example"
+  send wanted as "com.example.ride.wanted"
+}
+
+workflow order(ride: Ride, minutes: Int = 0) -> Text {
+  access { run: [owner] }
+  if minutes > 0 {
+    let at = now()
+    let limit_at = at.add_minutes(minutes)
+    add rides ride expires limit_at else emit unserved(ride)
+  } else { add rides ride }
+  return ride.id
+}
+
+workflow drive() -> List<Text> {
+  access { run: [owner, robot] }
+  taken = for r in rides.ready limit 5 { close rides r done  yield r.id }
+  return taken
+}
+
+workflow drive_slowly() -> Text {
+  access { run: [owner, robot] }
+  for r in rides.ready limit 1 { wait 30m  close rides r done "late, and it was held" }
+  return "done"
+}
+
+/// says a message that is good for so many seconds
+workflow publish(ride: Ride, seconds: Int) -> Text {
+  access { run: [owner] }
+  let at = now()
+    let limit_at = at.add_seconds(seconds)
+  emit offered(ride) { id: ride.id  expires: limit_at }
+  emit wanted(ride) { id: ride.id  expires: limit_at }
+  return "published"
+}
+
+/// one at a time for each place: a message waits here for the one before it
+workflow serve_offer(r: Ride) -> Text {
+  on signal offered as robot
+  one per r.from
+  access { run: [owner, robot] }
+  wait 6s
+  return "served {r.id}"
+}
+
+workflow waits(from: Text) -> Text {
+  access { run: [owner] }
+  wait 4s
+  wait for signal offered where r.from == from timeout 8s -> r
+  return r?.id ?? "nothing in time"
+}
+
+test "nobody came in ten minutes: it is taken off the channel, and is among the dead letters" {
+  run order(ride: Ride { id: "R1", from: "station" }, minutes: 10) as owner
+  later 11m
+  expect emitted unserved 1 times
+  run drive() as owner
+  expect result.len == 0
+  expect rides.first.reason == "expired"
+  expect missed.first.state == "ready"
+}
+
+test "the message says nothing: the channel's two hours hold" {
+  run order(ride: Ride { id: "R2", from: "station" }) as owner
+  later 1h
+  run drive() as owner
+  expect result == ["R2"]
+}
+
+test "the channel's two hours are over" {
+  run order(ride: Ride { id: "R2", from: "station" }) as owner
+  later 3h
+  run drive() as owner
+  expect result.len == 0
+  expect missed.first.id == "R2"
+}

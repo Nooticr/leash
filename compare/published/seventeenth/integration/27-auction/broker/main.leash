@@ -1,0 +1,27 @@
+// The broker says what is wanted; it does not know who listens.
+use roles { customer }
+public type Wanted { id: Text, cents: Int, months: Int }
+public type Quote { wanted: Text, bank: Text, rate: Number }
+public signal loan_wanted: Wanted
+public signal quoted: Quote
+workflow best_loan(cents: Int, months: Int) -> Text {
+  expose "/loan" as customer { open: yes  wait: 20s }
+  let id = uuid()
+  emit loan_wanted(Wanted { id: id, cents: cents, months: months })
+  let begun = now()
+  let closes = begun.add_seconds(3)
+  quotes = for n in range(1, 20) parallel 20 {
+    race { wait for signal quoted where q.wanted == id -> q  yield q } or { wait until closes }
+  }
+  let best = quotes.min_by(q => q.rate)
+  return "{best?.bank ?? "nobody"} of {quotes.len}"
+}
+test "two answer" {
+  run best_loan(cents: 1000, months: 12) as customer
+  given id = "x"
+  signal quoted(Quote { wanted: "x", bank: "acme", rate: 4.0 })
+  signal quoted(Quote { wanted: "x", bank: "best", rate: 3.0 })
+  signal quoted(Quote { wanted: "y", bank: "other", rate: 1.0 })
+  later 3s
+  expect result == "best of 2"
+}

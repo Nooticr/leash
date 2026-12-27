@@ -1,0 +1,279 @@
+// A heartbeat for each person: the first time somebody writes to the agent in a direct
+// message, a check-in of their own begins. It looks every hour, as that person, and says
+// something only when there is something to say.
+
+use roles { owner, robot }
+
+// What Slack posts. A stranger types the text; the rest is Slack's own.
+type SlackEvent {
+  type: Text
+  channel: Text
+  ts: Text
+  user: Text?
+  text: Text? untrusted
+  bot_id: Text?
+  subtype: Text?
+  thread_ts: Text?
+}
+type SlackCall { event: SlackEvent }
+
+signal direct_message: SlackEvent
+signal mention: SlackEvent
+
+webhook "/slack" from slack key SLACK_SIGNING_SECRET as robot {
+  on "message" c: SlackCall
+    where c.event.channel.starts_with("D") && c.event.user.exists && c.event.bot_id == none && c.event.subtype == none
+    emit direct_message(c.event)
+  on "app_mention" c: SlackCall where c.event.bot_id == none emit mention(c.event)
+}
+
+type Posted { ok: Bool, error: Text? }
+
+api slack {
+  url: "https://slack.com/api"
+  key: SLACK_BOT_TOKEN
+  tool post_message(channel: Text, text: Text, thread_ts: Text?) -> Posted once post "/chat.postMessage" "Posts a message in Slack."
+}
+
+type Change { from: Text, what: Text untrusted, at: Text }
+
+api connections {
+  url: CONNECTIONS_URL
+  key: CONNECTIONS_KEY
+  tool changes(user: Text, since_hours: Int) -> List<Change> get "/users/{user}/changes" "What changed in the tools this person connected: issues, mail, calendar, files."
+}
+
+agent assistant {
+  provider: openai
+  model: "gpt-6.1-sol"
+  key: OPENAI_API_KEY
+  system: """
+    # Heartbeat agent
+
+    One recurring personal heartbeat is managed for each person. On each heartbeat tick, say
+    something short only when there is meaningful progress, a completion, or a blocker needing
+    the person. Otherwise reply exactly `[quiet]`.
+    """
+}
+
+// What the agent keeps of each person, and nobody else reads.
+type Person { user: Text, notes: Text untrusted, last_heard: Text, last_offer: Text }
+
+memory person: Person by user { erase on request }
+
+session chat by channel { window 30 turns  keep 90d }
+
+lock mind(user: Text)
+
+type Reply { text: Text, notes: Text? }
+type Beat { say: Text, notes: Text?, offer: Bool }
+
+fn heartbeat_prompt() -> Text {
+  "Hourly heartbeat: inspect pending work in the notes and check connected tools for changes. Report meaningful progress, completion, or a blocker. Otherwise reply exactly [quiet]."
+}
+
+// One rare offer nobody asked for: a day apart, and a week after one that was met with silence.
+fn may_offer(last_offer: Text, last_heard: Text, at: Text) -> Bool {
+  if last_offer == "" { true } else {
+    let since = last_offer.minutes_until(at)
+    let answered = last_heard != "" && last_offer.is_before(last_heard)
+    since >= 24 * 60 && (answered || since >= 7 * 24 * 60)
+  }
+}
+
+// The next round hour, in UTC: 10:20 gives 11:00.
+fn next_hour(at: Text, hours: Int) -> Text {
+  let then = at.add_hours(hours)
+  "{then.day_in("UTC")}T{then.time_in("UTC").split(":").first ?? "00"}:00:00Z"
+}
+
+/// A person writes to the agent, in a direct message.
+workflow direct(m: SlackEvent) -> Text {
+  on signal direct_message as robot
+  agent: assistant
+  on fail { retry 2  notify owner "{m.user ?? ""} has had no answer"  abort }
+  let who = m.user ?? ""
+
+  // One for each person: where one lives already, none is begun.
+  spawn heartbeat(user: who, channel: m.channel)
+
+  let at = now()
+  hold mind(who) {
+    task answer -> r: Reply {
+      history: chat
+      goal: """
+        {m.text ?? ""}
+
+        What you keep of this person: {person.notes}
+        In `notes`, write it again whole if there is something to keep or to strike out, work that is pending first of all.
+        """
+      tools: [changes(user: who)]
+      reads: [person(who), chat(m.channel)]
+      remembers: person(who) { notes: r.notes ?? person.notes, last_heard: at }
+      remembers: chat(m.channel) { user: m.text ?? "", assistant: r.text }
+      ensure r.text.words <= 400
+    }
+  }
+  if r.text == "[quiet]" { return "quiet" }
+  call post_message(channel: m.channel, text: r.text.vouch("goes to nobody but the person who asked"), thread_ts: none) -> done: Posted
+  ensure done.ok else "Slack did not take the answer: {done.error ?? ""}"
+  return r.text
+}
+
+/// Somebody speaks to the agent where others read: it answers there, and is given nothing it keeps of anybody.
+workflow in_public(m: SlackEvent) -> Text {
+  on signal mention as robot
+  agent: assistant
+  on fail { retry 2  notify owner "A mention in {m.channel} has had no answer"  abort }
+  task answer -> text: Text {
+    goal: "{m.text ?? ""}"
+    ensure text.words <= 400
+  }
+  if text == "[quiet]" { return "quiet" }
+  call post_message(channel: m.channel, text: text.vouch("an answer in the thread it was asked in"), thread_ts: m.thread_ts ?? m.ts) -> done: Posted
+  ensure done.ok else "Slack did not take the answer: {done.error ?? ""}"
+  return text
+}
+
+/// The heartbeat of one person: it lives for them, and begins a tick on every round hour.
+workflow heartbeat(user: Text, channel: Text, every: Int = 1, prompt: Text = heartbeat_prompt()) -> Text {
+  one per user
+  shows Text
+  show "of {user}, every {every} hour(s)"
+  let begun = now()
+  wait until next_hour(begun, every)
+  spawn tick(user, channel, prompt)
+  begin again(user: user)
+}
+
+/// One look, as that person. It says nothing unless there is something to say.
+workflow tick(user: Text, channel: Text, prompt: Text) -> Text {
+  agent: assistant
+  on fail { retry 1  notify owner "A heartbeat of {user} failed"  abort }
+  let at = now()
+  hold mind(user) {
+    task beat -> b: Beat {
+      goal: """
+        {prompt}
+
+        Pending work and what you keep of this person: {person.notes}
+        {if may_offer(person.last_offer, person.last_heard, at) { "You may, rarely, offer one thing nobody asked for: say so in `offer`." } else { "Offer nothing that was not asked for." }}
+        """
+      tools: [changes(user: user)]
+      reads: [person(user), at]
+      remembers: person(user) { notes: b.notes ?? person.notes, last_offer: if b.offer { at } else { person.last_offer } }
+      ensure b.say == "[quiet]" || b.say.words <= 80 else "a short message, or exactly [quiet]"
+      ensure !b.offer || may_offer(person.last_offer, person.last_heard, at) else "no offer now: one was made too lately"
+    }
+  }
+  if b.say == "[quiet]" { return "quiet" }
+  call post_message(channel: channel, text: b.say.vouch("goes to nobody but the person it is about"), thread_ts: none) -> done: Posted
+  ensure done.ok else "Slack did not take the message: {done.error ?? ""}"
+  return "said"
+}
+
+test "the first direct message is answered, and a heartbeat begins for that person" {
+  run direct from webhook "/slack" "message" {
+    type: "event_callback", event_id: "Ev1",
+    event: { type: "message", channel: "D1", channel_type: "im", user: "U1", text: "I am waiting for the review of PR 12", ts: "1.0" }
+  }
+  task answer returns Reply { text: "Noted: PR 12.", notes: "Pending: review of PR 12" }
+  tool post_message returns Posted { ok: true }
+  expect result == "Noted: PR 12."
+  expect begun heartbeat(user: "U1", channel: "D1") 1 time
+  expect called post_message(channel: "D1", text: "Noted: PR 12.")
+  expect person.first.notes == "Pending: review of PR 12"
+}
+
+test "a second message begins no second heartbeat" {
+  given heartbeat("U1") running
+  run direct(m: SlackEvent { type: "message", channel: "D1", user: "U1", text: "hello", ts: "2.0" }) as robot
+  task answer returns Reply { text: "Hello!" }
+  tool post_message returns Posted { ok: true }
+  expect !begun heartbeat
+}
+
+test "a shared channel begins nothing" {
+  run direct from webhook "/slack" "message" {
+    type: "event_callback", event: { type: "message", channel: "C1", user: "U1", text: "hello all", ts: "1.0" }
+  }
+  expect refused
+}
+
+test "a bot in a direct message begins nothing" {
+  run direct from webhook "/slack" "message" {
+    type: "event_callback", event: { type: "message", channel: "D1", user: "U9", bot_id: "B1", text: "beep", ts: "1.0" }
+  }
+  expect refused
+}
+
+test "in public it answers, and has no memory of the person" {
+  given person("U1") = Person { user: "U1", notes: "Salary talks on Friday", last_heard: "", last_offer: "" }
+  run in_public from webhook "/slack" "app_mention" {
+    type: "event_callback", event: { type: "app_mention", channel: "C1", user: "U1", text: "<@B> what is up?", ts: "7.0" }
+  }
+  task answer returns "Not much."
+  tool post_message returns Posted { ok: true }
+  expect !told answer "Salary"
+  expect called post_message(channel: "C1", thread_ts: "7.0")
+  expect !begun heartbeat
+}
+
+test "on the round hour, a tick; then the heartbeat goes on" {
+  clock "2027-03-02T10:20:35Z"
+  run heartbeat(user: "U1", channel: "D1") as robot
+  later 39m
+  expect waiting
+  later 1m
+  expect begun tick(user: "U1", channel: "D1")
+  expect begun heartbeat(user: "U1", channel: "D1")
+}
+
+test "a quiet tick posts nothing" {
+  given person("U1") = Person { user: "U1", notes: "Pending: review of PR 12", last_heard: "", last_offer: "" }
+  run tick(user: "U1", channel: "D1", prompt: heartbeat_prompt()) as robot
+  tool changes returns []
+  task beat calls changes(since_hours: 1) returns Beat { say: "[quiet]", offer: false }
+  expect result == "quiet"
+  expect called changes(user: "U1")
+  expect !called post_message
+  expect person.first.notes == "Pending: review of PR 12"
+}
+
+test "a tick with something to say posts it" {
+  given person("U1") = Person { user: "U1", notes: "Pending: review of PR 12", last_heard: "", last_offer: "" }
+  run tick(user: "U1", channel: "D1", prompt: heartbeat_prompt()) as robot
+  tool changes returns [Change { from: "github", what: "PR 12 was approved", at: "2027-03-02T09:40:00Z" }]
+  task beat calls changes(since_hours: 1) returns Beat { say: "PR 12 was approved.", notes: "Nothing pending", offer: false }
+  tool post_message returns Posted { ok: true }
+  expect result == "said"
+  expect called post_message(channel: "D1", text: "PR 12 was approved.")
+  expect person.first.notes == "Nothing pending"
+}
+
+test "an offer two days after one that was met with silence is refused" {
+  clock "2027-03-04T10:00:00Z"
+  given person("U1") = Person { user: "U1", notes: "", last_heard: "2027-03-01T10:00:00Z", last_offer: "2027-03-02T10:00:00Z" }
+  run tick(user: "U1", channel: "D1", prompt: heartbeat_prompt()) as robot
+  task beat returns Beat { say: "Shall I tidy your calendar?", offer: true } then returns Beat { say: "[quiet]", offer: false }
+  expect result == "quiet"
+  expect event ensure.failed in beat
+}
+
+test "when an offer may be made" {
+  run tick(user: "U1", channel: "D1", prompt: heartbeat_prompt()) as robot
+  task beat returns Beat { say: "[quiet]", offer: false }
+  expect may_offer("", "", "2027-03-04T10:00:00Z")
+  expect !may_offer("2027-03-04T01:00:00Z", "2027-03-04T02:00:00Z", "2027-03-04T10:00:00Z")
+  expect may_offer("2027-03-02T10:00:00Z", "2027-03-02T11:00:00Z", "2027-03-04T10:00:00Z")
+  expect may_offer("2027-03-02T10:00:00Z", "2027-03-01T11:00:00Z", "2027-03-09T10:00:00Z")
+  expect next_hour("2027-03-02T23:20:35Z", 1) == "2027-03-03T00:00:00Z"
+}
+
+test "a model that fails still leaves the heartbeat alive" {
+  run direct(m: SlackEvent { type: "message", channel: "D1", user: "U1", text: "hello", ts: "2.0" }) as robot
+  task answer fails "500 down"
+  expect failed
+  expect begun heartbeat
+  expect notified owner "U1"
+}

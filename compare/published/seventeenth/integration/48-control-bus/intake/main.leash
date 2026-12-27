@@ -1,0 +1,5 @@
+use roles { owner, app }
+public type Order { id: Text, count: Int }
+public signal order_in: Order
+public signal order_ok: Order
+workflow take(o: Order) -> Text { on signal order_in as app  emit order_ok(o)  return o.id }

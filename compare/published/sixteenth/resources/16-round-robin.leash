@@ -1,0 +1,27 @@
+// Pattern 16, Round Robin: Umpire Match goes to each referee in turn, over all the runs.
+use roles { club, referee }
+
+workflow umpire(match_id: Text, list: List<Text>) -> Text {
+  access { run: [club] }
+  let who = in_turn(list)
+  ask referee(who) -> score: Text { label: "Umpire the match"  show: match_id  begin at once }
+  return who
+}
+
+test "round, and again, though the first is still at work" {
+  run umpire(match_id: "1", list: ["ray", "una", "vic"]) as club
+  answer score with provide "1-0" as referee who una refused "ray"
+  expect waiting
+  run umpire(match_id: "2", list: ["ray", "una", "vic"]) as club
+  answer score with provide "1-0" as referee who una
+  expect result == "una"
+  run umpire(match_id: "3", list: ["ray", "una", "vic"]) as club
+  answer score with provide "1-0" as referee who vic
+  expect result == "vic"
+  run umpire(match_id: "4", list: ["ray", "una", "vic"]) as club
+  answer score with provide "1-0" as referee who ray
+  expect result == "ray"
+  run umpire(match_id: "5", list: ["ray", "vic"]) as club
+  answer score with provide "1-0" as referee who vic
+  expect result == "vic"
+}

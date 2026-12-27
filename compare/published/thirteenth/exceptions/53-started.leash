@@ -1,0 +1,187 @@
+// Work under way: SCE, SRS, SRA, SRO, SFF, SFC, by an agent at work.
+use roles { boss, clerk }
+
+type Job { id: Text, what: Text }
+signal burst: Job
+
+agent ann { provider: http  url: "http://agent.invalid" }
+agent bob { provider: http  url: "http://agent.invalid" }
+
+queue jobs: Job by id
+
+api van {
+  url: "https://van.example"
+  tool find(id: Text) -> Text  get "/van/{id}"  "Where the van is."
+}
+
+policy { limit tool_call van.find to 1 }
+
+// SCE: the boss is told that it takes long; Ann goes on undisturbed.
+workflow go_on(j: Job) -> Text {
+  agent: ann
+  parallel {
+    task fix -> done: Text { goal: "Fix {j.what}"  ensure done.words >= 2  on fail { retry 1  notify boss "not fixed"  abort } }
+  } and {
+    wait 1h
+    notify boss "an hour on {j.id}"
+  }
+  return done
+}
+
+// SCE: a call too many is refused, the boss is told, and Ann goes on with the same attempt.
+workflow noted(j: Job) -> Text {
+  agent: ann
+  on event gate.blocked { notify boss "one call too many on {j.id}" }
+  task fix -> done: Text { goal: "Fix {j.what}"  tools: [find]  ensure done.words >= 2  on fail { notify boss "not fixed"  abort } }
+  return done
+}
+
+// SRS: cut after ten minutes, begun again by the same agent.
+workflow restart(j: Job) -> Text {
+  agent: ann
+  task fix -> done: Text {
+    goal: "Fix {j.what}"
+    within: 10m
+    ensure done.words >= 2
+    on fail { retry 1  notify boss "not fixed"  abort }
+  }
+  return done
+}
+
+// SRA: to another agent.
+workflow other(j: Job) -> Text {
+  agent: ann
+  task fix -> done: Text {
+    goal: "Fix {j.what}"
+    within: 10m
+    ensure done.words >= 2
+    on fail { escalate to bob  notify boss "not fixed"  abort }
+  }
+  return done
+}
+
+// SRO: taken from the agent and offered to the people of a role.
+workflow offered(j: Job) -> Text {
+  agent: ann
+  task fix -> done: Text {
+    goal: "Fix {j.what}"
+    within: 10m
+    ensure done.words >= 2
+    on fail { ask clerk "Ann did not fix it. Will you?" { provide | abort } }
+  }
+  return done
+}
+
+// SRO: an item whose run ends without closing it is ready for any run again.
+workflow let_go() -> Text {
+  let did = for j in jobs.ready limit 1 {
+    if j.attempts == 1 { fail "the van broke down" }
+    close jobs j done
+    yield "{j.id} at attempt {j.attempts}"
+  }
+  return did.join("")
+}
+
+// SFF: a word from outside stops the work, and the case fails.
+workflow stopped(j: Job) -> Text {
+  agent: ann
+  let r = race {
+    task fix -> done: Text { goal: "Fix {j.what}"  ensure done.words >= 2 }
+    yield done
+  } or {
+    wait for signal burst where s.id == j.id -> s
+    fail "a pipe burst at {s.what}"
+  }
+  say "billed"
+  return r
+}
+
+// SFC: a word from outside stops the work, and the case goes on with what there is.
+workflow enough(j: Job) -> Text {
+  agent: ann
+  let r = race {
+    task fix -> done: Text { goal: "Fix {j.what}"  ensure done.words >= 2 }
+    yield done
+  } or {
+    wait for signal burst where s.id == j.id -> s
+    yield "good enough"
+  }
+  say "billed"
+  return r
+}
+
+test "SCE" {
+  run go_on(j: Job { id: "7", what: "tap" }) as boss
+  task fix takes 2h returns "tap fixed"
+  later 1h
+  later 1h
+  expect notified boss "an hour on 7"
+  expect result == "tap fixed"
+  expect !event task.attempt_failed
+}
+
+test "SCE: on an event" {
+  run noted(j: Job { id: "7", what: "tap" }) as boss
+  tool find returns "in the yard"
+  task fix calls find(id: "1") then calls find(id: "2") returns "tap fixed"
+  expect result == "tap fixed"
+  expect notified boss "one call too many on 7"
+  expect !event task.attempt_failed
+}
+
+test "SRS" {
+  run restart(j: Job { id: "7", what: "tap" }) as boss
+  task fix takes 20m returns "tap fixed" then returns "tap fixed again"
+  later 10m
+  expect result == "tap fixed again"
+  expect asked ann in fix
+  expect !asked bob in fix
+}
+
+test "SRA" {
+  run other(j: Job { id: "7", what: "tap" }) as boss
+  task fix takes 20m returns "tap fixed" then returns "fixed by bob"
+  later 10m
+  expect result == "fixed by bob"
+  expect asked bob in fix
+}
+
+test "SRO: to people" {
+  run offered(j: Job { id: "7", what: "tap" }) as boss
+  task fix takes 20m returns "tap fixed"
+  later 10m
+  answer fix with provide "fixed by hand" as clerk
+  expect result == "fixed by hand"
+}
+
+test "SRO: the item of a run that failed" {
+  given queue jobs has [{ id: "7", what: "tap" }]
+  run let_go() as boss
+  expect failed
+  later 6m
+  run let_go() as clerk
+  expect result == "7 at attempt 2"
+}
+
+test "SFF" {
+  run stopped(j: Job { id: "7", what: "tap" }) as boss
+  task fix takes 2h returns "tap fixed"
+  signal burst(Job { id: "7", what: "the hall" })
+  expect failed
+  expect !event said
+}
+
+test "SFF: by hand" {
+  run restart(j: Job { id: "7", what: "tap" }) as boss
+  task fix takes 2h returns "tap fixed"
+  cancel as boss "the house was sold"
+  expect cancelled
+}
+
+test "SFC" {
+  run enough(j: Job { id: "7", what: "tap" }) as boss
+  task fix takes 2h returns "tap fixed"
+  signal burst(Job { id: "7", what: "the hall" })
+  expect result == "good enough"
+  expect event said
+}

@@ -1,0 +1,35 @@
+use roles { owner }
+agent m { provider: openai  url: MODEL_URL  model: "m"  key: MODEL_KEY }
+// a server whose model has no tool calls of its own
+agent plain from m { tool_calls: json }
+
+type Car {
+  brand: Text   /// The brand of the car
+  model: Text   /// The name of the car's model
+  hp:    Int    /// The horsepower amount, which expresses the car's power
+  require hp > 0 else "a car has some power"
+}
+
+workflow ask(q: Text, a: Agent = m) -> (Text, Text, Int) {
+  agent: a
+  on fail { retry 2  notify owner "no car"  abort }
+  task t -> car: Car {
+    prompt: "{q}"
+    ensure car.brand != car.model
+  }
+  let power = car.hp + 1               // each is a value of its own
+  say "{car.brand} and {car.model}, {power}"
+  return (car.brand, car.model, car.hp)
+}
+
+test "three outputs, each apart" {
+  run ask(q: "What is the fastest italian car?") as owner
+  task t returns Car { brand: "Pininfarina", model: "Battista", hp: 1400 }
+  expect result.0 == "Pininfarina"
+  expect result.2 == 1400
+}
+test "a text where a number is due goes back to the model" {
+  run ask(q: "What is the fastest italian car?") as owner
+  task t returns { brand: "Pininfarina", model: "Battista", hp: "fast" } then returns Car { brand: "Pininfarina", model: "Battista", hp: 1400 }
+  expect result.2 == 1400
+}

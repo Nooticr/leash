@@ -1,0 +1,177 @@
+// An approval that waits until a deadline, and the deadline can move while it waits.
+
+use roles { owner, app }
+
+type Status = "PENDING" | "APPROVED" | "REJECTED"
+type Standing { status: Status, deadline: Text, moves: Int }
+
+type Extend { id: Text, deadline: Text }
+
+signal approve: Text        // the id of what is approved
+signal extend: Extend
+
+enum News { Approved  Moved(to: Text)  Passed }
+
+// `a.minutes_until(b)` is whole minutes: 0 for thirty seconds, before or after. Written
+// alike, in UTC, two moments are in order as texts.
+fn is_later(moment: Text, than: Text) -> Bool {
+  let m = moment.add_minutes(0)
+  let t = than.add_minutes(0)
+  m != t && [m, t].sort == [t, m]
+}
+
+// A longer `wait` fails the run.
+fn ten_years() -> Int = 3649 * 24 * 60
+
+// `at_once`: an approval ends the wait. Without it, it is noted, and counts when the deadline passes.
+workflow approval(id: Text, deadline: Text, at_once: Bool = true, most_moves: Int = 100) -> Status {
+  access { run: [app]  watch: [app, owner]  decide: [app, owner] }
+  one per id
+  shows Standing
+
+  ensure deadline.is_moment else "the deadline is a moment, like 2027-01-01T09:00:00Z"
+  ensure started.minutes_until(deadline) < ten_years() else "a deadline is at most ten years away"
+  show Standing { status: "PENDING", deadline: deadline, moves: 0 }
+  waited = repeat until over {
+    let until_when = previous(next) ?? deadline
+    let noted = previous(approved) ?? false
+    let moved = previous(moves) ?? 0
+    news = race {
+      wait for signal approve where a == id -> a
+      yield Approved
+    } or {
+      wait for signal extend where e.id == id -> e
+      yield Moved(e.deadline)
+    } or {
+      wait until until_when
+      yield Passed
+    }
+    let at = now()
+    step = match news {
+      Approved => { yield (until_when, true, moved, at_once) }
+      Passed   => { yield (until_when, noted, moved, true) }
+      Moved(to) => {
+        if !to.is_moment {
+          say "{id}: {to} is no moment, the deadline stays {until_when}"
+          yield (until_when, noted, moved, false)
+        } else if !is_later(to, at) {
+          say "{id}: {to} is past, the deadline stays {until_when}"
+          yield (until_when, noted, moved, false)
+        } else if at.minutes_until(to) > ten_years() {
+          say "{id}: {to} is too far, the deadline stays {until_when}"
+          yield (until_when, noted, moved, false)
+        } else if moved >= most_moves {
+          say "{id}: moved {moved} times already, the deadline stays {until_when}"
+          yield (until_when, noted, moved, false)
+        } else {
+          say "{id}: the deadline was {until_when} and is {to}"
+          yield (to, noted, moved + 1, false)
+        }
+      }
+    }
+    let (next, approved, moves, over) = step
+    show Standing { status: "PENDING", deadline: next, moves: moves }
+    yield (next, approved, moves)
+  }
+  let (last, approved, moves) = waited
+  let status: Status = if approved { "APPROVED" } else { "REJECTED" }
+  show Standing { status: status, deadline: last, moves: moves }
+  say "{id}: approval completed, {status}"
+  return status
+}
+
+workflow get_status(id: Text) -> Standing? {
+  route get "/approvals/{id}" as app { key: APP_KEY }
+  access { run: [app]  decide: [app] }
+  let there = approval.status(id)
+  if there.state == "failed" { fail "{id}: {there.error ?? "it failed"}" }
+  return there.shown
+}
+
+test "approved before the deadline: at once" {
+  run approval(id: "e-1", deadline: "2027-03-01T17:00:00Z") as app
+  clock "2027-03-01T09:00:00Z"
+  signal approve("another")
+  signal approve("e-1")
+  expect result == "APPROVED"
+  run get_status(id: "e-1") as app
+  expect result == Standing { status: "APPROVED", deadline: "2027-03-01T17:00:00Z", moves: 0 }
+}
+
+test "nobody approves" {
+  run approval(id: "e-1", deadline: "2027-03-01T17:00:00Z") as app
+  clock "2027-03-01T09:00:00Z"
+  later 8h
+  expect result == "REJECTED"
+}
+
+test "while it waits" {
+  run approval(id: "e-1", deadline: "2027-03-01T17:00:00Z") as app
+  clock "2027-03-01T09:00:00Z"
+  signal extend(Extend { id: "e-1", deadline: "2027-03-02T17:00:00Z" })
+  later 8h
+  expect waiting
+  run get_status(id: "e-1") as app
+  expect result == Standing { status: "PENDING", deadline: "2027-03-02T17:00:00Z", moves: 1 }
+}
+
+test "moved twice, once later and once sooner" {
+  run approval(id: "e-1", deadline: "2027-03-01T17:00:00Z") as app
+  clock "2027-03-01T09:00:00Z"
+  signal extend(Extend { id: "e-1", deadline: "2027-03-03T17:00:00Z" })
+  signal extend(Extend { id: "e-1", deadline: "2027-03-01T10:00:00Z" })
+  later 1h
+  expect result == "REJECTED"
+  expect said "the deadline was 2027-03-03T17:00:00Z and is 2027-03-01T10:00:00Z"
+}
+
+test "an approval that is only noted counts when the deadline passes" {
+  run approval(id: "e-1", deadline: "2027-03-01T17:00:00Z", at_once: false) as app
+  clock "2027-03-01T09:00:00Z"
+  signal approve("e-1")
+  signal extend(Extend { id: "e-1", deadline: "2027-03-01T18:00:00Z" })
+  later 9h
+  expect result == "APPROVED"
+}
+
+test "and not before" {
+  run approval(id: "e-1", deadline: "2027-03-01T17:00:00Z", at_once: false) as app
+  clock "2027-03-01T09:00:00Z"
+  signal approve("e-1")
+  signal extend(Extend { id: "e-1", deadline: "2027-03-01T18:00:00Z" })
+  later 8h
+  expect waiting
+}
+
+test "a deadline already past ends it at once" {
+  run approval(id: "e-1", deadline: "2027-02-01T17:00:00Z") as app
+  clock "2027-03-01T09:00:00Z"
+  expect result == "REJECTED"
+}
+
+test "a new deadline that is past, or that is no moment, or one too many, moves nothing" {
+  run approval(id: "e-1", deadline: "2027-03-01T17:00:00Z", most_moves: 1) as app
+  clock "2027-03-01T09:00:00Z"
+  signal extend(Extend { id: "e-1", deadline: "2027-03-01T08:59:30Z" })
+  signal extend(Extend { id: "e-1", deadline: "soon" })
+  signal extend(Extend { id: "e-1", deadline: "2027-03-01T09:00:30Z" })
+  signal extend(Extend { id: "e-1", deadline: "2027-04-01T09:00:00Z" })
+  expect said "is past, the deadline stays 2027-03-01T17:00:00Z"
+  expect said "soon is no moment"
+  expect said "moved 1 times already"
+  later 1m
+  expect result == "REJECTED"
+}
+
+test "a deadline that is no moment" {
+  run approval(id: "e-1", deadline: "tomorrow") as app
+  expect failed "the deadline is a moment"
+}
+
+test "a deadline too far away" {
+  run approval(id: "e-1", deadline: "2027-03-01T17:00:00Z") as app
+  clock "2027-03-01T09:00:00Z"
+  signal extend(Extend { id: "e-1", deadline: "2099-01-01T00:00:00Z" })
+  expect said "is too far"
+  expect waiting
+}

@@ -1,0 +1,44 @@
+// Pattern 17, Environment to Task (push): "During execution, the Review Performance task may receive new
+// engine telemetry data from the Wireless Car Sensors." Unasked, at any moment, while it works.
+use roles { owner, engineer, sensors }
+
+type Telemetry { engine: Text, rpm: Int, heat: Int }
+signal telemetry: Telemetry
+
+notes review per run { readings: List<Telemetry> = [] }
+
+// The task: an engineer reviews; what the sensors sends for this engine is taken in meanwhile.
+workflow review_performance(engine: Text) -> Text {
+  parallel reading {
+    ask engineer -> verdict: Text { label: "How does it run?"  show: { engine: engine } }
+  } and taking_in while reading {
+    repeat until false {
+      wait for signal telemetry where t.engine == engine -> t
+      note review.readings += t
+    }
+  }
+  return "{engine}: {verdict}, {review.readings.len} readings, hottest {review.readings.map(r => r.heat).max ?? 0}"
+}
+
+test "a review waits for no telemetry, and takes what comes for its own engine" {
+  run review_performance(engine: "E1") as owner
+  signal telemetry({ engine: "E1", rpm: 9000, heat: 610 })
+  signal telemetry({ engine: "E2", rpm: 9100, heat: 900 })
+  signal telemetry({ engine: "E1", rpm: 9200, heat: 640 })
+  answer verdict with provide "well" as engineer
+  expect result == "E1: well, 2 readings, hottest 640"
+}
+
+// The same for an agent's task: whoever decides tells it something while it is at work (`leash tell`, `POST
+// /runs/{id}/tell`): text, read before its next turn. Tried with a model of the trial's own, see RATINGS.md.
+agent analyst { provider: openai  url: "http://127.0.0.1:21120/v1"  model: "x" }
+
+workflow agent_review(engine: Text) -> Text {
+  agent: analyst
+  task look -> verdict: Text {
+    goal: "Say how {engine} runs"
+    ensure verdict.contains("heat") else "say something of the heat"
+  }
+  ask owner -> ok: Approval { label: "Fine?" show: verdict }
+  return verdict
+}

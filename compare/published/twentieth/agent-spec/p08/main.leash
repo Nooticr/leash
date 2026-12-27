@@ -1,0 +1,44 @@
+use roles { owner }
+
+// max_attempts 3, initial delay 1s, factor 3, at most 4s, equal jitter, 5xx but 501, 429 with one textual code, 409 whatever it says.
+failures patient {
+  on fail transient { retry 3 backoff 1s by 3 up to 4s jitter }
+  on fail quota when failure_status == "429" && failure_code == "TooManyRequests" { retry 3 backoff 500ms by 2 up to 4s jitter }
+  on fail validation when failure_status == "409" { retry 3 backoff 200ms }
+  on fail auth, validation, capability, quota, unavailable { notify owner "{failure_status} {failure_code}: not again"  abort }
+  on fail { notify owner "gave up: {failure_reason}"  abort }
+}
+
+agent m {
+  provider: openai  url: MODEL_URL  model: "m"  key: MODEL_KEY
+  tries:    1            // what is tried again is what the policy says
+  timeout:  2s           // request_timeout
+  on fail as patient
+}
+/// t = min(base * factor^n + random(0, 1), max): the page's "decorrelated"
+agent m2 from m { on fail transient { retry 3 backoff 500ms by 2 up to 2s jitter 0s to 1s }  on fail { notify owner "gave up"  abort } }
+
+workflow ask(q: Text, a: Agent = m) -> Text {
+  agent: a
+  task t -> r: Text { goal: "{q}"  ensure r.words <= 100 }
+  return r
+}
+
+test "a 503 three times, then it works" {
+  run ask(q: "x") as owner
+  task t fails "503 down" then fails "500 down" then fails "502 down" then returns "fine"
+  later 1m
+  expect result == "fine"
+}
+test "four times is too many" {
+  run ask(q: "x") as owner
+  task t fails "503 down" then fails "500 down" then fails "502 down" then fails "503 down"
+  later 1m
+  expect failed "down"
+  expect notified owner "gave up"
+}
+test "501, 401, 400 are not tried again" {
+  run ask(q: "x") as owner
+  task t fails "501 no"
+  expect failed "no"
+}

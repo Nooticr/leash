@@ -1,0 +1,96 @@
+// A chat at which the person may stop an answer while it is being written. What had come by then stays in
+// the conversation, and the next prompt goes on from there.
+
+use roles { person }
+
+agent chatter {
+  provider: openai
+  model:    "gpt-6.1-terra"
+}
+
+type Turn { user: Text, assistant: Text }
+
+type Key = "esc" | "ctrl-c" | "ctrl-d"
+
+// A key pressed: in which chat, and while which prompt (counted from 1) was asked or answered.
+type Press { chat: Text, prompt: Int, what: Key }
+signal key: Press
+
+policy { limit rounds unlimited }
+
+workflow chat(id: Text, turns: List<Turn> = []) -> List<Turn> {
+  one per id
+  agent: chatter
+  say "Chat with Leash. Press Esc or Ctrl-C to cancel a response; Ctrl-C or Ctrl-D at the prompt to exit."
+
+  history = repeat until left {
+    let before = previous(after_it) ?? turns
+
+    // At the prompt: a line, or the key that ends the chat.
+    typed = race {
+      ask person -> line: Text { label: "You:" }
+      yield line
+    } or {
+      wait for signal key where at.chat == id && at.prompt == round && at.what != "esc" -> at
+      yield none
+    }
+    let left = typed == none
+    let asked = (typed ?? "").trim
+
+    after_it = if asked == "" { yield before } else {
+      race {
+        task answer -> reply: Text {
+          history: before
+          goal:    "{asked}"
+          ensure reply.exists
+        }
+      } or {
+        wait for signal key where pressed.chat == id && pressed.prompt == round && pressed.what != "ctrl-d" -> pressed
+        say "⏹ cancelled"
+      }
+      yield before + [Turn { user: asked, assistant: work(answer).so_far }]
+    }
+    yield after_it
+  }
+  return history
+}
+
+test "an answer is stopped, and the next one goes on from what had come" {
+  run chat(id: "c1") as person
+  answer line with provide "Tell me a story"
+  task answer when asked == "Tell me a story" takes 30s so_far "You can " returns "never seen"
+  task answer when asked == "Continue" returns "resume this."
+  signal key(Press { chat: "c1", prompt: 1, what: "esc" })
+  answer line with provide "Continue"
+  signal key(Press { chat: "c1", prompt: 3, what: "ctrl-d" })
+  expect said "⏹ cancelled"
+  expect told answer "You can"
+  expect result == [Turn { user: "Tell me a story", assistant: "You can" }, Turn { user: "Continue", assistant: "resume this." }]
+}
+
+test "an empty prompt is passed over, and no model is asked" {
+  run chat(id: "c1") as person
+  answer line with provide "   "
+  signal key(Press { chat: "c1", prompt: 2, what: "ctrl-c" })
+  expect result == []
+  expect event task.started in answer 0 times
+}
+
+test "a key of a turn that is over does not stop the next one" {
+  run chat(id: "c1") as person
+  answer line with provide "one"
+  task answer when asked == "one" returns "first"
+  task answer when asked == "two" returns "second"
+  signal key(Press { chat: "c1", prompt: 1, what: "esc" })
+  answer line with provide "two"
+  signal key(Press { chat: "c1", prompt: 3, what: "ctrl-d" })
+  expect result.map(t => t.assistant) == ["first", "second"]
+  expect !said "⏹ cancelled"
+}
+
+test "a model that fails ends the chat" {
+  run chat(id: "c1") as person
+  answer line with provide "one"
+  task answer fails "401 no key"
+  expect failed "401"
+}

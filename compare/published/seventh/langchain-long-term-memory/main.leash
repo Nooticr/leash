@@ -1,0 +1,161 @@
+// An agent with a long-term memory: JSON documents under a namespace and a key, that outlive the
+// conversation. The model looks a person up, and saves what they say of themselves.
+
+use roles { operator, person }
+
+agent assistant {
+  provider: anthropic
+  model:    "claude-sonnet-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+agent through_gateway {
+  provider: openai
+  model:    "openai/gpt-6.1-sol"
+  url:      "https://ai-gateway.vercel.sh/v1"
+  key:      AI_GATEWAY_API_KEY
+}
+
+// ---- the store -----------------------------------------------------------------------------
+
+type Item { namespace: List<Text>, key: Text, value: Json, vector: List<Number> }
+
+notes store {
+  items: List<Item> = [
+    Item { namespace: ["users"], key: "user_123", value: { name: "John Smith", language: "English" }, vector: [] }
+  ]
+}
+lock store_book
+
+type Vector { index: Int, embedding: List<Number> }
+type Vectors { data: List<Vector> }
+
+api embedder {
+  url: EMBEDDINGS_URL
+  key: EMBEDDINGS_KEY
+  tool embed(model: Text, input: List<Text>) -> Vectors reads post "/embeddings" "Turns texts into vectors."
+}
+
+fn length(a: List<Number>) -> Number = a.sum_by(x => x * x).sqrt ?? 0.0
+fn dot(a: List<Number>, b: List<Number>) -> Number = a.zip(b).sum_by((x, y) => x * y)
+fn near(a: List<Number>, b: List<Number>) -> Number =
+  if a.is_empty || b.is_empty || length(a) * length(b) == 0.0 { 0.0 } else { dot(a, b) / (length(a) * length(b)) }
+
+fn within(items: List<Item>, namespace: List<Text>) -> List<Item> =
+  items.filter(i => i.namespace.take(namespace.len) == namespace)
+
+workflow put(namespace: List<Text>, key: Text, value: Json, indexed: Bool = false) -> Item {
+  vector = if indexed {
+    call embed(model: "text-embedding-3-small", input: [value.to_json]) -> made: Vectors
+    yield made.data.at(1).embedding
+  } else {
+    yield []
+  }
+  let item = Item { namespace: namespace, key: key, value: value, vector: vector }
+  hold store_book {
+    note store.items = store.items.filter(i => !(i.namespace == namespace && i.key == key)) + [item]
+  }
+  return item
+}
+
+workflow get(namespace: List<Text>, key: Text) -> Json? {
+  return store.items.find(i => i.namespace == namespace && i.key == key)?.value
+}
+
+workflow search(namespace: List<Text>, filter: Map<Text, Json> = Map {}, query: Text = "", limit: Int = 10) -> List<Item> {
+  let kept = within(store.items, namespace).filter(i => filter.entries.all((k, v) => (i.value.get(k)?.to_json ?? "") == v.to_json))
+  if query == "" {
+    return kept.take(limit)
+  }
+  call embed(model: "text-embedding-3-small", input: [query]) -> asked: Vectors
+  let q = asked.data.at(1).embedding
+  return kept.sort_by(i => 0.0 - near(i.vector, q)).take(limit)
+}
+
+// ---- the tools of the agent ----------------------------------------------------------------
+
+type UserInfo { name: Text }
+
+fn written(value: Json) -> Text =
+  "\{" + value.keys.map(k => "'{k}': '{value.get(k)?.text ?? ""}'").join(", ") + "\}"
+
+/// Look up user info.
+workflow get_user_info(user_id: Text) -> Text {
+  run get(["users"], user_id) -> found
+  return match found {
+    none => "Unknown user"
+    v    => written(v)
+  }
+}
+
+/// Save user info.
+workflow save_user_info(user_id: Text, user_info: UserInfo) -> Text {
+  run put(["users"], user_id, { name: user_info.name })
+  return "Successfully saved user info."
+}
+
+workflow talk(user_id: Text, message: Text, who: Agent = assistant) -> Text {
+  expose "/talk" as person { key: TALK_KEY  wait: 20s  describe: "An assistant that remembers you" }
+  access { run: [person, operator]  decide: [operator] }
+  task answer -> said: Text {
+    by:     who
+    prompt: "{message}"
+    tools:  [get_user_info(user_id: user_id), save_user_info(user_id: user_id)]
+    ensure said.exists
+    on fail { retry 1  notify operator "No answer to {user_id}: {failure_reason}"  abort }
+  }
+  return said
+}
+
+// ---- tests ---------------------------------------------------------------------------------
+
+test "who I am" {
+  run talk(user_id: "user_123", message: "look up user information") as person
+  task answer calls get_user_info() returns "You are John Smith."
+  expect result == "You are John Smith."
+}
+
+test "a stranger" {
+  run get_user_info(user_id: "user_9") as operator
+  expect result == "Unknown user"
+}
+
+test "a save replaces the whole record, and another conversation knows it" {
+  run talk(user_id: "user_123", message: "My name is Ana") as person
+  task answer calls save_user_info(user_info: UserInfo { name: "Ana" }) returns "Noted, Ana."
+  expect done
+  run get_user_info(user_id: "user_123") as operator
+  expect result == "\{'name': 'Ana'\}"
+  run get_user_info(user_id: "user_124") as operator
+  expect result == "Unknown user"
+}
+
+test "search: only what matches, the nearest first" {
+  run put(namespace: ["my-user", "chitchat"], key: "a-memory",
+    value: Map { "rules": ["User likes short, direct language", "User only speaks English & python"], "my-key": "my-value" }, indexed: true) as operator
+  tool embed returns Vectors { data: [Vector { index: 0, embedding: [1.0, 0.0] }] }
+  run put(namespace: ["my-user", "chitchat"], key: "b-memory", value: Map { "my-key": "my-value", "rules": [] }, indexed: true) as operator
+  tool embed returns Vectors { data: [Vector { index: 0, embedding: [1.0, 2.0] }] }
+  run put(namespace: ["my-user", "chitchat"], key: "c-memory", value: Map { "my-key": "other" }, indexed: true) as operator
+  tool embed returns Vectors { data: [Vector { index: 0, embedding: [0.0, 1.0] }] }
+  run search(namespace: ["my-user", "chitchat"], filter: Map { "my-key": "my-value" }, query: "language preferences") as operator
+  tool embed returns Vectors { data: [Vector { index: 0, embedding: [0.0, 1.0] }] }
+  expect result.map(i => i.key) == ["b-memory", "a-memory"]
+}
+
+test "across namespaces, by what the documents hold" {
+  run put(namespace: ["ana", "chitchat"], key: "m", value: Map { "topic": "tea" }) as operator
+  run put(namespace: ["bo", "work"], key: "m", value: Map { "topic": "tea" }) as operator
+  run put(namespace: ["bo", "work"], key: "n", value: Map { "topic": "coffee" }) as operator
+  run search(namespace: [], filter: Map { "topic": "tea" }) as operator
+  expect result.map(i => i.namespace.join("/")) == ["ana/chitchat", "bo/work"]
+  run get(namespace: ["bo", "work"], key: "n") as operator
+  expect result?.at("topic")?.text == "coffee"
+}
+
+test "the model is down" {
+  run talk(user_id: "user_123", message: "hello") as person
+  task answer fails "529 overloaded"
+  expect failed
+  expect notified operator "No answer to user_123"
+}

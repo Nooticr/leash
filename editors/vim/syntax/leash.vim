@@ -22,6 +22,10 @@ syn case match
 
 " Declarations: the word, then the name it declares.
 syn keyword leashDeclare     workflow task fn rule tool test rubric lessons tenant eval nextgroup=leashFuncName skipwhite
+" `failures patient { ... }`: a name elsewhere.
+syn match   leashDeclare     "\<failures\>\ze\s\+\k\+\s*{" nextgroup=leashFuncName skipwhite
+" `oauth erp { ... }`, `tls bank { ... }`: a sign-in with a name, a certificate.
+syn match   leashStructure   "\<\%(oauth\|basic\|digest\|aws\|oci\|tls\)\>\ze\s\+\k\+\s*{" nextgroup=leashTypeName skipwhite
 syn keyword leashStructure   agent tools api handlers skill workspace package lock nextgroup=leashTypeName skipwhite
 syn keyword leashTypedef     type enum trait signal nextgroup=leashTypeName skipwhite
 syn keyword leashTypedef     impl
@@ -38,15 +42,85 @@ syn keyword leashSelf        self Self
 
 " Control: the steps of a workflow.
 syn keyword leashConditional if else match then otherwise when
-syn keyword leashRepeat      for in parallel repeat up to until break continue
+syn keyword leashRepeat      for in parallel race or repeat up to until untold break continue
 syn keyword leashStatement   return yield await fail abort retry wait hold
+" `receipt = try { ... } on fail { ... }`, `try within 10m { ... }`,
+" `together { ... }`, `backoff 2s plus 5s`,
+" `fail "none left" as validation code "out_of_stock" title "Out of stock"`:
+" names elsewhere.
+syn match   leashStatement   "\<\%(try\|together\)\>\ze\s*\%({\|within\>\)"
+" `listen from now timeout 7d quiet 1h { on order -> o { ... } until signal closed }`
+syn match   leashStatement   "\<listen\>\ze\s*\%({\|\%(from\s\+now\|timeout\|quiet\)\>\)"
+syn match   leashKeyword     "\%(\<listen\>.*\)\@<=\<quiet\>"
+" `text = stages from draft at most 6 { draft { ... go to review(text: t) } ... }`
+syn match   leashStatement   "\<stages\>\ze\s*\%({\|\%(from\|at\s\+most\)\>\)"
+syn match   leashStatement   "\<go\s\+to\>\ze\s\+\k"
+" `around call, run when step.name != "clock.now" { ... proceed ... }`
+syn match   leashStatement   "\<around\>\ze\s\+\k\+\s*\%({\|,\|\<when\>\)"
+syn match   leashStatement   "^\s*\zsproceed\>\ze\s*\%($\|//\|\k\|}\)"
+" `with metadata { desk: "refunds" } wait 2d`
+syn match   leashStatement   "\<with\s\+metadata\>\ze\s*{"
+" `connect calendar for user`, and `given calendar not connected` in a test.
+syn match   leashStatement   "\<connect\>\ze\s\+\k\+\s\+for\>"
+syn match   leashKeyword     "\%(\<not\s\+\)\@<=connected\>"
+syn match   leashKeyword     "\%(\<backoff\s\+\d\+\w*\s\+\)\@<=plus\>"
+syn match   leashKeyword     "\%(\<as\s\+\k\+\s\+\)\@<=code\>\ze\s*\""
+syn match   leashKeyword     "\%(\<as\s.*\)\@<=\<title\>\ze\s*\""
+" `parallel news { ... } and report after news { ... }`, `and each signal claim`.
+syn match   leashRepeat      "\%(^\s*\|}\s*\)\@<=and\>\ze\s*\%({\|\k\+\s*{\|\%(\k\+\s\+\)\?\%(after\|while\|if\)\>\)"
+" `stop news, size` and `and watch while news, size { ... }`: names elsewhere.
+syn match   leashRepeat      "\<while\>\ze\s\+\k\+\%(\s*,\s*\k\+\)*\s*\%({\|if\>\)"
+syn match   leashStatement   "\%(^\s*\|[{}]\s*\)\@<=stop\>\ze\s\+\k\+\%(\s*,\s*\k\+\)*\s*\%($\|}\|//\)"
+syn match   leashRepeat      "\<and\s\+each\s\+signal\>"
+" `hold desk(one of team) -> who { ... }`: names elsewhere.
+syn match   leashStatement   "\%([(,]\s*\)\@<=one\s\+of\>"
+" `undo { ... }`, `begin again(...)`, `skip }` and `refused skip`: names elsewhere.
+syn match   leashStatement   "\<undo\>\ze\s*{"
+syn match   leashStatement   "\%(^\s*\|[{}]\s*\|\s\s\)\@<=undo\ze\s*\%(}\|$\|\s\s\)"
+syn match   leashStatement   "\<begin\s\+again\>\ze\s*("
+syn match   leashStatement   "\<skip\>\ze\s*}"
+syn match   leashStatement   "\%(\<refused\s\+\)\@<=skip\>"
 
 " Modifiers.
 syn keyword leashModifier    verified only shared held once idempotent retries untrusted acts reads require total local within most per metric target
 
 " Actions and clauses.
-syn keyword leashKeyword     run call start spawn ask expose ensure forbid disclose persona check judge learns teaches told must should by emit post notify escalate backoff fails schedule cron every zone shift choices overlap on before after gate approve approves limit log expect cancel given returns calls called as allow deny quorum starter queued asked edits who clock mask egress spotlight quarantined pii secret datamark delimit cascade sample best picks trusted snapshot unsure with quota goal
+" `route get "/x"`: a word like any other elsewhere.
+syn match leashKeyword       /\<route\ze\s\+\(get\|post\|put\|patch\|delete\)\>/
+syn keyword leashKeyword     run call start spawn ask expose ensure forbid disclose persona check judge learns reuse without teaches told must should by emit post notify escalate backoff replacing jitter fails schedule cron every webhook zone shift choices overlap late on before after gate approve approves limit log expect cancel given returns takes calls called as allow deny quorum starter queued asked edits who clock mask egress spotlight quarantined pii secret datamark delimit cascade trial sample best picks trusted snapshot unsure with quota goal prompt
+" `one per user`, `shows State`, `show value`, `tell account(user) "..."`,
+" `recall people(id) -> found`, `remember people(id) { ... }`, `forget people(id)`.
+syn match   leashKeyword     "\<one\>\ze\s\+per\>"
+" `lock account(id: Text) guards balances`, `signal pallet: Pallet kept 30d`,
+" `on change shop.mugs as clerk`.
+syn match   leashKeyword     "\<guards\>\ze\s\+\w"
+syn match   leashKeyword     "^\s*\zsholds\>\ze\s\+\w"
+syn match   leashKeyword     "\<begin\s\+at\s\+once\>"
+" `events shop { url: BUS_URL  send order_placed as "..." }`.
+syn match   leashKeyword     "^\s*\zsevents\>\ze\s\+\w\+\s*{"
+syn match   leashKeyword     "^\s*\zssend\>\ze\s\+\w"
+" `hear "parcels/#" as carrier { ... }` in it, at a message broker.
+syn match   leashKeyword     "^\s*\zshear\>\ze\s\+\%(\"\|operation\>\)"
+" `send order_placed o to operation "placeOrder" { ... }`.
+syn match   leashKeyword     "\<operation\>\ze\s\+\""
+" `handoffs: [billing] up to 4`, `task t hands over to billing then says "..."`.
+syn match   leashKeyword     "\<\%(handoffs\|speakers\|questions\)\>\ze\s*:"
+syn match   leashKeyword     "\<hands\s\+over\s\+to\>"
+" `speakers: [critic, resident] up to 8 led by mayor timeout 2d`.
+syn match   leashKeyword     "\<led\s\+by\>"
+syn match   leashKeyword     "\<says\>\ze\s*\""
+syn match   leashKeyword     "\<fresh\>\ze\s\+as\>"
+syn match   leashKeyword     "\<kept\>\ze\s\+\d"
+syn match   leashKeyword     "\%(\<on\s\+\)\@<=change\>\ze\s\+\w"
+syn match   leashKeyword     "^\s*\zsfork\>\ze\s\+\%(before\|with\|failed\)\>"
+syn match   leashKeyword     "^\s*\zs\%(shows\?\|tell\|recall\|remember\|forget\)\>\ze\s\+[^=[:space:]]"
+" `release fine`, `pass fine to "ben" fresh`, `restart jobs j`, `away ana cover ben`.
+syn match   leashKeyword     "^\s*\zs\%(release\|pass\|restart\|away\|back\)\>\ze\s\+[^=:([:space:]]"
+syn match   leashKeyword     "\<\%(cover\|fresh\)\>\ze\s\+\%(\k\|\"\)"
+syn match   leashKeyword     "\<anyway\>"
 syn keyword leashKeyword     moderation injection_scan web_search sandbox delegates makes
+" What an MCP server is asked for; elsewhere each is a name like any other.
+syn match   leashKeyword     "\<\%(resource\|prompt\|list\)\>\ze\s*\""
 
 " Constants.
 syn keyword leashBoolean     true false
@@ -66,17 +140,18 @@ syn match   leashCall        "\<\k\+\ze("
 syn match   leashType        "\<\u\k*\>"
 syn match   leashEnv         "\<\u[A-Z0-9_]\{2,}\>"
 
-" Numbers, amounts (`2.50`) and durations (`30m`, `48h`).
+" Numbers (`6.02e23`), amounts (`2.50`) and durations (`30m`, `1h30m`).
 syn match   leashNumber      "\<\d\+\>"
-syn match   leashFloat       "\<\d\+\.\d\+\>"
-syn match   leashDuration    "\<\d\+\a\+\>"
+syn match   leashFloat       "\<\d\+\.\d\+\%([eE][+-]\?\d\+\)\?\>"
+syn match   leashDuration    "\<\%(\d\+\a\+\)\+\>"
+syn match   leashFloat       "\<\d\+[eE][+-]\?\d\+\>"
 
 " Operators.
-syn match   leashOperator    "->\|=>\|==\|!=\|>=\|<=\|&&\|||\|??\|?\.\|+=\|[<>!+\-*/%=?|]"
+syn match   leashOperator    "->\|=>\|==\|!=\|>=\|<=\|&&\|||\|??\|?\.\|[+-]=\|[<>!+\-*/%=?|]"
 syn match   leashOperator    "::"
 
 " Strings, with `{value}` inside them read as code.
-syn match   leashEscape      contained +\\[nt"\\{}]+
+syn match   leashEscape      contained +\\\%([ntr"\\{}]\|u{\x\+}\)+
 syn region  leashInterp      contained matchgroup=leashInterpDelim start="{" end="}" contains=@leashCode,leashInterpBrace
 syn region  leashInterpBrace contained transparent start="{" end="}" contains=@leashCode,leashInterpBrace
 syn region  leashString      start=+"+ skip=+\\\\\|\\"+ end=+"+ contains=leashEscape,leashInterp,@Spell

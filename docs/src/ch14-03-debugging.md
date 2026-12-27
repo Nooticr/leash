@@ -18,7 +18,7 @@ run where you asked it to stop.
 The welcome example drafts a note, checks it, and asks the owner before it
 is sent. Its test hands in a first draft that is too long, then a good one.
 
-*Listing 14-9: the program debugged in this section (welcome/main.leash)*
+*Listing 14-10: the program debugged in this section (welcome/main.leash)*
 
 ```leash
 agent writer {

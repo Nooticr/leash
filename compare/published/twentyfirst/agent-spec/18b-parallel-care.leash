@@ -1,0 +1,31 @@
+// What the page says to be careful with in parallel: a question to a person, and writes to something shared.
+use roles { owner }
+notes tally { n: Int = 0, last: Text = "" }
+
+workflow add_two(k: Int) -> Int { note tally.n += k  return k }
+workflow ask_it() -> Text { ask owner -> said: Text { label: "What size?" }  return said }
+
+workflow both() -> Text {
+  parallel { run ask_it() -> size  run add_two(1) -> a  run add_two(2) -> b }
+  return "{size} {a + b} {tally.n}"
+}
+
+/// Two branches that overwrite the same note.
+workflow clash(k: Text) -> Text { note tally.last = k  return k }
+workflow two_writers() -> Text {
+  parallel { run clash("x") -> a  run clash("y") -> b }
+  return tally.last
+}
+
+test "a question in a branch does not hold the others; sums add up" {
+  run both() as owner
+  answer said with provide "M"
+  expect result == "M 3 3"
+}
+test "without the answer the run waits, and the other branches are done" {
+  run both() as owner
+  expect waiting
+  expect tally.n == 3
+}
+// Changed since: it said `expect done`, which a test let pass, while every real run failed. A test finds it now, as `leash check` does.
+test "two writes side by side" { run two_writers() as owner  expect failed "another branch of this run wrote `last` beside this one" }

@@ -6,6 +6,8 @@
 //! at once, with signals interleaved, and a noisy tenant at its quota beside
 //! a quiet one.
 
+mod support_port;
+
 use leash::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program};
 use serde_json::{json, Value};
@@ -87,11 +89,7 @@ impl Host for Nothing {
 }
 
 fn serve(program: Program, runs: &Path) -> String {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let runs = s(runs);
     std::thread::spawn(move || {
         leash::serve::serve(program, &runs, &format!("127.0.0.1:{port}")).unwrap();
@@ -961,6 +959,8 @@ fn a_run_that_waits_for_its_place_is_counted_against_the_quota_once() {
     // run has written its first line. While the run waited for a place, each
     // tick counted another start: live, 62 runs used up a quota of 150 an
     // hour, and everything else of that tenant was refused until the next.
+    // The place is held by short waits: a run that waits longer than five
+    // seconds gives its place up.
     let p = Program::parse(
         r#"
 use roles { owner }
@@ -969,7 +969,10 @@ signal hold: Text
 signal nudge: Text
 workflow on_hold(n: Text) -> Text {
   on signal hold as owner
-  wait 18s
+  wait 4s
+  wait 4s
+  wait 4s
+  wait 4s
   return n
 }
 workflow on_nudges(batch: List<Text>) -> Int {
@@ -1112,6 +1115,36 @@ fn the_fair_queue_gives_the_next_place_to_who_has_had_the_least_for_its_weight()
     assert!(first_light <= 1, "{order:?}");
     let second_light = order.iter().rposition(|t| t == "light").unwrap();
     assert!(second_light < order.len() - 1, "{order:?}");
+}
+
+/// A plan sold with a bigger share: the profile says it, and a change of it
+/// counts from the next run.
+#[test]
+fn a_tenants_profile_says_its_weight() {
+    let src = r#"
+tenant Shop { name: Text  share: Int = 1 }
+quota { concurrent 4  weight tenant.share }
+main() -> Int { return 1 }
+"#;
+    let dir = program_dir(
+        "weights",
+        src,
+        &[
+            ("big", r#"{"name": "Big", "share": 5}"#),
+            ("small", r#"{"name": "Small"}"#),
+            ("odd", r#"{"name": "Odd", "share": 0}"#),
+        ],
+    );
+    let program = Program::load(&s(&dir)).unwrap();
+    let share = |id: &str| leash::tenant::share(&program.file, id);
+    assert_eq!((share("big"), share("small"), share("odd")), (5, 1, 1));
+    let profile = dir.join("tenants/small.json");
+    std::fs::write(profile, r#"{"name": "Small", "share": 3}"#).unwrap();
+    assert_eq!(share("small"), 3);
+    // A plain number is every tenant's.
+    let all = src.replace("weight tenant.share", "weight 2");
+    let all = Program::parse(&all).unwrap();
+    assert_eq!(leash::tenant::share(&all.file, "big"), 2);
 }
 
 // ---------------------------------------------------------------------------

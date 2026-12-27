@@ -1,0 +1,57 @@
+// A17, the agent half with no bookkeeping of mine: the steps of the thought are workflows, and the thinker itself goes back to the one that was wrong.
+use roles { person, owner }
+
+agent thinker { provider: anthropic  model: "claude-opus-5-6"  key: ANTHROPIC_API_KEY  max_turns: 40
+  system: "You interpret, plan, execute, then answer. When a step gives too little, do it another way, plan anew, or interpret anew, whichever was wrong."
+  on fail { retry 1  notify owner "It could not be thought through"  abort } }
+agent worker from thinker { model: "claude-haiku-5-5"  system: "You do one small thing." }
+api facts { url: FACTS_URL  tool search(q: Text) -> List<Text> untrusted get "/search" "Finds passages." }
+
+type Plan { steps: List<Text> }
+session thought by id { window 20 turns  keep 7d }
+
+/// Says what a question asks, and one hypothesis. `wrong`: what was supposed before, and why it fell.
+workflow interpret(question: Text, wrong: List<Text>) -> Text {
+  task suppose -> h: Text { by: worker  goal: "What does it ask, and what may be the answer? {question}\nNot this: {wrong}"  ensure h.words >= 2 && h.words <= 40  ensure !wrong.contains(h) }
+  return h
+}
+/// Plans steps that test a hypothesis. `wrong`: plans that did not work.
+workflow make_plan(hypothesis: Text, wrong: List<Text>) -> Plan {
+  task plan_it -> p: Plan { by: worker  goal: "At most four steps to test: {hypothesis}\nNot these: {wrong}"  ensure p.steps.len >= 1 && p.steps.len <= 4 }
+  return p
+}
+/// Does one step, and says what it found.
+workflow execute(step: Text) -> Text {
+  task do_it -> f: Text { by: worker  goal: "{step}"  tools: [search]  ensure f.words >= 1 && f.words <= 80 }
+  return f
+}
+
+workflow think(question: Text, id: Text) -> Text {
+  access { run: [person, owner]  decide: [owner] }
+  task reason -> answer: Text {
+    by:       thinker
+    goal:     "{question}"
+    tools:    [interpret, make_plan, execute]
+    requires: [execute]
+    reads:    [thought(id).vouch("only this person and the thinker speak in it")]
+    remembers: thought(id) { user: question, assistant: answer }
+    ensure answer.words >= 3 && answer.words <= 100
+  }
+  return answer
+}
+
+test "the thinker goes back to the plan, then to the question" {
+  run think(question: "Why did sales drop in May?", id: "s1") as person
+  task reason calls interpret(question: "Why?", wrong: []) calls make_plan(hypothesis: "Prices rose", wrong: []) calls execute(step: "read the table")
+    calls make_plan(hypothesis: "Prices rose", wrong: ["read the table"]) calls execute(step: "search prices")
+    calls interpret(question: "Why?", wrong: ["Prices rose"]) calls make_plan(hypothesis: "Site was down", wrong: []) calls execute(step: "search outages")
+    returns "The site was down for nine days."
+  task suppose when wrong.is_empty returns "Prices rose"
+  task suppose when wrong.len == 1 returns "Prices rose" then returns "Site was down"
+  task plan_it returns { steps: ["one"] }
+  task do_it when step.contains("table") fails "529 overloaded"
+  task do_it when step.contains("prices") returns "They did not."
+  task do_it when step.contains("outages") returns "Nine days."
+  expect event workflow.called 8 times
+  expect result.contains("nine days")
+}

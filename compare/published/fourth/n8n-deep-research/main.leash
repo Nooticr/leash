@@ -1,0 +1,393 @@
+// DeepResearcher (n8n template 2878): a form, a few questions back, a page made in
+// Notion at once, then research on its own, round after round, and a report written
+// into that page.
+
+use roles { client, owner }
+
+agent researcher(at: Text) {
+  provider: openai
+  model:    "gpt-5.6-sol"
+  key:      OPENAI_API_KEY
+  system:   """
+    You are an expert researcher. Today is {at}. Follow these instructions when responding:
+      - You may be asked to research subjects that is after your knowledge cutoff, assume the user is right when presented with news.
+      - The user is a highly experienced analyst, no need to simplify it, be as detailed as possible and make sure your response is correct.
+      - Be highly organized.
+      - Suggest solutions that I didn't think about.
+      - Be proactive and anticipate my needs.
+      - Treat me as an expert in all subject matter.
+      - Mistakes erode my trust, so be accurate and thorough.
+      - Provide detailed explanations, I'm comfortable with lots of detail.
+      - Value good arguments over authorities, the source is irrelevant.
+      - Consider new technologies and contrarian ideas, not just the conventional wisdom.
+      - You may use high levels of speculation or prediction, just flag it for me.
+    """
+}
+
+agent writer {
+  provider: openai
+  model:    "gpt-5.6-sol"
+  key:      OPENAI_API_KEY
+}
+
+agent converter {
+  provider: openai
+  url:      "https://generativelanguage.googleapis.com/v1beta/openai"
+  model:    "gemini-3.6-flash"
+  key:      GEMINI_API_KEY
+}
+
+type Crawl { requestStatus: Text? }
+type Found { url: Text? }
+type Page { crawl: Crawl?, searchResult: Found?, markdown: Text? untrusted }
+
+api apify {
+  url:     "https://api.apify.com"
+  key:     APIFY_TOKEN
+  timeout: 200s
+  tool search(query: Text) -> List<Page> reads
+  post "/v2/acts/apify~rag-web-browser/run-sync-get-dataset-items?memory=4096&timeout=180"
+  "Search the web and crawl the first results."
+}
+
+api notion {
+  url:     "https://api.notion.com/v1"
+  key:     NOTION_TOKEN
+  headers { "Notion-Version": "2022-06-28" }
+  timeout: 60s
+  tries:   1
+  tool create_page(parent: Json, properties: Json) -> Json once           post  "/pages"                "Make a row of a database."
+  tool find_pages(database: Text, filter: Json, page_size: Int) -> Json reads  post "/databases/{database}/query" "Find rows."
+  tool update_page(id: Text, properties: Json) -> Json                    patch "/pages/{id}"           "Change a row."
+  tool append_blocks(id: Text, children: List<Json>) -> Json              patch "/blocks/{id}/children" "Add blocks to a page."
+}
+
+fn database() -> Text = "19486dd6-0c0c-80da-9cb7-eb1468ea9afd"
+fn rich(text: Text) -> Json = { rich_text: [{ type: "text", text: { content: text } }] }
+fn status(name: Text) -> Json = { Status: { status: { name: name } } }
+
+type Seen = "Done"
+type Level = "1" | "2" | "3" | "4" | "5"
+type Heading { title: Text, description: Text }
+
+type Serp {
+  query: Text              /// The SERP query
+  researchGoal: Text       /// First talk about the goal of the research that this query is meant to accomplish, then go deeper into how to advance the research once the results are found, mention additional research directions. Be as specific as possible, especially for additional research directions.
+}
+type Digest {
+  learnings: List<Text>            /// List of learnings, max of 3.
+  followUpQuestions: List<Text>    /// List of follow-up questions to research the topic further, max of 3.
+}
+type Finding { researchGoal: Text, learnings: List<Text>, followUpQuestions: List<Text>, urls: List<Text> }
+type Direction { query: Text, learnings: List<Text> }
+
+/// DeepResearcher is a multi-step, recursive approach using the internet to solve complex research tasks.
+workflow deep_research(
+  /// What would you like to research?
+  prompt: Text,
+  /// Enter research depth. This value determines how many sub-queries to generate.
+  depth: Level = "1",
+  /// Enter research breadth. This value determines how many sources to explore.
+  breadth: Level = "1"
+) -> Text {
+  label: "DeepResearcher"
+  expose "/deep_research" as client {
+    describe: "DeepResearcher is a multi-step, recursive approach using the internet to solve complex research tasks, accomplishing in tens of minutes what a human would take many hours. The higher the numbers the more time and cost will occur."
+    open:     yes
+    limit:    20 per hour
+    page:     yes
+  }
+  access { run: [client, owner]  decide: [client, owner] }
+
+  ensure !prompt.is_blank else "Say what you would like to research"
+  let request = uuid()
+  let at = now()
+  task clarify -> questions: List<Text> {
+    by:   researcher(at)
+    goal: "Given the following query from the user, ask some follow up questions to clarify the research direction. Return a maximum of 3 questions, but feel free to return less if the original query is clear: <query>{prompt}</query>"
+    ensure questions.len <= 3
+  }
+  answers = for question in questions {
+    told = repeat up to 20 until !answer.is_blank {        // the answer is required
+      ask client -> answer: Text {
+        label: "Answer the following clarification questions to assist the DeepResearcher better under the research topic."
+        show:  { total: "Total {questions.len} questions.", question: question }
+      }
+      yield answer
+    }
+    yield "question: {question}\nanswer: {told}"
+  }
+  let query = "Initial query: {prompt}\nFollow-up Questions and Answers:\n{answers.join("\n")}"
+
+  task name_it -> heading: Heading {
+    by:   writer
+    goal: "Create a suitable title for the research report which will be created from the user's query.\n<query>{query}</query>"
+    ensure heading.title.exists
+  }
+  call create_page(
+    parent: { database_id: database() },
+    properties: Map {
+      "Name": { title: [{ text: { content: heading.title } }] },
+      "Description": rich(heading.description),
+      "Status": { status: { name: "Not started" } },
+      "Request ID": rich(request)
+    }
+  ) -> row: Json
+
+  spawn research(request, query, [], depth.to_int ?? 1, breadth.to_int ?? 1) -> started_run
+  ask client -> seen: Seen {
+    label: "Your Report Is On Its Way! DeepResearcher will now work independently to conduct the research and the compiled report will be uploaded to the following Notion page below when finished."
+    show:  { name: heading.title, description: heading.description, page: row.at("url")?.text ?? "" }
+  }
+  return "Thank you for using DeepResearcher. You may now close this window."
+}
+
+/// The row of a request.
+workflow find_row(request: Text) -> Text {
+  call find_pages(database: database(), filter: { property: "Request ID", rich_text: { equals: request } }, page_size: 1) -> rows: Json
+  let id = rows.at("results.1.id")?.text
+  ensure id != none else "there is a row for the request {request}"
+  return id
+}
+
+/// Round after round until the depth is reached.
+workflow research(request: Text, query: Text, learnings: List<Text>, depth: Int, breadth: Int) -> Int {
+  run find_row(request) -> page
+  call update_page(id: page, properties: status("In progress")) -> marked: Json
+  all = repeat up to 6 until round > depth {
+    let directions = previous(next) ?? [Direction { query: query, learnings: learnings }]
+    parts = for d in directions {
+      run learn(d.query, d.learnings, breadth) -> part
+      yield part
+    }
+    let results = parts.flatten
+    let known = (previous(known) ?? []) + results.flat_map(r => r.learnings)
+    let urls = (previous(urls) ?? []) + results.flat_map(r => r.urls)
+    let next = results.map(r => Direction {
+        query: "Previous research goal: {r.researchGoal}\nFollow-up research directions: {r.followUpQuestions.map(q => "\n{q}").join("")}"
+        learnings: known
+    })
+    yield (known, urls, next)
+  }
+  let (known, urls, _) = all
+  spawn report(request, query, known, urls) -> writing
+  return known.len
+}
+
+/// One direction: queries, pages, learnings.
+workflow learn(query: Text, learnings: List<Text>, breadth: Int) -> List<Finding> {
+  let at = now()
+  let before = if learnings.is_empty { "" } else {
+    "Here are some learnings from previous research, use them to generate more specific queries:\n{learnings.map(l => "* {l}").join("\n")}"
+  }
+  task serp -> queries: List<Serp> {
+    by:   researcher(at)
+    goal: """
+      Given the following prompt from the user, generate a list of SERP queries to research the topic.
+      Reduce the number of words in each query to its keywords only.
+      Return a maximum of {breadth} queries, but feel free to return less if the original prompt is clear. Make sure each query is unique and not similar to each other: <prompt>{query.trim}</prompt>
+
+      {before}
+      """
+    ensure queries.len <= breadth
+  }
+  findings = for q in queries {
+    call search(query: "{q.query} -filetype:pdf (-site:tiktok.com OR -site:instagram.com OR -site:youtube.com OR -site:linkedin.com OR -site:reddit.com)") -> pages: List<Page>? { on fail { skip } }
+    if (work(pages).failed ?? "").starts_with("HTTP 401") {
+      fail "Apify Auth Error! Check your API token is valid and make sure you put \"Bearer <api_key>\" if using HeaderAuth."
+    }
+    let good = (pages ?? []).filter(p => (p.crawl?.requestStatus ?? "") == "handled" && (p.markdown ?? "") != "")
+    finding = if good.is_empty {
+      yield Finding { researchGoal: q.researchGoal, learnings: [], followUpQuestions: [], urls: [] }
+    } else {
+      let contents = good.map(p => "<content>\n{(p.markdown ?? "").first_chars(25000)}\n</content>").join("\n")
+      task digest -> d: Digest {
+        by:   researcher(at)
+        goal: """
+          Given the following contents from a SERP search for the query <query>{q.query}</query>, generate a list of learnings from the contents. Return a maximum of 3 learnings, but feel free to return less if the contents are clear. Make sure each learning is unique and not similar to each other. The learnings should be concise and to the point, as detailed and infromation dense as possible. Make sure to include any entities like people, places, companies, products, things, etc in the learnings, as well as any exact metrics, numbers, or dates. The learnings will be used to research the topic further.
+
+          <contents>
+          {contents}
+          </contents>
+          """
+        ensure d.learnings.len <= 3
+        ensure d.followUpQuestions.len <= 3
+      }
+      yield Finding {
+        researchGoal: q.researchGoal
+        learnings: d.learnings
+        followUpQuestions: d.followUpQuestions
+        urls: good.filter_map(p => p.searchResult?.url)
+      }
+    }
+    yield finding
+  }
+  return findings
+}
+
+// Markdown to HTML, as far as a report needs it: headings, lists, tables, bold, italics, links.
+fn inline(t: Text) -> Text = t
+  .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+  .replace_all("\\*\\*(.+?)\\*\\*", "<strong>$1</strong>")
+  .replace_all("(^|[^*])\\*([^*\\s][^*]*)\\*", "$1<em>$2</em>")
+  .replace_all("`([^`]+)`", "<code>$1</code>")
+  .replace_all("\\[([^\\]]+)\\]\\(([^)\\s]+)\\)", "<a href=\"$2\">$1</a>")
+
+fn cells(row: Text, tag: Text) -> Text =
+  "<tr>{row.trim.replace_all("^\\||\\|$", "").split("|").map(c => "<{tag}>{inline(c.trim)}</{tag}>").join("")}</tr>"
+
+fn table(rows: List<Text>) -> Text =
+  "<table><thead>{cells(rows.first ?? "", "th")}</thead><tbody>{rows.skip(2).map(r => cells(r, "td")).join("")}</tbody></table>"
+
+fn items(rows: List<Text>, tag: Text) -> Text =
+  "<{tag}>\n{rows.map(r => "<li>{inline(r.replace_all("^\\s*([-*+]|\\d+\\.)\\s+", ""))}</li>").join("\n")}\n</{tag}>"
+
+fn block(part: Text) -> Text {
+  let first = part.lines.first ?? ""
+  let depth = first.capture("^(#\{1,6})\\s")?.len ?? 0
+  if depth > 0 { "<h{depth}>{inline(first.replace_all("^#+\\s+|\\s+#+$", ""))}</h{depth}>" }
+  else if first.matches("^\\s*\\|") { table(part.lines) }
+  else if first.matches("^\\s*[-*+]\\s") { items(part.lines, "ul") }
+  else if first.matches("^\\s*\\d+\\.\\s") { items(part.lines, "ol") }
+  else { "<p>{inline(part)}</p>" }
+}
+
+// A blank line is put wherever one kind of block follows another, and each block is written.
+fn html(markdown: Text) -> Text = "\n{markdown.trim}\n"
+  .replace_all("\n(#\{1,6}\\s[^\n]*)\n", "\n\n$1\n\n")
+  .replace_all("(\n[^\n|*+\\-][^\n]*)\n(\\s*(?:[-*+]|\\d+\\.)\\s|\\|)", "$1\n\n$2")
+  .paragraphs.map(p => block(p)).join("\n")
+
+// "The headings of a report are one too deep for a page that has a title."
+fn raised(b: Json) -> Json = match b.at("type")?.text ?? "" {
+  "heading_2" => b.with("type", "heading_1").with("heading_1", b.at("heading_2") ?? {}).without("heading_2")
+  "heading_3" => b.with("type", "heading_2").with("heading_2", b.at("heading_3") ?? {}).without("heading_3")
+  _ => b
+}
+
+fn bullet(url: Text) -> Json = { object: "block", type: "bulleted_list_item", bulleted_list_item: rich(url) }
+
+workflow report(request: Text, query: Text, learnings: List<Text>, urls: List<Text>) -> Int {
+  run find_row(request) -> page
+  task write -> text: Text {
+    by:   writer
+    goal: """
+      You are are an expert and insightful researcher.
+      * Given the following prompt from the user, write a final report on the topic using the learnings from research.
+      * Make it as as detailed as possible, aim for 3 or more pages, include ALL the learnings from research.
+      * Format the report in markdown. Use headings, lists and tables only and where appropriate.
+
+      <prompt>{query}</prompt>
+
+      Here are all the learnings from previous research:
+
+      <learnings>
+      {learnings.map(l => "<learning>{l}</learning>").join("\n")}
+      </learnings>
+      """
+    ensure text.exists
+  }
+  let parts = html(text).find_all("<table[\\s\\S]*?</table>|<ul[\\s\\S]*?</ul>|<[^>]+>[^<]*</[^>]+>")
+  made = for part in parts {
+    task to_block -> block: Json? {
+      by:   converter
+      goal: """
+        Convert the following html into its equivalent Notion Block as per Notion's API schema.
+        * Ensure the content is always included and remains the same.
+        * Return only a json response.
+        * Generate child-level blocks. Should not define "parent" or "children" property.
+        * Strongly prefer headings, paragraphs, tables and lists type blocks.
+        * available headings are heading_1, heading_2 and heading_3 - h4,h5,h6 should use heading_3 type instead. ensure headings use the rich text definition.
+        * ensure lists blocks include all list items.
+
+        {part}
+        """
+      ensure block != none
+      on fail { retry 1  skip }
+    }
+    yield match block {
+      none => []
+      some => if some.kind == "list" { some.items } else { [raised(some)] }
+    }
+  }
+  let sources: List<Json> = [{ object: "block", type: "heading_2", heading_2: rich("Sources") }]
+  let blocks = made.filter(b => !b.is_empty) + [sources] + urls.unique.chunks(50).map(c => c.map(u => bullet(u)))
+  for b in blocks {
+    call append_blocks(id: page, children: b.map(x => x.vouch("a report goes to its reader's own page, and nowhere else"))) -> added: Json? { on fail { retry 1 backoff 3s  skip } }
+  }
+  let done_at = now()
+  call update_page(id: page, properties: status("Done").with("Last Updated", { date: { start: done_at } })) -> closed: Json
+  return blocks.len
+}
+
+fn page(url: Text, markdown: Text, status: Text) -> Page {
+  Page { crawl: Crawl { requestStatus: status }, searchResult: Found { url: url }, markdown: markdown }
+}
+
+test "the form: two questions, a row, a run of its own, and a last word" {
+  run deep_research(prompt: "Heat pumps", depth: "2", breadth: "3") as client
+  task clarify returns ["Which country?", "Which years?"]
+  answer answer with provide " "
+  answer answer with provide "France"
+  answer answer with provide "2020 to 2025"
+  task name_it returns Heading { title: "Heat pumps in France", description: "2020 to 2025" }
+  tool create_page returns { id: "p1", url: "https://www.notion.so/p1" }
+  answer seen with provide "Done"
+  expect result == "Thank you for using DeepResearcher. You may now close this window."
+  expect begun research(query: "Initial query: Heat pumps\nFollow-up Questions and Answers:\nquestion: Which country?\nanswer: France\nquestion: Which years?\nanswer: 2020 to 2025", depth: 2, breadth: 3)
+  expect called create_page 1 time
+}
+
+test "nothing asked, nothing researched" {
+  run deep_research(prompt: "  ") as client
+  expect failed "Say what you would like to research"
+}
+
+test "depth 1 is two rounds, and the second reads what the first found" {
+  run research(request: "r1", query: "Heat pumps", learnings: [], depth: 1, breadth: 1) as client
+  tool find_pages returns { results: [{ id: "p1" }] }
+  tool update_page returns { id: "p1" }
+  task serp when learnings.is_empty returns [Serp { query: "heat pumps", researchGoal: "sales" }]
+  task serp when learnings == ["L1"] returns [Serp { query: "heat pumps subsidy", researchGoal: "subsidies" }]
+  tool search when query.starts_with("heat pumps -filetype") returns [page("https://a.example", "Sales rose.", "handled"), page("https://b.example", "x", "failed")]
+  tool search when query.starts_with("heat pumps subsidy -filetype") returns [page("https://c.example", "Subsidies fell.", "handled")]
+  task digest when q.researchGoal == "sales" returns Digest { learnings: ["L1"], followUpQuestions: ["Why?"] }
+  task digest when q.researchGoal == "subsidies" returns Digest { learnings: ["L2"], followUpQuestions: [] }
+  expect result == 2
+  expect told serp "Previous research goal: sales"
+  expect told serp "Why?"
+  expect begun report(learnings: ["L1", "L2"], urls: ["https://a.example", "https://c.example"])
+}
+
+test "a bad key stops the research, and says so" {
+  run learn(query: "Heat pumps", learnings: [], breadth: 1) as client
+  task serp returns [Serp { query: "heat pumps", researchGoal: "sales" }]
+  tool search fails "HTTP 401 unauthorized"
+  expect failed "Apify Auth Error! Check your API token is valid"
+}
+
+test "a search that breaks, or finds nothing, is an empty finding" {
+  run learn(query: "Heat pumps", learnings: [], breadth: 2) as client
+  task serp returns [Serp { query: "one", researchGoal: "g1" }, Serp { query: "two", researchGoal: "g2" }]
+  tool search when query.starts_with("one ") fails "500 out of order"
+  tool search when query.starts_with("two ") returns [page("https://a.example", "", "handled")]
+  expect result.len == 2
+  expect result.all(f => f.learnings.is_empty && f.urls.is_empty)
+}
+
+test "the report: headings raised, a bad block dropped, an upload that fails does not stop it" {
+  run report(request: "r1", query: "Heat pumps", learnings: ["L1"], urls: ["https://a.example", "https://a.example", "https://b.example"]) as client
+  tool find_pages returns { results: [{ id: "p1" }] }
+  task write returns "## Sales\nThey rose.\n- one\n- **two**\n\nBroken part\n| a | b |\n|---|---|\n| 1 | 2 |"
+  task to_block when part == "<h2>Sales</h2>" returns { object: "block", type: "heading_2", heading_2: { rich_text: [] } }
+  task to_block when part == "<p>They rose.</p>" returns { object: "block", type: "paragraph", paragraph: { rich_text: [] } }
+  task to_block when part == "<ul>\n<li>one</li>\n<li><strong>two</strong></li>\n</ul>" returns [{ object: "block", type: "bulleted_list_item" }, { object: "block", type: "bulleted_list_item" }]
+  task to_block when part == "<p>Broken part</p>" fails "400 no"
+  task to_block when part == "<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>" returns { object: "block", type: "table" }
+  tool append_blocks when children.len == 2 fails "500 no" then returns { ok: true }
+  tool append_blocks returns { ok: true }
+  tool update_page returns { id: "p1" }
+  expect result == 6
+  expect called append_blocks(children: [{ object: "block", type: "heading_1", heading_1: { rich_text: [] } }])
+  expect called update_page(id: "p1")
+}

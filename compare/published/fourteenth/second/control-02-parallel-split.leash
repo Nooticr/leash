@@ -1,0 +1,41 @@
+use roles { owner }
+
+api school {
+  url: "https://school.example"
+  tool enrol(name: Text) -> Text once post "/enrol" "Captures an enrolment."
+  tool profile(id: Text) -> Text once post "/profiles" "Creates the student profile."
+  tool confirm(id: Text) -> Text once post "/confirmations" "Issues the enrolment confirmation."
+}
+
+main(name: Text = "Ana") -> Text {
+  call enrol(name: name) -> id: Text
+  parallel {
+    call profile(id: id) -> p: Text
+    say "profile {p}"
+  } and {
+    call confirm(id: id) -> c: Text
+    say "confirmed {c}"
+  }
+  return "{p} {c}"
+}
+
+test "both are under way at the same time" {
+  run main() as owner
+  tool enrol returns "s-1"
+  tool profile takes 10m returns "P"
+  tool confirm takes 10m returns "C"
+  expect called enrol then profile
+  expect called enrol then confirm
+  later 10m
+  expect result == "P C"
+}
+
+test "the slow one does not hold the other" {
+  run main() as owner
+  tool enrol returns "s-1"
+  tool profile takes 10m returns "P"
+  tool confirm returns "C"
+  expect said "confirmed C"
+  expect !said "profile"
+  expect waiting
+}

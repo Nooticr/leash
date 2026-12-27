@@ -1,0 +1,77 @@
+// O8: what every task may have: a condition, input, output, export, timeout, what comes next, metadata.
+// The try-catch example of the home page: a pet is fetched; if there is none, support is told, the error is kept
+// in the context, and the pet is not bought.
+use roles { owner }
+
+type Pet { id: Int, name: Text, status: Text? }
+type Ctx { pet: Pet?, error: Text?  require pet.exists || error.exists else "a pet or an error" }
+
+api pets {
+  url: PETS_URL
+  tries: 1
+  tool get_pet(petId: Int) -> Pet get "/pets/{petId}" "One pet."
+  tool buy(petId: Int, pet: Json) -> Json once put "/buy/{petId}" body pet "Buys it."
+}
+signal not_found: Text
+
+workflow order(petId: Int, dear: Bool = false) -> Text {
+  with metadata { why: "the first step", cost: 2 }
+  call get_pet(petId: petId) -> got: Pet? {
+    within: 5s
+    metadata: { step: "getPet" }
+    on fail capability { skip }
+  }
+  if got == none { emit not_found("pet {petId}") }                              // `if` of a task
+
+  let context = Ctx { pet: got, error: work(got).failure?.reason }              // export, held to a schema
+
+  bought = if context.error == none && !dear {                                  // `if`, input, output
+    call buy(petId: petId, pet: (got ?? {}).jq(r""". + { status: "sold" }""") ?? {}) -> r: Json { within: 5s }
+    yield r.at("receipt")?.text ?? "?"
+  } else { yield none }
+
+  // `then`: continue, exit (leaves this block), end (ends the workflow), or a task by its name
+  ended = stages at most 5 {
+    choose {
+      if bought == none { go to refused }
+      if petId == 1 { return "ended at once" }          // end
+      go to thank
+    }
+    thank { yield "thanks {bought ?? "-"}" }              // exit: the block is over
+    refused { go to thank }
+  }
+  return ended
+}
+
+test "bought" {
+  run order(petId: 7) as owner
+  tool get_pet returns Pet { id: 7, name: "Rex" }
+  tool buy returns { receipt: "R1" }
+  expect called buy(petId: 7, pet: { id: 7, name: "Rex", status: "sold" })
+  expect result == "thanks R1"
+  expect event step.marked 0 times
+}
+test "no such pet: support is told, nothing is bought, another way is taken" {
+  run order(petId: 7) as owner
+  tool get_pet fails "404 none"
+  expect emitted not_found("pet 7")
+  expect !called buy
+  expect result == "thanks -"
+}
+test "the condition does not hold: the task is left out" {
+  run order(petId: 7, dear: true) as owner
+  tool get_pet returns Pet { id: 7, name: "Rex" }
+  expect !called buy
+}
+test "the timeout of the task" {
+  run order(petId: 7) as owner
+  tool get_pet takes 6s returns Pet { id: 7, name: "Rex" }
+  later 1m
+  expect failed "5s"
+}
+test "end" {
+  run order(petId: 1) as owner
+  tool get_pet returns Pet { id: 1, name: "Rex" }
+  tool buy returns { receipt: "R1" }
+  expect result == "ended at once"
+}

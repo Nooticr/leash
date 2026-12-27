@@ -143,7 +143,7 @@ pub fn said(all: &[Unchecked]) -> Vec<String> {
             .to_string(),
     );
     out.push(
-        "   to say a text is free: `unchecked: ok` in its task; `--unchecked fail` makes this a failure"
+        "   to say a text is free: `unchecked: ok` beside its `ensure`; `--unchecked fail` makes this a failure"
             .to_string(),
     );
     out
@@ -154,8 +154,8 @@ pub fn said(all: &[Unchecked]) -> Vec<String> {
 /// choice, and a number is a number.
 pub fn has_text(t: &Type, f: &File) -> bool {
     fn go(t: &Type, f: &File, seen: &mut Vec<String>) -> bool {
-        match t {
-            Type::Text => true,
+        match f.under(t) {
+            Type::Text | Type::Json => true,
             Type::List(inner) | Type::Map(inner) | Type::Optional(inner) => go(inner, f, seen),
             Type::Tuple(parts) => parts.iter().any(|p| go(p, f, seen)),
             Type::Named(name) => {

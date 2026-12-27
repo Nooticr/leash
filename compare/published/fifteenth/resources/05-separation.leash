@@ -1,0 +1,56 @@
+use roles { cashier }
+
+type Staff { name: Text, role: Text }
+import "bank.json" as staff: List<Staff>
+people: staff
+
+// Pattern 5: Countersign cheque goes to somebody else than who did Prepare cheque, in the same case
+workflow cheque(payee: Text) -> Text {
+  access { run: [cashier] }
+  ask cashier -> prepared: Text { label: "Prepare the cheque"  show: payee }
+  ask cashier(not work(prepared).who) -> signed: Approval { label: "Countersign the cheque"  show: prepared }
+  return "{work(prepared).who}, {work(signed).who}"
+}
+
+test "whoever prepared it does not countersign" {
+  run cheque(payee: "gas") as cashier who pam
+  answer prepared with provide "no. 7" as cashier who quin
+  answer signed with approve as cashier who quin refused
+  answer signed with claim as cashier who quin refused
+  answer signed with approve as cashier refused
+  answer signed with claim as cashier who pam
+  answer signed with pass "quin" as cashier who pam refused
+  answer signed with approve as cashier who pam
+  expect result == "quin, pam"
+}
+
+test "who answered counts, not who first had it in hand" {
+  run cheque(payee: "gas") as cashier who pam
+  answer prepared with claim as cashier who quin
+  answer prepared with pass "rae" as cashier who quin
+  answer prepared with provide "no. 7" as cashier who rae
+  answer signed with approve as cashier who rae refused
+  answer signed with approve as cashier who quin
+  expect result == "rae, quin"
+}
+
+// an earlier task done several times (a loop): none of those who did it
+workflow several(lines: List<Text>) -> Text {
+  access { run: [cashier] }
+  did = for l in lines {
+    ask cashier -> part: Text { label: "Prepare one line"  show: l }
+    yield work(part).who
+  }
+  ask cashier(not did) -> signed: Approval { label: "Countersign them all" }
+  return "{did.join("+")}, {work(signed).who}"
+}
+
+test "nobody of those who did a line" {
+  run several(lines: ["a", "b"]) as cashier who pam
+  answer part with provide "x" as cashier who pam
+  answer part with provide "y" as cashier who quin
+  answer signed with approve as cashier who quin refused
+  answer signed with approve as cashier who pam refused
+  answer signed with approve as cashier who rae
+  expect result == "pam+quin, rae"
+}

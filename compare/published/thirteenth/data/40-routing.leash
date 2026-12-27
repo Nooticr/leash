@@ -1,0 +1,38 @@
+// WDP40: data decides the way: one of several, or several of several.
+use roles { owner }
+notes site { crew_on_duty: Bool = true }
+enum Level { Red, Amber, Green }
+type Handled { level: Level, reading: Number }
+
+workflow inform_fire_crew() -> Text { say "crew informed"  return "crew" }
+workflow identify_false_trigger() -> Text { say "false trigger"  return "false" }
+
+workflow handle_alert(h: Handled) -> Text {
+  let done = if h.level == Red && site.crew_on_duty { run inform_fire_crew() -> d  yield d } else { run identify_false_trigger() -> d  yield d }
+  return done
+}
+workflow by_match(h: Handled) -> Text {
+  let done = match h.level {
+    Red   => { run inform_fire_crew() -> d  yield d }
+    Amber => { yield "watch" }
+    Green => { run identify_false_trigger() -> d  yield d }
+  }
+  return done
+}
+// Multi-choice: each branch by its own condition, side by side.
+workflow multi(m: Number, r: Int) -> Text {
+  parallel {
+    if m > 3.0 { say "C" }
+  } and {
+    if r < 5 { say "B" }
+  } and {
+    if m <= 3.0 { say "D" }
+  }
+  return "over"
+}
+test "red" { run handle_alert(h: Handled { level: Red, reading: 9 }) as owner  expect said "crew informed"  expect !said "false trigger" }
+test "not red" { run handle_alert(h: Handled { level: Green, reading: 9 }) as owner  expect said "false trigger"  expect !said "crew informed" }
+test "red, by a note of the whole workflow" { run handle_alert(h: Handled { level: Red, reading: 9 }) as owner  given site.crew_on_duty = false  expect said "false trigger" }
+test "amber" { run by_match(h: Handled { level: Amber, reading: 9 }) as owner  expect result == "watch" }
+test "two of three" { run multi(m: 4.0, r: 1) as owner  expect said "C"  expect said "B"  expect !said "D" }
+test "one of three" { run multi(m: 1.0, r: 9) as owner  expect said "D"  expect !said "B"  expect !said "C" }

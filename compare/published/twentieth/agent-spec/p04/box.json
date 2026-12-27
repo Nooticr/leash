@@ -1,0 +1,2 @@
+{"tools":[{"name":"lookup","description":"Looks a word up","inputSchema":{"type":"object","properties":{"word":{"type":"string"}},"required":["word"]}},
+{"name":"square_root","description":"The box's own square root","inputSchema":{"type":"object","properties":{"x":{"type":"number"}},"required":["x"]}}]}

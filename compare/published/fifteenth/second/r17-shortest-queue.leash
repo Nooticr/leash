@@ -1,0 +1,20 @@
+// WRP17: the heart bypass goes to the surgeon with the fewest operations open.
+use roles { desk, surgeon }
+
+workflow bypass(patient: Text, surgeons: List<Text>) -> Text {
+  let who = least_busy(surgeons)
+  ask surgeon(who) -> report: Text { label: "Heart bypass"  show: patient }
+  return "{patient}: {who}"
+}
+
+test "each new one goes to whoever has the least" {
+  run bypass(patient: "p1", surgeons: ["Ana", "Bo", "Cy"]) as desk
+  run bypass(patient: "p2", surgeons: ["Ana", "Bo", "Cy"]) as desk
+  run bypass(patient: "p3", surgeons: ["Ana", "Bo", "Cy"]) as desk
+  answer report with provide "ok" as surgeon who "Cy"
+  expect result == "p3: Cy"
+  run bypass(patient: "p4", surgeons: ["Ana", "Bo", "Cy"]) as desk
+  answer report with provide "ok" as surgeon who "Ana" refused "Cy"
+  answer report with provide "ok" as surgeon who "Cy"
+  expect result == "p4: Cy"
+}

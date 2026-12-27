@@ -1,0 +1,46 @@
+// 23 Workflow to Environment, push: the program saves its data to a warehouse by the clock.
+// 24 Environment to Workflow, pull: the engine asks the exchange for positions by the clock.
+// 25 Environment to Workflow, push: the mining permits are set from outside (PUT /notes/permits/list).
+// 26 Workflow to Environment, pull: whoever may asks for them (GET /notes/permits, /team, /memory).
+use roles { owner }
+type Position { security: Text, units: Int, price: Int }
+type Permit { id: Text, area: Int }
+api world {
+  url: "http://127.0.0.1:18201"
+  tool positions() -> List<Position> reads get "/positions" "Where the market stands."
+  tool warehouse(cases: Int, worth: Int, permits: List<Permit>) -> Text once post "/warehouse" "Keep the program's data."
+}
+notes market  { worth: Int = 0 }
+notes permits { list: List<Permit> = [] }
+team { metric cases: Int = 0 }
+signal moved: Position
+watch pos: Position in positions() every 1m as owner by pos.security changed from start emit moved(pos)
+
+workflow on_market(p: Position) -> Int {
+  on signal moved as owner
+  note market.worth = p.units * p.price anyway
+  return p.units * p.price
+}
+workflow lease(area: Int = 5) -> Text {
+  post cases += 1
+  return permits.list.filter(p => p.area >= area).map(p => p.id).join(",")
+}
+workflow save_warehouse() -> Text {
+  schedule every 1h as owner
+  schedule at start as owner
+  call warehouse(cases: cases, worth: market.worth, permits: permits.list) -> r: Text
+  return r
+}
+test "23 the program's data goes out" {
+  given market.worth = 280
+  given permits.list = [Permit { id: "P1", area: 9 }]
+  run lease() as owner
+  expect result == "P1"
+  run save_warehouse() as owner
+  tool warehouse returns "ok"
+  expect called warehouse(cases: 1, worth: 280, permits: [Permit { id: "P1", area: 9 }])
+}
+test "24 what the exchange says is there for every case" {
+  run on_market(p: Position { security: "ACME", units: 40, price: 7 }) as owner
+  expect market.worth == 280
+}

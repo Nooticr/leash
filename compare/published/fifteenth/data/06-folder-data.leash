@@ -1,0 +1,44 @@
+// Pattern 6, Folder Data: cash reserves kept in folders (one for each office); a case of Approve Travel
+// Request names the folders it uses as it begins. m-n: several cases one folder, one case several folders.
+use roles { owner }
+
+type Reserve { office: Text, cents: Int }
+memory reserves: Reserve by office                                // the folders
+lock office(id: Text) guards reserves                             // concurrency: the compiler holds every use to it
+
+workflow approve_travel_request(folder: Text, cents: Int) -> Text {
+  left = hold office(folder) {
+    recall reserves(folder) -> r
+    let there = r?.cents ?? 0
+    if there >= cents { remember reserves(folder) { cents: reserves.cents - cents } }
+    yield if there >= cents { there - cents } else { -1 }
+  }
+  return if left < 0 { "refused" } else { "approved, {left} left in {folder}" }
+}
+
+workflow fund(folder: Text, cents: Int) -> Int {
+  hold office(folder) { remember reserves(folder) { cents } }
+  return cents
+}
+
+workflow both(a: Text, b: Text) -> Int {                          // a case bound to two folders
+  sum = hold office(a) shared, office(b) shared {
+    recall reserves(a) -> x
+    recall reserves(b) -> y
+    yield (x?.cents ?? 0) + (y?.cents ?? 0)
+  }
+  return sum
+}
+
+test "two cases share the folder they name, a third has another" {
+  given reserves("paris") = Reserve { office: "paris", cents: 1000 }
+  given reserves("rome") = Reserve { office: "rome", cents: 50 }
+  run approve_travel_request(folder: "paris", cents: 700) as owner
+  expect result == "approved, 300 left in paris"
+  run approve_travel_request(folder: "paris", cents: 700) as owner
+  expect result == "refused"
+  run approve_travel_request(folder: "rome", cents: 20) as owner
+  expect result == "approved, 30 left in rome"
+  run both(a: "paris", b: "rome") as owner
+  expect result == 330
+}

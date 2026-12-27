@@ -1,0 +1,154 @@
+// WCP 19 Cancel Task, 25 Cancel Region, 26 Cancel Multiple Instance Task, 27 Complete Multiple Instance Task
+use roles { owner, clerk, buyer, lab }
+
+signal call_off: Text
+
+// 19: the purchaser may call the inspection off, whether it has begun or not
+workflow purchase(house: Text) -> Text {
+  parallel paid {
+    ask clerk -> deposit: Text { label: "Has the deposit come?"  show: house }
+  } and inspection after paid {
+    ask clerk -> found: Text { label: "Inspect the building"  show: house }
+    say "inspected"
+  } and loan {
+    ask clerk -> rate: Text { label: "Agree the loan"  show: house }
+  } and word while inspection {
+    wait for signal call_off where w == house -> w
+    stop inspection
+  }
+  ask buyer -> sign: Approval { label: "Sign?"  show: found ?? "not inspected" }
+  return "{house}: {found ?? "not inspected"}, {rate}"
+}
+
+test "19 called off while it is open: the question is withdrawn, the rest goes on" {
+  run purchase(house: "H1") as owner
+  answer deposit with provide "yes"
+  signal call_off("H1")
+  answer rate with provide "3%"
+  answer sign with approve
+  expect result == "H1: not inspected, 3%"
+  expect !said "inspected"
+  expect event ask.waiting in found 1 times
+}
+
+test "19 called off before it began: it never begins" {
+  run purchase(house: "H1") as owner
+  signal call_off("H1")
+  answer deposit with provide "yes"
+  answer rate with provide "3%"
+  answer sign with approve
+  expect result == "H1: not inspected, 3%"
+  expect event ask.waiting in found 0 times
+}
+
+// 25: every task that reads the evidence database; they are no neighbours. What follows them goes on.
+workflow prosecution(id: Text) -> Text {
+  parallel interview {
+    ask clerk -> i: Text { label: "Interview the witness"  show: id }
+  } and match_prints after interview {
+    ask lab -> m: Text { label: "Match the prints in the database"  show: id }
+  } and write after match_prints {
+    ask clerk -> w: Text { label: "Write the file"  show: id }
+  } and look_up {
+    ask lab -> l: Text { label: "Look the car up in the database"  show: id }
+  } and court {
+    ask clerk -> c: Text { label: "Book the court"  show: id }
+  } and guard while match_prints, look_up {
+    wait for signal call_off where x == "database" -> x
+    stop match_prints, look_up
+  }
+  return "{i} {m ?? "-"} {w} {l ?? "-"} {c}"
+}
+
+test "25 two tasks that are no neighbours go, one of them not begun; the task between and after are played" {
+  run prosecution(id: "P1") as owner
+  signal call_off("database")
+  answer i with provide "I"
+  answer w with provide "W"
+  answer c with provide "C"
+  expect result == "I - W - C"
+  expect event ask.waiting in m 0 times
+}
+
+// 26 and 27: 500 tests of a protein, an hour at most
+notes sheet { read: List<Int> = [] }
+
+workflow proteins(samples: Int) -> Text {
+  parallel tests {
+    results = for n in range(1, samples) parallel 500 {
+      ask lab -> r: Text { label: "Test the protein"  show: n }
+      note sheet.read += n
+      yield "{n}: {r}"
+    }
+  } and clock while tests {
+    wait 61m
+    stop tests
+  }
+  return "read {sheet.read.len} of {samples}; the loop gives {results?.len ?? -1}"
+}
+
+test "26 27 an hour later what is left is withdrawn, what was done stands, and the next step is played" {
+  run proteins(samples: 500) as owner
+  answer r when n <= 3 with provide "fine"
+  later 62m
+  expect result == "read 3 of 500; the loop gives -1"
+  expect event ask.done 3 times
+  expect sheet.read.len == 3
+}
+
+test "26 27 done in time" {
+  run proteins(samples: 2) as owner
+  answer r with provide "fine"
+  answer r with provide "fine"
+  expect result == "read 2 of 2; the loop gives 2"
+}
+
+// 27: forced to complete, with what each gave: every instance races the same end
+signal enough: Text
+workflow proteins2(samples: Int) -> Text {
+  let begun = now()
+  let closes = begun.add_minutes(61)
+  results = for n in range(1, samples) parallel 500 {
+    race {
+      ask lab -> r: Text { label: "Test the protein"  show: n }
+      yield "{n}: {r}"
+    } or {
+      wait until closes
+    }
+  }
+  return results.join(", ")
+}
+
+test "27 the results of those that ended are kept" {
+  run proteins2(samples: 500) as owner
+  clock "2027-01-10T09:00:00Z"
+  answer r when n <= 3 with provide "fine"
+  later 62m
+  expect result == "1: fine, 2: fine, 3: fine"
+}
+
+// 26: the whole of it cancelled, and nothing follows from it
+workflow proteins3(samples: Int) -> Text {
+  parallel other {
+    ask clerk -> report: Text { label: "Something else"  show: samples }
+  } and tests {
+    for n in range(1, samples) parallel 500 {
+      ask lab -> r: Text { label: "Test the protein"  show: n }
+    }
+    say "next task"
+  } and word while tests {
+    wait for signal call_off where w == "tests" -> w
+    stop tests
+  }
+  return report
+}
+
+test "26 cancelled: no later task of it is played" {
+  run proteins3(samples: 500) as owner
+  answer r when n <= 3 with provide "fine"
+  signal call_off("tests")
+  answer report with provide "R"
+  expect result == "R"
+  expect !said "next task"
+  expect event ask.done 4 times
+}

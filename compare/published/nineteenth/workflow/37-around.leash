@@ -1,0 +1,68 @@
+// O37 Extensions: steps before and after every step of a kind, where a condition holds.
+use roles { owner }
+
+signal done: Text
+signal go: Text
+tools shop { tool reserve(item: Text) -> Text acts "Reserves."  tool peek(item: Text) -> Text reads "Looks." }
+notes books { lines: List<Text> = [] }
+
+workflow line(t: Text) -> Text { access { run: [owner] }  note books.lines += t  return t }
+
+// extend: call, when the name is that of a tool that acts
+around call when step.name == "shop.reserve" { run line("before {step.name} {step.given}")  proceed  run line("after {step.output}") }
+// extend: emit, wait, listen, for, try, run, and the composite ones
+around emit   { run line("before emit {step.name}")  proceed  run line("after emit") }
+around for    { run line("before for")  proceed  run line("after for") }
+around try    { run line("before try")  proceed  run line("after try") }
+around listen { run line("before listen")  proceed  run line("after listen") }
+around stages, parallel { run line("before {step.kind}")  proceed  run line("after {step.kind}") }
+around run when step.name == "sub" { run line("before run")  proceed  run line("after run {step.output}") }
+
+workflow sub(x: Int) -> Int { access { run: [owner] } return x + 1 }
+
+workflow all(item: Text = "lamp") -> Text {
+  access { run: [owner] }
+  call peek(item: item) -> _p: Text
+  call reserve(item: item) -> r: Text
+  emit done(r)
+  wait 1s
+  let ks = for k in [1, 2] { yield k }
+  t = try { let z = 1  yield z } on fail { abort }
+  heard = listen timeout 2h { on go -> g { yield g } until heard.len >= 1 }
+  s = stages { a { go to b } b { yield "b" } }
+  run sub(1) -> y
+  return "{ks.len} {t} {heard.len} {s} {y}"
+}
+
+test "each kind has its steps around it" {
+  tool peek returns "p"
+  tool reserve returns "R-1"
+  run all() as owner
+  signal go("now")
+  expect result == "2 1 1 b 2"
+  expect books.lines == ["before shop.reserve \{\"item\":\"lamp\"\}", "after R-1", "before emit done", "after emit", "before for", "after for", "before try", "after try", "before listen", "after listen", "before stages", "after stages", "before run", "after run 2"]
+}
+
+// A condition on what the run knows, not only on what the step is: an `if` around the steps.
+workflow conditional(items: List<Text>, busy: Bool) -> Int {
+  access { run: [owner] }
+  around call {
+    if busy && step.given.item == "lamp" { say "a lamp, and busy" }
+    proceed
+    if step.output == "R-9" { say "nine" }
+  }
+  for i in items { call reserve(item: i) -> _r: Text }
+  return items.len
+}
+test "where a condition holds, at run time" {
+  tool reserve when item == "lamp" returns "R-1"
+  tool reserve when item == "rug" returns "R-9"
+  run conditional(items: ["lamp", "rug"], busy: true) as owner
+  expect said "a lamp, and busy" 1 times
+  expect said "nine" 1 times
+}
+test "where it does not" {
+  tool reserve returns "R-1"
+  run conditional(items: ["lamp", "rug"], busy: false) as owner
+  expect !said "a lamp, and busy"
+}

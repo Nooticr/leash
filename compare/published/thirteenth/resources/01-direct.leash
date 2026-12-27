@@ -1,0 +1,39 @@
+// 1 Direct Distribution: "The Fix Bentley task must only be undertaken by Fred"
+// Agents are named one by one; people only by role, so Fred the person is a role that only he is given.
+use roles { office, fred, bob }
+
+agent fred_bot { provider: http  url: "http://agent.invalid" }
+agent bob_bot  { provider: http  url: "http://agent.invalid" }
+
+workflow by_agent(car: Text) -> Text {
+  agent: bob_bot
+  on fail { notify office "{car} is not repaired"  abort }
+  task look -> seen: Text { goal: "Say what is wrong with {car}"  ensure seen.words <= 20 }
+  task fix_bentley -> done_it: Text {
+    by: fred_bot
+    goal: "Repair {car}: {seen}"
+    ensure done_it.words <= 20
+  }
+  return done_it
+}
+
+workflow by_person(car: Text) -> Text {
+  access { run: [office]  decide: [fred] }
+  ask fred -> report: Text { label: "Fix the Bentley"  show: car }
+  return report
+}
+
+test "only fred_bot does the Bentley" {
+  run by_agent(car: "the Bentley") as office
+  task look returns "The clutch slips."
+  task fix_bentley returns "New clutch fitted."
+  expect result == "New clutch fitted."
+  expect asked fred_bot in fix_bentley 1 times
+  expect !asked bob_bot in fix_bentley
+}
+
+test "the role of one is asked" {
+  run by_person(car: "the Bentley") as office
+  answer report with provide "New clutch fitted." as fred who fred
+  expect result == "New clutch fitted."
+}

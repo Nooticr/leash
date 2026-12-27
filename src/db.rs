@@ -1,17 +1,21 @@
-//! `db`: tools that are read-only queries on a Postgres, MySQL or SQLite
-//! database.
+//! `db`: tools that are statements on a Postgres, MySQL or SQLite database.
 //!
 //! A query is the program's, written in its source: an agent chooses the tool
 //! and its arguments, never the SQL. Its `{inputs}` are bound as parameters of
 //! the statement, never spliced into its text, and `{tenant}` is the engine's
-//! to give. A query reads, and that is held twice: here, before anything is
-//! sent (one statement, a `select` or a `with`, no word that writes), and by
-//! the database itself, which runs it in a read-only transaction (Postgres,
-//! MySQL) or on a file opened read-only (SQLite).
+//! to give. A query reads unless its tool is `once` or `acts` (then it changes
+//! rows; for a `once`, the word that it did is kept with them, see `ONCE`).
+//! That one reads is held twice: here, before anything is sent (one statement,
+//! a `select` or a `with`, no word that writes), and by the database itself,
+//! which runs it in a read-only transaction (Postgres, MySQL) or on a file
+//! opened read-only (SQLite).
 
 use crate::ast::{ApiTool, File, Type};
-use serde_json::{Map, Value};
+use crate::tls::Certs;
+use serde_json::{json, Map, Value};
 use std::time::{Duration, Instant};
+
+mod safe;
 
 /// Past this many rows a query is refused, not cut: an agent reading a
 /// thousand rows is a query that lacks a `limit`.
@@ -330,9 +334,23 @@ const ACTS: [&str; 33] = [
 /// database, or `None` when the connection string is not known yet (then it
 /// is read as each of the three).
 pub fn read_only(sql: &str, kind: Option<Kind>) -> Result<(), String> {
+    as_each(sql, kind, read_only_as)
+}
+
+/// Why a query is not one statement that changes rows (`insert`, `update`,
+/// `delete`) and nothing else, if it is not.
+pub fn changes(sql: &str, kind: Option<Kind>) -> Result<(), String> {
+    as_each(sql, kind, changes_as)
+}
+
+fn as_each(
+    sql: &str,
+    kind: Option<Kind>,
+    one: fn(&str, Kind) -> Result<(), String>,
+) -> Result<(), String> {
     let ks = kinds(kind);
     for k in &ks {
-        read_only_as(sql, *k).map_err(|m| {
+        one(sql, *k).map_err(|m| {
             if ks.len() > 1 {
                 format!(
                     "{m} (read as {}: its connection string is in a variable, so the query is read as each database; say which with `kind: postgres`, `mysql` or `sqlite`)",
@@ -346,22 +364,93 @@ pub fn read_only(sql: &str, kind: Option<Kind>) -> Result<(), String> {
     Ok(())
 }
 
-fn read_only_as(sql: &str, kind: Kind) -> Result<(), String> {
+/// The words of a query, outside what is quoted, each with how deep in
+/// brackets it stands.
+fn words_of(sql: &str, kind: Kind) -> Result<Vec<(String, usize)>, String> {
     let (_, bare) = scan(sql, kind)?;
     let body = bare.trim().trim_end_matches(';').trim();
     if body.contains(';') {
         return Err("it holds more than one statement: a tool is one query".into());
     }
-    let words: Vec<String> = body
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .filter(|w| !w.is_empty())
-        .map(|w| w.to_ascii_lowercase())
-        .collect();
+    let mut words: Vec<(String, usize)> = vec![];
+    let (mut word, mut depth) = (String::new(), 0usize);
+    for c in body.chars().chain([' ']) {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            word.push(c.to_ascii_lowercase());
+            continue;
+        }
+        if !word.is_empty() {
+            words.push((std::mem::take(&mut word), depth));
+        }
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    Ok(words)
+}
+
+fn changes_as(sql: &str, kind: Kind) -> Result<(), String> {
+    let words = words_of(sql, kind)?;
+    let first = words.first().map(|(w, _)| w.as_str());
+    match first {
+        Some("insert" | "update" | "delete") => {}
+        Some(w) => {
+            return Err(format!(
+                "it begins with `{w}`: one that `acts`, or is done `once`, changes rows, and begins with `insert`, `update` or `delete`"
+            ))
+        }
+        None => return Err("it is empty".into()),
+    }
+    let rows = ["insert", "update", "delete", "into"];
+    let other = |w: &&str| WRITES.contains(w) && !rows.contains(w);
+    if let Some(w) = words.iter().map(|(w, _)| w.as_str()).find(other) {
+        return Err(format!(
+            "it says `{w}`: what a query of a db changes is rows, never the tables, the rights or the files of the database"
+        ));
+    }
+    acts_beyond(&words, "a query of a db changes rows and nothing else")?;
+    let whose = words.iter().any(|(w, depth)| w == "where" && *depth == 0);
+    if let (Some(w @ ("update" | "delete")), false) = (first, whose) {
+        return Err(format!(
+            "it has no `where`, so it would {w} every row of the table: say which (`where id = {{id}}`), or that it is all of them (`where true`)"
+        ));
+    }
+    Ok(())
+}
+
+fn acts_beyond(words: &[(String, usize)], rule: &str) -> Result<(), String> {
+    match words.iter().find(|(w, _)| ACTS.contains(&w.as_str())) {
+        Some((w, _)) => Err(format!(
+            "it calls `{w}`, which acts beyond the rows of the database: {rule}"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Whether a query that changes rows answers rows itself (`returning`).
+pub fn returning(sql: &str, kind: Option<Kind>) -> bool {
+    kinds(kind).into_iter().any(|k| {
+        let words = words_of(sql, k).unwrap_or_default();
+        words
+            .iter()
+            .any(|(w, depth)| w == "returning" && *depth == 0)
+    })
+}
+
+fn read_only_as(sql: &str, kind: Kind) -> Result<(), String> {
+    let words = words_of(sql, kind)?;
+    let words: Vec<String> = words.into_iter().map(|(w, _)| w).collect();
     match words.first().map(String::as_str) {
         Some("select" | "with" | "values") => {}
         Some(w) => {
             return Err(format!(
-                "it begins with `{w}`: a query of a db reads, and begins with `select` or `with`"
+                "it begins with `{w}`: a query of a db reads, and begins with `select` or `with`{}",
+                match w {
+                    "insert" | "update" | "delete" => ". One that changes rows says so before its `sql`: `once` (done once, whatever is tried again) or `acts`",
+                    _ => "",
+                }
             ))
         }
         None => return Err("it is empty".into()),
@@ -383,24 +472,34 @@ fn read_only_as(sql: &str, kind: Kind) -> Result<(), String> {
 #[derive(Debug, Clone)]
 enum Bound {
     Int(Option<i64>),
+    Number(Option<crate::number::Num>),
     Bool(Option<bool>),
     Text(Option<String>),
 }
 
 /// The types an input of a query may have: a value the database binds.
 pub fn bindable(ty: &Type, f: &File) -> bool {
-    match ty {
-        Type::Text | Type::Int | Type::Bool | Type::Url => true,
+    match f.under(ty) {
+        Type::Text | Type::Int | Type::Number | Type::Bool | Type::Url | Type::Duration => true,
         Type::Optional(t) => !matches!(**t, Type::Optional(_)) && bindable(t, f),
         Type::Named(n) => f
             .types
             .iter()
-            .any(|t| &t.name == n && !t.choices.is_empty()),
+            .any(|t| &t.name == n && (!t.choices.is_empty() || !t.fields.is_empty())),
+        Type::Json | Type::List(_) | Type::Map(_) => true,
         _ => false,
     }
 }
 
-fn bind(name: &str, ty: &Type, v: Option<&Value>, tool: &str) -> Result<Bound, String> {
+/// Whether an input goes into a query as its JSON: a list, a map, a record.
+fn as_json(ty: &Type, f: &File) -> bool {
+    match f.under(ty) {
+        Type::Json | Type::List(_) | Type::Map(_) => true,
+        t => record(t, f).is_some(),
+    }
+}
+
+fn bind(name: &str, ty: &Type, v: Option<&Value>, tool: &str, f: &File) -> Result<Bound, String> {
     let (ty, optional) = match ty {
         Type::Optional(t) => (&**t, true),
         t => (t, false),
@@ -418,6 +517,15 @@ fn bind(name: &str, ty: &Type, v: Option<&Value>, tool: &str) -> Result<Bound, S
                     .ok_or_else(|| format!("`{tool}`: `{name}` is a whole number, not {v}"))?,
             ),
         }),
+        Type::Number => Bound::Number(match v {
+            None => None,
+            Some(v) => Some(
+                crate::number::Num::read(v)
+                    .ok()
+                    .or_else(|| v.as_str().and_then(crate::number::Num::parse))
+                    .ok_or_else(|| format!("`{tool}`: `{name}` is a number, not {v}"))?,
+            ),
+        }),
         Type::Bool => Bound::Bool(match v {
             None => None,
             Some(v) => Some(
@@ -425,25 +533,99 @@ fn bind(name: &str, ty: &Type, v: Option<&Value>, tool: &str) -> Result<Bound, S
                     .ok_or_else(|| format!("`{tool}`: `{name}` is true or false, not {v}"))?,
             ),
         }),
+        ty if as_json(ty, f) => Bound::Text(v.map(Value::to_string)),
         _ => Bound::Text(v.map(crate::expr::text)),
     })
 }
 
+/// What a query that changes rows gave: the rows it answers by itself
+/// (`returning`), or how many it changed.
+enum Changed {
+    Rows(Vec<Map<String, Value>>),
+    Count(u64),
+}
+
+impl Changed {
+    /// As it is kept beside the key of a call done once.
+    fn kept(&self) -> String {
+        match self {
+            Changed::Rows(r) => json!({ "rows": r }).to_string(),
+            Changed::Count(n) => json!({ "changed": n }).to_string(),
+        }
+    }
+
+    fn read(kept: &str) -> Result<Changed, String> {
+        let v: Value = serde_json::from_str(kept).unwrap_or_default();
+        if let Some(n) = v["changed"].as_u64() {
+            return Ok(Changed::Count(n));
+        }
+        let rows = v["rows"].as_array().ok_or_else(|| {
+            format!("this call was done before, and what it gave is not in `{ONCE}` any more")
+        })?;
+        Ok(Changed::Rows(
+            rows.iter().filter_map(|r| r.as_object().cloned()).collect(),
+        ))
+    }
+}
+
+/// The table of the program's own database that says which calls were done:
+/// written with what each one changes, both or neither.
+const ONCE: &str = "leash_once";
+
+/// How that table is made, where there is none.
+fn once_table(kind: Kind) -> String {
+    let (text, at, end) = match kind {
+        Kind::Postgres => ("text", "timestamptz not null default now()", ""),
+        Kind::MySql => (
+            "longtext",
+            "timestamp not null default current_timestamp",
+            " engine=InnoDB",
+        ),
+        Kind::Sqlite => ("text", "text not null default current_timestamp", ""),
+    };
+    format!("create table if not exists {ONCE} (id varchar(64) primary key, tool varchar(255) not null, answer {text} not null, at {at}){end}")
+}
+
+/// A call that changes rows.
+struct Change<'a> {
+    /// The key it is done once under, and its tool.
+    once: Option<(String, &'a str)>,
+    returning: bool,
+    limit: Duration,
+    /// Whether what it gave is what the tool answers: asked before anything
+    /// is kept, so what does not fit changes nothing.
+    fits: &'a dyn Fn(&Changed) -> Result<(), String>,
+}
+
+/// The key a call done once is known by in the database: of its tenant, its
+/// tool and the key that names it, so that two tenants of one database do not
+/// take each other's.
+fn once_id(tenant: &str, tool: &str, key: &str) -> String {
+    crate::seen::sha256(format!("{tenant}\n{tool}\n{key}").as_bytes())
+}
+
 /// Runs one query and gives back what it answers, shaped as its output says:
-/// a list of rows, one row, or one value.
+/// a list of rows, one row, or one value. One that changes rows is given the
+/// name of its tool and the key of the call.
 #[allow(clippy::too_many_arguments)]
 pub fn query(
-    dsn: &str,
+    (dsn, certs): (&str, &Certs),
     root: Option<&std::path::Path>,
     tool: &ApiTool,
     args: &Value,
     tenant: &str,
     limit: Duration,
     f: &File,
+    (full, key): (&str, &str),
 ) -> Result<Value, String> {
     let kind = kind(dsn)?;
-    read_only(&tool.path, Some(kind))
-        .map_err(|m| format!("`{}`: its query is refused: {m}", tool.name))?;
+    let acts = tool.acts || tool.once;
+    if acts {
+        changes(&tool.path, Some(kind))
+    } else {
+        read_only(&tool.path, Some(kind))
+    }
+    .map_err(|m| format!("`{}`: its query is refused: {m}", tool.name))?;
     let (pieces, _) = scan(&tool.path, kind)?;
     // Each input once, in the order first named: Postgres and SQLite number
     // them; MySQL takes one `?` for each place.
@@ -466,7 +648,7 @@ pub fn query(
                         .ok_or_else(|| {
                             format!("`{}`: `{{{n}}}` is not one of its inputs", tool.name)
                         })?;
-                    bind(n, ty, args.get(n), &tool.name)?
+                    bind(n, &f.bare(ty), args.get(n), &tool.name, f)?
                 };
                 let k = match names.iter().position(|m| m == n) {
                     Some(k) => k,
@@ -489,9 +671,41 @@ pub fn query(
         }
     }
     let sql = sql.trim().trim_end_matches(';').to_string();
+    let out = tool
+        .output
+        .clone()
+        .unwrap_or(Type::List(Box::new(Type::Text)));
+    if acts {
+        let answer = |c: &Changed| {
+            match c {
+            Changed::Count(n) => Ok(Value::from(*n)),
+            Changed::Rows(r) if r.len() > MAX_ROWS => Err(format!(
+                "it answers more than {MAX_ROWS} rows: say how many it changed instead, with no `returning` and `-> Int`"
+            )),
+            Changed::Rows(r) => shape(r.clone(), &out, f),
+        }
+        };
+        let how = Change {
+            once: tool.once.then(|| (once_id(tenant, full, key), full)),
+            returning: returning(&tool.path, Some(kind)),
+            limit,
+            fits: &|c| {
+                answer(c)
+                    .map(|_| ())
+                    .map_err(|m| format!("{m}. Nothing was changed"))
+            },
+        };
+        return match kind {
+            Kind::Postgres => postgres_change((dsn, certs), &sql, &values, &how),
+            Kind::MySql => mysql_change((dsn, certs), &sql, &each, &how),
+            Kind::Sqlite => sqlite_change(dsn, root, &sql, &values, &how),
+        }
+        .and_then(|c| answer(&c))
+        .map_err(|m| format!("`{}`: {m}", tool.name));
+    }
     let rows = match kind {
-        Kind::Postgres => postgres(dsn, &sql, &values, limit),
-        Kind::MySql => mysql(dsn, &sql, &each, limit),
+        Kind::Postgres => postgres((dsn, certs), &sql, &values, limit),
+        Kind::MySql => mysql((dsn, certs), &sql, &each, limit),
         Kind::Sqlite => sqlite(dsn, root, &sql, &values, limit),
     }
     .map_err(|m| format!("`{}`: {m}", tool.name))?;
@@ -501,10 +715,6 @@ pub fn query(
             tool.name
         ));
     }
-    let out = tool
-        .output
-        .clone()
-        .unwrap_or(Type::List(Box::new(Type::Text)));
     shape(rows, &out, f).map_err(|m| format!("`{}`: {m}", tool.name))
 }
 
@@ -538,7 +748,7 @@ fn shape(rows: Vec<Map<String, Value>>, out: &Type, f: &File) -> Result<Value, S
 }
 
 fn record<'a>(ty: &Type, f: &'a File) -> Option<&'a crate::ast::TypeDecl> {
-    match ty {
+    match f.under(ty) {
         Type::Named(n) => f
             .types
             .iter()
@@ -548,22 +758,19 @@ fn record<'a>(ty: &Type, f: &'a File) -> Option<&'a crate::ast::TypeDecl> {
 }
 
 fn row(r: Map<String, Value>, ty: &Type, f: &File) -> Result<Value, String> {
-    let bare = match ty {
-        Type::Optional(t) => &**t,
-        t => t,
-    };
+    let bare = f.solid(ty);
     if let Some(decl) = record(bare, f) {
         let mut out = Map::new();
         for (k, v) in r {
             let v = match decl.fields.iter().find(|(n, _)| n == &k) {
-                Some((_, t)) => fit(v, t),
+                Some((_, t)) => fit(v, &f.bare(t)),
                 None => v,
             };
             out.insert(k, v);
         }
         return Ok(Value::Object(out));
     }
-    if matches!(bare, Type::Map(_))
+    if matches!(bare, Type::Map(_) | Type::Json)
         || matches!(bare, Type::Named(_))
             && f.types
                 .iter()
@@ -581,7 +788,7 @@ fn row(r: Map<String, Value>, ty: &Type, f: &File) -> Result<Value, String> {
     }
     Ok(fit(
         r.into_iter().next().map(|(_, v)| v).unwrap_or(Value::Null),
-        ty,
+        &f.bare(ty),
     ))
 }
 
@@ -603,10 +810,22 @@ fn fit(v: Value, ty: &Type) -> Value {
             .filter(|x| x.fract() == 0.0 && x.abs() < 9.0e15)
             .map(|x| Value::from(x as i64))
             .unwrap_or(v),
-        (Type::Text | Type::Url, Value::Number(n)) => Value::String(n.to_string()),
+        (Type::Number, Value::String(s)) => crate::number::Num::parse(s).map_or(v, |n| n.value()),
+        (Type::Number, Value::Number(n)) => crate::number::Num::of(n).map_or(v, |n| n.value()),
+        (Type::Text | Type::Url, Value::Number(n)) => Value::String(crate::number::shown(n)),
         (Type::Text | Type::Url, Value::Bool(b)) => Value::String(b.to_string()),
         (Type::List(t), Value::Array(a)) => {
             Value::Array(a.iter().cloned().map(|x| fit(x, t)).collect())
+        }
+        // SQLite and MySQL hand their JSON columns over as texts, and none is
+        // a text where the program says a record, a list or a map.
+        (Type::Named(_) | Type::List(_) | Type::Map(_), Value::String(s))
+            if s.trim_start().starts_with(['{', '[']) =>
+        {
+            match serde_json::from_str::<Value>(s) {
+                Ok(read) => fit(read, ty),
+                Err(_) => v,
+            }
         }
         _ => v,
     }
@@ -665,7 +884,7 @@ fn mask(m: &str, dsn: &str) -> String {
     }
 }
 
-fn percent_decoded(s: &str) -> String {
+pub(crate) fn percent_decoded(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -725,42 +944,6 @@ fn take_param(dsn: &str, key: &str) -> (String, Option<String>) {
     (rest.join(" "), value)
 }
 
-/// The certificates a connection trusts: the machine's (else the web's), and
-/// those of `extra`, a PEM file of a private authority (`sslrootcert=`), as a
-/// database on a private network has.
-fn tls(extra: Option<&str>) -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
-    use rustls::pki_types::{pem::PemObject, CertificateDer};
-    let mut roots = rustls::RootCertStore::empty();
-    let native = rustls_native_certs::load_native_certs().unwrap_or_default();
-    roots.add_parsable_certificates(native);
-    if roots.is_empty() {
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    }
-    if let Some(path) = extra {
-        let bytes = std::fs::read(path).map_err(|e| format!("sslrootcert {path}: {e}"))?;
-        let certs: Vec<CertificateDer> = CertificateDer::pem_slice_iter(&bytes)
-            .collect::<Result<_, _>>()
-            .map_err(|e| format!("sslrootcert {path}: {e:?}"))?;
-        if certs.is_empty() {
-            return Err(format!("sslrootcert {path}: no certificate in it"));
-        }
-        let (added, _) = roots.add_parsable_certificates(certs);
-        if added == 0 {
-            return Err(format!(
-                "sslrootcert {path}: no certificate it holds could be read"
-            ));
-        }
-    }
-    #[allow(deprecated)] // the ring provider is the one `ureq` links
-    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(|e| format!("TLS: {e}"))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Ok(std::sync::Arc::new(config))
-}
-
 /// A value bound in a Postgres query, sent as text for Postgres to read as
 /// the type it gave the parameter: an id goes where a `uuid` is, a day where
 /// a `date` is, a number where a `numeric` is, as Postgres parses them. Still
@@ -777,6 +960,7 @@ impl postgres::types::ToSql for Loose {
         use bytes::BufMut;
         let text = match &self.0 {
             Bound::Int(v) => v.map(|v| v.to_string()),
+            Bound::Number(v) => v.map(|v| v.to_string()),
             Bound::Bool(v) => v.map(|v| v.to_string()),
             Bound::Text(v) => v.clone(),
         };
@@ -800,26 +984,123 @@ impl postgres::types::ToSql for Loose {
     postgres::types::to_sql_checked!();
 }
 
+fn postgres_at(dsn: &str, certs: &Certs, limit: Duration) -> Result<postgres::Client, String> {
+    let (mut config, tls) = safe::postgres(dsn, certs)?;
+    config.connect_timeout(limit);
+    let tls = tokio_postgres_rustls::MakeRustlsConnect::new((*tls).clone());
+    config
+        .connect(tls)
+        .map_err(|e| format!("the database could not be reached: {}", said(e, dsn)))
+}
+
+/// What Postgres says of a query it refused.
+fn refused(e: postgres::Error, dsn: &str) -> String {
+    let detail = e
+        .as_db_error()
+        .map(|d| d.message().to_string())
+        .unwrap_or_else(|| e.to_string());
+    format!("the database refused its query: {}", mask(&detail, dsn))
+}
+
+/// The rows Postgres wrote as JSON.
+fn postgres_rows(text: &str) -> Result<Vec<Map<String, Value>>, String> {
+    let rows: Vec<Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let one = |r| match r {
+        Value::Object(m) => m,
+        other => Map::from_iter([("value".to_string(), other)]),
+    };
+    Ok(rows.into_iter().map(one).collect())
+}
+
+fn no_once(kind: Kind, m: String) -> String {
+    format!("the table that says which calls were done could not be made, which a tool done `once` needs: {m}. Make it yourself: {}", once_table(kind))
+}
+
+/// Changes rows, and writes down in the same transaction that this call did.
+fn postgres_change(
+    (dsn, certs): (&str, &Certs),
+    sql: &str,
+    values: &[Bound],
+    how: &Change,
+) -> Result<Changed, String> {
+    use postgres::types::ToSql;
+    let mut client = postgres_at(dsn, certs, how.limit)?;
+    if how.once.is_some() {
+        let there = |c: &mut postgres::Client| -> Result<bool, String> {
+            let q = format!("select to_regclass('{ONCE}') is not null");
+            let row = c.query_one(&q, &[]).map_err(|e| said(e, dsn))?;
+            Ok(row.get(0))
+        };
+        if !there(&mut client)? {
+            // Two that make it at once: one of them is refused, and it is
+            // there all the same.
+            let made = client.batch_execute(&once_table(Kind::Postgres));
+            if let (Err(e), false) = (made, there(&mut client)?) {
+                return Err(no_once(Kind::Postgres, refused(e, dsn)));
+            }
+        }
+    }
+    let mut tx = client
+        .build_transaction()
+        .read_only(false)
+        .start()
+        .map_err(|e| said(e, dsn))?;
+    tx.batch_execute(&format!(
+        "set local statement_timeout = {}",
+        how.limit.as_millis()
+    ))
+    .map_err(|e| said(e, dsn))?;
+    if let Some((id, tool)) = &how.once {
+        // Waits for another that does the same just now.
+        let mine = tx
+            .execute(
+                &format!("insert into {ONCE} (id, tool, answer) values ($1, $2, '') on conflict (id) do nothing"),
+                &[id, tool],
+            )
+            .map_err(|e| refused(e, dsn))?;
+        if mine == 0 {
+            let row = tx
+                .query_one(&format!("select answer from {ONCE} where id = $1"), &[id])
+                .map_err(|e| refused(e, dsn))?;
+            return Changed::read(row.get(0));
+        }
+    }
+    let params: Vec<Loose> = values.iter().cloned().map(Loose).collect();
+    let refs: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
+    let did = if how.returning {
+        let wrapped = format!(
+            "with leash_rows as (\n{sql}\n) select coalesce(json_agg(q), '[]'::json)::text from leash_rows as q"
+        );
+        let row = tx.query_one(&wrapped, &refs).map_err(|e| refused(e, dsn))?;
+        Changed::Rows(postgres_rows(row.get(0))?)
+    } else {
+        Changed::Count(tx.execute(sql, &refs).map_err(|e| refused(e, dsn))?)
+    };
+    (how.fits)(&did)?;
+    if let Some((id, _)) = &how.once {
+        tx.execute(
+            &format!("update {ONCE} set answer = $2 where id = $1"),
+            &[id, &did.kept()],
+        )
+        .map_err(|e| refused(e, dsn))?;
+    }
+    tx.commit().map_err(|e| {
+        format!(
+            "the database did not say whether it kept the change: {}",
+            said(e, dsn)
+        )
+    })?;
+    Ok(did)
+}
+
 fn postgres(
-    dsn: &str,
+    (dsn, certs): (&str, &Certs),
     sql: &str,
     values: &[Bound],
     limit: Duration,
 ) -> Result<Vec<Map<String, Value>>, String> {
     use postgres::types::ToSql;
-    let (plain, rootcert) = take_param(dsn, "sslrootcert");
-    let rootcert = rootcert.or_else(|| std::env::var("PGSSLROOTCERT").ok());
-    let mut config: postgres::Config = plain.parse().map_err(|e| {
-        format!(
-            "its connection string is not one Postgres reads: {}",
-            said(e, dsn)
-        )
-    })?;
-    config.connect_timeout(limit);
-    let tls = tokio_postgres_rustls::MakeRustlsConnect::new((*tls(rootcert.as_deref())?).clone());
-    let mut client = config
-        .connect(tls)
-        .map_err(|e| format!("the database could not be reached: {}", said(e, dsn)))?;
+    let mut client = postgres_at(dsn, certs, limit)?;
     // Postgres turns each row into JSON itself: its numbers, its dates, its
     // JSON columns, as it knows them. One row past the most is fetched, to
     // tell a full answer from one cut short.
@@ -839,34 +1120,16 @@ fn postgres(
         limit.as_millis()
     ))
     .map_err(|e| said(e, dsn))?;
-    let row = tx.query_one(&wrapped, &refs).map_err(|e| {
-        let detail = e
-            .as_db_error()
-            .map(|d| d.message().to_string())
-            .unwrap_or_else(|| e.to_string());
-        format!("the database refused its query: {}", mask(&detail, dsn))
-    })?;
+    let row = tx.query_one(&wrapped, &refs).map_err(|e| refused(e, dsn))?;
     let text: String = row.get(0);
     let _ = tx.rollback();
-    let rows: Vec<Value> = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    Ok(rows
-        .into_iter()
-        .map(|r| match r {
-            Value::Object(m) => m,
-            other => Map::from_iter([("value".to_string(), other)]),
-        })
-        .collect())
+    postgres_rows(&text)
 }
 
-fn mysql(
-    dsn: &str,
-    sql: &str,
-    each: &[Bound],
-    limit: Duration,
-) -> Result<Vec<Map<String, Value>>, String> {
-    use mysql::consts::ColumnType;
+fn mysql_at(dsn: &str, certs: &Certs, limit: Duration) -> Result<mysql::Conn, String> {
     use mysql::prelude::Queryable;
     let (dsn_mysql, ssl) = take_param(&dsn.replacen("mariadb://", "mysql://", 1), "ssl");
+    let off = ssl.as_deref() == Some("false");
     let ssl = match ssl.as_deref() {
         None | Some("false") => false,
         Some("true") => true,
@@ -885,8 +1148,14 @@ fn mysql(
     // `ssl=true`: TLS with the machine's authorities; `root_cert_path=` (the
     // driver's own) adds one and asks for TLS too.
     let has_ssl = opts.get_ssl_opts().is_some();
+    let block = safe::mysql(&opts.get_ip_or_hostname(), certs)?;
+    if block.is_some() && (has_ssl || off) {
+        return Err("its connection string says how its host is spoken to (`ssl`, `root_cert_path`), and so does a `tls` block of the program: one of them does".into());
+    }
     let mut opts = mysql::OptsBuilder::from_opts(opts);
-    if ssl && !has_ssl {
+    if block.is_some() {
+        opts = opts.ssl_opts(block);
+    } else if ssl && !has_ssl {
         opts = opts.ssl_opts(Some(mysql::SslOpts::default()));
     }
     let opts = opts
@@ -912,28 +1181,117 @@ fn mysql(
         "SET SESSION sql_mode = REPLACE(REPLACE(@@SESSION.sql_mode, 'NO_BACKSLASH_ESCAPES', ''), 'ANSI_QUOTES', '')",
     )
     .map_err(|e| format!("the database's SQL mode could not be set: {}", said(e, dsn)))?;
+    Ok(conn)
+}
+
+/// Changes rows, and writes down in the same transaction that this call did.
+fn mysql_change(
+    (dsn, certs): (&str, &Certs),
+    sql: &str,
+    each: &[Bound],
+    how: &Change,
+) -> Result<Changed, String> {
+    use mysql::prelude::Queryable;
+    let mut conn = mysql_at(dsn, certs, how.limit)?;
+    let refused = |e: mysql::Error| format!("the database refused its query: {}", said(e, dsn));
+    if how.once.is_some() {
+        // Asked first: `if not exists` wants the right to make it all the same.
+        let there: Option<u8> = conn
+            .query_first(format!(
+                "select 1 from information_schema.tables where table_schema = database() and table_name = '{ONCE}'"
+            ))
+            .map_err(refused)?;
+        if there.is_none() {
+            conn.query_drop(once_table(Kind::MySql))
+                .map_err(|e| no_once(Kind::MySql, said(e, dsn)))?;
+        }
+    }
     let mut tx = conn
-        .start_transaction(
-            mysql::TxOpts::default().set_access_mode(Some(mysql::AccessMode::ReadOnly)),
-        )
+        .start_transaction(mysql::TxOpts::default())
         .map_err(|e| said(e, dsn))?;
+    if let Some((id, tool)) = &how.once {
+        // Waits for another that does the same just now.
+        tx.exec_drop(
+            format!("insert ignore into {ONCE} (id, tool, answer) values (?, ?, '')"),
+            (id, tool),
+        )
+        .map_err(refused)?;
+        if tx.affected_rows() == 0 {
+            let kept: Option<String> = tx
+                .exec_first(format!("select answer from {ONCE} where id = ?"), (id,))
+                .map_err(refused)?;
+            return Changed::read(&kept.unwrap_or_default());
+        }
+    }
+    let did = {
+        let result = tx.exec_iter(sql, mysql_params(each)).map_err(refused)?;
+        match how.returning {
+            true => Changed::Rows(mysql_rows(result, dsn)?),
+            false => Changed::Count(result.affected_rows()),
+        }
+    };
+    (how.fits)(&did)?;
+    if let Some((id, _)) = &how.once {
+        tx.exec_drop(
+            format!("update {ONCE} set answer = ? where id = ?"),
+            (did.kept(), id),
+        )
+        .map_err(refused)?;
+    }
+    tx.commit().map_err(|e| {
+        format!(
+            "the database did not say whether it kept the change: {}",
+            said(e, dsn)
+        )
+    })?;
+    Ok(did)
+}
+
+fn mysql_params(each: &[Bound]) -> mysql::Params {
     let params: Vec<mysql::Value> = each
         .iter()
         .map(|b| match b {
             Bound::Int(Some(i)) => mysql::Value::Int(*i),
+            // As it is written: a decimal column compares it in decimal.
+            Bound::Number(Some(n)) => mysql::Value::Bytes(n.to_string().into_bytes()),
             Bound::Bool(Some(b)) => mysql::Value::Int(*b as i64),
             Bound::Text(Some(s)) => mysql::Value::Bytes(s.clone().into_bytes()),
             _ => mysql::Value::NULL,
         })
         .collect();
-    let params = if params.is_empty() {
+    if params.is_empty() {
         mysql::Params::Empty
     } else {
         mysql::Params::Positional(params)
-    };
+    }
+}
+
+fn mysql(
+    (dsn, certs): (&str, &Certs),
+    sql: &str,
+    each: &[Bound],
+    limit: Duration,
+) -> Result<Vec<Map<String, Value>>, String> {
+    use mysql::prelude::Queryable;
+    let mut conn = mysql_at(dsn, certs, limit)?;
+    let mut tx = conn
+        .start_transaction(
+            mysql::TxOpts::default().set_access_mode(Some(mysql::AccessMode::ReadOnly)),
+        )
+        .map_err(|e| said(e, dsn))?;
     let result = tx
-        .exec_iter(sql, params)
+        .exec_iter(sql, mysql_params(each))
         .map_err(|e| format!("the database refused its query: {}", said(e, dsn)))?;
+    let rows = mysql_rows(result, dsn)?;
+    let _ = tx.rollback();
+    Ok(rows)
+}
+
+fn mysql_rows(
+    result: mysql::QueryResult<'_, '_, '_, mysql::Binary>,
+    dsn: &str,
+) -> Result<Vec<Map<String, Value>>, String> {
+    use mysql::consts::ColumnType;
     let mut rows = vec![];
     for r in result {
         let r = r.map_err(|e| said(e, dsn))?;
@@ -946,7 +1304,8 @@ fn mysql(
                 mysql::Value::NULL => Value::Null,
                 mysql::Value::Int(i) => Value::from(i),
                 mysql::Value::UInt(u) => Value::from(u),
-                mysql::Value::Float(x) => Value::from(x as f64),
+                // By its shortest writing: 0.87, not 0.8700000047683716.
+                mysql::Value::Float(x) => Value::from(x.to_string().parse::<f64>().unwrap_or(0.0)),
                 mysql::Value::Double(x) => Value::from(x),
                 mysql::Value::Bytes(b) => {
                     let s = String::from_utf8_lossy(&b).to_string();
@@ -986,7 +1345,6 @@ fn mysql(
             break;
         }
     }
-    let _ = tx.rollback();
     Ok(rows)
 }
 
@@ -1007,6 +1365,97 @@ fn sqlite_path(dsn: &str, root: Option<&std::path::Path>) -> std::path::PathBuf 
     }
 }
 
+fn sqlite_at(
+    dsn: &str,
+    root: Option<&std::path::Path>,
+    limit: Duration,
+    writes: bool,
+) -> Result<rusqlite::Connection, String> {
+    use rusqlite::OpenFlags;
+    let path = sqlite_path(dsn, root);
+    if !path.is_file() {
+        return Err(format!("no database at {}", path.display()));
+    }
+    let how = match writes {
+        true => OpenFlags::SQLITE_OPEN_READ_WRITE,
+        false => OpenFlags::SQLITE_OPEN_READ_ONLY,
+    };
+    let mut conn =
+        rusqlite::Connection::open_with_flags(&path, how | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+    if !writes {
+        conn.pragma_update(None, "query_only", true)
+            .map_err(|e| e.to_string())?;
+    }
+    let _ = conn.busy_timeout(limit);
+    let deadline = Instant::now() + limit;
+    // Without it a query has no time limit, so it does not run without it.
+    conn.progress_handler(10_000, Some(move || Instant::now() > deadline))
+        .map_err(|e| format!("the database's time limit could not be set: {e}"))?;
+    Ok(conn)
+}
+
+/// Changes rows, and writes down in the same transaction that this call did.
+fn sqlite_change(
+    dsn: &str,
+    root: Option<&std::path::Path>,
+    sql: &str,
+    values: &[Bound],
+    how: &Change,
+) -> Result<Changed, String> {
+    let mut conn = sqlite_at(dsn, root, how.limit, true)?;
+    let refused = |e: rusqlite::Error| match sqlite_late(&e) {
+        true => format!("its query took longer than {}s", how.limit.as_secs()),
+        false => format!("the database refused its query: {e}"),
+    };
+    // The write is taken at once: another that does the same waits.
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(refused)?;
+    if let Some((id, tool)) = &how.once {
+        tx.execute_batch(&once_table(Kind::Sqlite))
+            .map_err(|e| no_once(Kind::Sqlite, e.to_string()))?;
+        let mine = tx
+            .execute(
+                &format!("insert or ignore into {ONCE} (id, tool, answer) values (?1, ?2, '')"),
+                [id.as_str(), tool],
+            )
+            .map_err(refused)?;
+        if mine == 0 {
+            let kept: String = tx
+                .query_row(
+                    &format!("select answer from {ONCE} where id = ?1"),
+                    [id],
+                    |r| r.get(0),
+                )
+                .map_err(refused)?;
+            return Changed::read(&kept);
+        }
+    }
+    let did = {
+        let mut stmt = tx.prepare(sql).map_err(refused)?;
+        match how.returning {
+            true => Changed::Rows(sqlite_rows(&mut stmt, values, how.limit, usize::MAX)?),
+            false => {
+                let n = stmt
+                    .execute(rusqlite::params_from_iter(sqlite_params(values)))
+                    .map_err(refused)?;
+                Changed::Count(n as u64)
+            }
+        }
+    };
+    (how.fits)(&did)?;
+    if let Some((id, _)) = &how.once {
+        tx.execute(
+            &format!("update {ONCE} set answer = ?2 where id = ?1"),
+            [id, &did.kept()],
+        )
+        .map_err(refused)?;
+    }
+    tx.commit().map_err(refused)?;
+    Ok(did)
+}
+
 fn sqlite(
     dsn: &str,
     root: Option<&std::path::Path>,
@@ -1014,46 +1463,54 @@ fn sqlite(
     values: &[Bound],
     limit: Duration,
 ) -> Result<Vec<Map<String, Value>>, String> {
-    use rusqlite::types::ValueRef;
-    use rusqlite::OpenFlags;
-    let path = sqlite_path(dsn, root);
-    if !path.is_file() {
-        return Err(format!("no database at {}", path.display()));
-    }
-    let mut conn = rusqlite::Connection::open_with_flags(
-        &path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| format!("{}: {e}", path.display()))?;
-    conn.pragma_update(None, "query_only", true)
-        .map_err(|e| e.to_string())?;
-    let _ = conn.busy_timeout(limit);
-    let deadline = Instant::now() + limit;
-    // Without it a query has no time limit, so it does not run without it.
-    conn.progress_handler(10_000, Some(move || Instant::now() > deadline))
-        .map_err(|e| format!("the database's time limit could not be set: {e}"))?;
+    let conn = sqlite_at(dsn, root, limit, false)?;
     let mut stmt = conn
         .prepare(sql)
         .map_err(|e| format!("the database refused its query: {e}"))?;
     if !stmt.readonly() {
         return Err("the database says its query writes: a query of a db only reads".into());
     }
-    let params: Vec<rusqlite::types::Value> = values
+    sqlite_rows(&mut stmt, values, limit, MAX_ROWS)
+}
+
+/// Whether a query was stopped by its time limit.
+fn sqlite_late(e: &rusqlite::Error) -> bool {
+    matches!(e, rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::OperationInterrupted)
+}
+
+fn sqlite_params(values: &[Bound]) -> Vec<rusqlite::types::Value> {
+    values
         .iter()
         .map(|b| match b {
             Bound::Int(Some(i)) => rusqlite::types::Value::Integer(*i),
+            Bound::Number(Some(n)) => match n.value() {
+                Value::Number(n) if n.is_i64() => {
+                    rusqlite::types::Value::Integer(n.as_i64().unwrap_or(0))
+                }
+                n => rusqlite::types::Value::Real(n.as_f64().unwrap_or(0.0)),
+            },
             Bound::Bool(Some(b)) => rusqlite::types::Value::Integer(*b as i64),
             Bound::Text(Some(s)) => rusqlite::types::Value::Text(s.clone()),
             _ => rusqlite::types::Value::Null,
         })
-        .collect();
+        .collect()
+}
+
+/// The rows of a query, and one more than `most` where there are more.
+fn sqlite_rows(
+    stmt: &mut rusqlite::Statement<'_>,
+    values: &[Bound],
+    limit: Duration,
+    most: usize,
+) -> Result<Vec<Map<String, Value>>, String> {
+    use rusqlite::types::ValueRef;
     let names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
     let mut q = stmt
-        .query(rusqlite::params_from_iter(params))
+        .query(rusqlite::params_from_iter(sqlite_params(values)))
         .map_err(|e| format!("the database refused its query: {e}"))?;
     let mut rows = vec![];
     while let Some(r) = q.next().map_err(|e| {
-        if matches!(&e, rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::OperationInterrupted) {
+        if sqlite_late(&e) {
             format!("its query took longer than {}s", limit.as_secs())
         } else {
             e.to_string()
@@ -1074,7 +1531,7 @@ fn sqlite(
             m.insert(n.clone(), v);
         }
         rows.push(m);
-        if rows.len() > MAX_ROWS {
+        if rows.len() > most {
             break;
         }
     }

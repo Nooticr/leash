@@ -1,0 +1,249 @@
+use roles { owner }
+
+// Joins that fire early while the rest of the branches run to their end: 9, 28, 30, 31, 34, 36.
+// The language has no join of that kind: `race` and `first N` stop the rest. So each branch says
+// that it has ended, with a signal of this very run, and one more branch counts them.
+// In a real run the wait has to stand in a `race` with a `wait` of an hour or less, over and over:
+// alone, or beside a longer one, it hears nothing before the other branches have ended (bug-02).
+type Ended { run: Text, about: Text, what: Text }
+signal ended: Ended
+signal more: Ended          // 36: one more shipment is wanted
+signal closed: Ended        // 36: no more may be added
+
+lock check_desk             // 28, 31: one firing at a time
+
+api world {
+  url: "http://127.0.0.1:27010"
+  tool check(what: Text, of: Text) -> Text post "/check" "Looks at something, or at somebody."
+  tool triage(after: Text) -> Text post "/triage" "Says how urgent it is."
+  tool approve_expense(who: Text) -> Text post "/approve" "One person's approval."
+  tool issue_cheque(after: Text) -> Text post "/cheque" "Issues the cheque."
+  tool credentials(of: Text, after: Text) -> Text post "/credentials" "Checks the credentials."
+  tool examine(sample: Int) -> Text post "/examine" "Looks at one sample."
+  tool next_step(after: Text) -> Text post "/next" "What follows."
+  tool transport(part: Text) -> Text post "/transport" "Ships one part of the rig."
+  tool invoice(after: Int) -> Text post "/invoice" "Invoices the transport."
+}
+
+// Waits until so many branches of `about` have said that they have ended.
+workflow heard(me: Text, about: Text, n: Int) -> List<Text> {
+  so_far = repeat until so_far.len >= n {
+    one = race {
+      wait for signal ended where e.run == me && e.about == about -> e
+      yield [e.what]
+    } or {
+      wait 1h
+      yield []
+    }
+    let so_far = [...(previous(so_far) ?? []), ...one]
+    yield so_far
+  }
+  return so_far
+}
+
+// 9: triage after the first of the two; the other goes on, and begins no second triage.
+workflow cardiac_arrest(patient: Text) -> Text {
+  let me = run_id()
+  parallel {
+    call check(what: "breathing", of: patient) -> a: Text
+    emit ended(Ended { run: me, about: patient, what: "breathing" })
+  } and {
+    call check(what: "pulse", of: patient) -> b: Text
+    emit ended(Ended { run: me, about: patient, what: "pulse" })
+  } and {
+    run heard(me, patient, 1) -> first
+    call triage(after: first.join("+")) -> urgent: Text
+  }
+  return "{a} {b} {urgent}"
+}
+
+test "9 discriminator: triage begins with the first" {
+  run cardiac_arrest(patient: "Bo") as owner
+  tool check when what == "breathing" takes 10m returns "breathes"
+  tool check when what == "pulse" takes 2m returns "70"
+  tool triage returns "red"
+  later 3m
+  expect waiting
+  expect called triage(after: "pulse") 1 times
+}
+
+test "9 discriminator: the second runs to its end, and changes nothing" {
+  run cardiac_arrest(patient: "Bo") as owner
+  tool check when what == "breathing" takes 10m returns "breathes"
+  tool check when what == "pulse" takes 2m returns "70"
+  tool triage returns "red"
+  later 10m
+  expect called triage 1 times
+  expect result == "breathes 70 red"
+}
+
+// 30: the cheque after two of three approvals; the third goes on.
+workflow expense(id: Text) -> Text {
+  let me = run_id()
+  parallel {
+    for who in ["head", "finance", "director"] parallel 3 {
+      call approve_expense(who: who) -> ok: Text
+      emit ended(Ended { run: me, about: id, what: who })
+    }
+  } and {
+    run heard(me, id, 2) -> two
+    call issue_cheque(after: two.join("+")) -> cheque: Text
+  }
+  return cheque
+}
+
+test "30 partial join: one of three is not enough" {
+  run expense(id: "E") as owner
+  tool approve_expense when who == "head" takes 1h returns "yes"
+  tool approve_expense when who == "finance" takes 2h returns "yes"
+  tool approve_expense when who == "director" takes 3h returns "yes"
+  tool issue_cheque returns "cheque"
+  later 90m
+  expect waiting
+  expect !called issue_cheque
+}
+
+test "30 partial join: two are, and the third runs on" {
+  run expense(id: "E") as owner
+  tool approve_expense when who == "head" takes 1h returns "yes"
+  tool approve_expense when who == "finance" takes 2h returns "yes"
+  tool approve_expense when who == "director" takes 3h returns "yes"
+  tool issue_cheque returns "cheque"
+  later 150m
+  expect waiting
+  expect called issue_cheque(after: "head+finance") 1 times
+}
+
+test "30 partial join: the third changes nothing" {
+  run expense(id: "E") as owner
+  tool approve_expense when who == "head" takes 1h returns "yes"
+  tool approve_expense when who == "finance" takes 2h returns "yes"
+  tool approve_expense when who == "director" takes 3h returns "yes"
+  tool issue_cheque returns "cheque"
+  later 3h
+  expect called approve_expense 3 times
+  expect called issue_cheque 1 times
+  expect result == "cheque"
+}
+
+// 28 (n = 1) and 31 (n = 2): delegations arrive side by side; the next is let in once every branch
+// of the one before has ended.
+workflow delegations(names: List<Text>, n: Int) -> List<Text> {
+  let me = run_id()
+  checked = for d in names parallel 5 {
+    let about = d
+    hold check_desk within 30d {
+      parallel {
+        for step in ["arrival", "security", "badge"] parallel 3 {
+          call check(what: step, of: d) -> seen: Text
+          emit ended(Ended { run: me, about: about, what: step })
+        }
+      } and {
+        run heard(me, about, n) -> some
+        call credentials(of: d, after: some.join("+")) -> good: Text
+      }
+    }
+    yield good
+  }
+  return checked
+}
+
+test "28 blocking discriminator: fired by the first, and the second delegation is kept out" {
+  run delegations(names: ["Peru", "Chad"], n: 1) as owner
+  tool check when what == "arrival" takes 1m returns "ok"
+  tool check when what == "security" takes 10m returns "ok"
+  tool check when what == "badge" takes 20m returns "ok"
+  tool credentials returns "good"
+  later 5m
+  later 4m
+  expect waiting
+  expect called credentials 1 times
+  expect called check 3 times        // those of one delegation: the other's have not begun
+}
+
+test "28 blocking discriminator: reset when every branch has ended, then fired again" {
+  run delegations(names: ["Peru", "Chad"], n: 1) as owner
+  tool check when what == "arrival" takes 1m returns "ok"
+  tool check when what == "security" takes 10m returns "ok"
+  tool check when what == "badge" takes 20m returns "ok"
+  tool credentials returns "good"
+  later 20m
+  later 20m
+  later 20m
+  later 20m
+  expect called credentials 2 times
+  expect called check 6 times
+  expect result == ["good", "good"]
+}
+
+test "31 blocking partial join: two of three" {
+  run delegations(names: ["Peru", "Chad"], n: 2) as owner
+  tool check when what == "arrival" takes 1m returns "ok"
+  tool check when what == "security" takes 10m returns "ok"
+  tool check when what == "badge" takes 20m returns "ok"
+  tool credentials returns "good"
+  later 5m
+  expect !called credentials
+}
+
+test "31 blocking partial join: fires with the second, the next delegation blocked until the third" {
+  run delegations(names: ["Peru", "Chad"], n: 2) as owner
+  tool check when what == "arrival" takes 1m returns "ok"
+  tool check when what == "security" takes 10m returns "ok"
+  tool check when what == "badge" takes 20m returns "ok"
+  tool credentials returns "good"
+  later 11m
+  later 1m
+  expect called credentials(after: "arrival+security") 1 times
+  expect called check 3 times
+}
+
+// 34: ten samples; the next task after seven, the other three go on.
+workflow ten_samples(line: Text) -> Int {
+  let me = run_id()
+  parallel {
+    for s in range(1, 10) parallel 10 {
+      call examine(sample: s) -> found: Text
+      emit ended(Ended { run: me, about: line, what: "{s}" })
+    }
+  } and {
+    run heard(me, line, 7) -> seven
+    call next_step(after: "{seven.len}") -> went: Text
+  }
+  return seven.len
+}
+
+test "34 static partial join: not after six" {
+  run ten_samples(line: "L") as owner
+  tool examine when sample <= 6 takes 1h returns "ok"
+  tool examine when sample == 7 takes 2h returns "ok"
+  tool examine when sample > 7 takes 5h returns "ok"
+  tool next_step returns "went on"
+  later 90m
+  expect waiting
+  expect !called next_step
+}
+
+test "34 static partial join: after seven, with three still at work" {
+  run ten_samples(line: "L") as owner
+  tool examine when sample <= 6 takes 1h returns "ok"
+  tool examine when sample == 7 takes 2h returns "ok"
+  tool examine when sample > 7 takes 5h returns "ok"
+  tool next_step returns "went on"
+  later 3h
+  expect waiting
+  expect called next_step 1 times
+}
+
+test "34 static partial join: all ten end" {
+  run ten_samples(line: "L") as owner
+  tool examine when sample <= 6 takes 1h returns "ok"
+  tool examine when sample == 7 takes 2h returns "ok"
+  tool examine when sample > 7 takes 5h returns "ok"
+  tool next_step returns "went on"
+  later 5h
+  expect called examine 10 times
+  expect called next_step 1 times
+  expect event tool.returned 11 times
+  expect result == 7
+}

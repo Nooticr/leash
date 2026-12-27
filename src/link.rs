@@ -156,6 +156,10 @@ impl Linker {
                     if let Some(by) = &mut t.by {
                         self.agent(by);
                     }
+                    if let Some(h) = &mut t.hands {
+                        let from = h.links.iter_mut().filter_map(|l| l.from.as_mut());
+                        from.chain(&mut h.to).for_each(|r| self.agent(r));
+                    }
                     if let Some(acts) = &mut t.on_fail {
                         self.actions(acts);
                     }
@@ -180,7 +184,12 @@ impl Linker {
                 Step::Repeat(r) => self.steps(&mut r.steps),
                 Step::Follow(f) => self.steps(&mut f.steps),
                 Step::Parallel(list, _) | Step::Seq(list) => self.steps(list),
-                Step::Hold(_) => {
+                Step::Hold(_)
+                | Step::Race(_)
+                | Step::Listen(_)
+                | Step::Stages(_)
+                | Step::Branches(_)
+                | Step::Undo(_) => {
                     for b in s.blocks_mut() {
                         self.steps(b);
                     }
@@ -234,20 +243,41 @@ pub fn loop_names(steps: &[Step], out: &mut Vec<(String, Option<Type>)>) {
             Step::For(f) => {
                 out.extend(f.bind.clone().map(|n| (n, None)));
                 out.extend(f.isolated.clone().map(|n| (n, None)));
+                let work = f.again.as_ref().and_then(|a| a.work.clone());
+                out.extend(work.map(|n| (n, None)));
             }
             Step::If(i) => out.extend(i.bind.clone().map(|n| (n, None))),
+            Step::Race(r) => {
+                out.extend(r.bind.clone().map(|n| (n, None)));
+                out.extend(r.isolated.clone().map(|n| (n, None)));
+            }
             Step::Repeat(r) => out.extend(r.bind.clone().map(|n| (n, None))),
-            Step::WaitSignal(w) => out.push((w.out_name.clone(), None)),
+            Step::Listen(l) => out.extend(l.bind.clone().map(|n| (n, None))),
+            Step::Stages(g) => out.extend(g.bind.clone().map(|n| (n, None))),
+            Step::WaitSignal(w) => out.extend(w.each().map(|(_, n)| (n.to_string(), None))),
+            Step::WaitHeld(w) => out.extend(w.out_name.clone().map(|n| (n, None))),
             Step::Follow(f) => loop_names(&f.look, out),
             Step::Parallel(steps, _) | Step::Seq(steps) => loop_names(steps, out),
+            // What one that may be left out makes may be `none`: its type is
+            // not the one the step says.
+            Step::Branches(b) => {
+                for one in &b.list {
+                    let from = out.len();
+                    loop_names(&one.steps, out);
+                    if one.maybe {
+                        out[from..].iter_mut().for_each(|(_, ty)| *ty = None);
+                    }
+                }
+            }
             // With an `else`, what either side makes is gone by then.
             Step::Hold(h) => {
                 out.extend(h.bind.clone().map(|n| (n, None)));
                 if h.els.is_none() {
+                    out.extend(h.who.clone().map(|n| (n, None)));
                     loop_names(&h.steps, out);
                 }
             }
-            Step::Uuid(u) => out.push((u.name.clone(), Some(Type::Text))),
+            Step::Made(u) => out.push((u.name.clone(), u.ty())),
             _ => {}
         }
     }
@@ -277,20 +307,47 @@ pub fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
             Step::Let(name, ..) => {
                 out.insert(name.clone());
             }
-            Step::Uuid(u) => {
+            Step::Made(u) => {
                 out.insert(u.name.clone());
             }
             Step::For(f) => {
                 out.insert(f.var.clone());
+                if crate::attributes::of_a_queue(&f.iter) {
+                    out.insert(crate::attributes::key(&f.var));
+                }
                 out.extend(f.bind.clone());
                 out.extend(f.isolated.clone());
+                out.extend(f.again.as_ref().and_then(|a| a.work.clone()));
             }
             Step::If(i) => out.extend(i.bind.clone()),
-            Step::Repeat(r) => out.extend(r.bind.clone()),
-            Step::Hold(h) => out.extend(h.bind.clone()),
-            Step::WaitSignal(w) => {
-                out.insert(w.out_name.clone());
+            Step::Branches(b) => {
+                out.extend(b.list.iter().filter_map(|b| match &b.after {
+                    After::Items { name, .. } => name.clone(),
+                    _ => None,
+                }));
             }
+            Step::Race(r) => {
+                out.extend(r.bind.clone());
+                out.extend(r.isolated.clone());
+            }
+            Step::Repeat(r) => out.extend(r.bind.clone()),
+            Step::Listen(l) => out.extend(l.bind.clone()),
+            Step::Stages(g) => {
+                out.extend(g.bind.clone());
+                let inputs = g.list.iter().flat_map(|s| &s.params);
+                out.extend(inputs.map(|p| p.name.clone()));
+            }
+            Step::Hold(h) => {
+                out.extend(h.bind.clone());
+                out.extend(h.who.clone());
+            }
+            Step::WaitSignal(w) => {
+                for (_, name) in w.each() {
+                    out.insert(name.to_string());
+                    out.insert(crate::attributes::key(name));
+                }
+            }
+            Step::WaitHeld(w) => out.extend(w.out_name.clone()),
             Step::Watch(w) => {
                 out.insert(w.item.clone());
                 out.insert("sent".to_string());
@@ -307,7 +364,19 @@ pub fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
 fn bare(e: &mut Expr, agents: &HashSet<String>, bound: &HashSet<String>, locals: &mut Vec<String>) {
     if let Expr::Var(n) = e {
         if agents.contains(n) && !bound.contains(n) && !locals.contains(n) {
-            *e = Expr::Rule(n.clone(), vec![]);
+            // One called like a function of the language, `max`, is the agent
+            // here all the same: a function is called, `max(a, b)`.
+            *e = match crate::expr::is_built_in(n) {
+                true => Expr::Agent(AgentRef {
+                    name: n.clone(),
+                    args: vec![],
+                    names: vec![],
+                    handed: false,
+                    path: vec![],
+                    line: 0,
+                }),
+                false => Expr::Rule(n.clone(), vec![]),
+            };
         }
         return;
     }
@@ -388,11 +457,13 @@ fn sole_agent(file: &mut File) {
 /// as the compiler says it.
 pub fn link(file: &mut File) -> Vec<String> {
     sole_agent(file);
+    crate::whole::spell_out(file);
     // The workflows tasks are offered as tools: tools from here on.
     let offered = crate::offered::link(file);
     if !offered.is_empty() {
         return offered;
     }
+    crate::deep::mark(file);
     let with_policy: Vec<String> = file
         .agents
         .iter()
@@ -425,27 +496,42 @@ pub fn link(file: &mut File) -> Vec<String> {
         bound_names(&w.body.steps, &mut run_names);
     }
     for t in &mut file.tests {
-        for (_, value) in &mut t.args {
-            bare(value, &agents, &nothing, &mut vec![]);
-        }
-        for s in &mut t.steps {
-            let each = |e: &mut Expr| bare(e, &agents, &run_names, &mut vec![]);
-            match s {
-                TestStep::Expect(Expectation::Expr(e, _), _)
-                | TestStep::Expect(Expectation::Snapshot { of: e, .. }, _)
-                | TestStep::Given(_, e)
-                | TestStep::Signal(_, e, _)
-                | TestStep::Answer(_, _, Some(e)) => each(e),
-                TestStep::Task(_, attempts, _) => {
-                    for a in attempts {
-                        if let Some(e) = &mut a.returns {
+        t.plays_mut(&mut |t| {
+            for (_, value) in &mut t.args {
+                bare(value, &agents, &nothing, &mut vec![]);
+            }
+            let told = t.said.iter_mut().chain(&mut t.also);
+            for e in told.flat_map(|s| s.exprs_mut()) {
+                bare(e, &agents, &nothing, &mut vec![]);
+            }
+            if let Some(body) = t.hook.as_mut().and_then(|h| h.said_mut()) {
+                bare(body, &agents, &nothing, &mut vec![]);
+            }
+            for s in &mut t.steps {
+                let each = |e: &mut Expr| bare(e, &agents, &run_names, &mut vec![]);
+                match s {
+                    TestStep::Expect(Expectation::Expr(e, _), _)
+                    | TestStep::Expect(Expectation::Snapshot { of: e, .. }, _)
+                    | TestStep::Given(_, e)
+                    | TestStep::Answer(_, _, Some(e), ..) => each(e),
+                    TestStep::Signal(s) => s.exprs_mut().for_each(each),
+                    TestStep::Webhook(call) => call.said_mut().into_iter().for_each(each),
+                    TestStep::ItemHand(h) => h.exprs_mut().for_each(each),
+                    TestStep::Fork(fork) => fork.set.iter_mut().for_each(|(_, e)| each(e)),
+                    TestStep::Expect(other, _) => {
+                        for (_, e) in other.seen_mut().iter_mut().flat_map(|c| &mut c.args) {
                             each(e);
                         }
                     }
+                    TestStep::Task(_, attempts, _) => {
+                        for a in attempts {
+                            a.values_mut().for_each(&each);
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
-        }
+        });
     }
     for a in &mut file.agents {
         let own: HashSet<String> = a.params.iter().map(|p| p.name.clone()).collect();

@@ -15,7 +15,7 @@ the invoice goes out. `ask` stops the run until someone answers; it is
 covered in [Roles and `ask`](ch09-01-ask.md), and here it is a step
 that waits.
 
-*Listing 4-11: the order desk, with an approval (desk/main.leash)*
+*Listing 4-12: the order desk, with an approval (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -68,7 +68,7 @@ a workflow, and everything below rests on it.
 The fingerprint is a hash of what the program says: its words, the texts it
 imports, the files of its skills. It is blind to comments and to layout, so
 reformatting a file, or explaining it, does not change it. Add a comment at the
-top of Listing 4-11 and the plan is the same:
+top of Listing 4-12 and the plan is the same:
 
 ```text
 plan ff08e23feda8
@@ -167,7 +167,7 @@ went on.
 The same holds when a process dies in the middle of a run. Take a workflow
 that waits five seconds between two lines:
 
-*Listing 4-12: a run that can be interrupted (wait/main.leash)*
+*Listing 4-13: a run that can be interrupted (wait/main.leash)*
 
 ```leash
 main(name: Text = "Ana") {
@@ -354,9 +354,10 @@ by design:
 
 - **A model cannot choose the next step.** A task's result can feed an `if`,
   a `match` or a loop, but only along branches the program wrote.
-- **A workflow cannot start itself**, directly or through another workflow:
-  its plan would never end. The compiler refuses it with ``workflow `again`
-  runs itself, directly or through a spawn or a signal: it would never end``.
+- **A workflow cannot run itself without end.** One that does says how deep it may go,
+  [`depth: 4`](ch04-03-calling.md#a-workflow-that-runs-itself-depth); without it the compiler refuses it
+  with ``workflow `again` runs itself: it would never end``. `leash plan` draws it once,
+  and writes `again` where it goes back to itself.
 - **A loop is a step with items.** Its items are numbered as the run reaches
   them, but what each item does is the same plan.
 

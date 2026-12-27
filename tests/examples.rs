@@ -345,3 +345,23 @@ fn the_modules_example_reaches_one_declaration_per_file_by_its_path() {
     assert!(e.join("\n").contains("private"), "{}", e.join("\n"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Buying from a shop, and paying across a border: money leaves only when
+/// what must be checked was, and by whom it must be.
+#[test]
+fn the_examples_that_buy_pass_their_own_tests() {
+    for (name, tests) in [("shop-checkout", 3), ("cross-border", 6)] {
+        let program = leash::Program::load(&format!("examples/{name}"))
+            .unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        let reports = program.test();
+        assert_eq!(reports.len(), tests, "{name} lost tests");
+        for r in reports {
+            assert!(
+                r.failures.is_empty(),
+                "{name}, test \"{}\":\n{}",
+                r.name,
+                r.failures.join("\n")
+            );
+        }
+    }
+}

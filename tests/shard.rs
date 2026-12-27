@@ -3,6 +3,8 @@
 //! refused before anything of the tenant is made. In a binary of its own,
 //! since the shard is the process's.
 
+mod support_port;
+
 use serde_json::Value;
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -59,11 +61,7 @@ workflow main() -> Text {
     let runs = dir("runs");
     std::fs::create_dir_all(runs.join("tenants").join(theirs)).unwrap();
     leash::serve::shard(1, 2);
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let r = runs.to_string_lossy().to_string();
     std::thread::spawn(move || {
         leash::serve::serve(program, &r, &format!("127.0.0.1:{port}")).unwrap();

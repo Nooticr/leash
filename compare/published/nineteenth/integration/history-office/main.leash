@@ -1,0 +1,16 @@
+use roles { bus }
+type Bill { id: Text, text: Text }
+signal came: Bill
+signal told: Bill
+events net {
+  url:    "nats://127.0.0.1:24222"
+  source: "https://office.example"
+  hear "r5.hist.billed" as bus { on any b: Bill emit came(b) }
+  send told as "told" to "r5.hist.told"
+}
+workflow stamp(b: Bill) -> Text {
+  on signal came as bus
+  let before = received(b)?.attributes?.get("history") ?? ""
+  emit told(b) { attributes: Map { "history": "{before}>stamp/office" } }
+  return "{(received(b)?.trail ?? []).map(h => "{h.name} by {h.by}").join(" | ")} ;; {before}"
+}

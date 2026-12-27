@@ -121,7 +121,31 @@ Beside the journal, the engine keeps two more things:
 - **`run.jsonl.playing`**: while a process plays the run, a mark with its
   process number and machine. A second process that tries to play the same
   run is refused and told who holds it; a mark whose process is gone is
-  taken over.
+  taken over. A server keeps its mark fresh, so another server on the same folder
+  takes over the runs of one whose machine is gone
+  ([Serving](ch15-02-serving.md)).
+
+## All of them: `leash runs`
+
+```bash
+leash runs
+```
+
+```text
+run            began (UTC)       workflow  state      cost
+runs/f6.jsonl  2026-12-23 04:54  main      cancelled  -     by support: sent by mistake
+runs/e5.jsonl  2026-12-23 04:54  main      done       -     refunded 200 cents on E-5
+runs/d4.jsonl  2026-12-23 04:31  main      waiting    -     asks owner: Refund this order?
+
+3 run(s): 1 cancelled, 1 done, 1 waiting
+```
+
+The runs of `runs/`, or of the folder you name, the last written to first: what each
+waits for, why it failed or what it gave, and what it cost when its agents have a
+price. `--state waiting` keeps those that need someone, `--workflow NAME` one
+workflow's, `--since 7d` the recent ones; 50 are shown unless `--last` says another
+number, and `--json yes` gives them as data. The runs of tenants and of the members
+of a workspace are in it, by their folder.
 
 ## Where a run stands: `leash status`
 
@@ -287,7 +311,8 @@ not is played. In detail:
   attempt is played again in full, without counting as a failure. Each model
   turn is recorded whole with a fingerprint of what it was asked, so a turn
   the dead process had already been answered is read back, not asked again
-  (`"replayed": true`, no tokens counted). A task that worked over several
+  (`"replayed": true`, no tokens counted), and so is the answer to each call
+  that turn made. A task that worked over several
   turns pays only for the turn it was cut in.
 - **A tool call** carries a key made of the run, the step, the tool and the
   arguments. Played again, it is the same key (sent to an MCP server as
@@ -324,13 +349,16 @@ cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused,
 1.2              ■ ok  cancelled
 ```
 
+`leash cancel . --workflow refund --as support --runs runs` tells every run of
+that workflow that has not ended, each as if it were told alone.
+
 The word to stop is a small file beside the journal (`c3.jsonl.stop`), so it
 reaches the run whoever plays it: this process, a server, another machine on
 the same disk. What it does:
 
 - **Nothing new begins**: no task, no model turn, no tool call, no question,
-  no `emit`, no `spawn`. What is already under way outside (a model
-  answering, a tool called) is let finish, because a call that left cannot
+  no `emit`, no `spawn`. A model that is writing is cut off: nobody will
+  read it. A tool that was called is let finish, because a call that left cannot
   be unmade.
 - **Every workflow under way plays its `on cancel`**, then its `on
   finalize`, innermost first. The refund's `on cancel` told the owner; the
@@ -344,7 +372,7 @@ the same disk. What it does:
   -- cancelled by support: the customer withdrew
   ```
 
-- **Its questions are closed.** `leash answer c3.jsonl 1.2 approve --as
+- **Its questions are closed** once it has stopped, which a call under way holds up until it is answered. `leash answer c3.jsonl 1.2 approve --as
   owner` says `nothing is waiting under 1.2: the run was cancelled by
   support: the customer withdrew`.
 
@@ -358,6 +386,102 @@ three.jsonl: role `nobody` may not stop `main`: that is for whoever began the ru
 A run that has ended cannot be stopped (`run.jsonl: the run has already
 ended: done`). Runs begun by this one with `spawn` or a signal go on unless
 `--spawned yes` stops them too.
+
+## Pausing: `leash pause` and `leash resume`
+
+A stop is for good. When a price list turns out wrong, or an agent does
+something you want to look at first, what you want is for it to wait. `leash
+pause` holds one run, every run of a workflow, or every run of the program:
+
+```bash
+leash pause . --as owner --reason "the price list is wrong"
+```
+
+```text
+the program is paused: what is under way finishes its turn, and nothing new is done until `leash resume`
+```
+
+A run that begins meanwhile is taken, and stands at its first step:
+
+```bash
+leash run . order=D-4 cents=800 --as support --journal runs/d4.jsonl
+```
+
+```text
+-- paused by owner (the whole program): the price list is wrong
+```
+
+With no role, `leash pause` says what is paused; `leash resume` lets it go on:
+
+```bash
+leash pause .
+leash resume . --as owner
+```
+
+```text
+paused: everything, by owner: the price list is wrong
+the program goes on: `leash serve`, if it plays these runs, does so within half a minute
+```
+
+- **One run**: `leash pause . runs/d4.jsonl --as support`. **One workflow**:
+  `leash pause . --workflow refund --as owner`. Who may is who may stop it.
+- **It goes on from where it was.** What was under way when it was paused (a
+  model answering, a tool called) is let finish and is on the journal. An agent
+  in the middle of a task goes on with its next turn: nothing it did is paid for
+  or done twice.
+- **Nothing that comes meanwhile is lost.** Runs begin and wait; an answer to a
+  question is kept until the run goes on. Only the moments of a `schedule` are
+  passed over, so that a day of them does not begin all at once.
+- **Time does not stop.** A `wait 1h` paused for two hours goes on at once when it
+  is resumed, and a question whose limit has passed has passed it. A run paused
+  inside a `hold` keeps its lock.
+- **Pauses add up.** A run paused by itself and with the program waits for both to
+  be lifted; `leash status` says who holds it.
+
+The pauses are in `runs/.pauses`, one line for each and one for what lifts it, so
+who held the agents, when and why is on record.
+
+## Telling an agent something: `leash tell`
+
+An agent is on its third turn, and you see that it works from an old address. No
+need to stop it:
+
+```bash
+leash tell . runs/d4.jsonl "The customer moved to Lyon." --as owner
+```
+
+```text
+told: `write` before the next turn
+```
+
+It finishes the turn it is in and reads this before the next one. If it was just
+handing in its result, that result is not taken: it reads you first and hands in
+again, and no retry is spent.
+
+```bash
+leash status runs/d4.jsonl
+```
+
+```text
+told by owner: The customer moved to Lyon. (read by `write` at turn 4)
+```
+
+- It reaches **the agents at work**: with several, `--step write` picks one. With
+  none, you are told so.
+- It changes **what the agent knows, and nothing else**. The result is held to the
+  same `ensure`s, the policy allows the same calls, and "I approve" said this way
+  approves nothing.
+- **Who may** is whoever decides in the workflow. A customer who began a run may
+  not: what they write is [untrusted](ch08-02-untrusted.md).
+- It is **on record**: a run played again after a crash reads the same words at the
+  same turn. Should the attempt fail, the next one is told too.
+
+It is told, not made to obey. A small model on one machine (Qwen2.5 3B), told of a
+new address halfway through a letter, used it in 17 letters out of 20. What must hold
+belongs in an `ensure`, and what must be right before it goes out in an approval.
+
+To look before you speak, `leash pause` the run first: what you say is read when it
+goes on.
 
 ## Was everything played? `leash audit`
 
@@ -527,36 +651,167 @@ leash history run.jsonl
     8  1              workflow.done   main                         
     9  1              run.done        main                         
 
-`leash fork <program> run.jsonl --to NEW.jsonl --at N` goes back to the run as it stood after event N.
+`leash fork <program> run.jsonl --to NEW.jsonl --at N` goes back to the run as it stood after event N, and `--before STEP` to before that step.
 ```
 
 `leash fork` writes a new run from one of these points. The old run is not
-touched:
+touched. The easiest point to name is a step: `--before ok` goes back to when the question
+had not been asked yet. `--set` changes something on the way, here the amount the run was
+given:
 
 ```bash
-leash fork . run.jsonl --to again.jsonl --at 4 --as owner
-leash run . --journal again.jsonl
+leash fork . run.jsonl --to again.jsonl --before ok --set cents=2000 --as owner
+leash run . --journal again.jsonl --quiet yes
 ```
 
 ```text
-again.jsonl: a new run, 4 event(s) of run.jsonl kept, 5 to be played again
+again.jsonl: a new run, 3 event(s) of run.jsonl kept, 6 to be played again
+cents was 4500
 play it on with: leash run . --journal again.jsonl
 ```
 
 ```text
--- resuming: 5 event(s) already in the journal
 -- waiting for a human
    1.2  owner: Refund this order?  [approve | reject]
 ```
 
-The fork stands where the run stood after event 4: the question is open
-again. `--set STEP=JSON` forks from the end of a step with its result
-replaced, to see what the rest of the run does with another value.
+The question is open again, for 2000 cents this time. What lies before the point is kept as
+it was: the run has said "4500 cents asked back" already, and does not say it twice.
+
+- **`--set NAME=JSON`** replaces an input, or what a step gave: a task or a `call`.
+  It may be written several times, and each value must be of the right type. Without
+  `--before` or `--at`, the run goes on from the last thing changed, and everything after it is
+  played again on the new value: "what would it have written, had the plan been this one?"
+- **`--set` of a step that had not ended** gives its result and goes on past it. A task failed at four in the
+  morning, and you know the answer: `--set plan='"by train"'` writes a run that goes on after `plan`,
+  without asking its agent. The value is held to the task's checks. A step the run never came to needs to be told
+  where to go on from (`--before STEP`), and one in a loop is named with its number, `part[0]`.
+- **`--set` changes a `let` too**, what the workflow has gathered on the way:
+  `--before age --set named='["Ada", "Paris"]'`. A `let` leaves no record of its own, so say with
+  `--before` or `--at` where the run goes on from. What the program makes from it later is made
+  from the new value.
+- **In a test**, a `fork` line [does the same](ch14-01-tests.md#going-back-in-a-run) in the run above it.
+- **`--at N`** goes back to an event by its number, from `leash history`.
+- **What a person answered cannot be set.** A no turned into a yes would let out a call that
+  nobody allowed. Go back to before the question, and somebody who may answer it answers it
+  again:
+
+```text
+ok is a question, and what a person answered is theirs alone to change: go back to where it was asked with `--before ok`, then answer it again with `leash answer`
+```
+
+**What was done beside the step stands.** Where the step is in a [`parallel`](ch11-05-side-by-side.md), the other branches
+read nothing of it, so all they have done is kept, before the point or after it: a payment another branch made is not made again, and
+a question answered there is not asked again. The same goes for the other items of a `for … parallel`. These are played again:
+a branch that begins `after` the one the step is in, whatever comes after the `parallel`, a race, and a branch that failed, from the step that did.
+`--at N` is the run as it stood at a moment, and keeps nothing that came after.
+
+Going back undoes nothing outside. A message sent after that point was sent, and is sent
+again if its step is played again.
+
+### The same case again: `--instead`
+
+A fork stands beside the old run, which goes on as if nothing had happened. That is what you want to try something out. It is not what you want when an order
+has the wrong address, and the packing and the label have to be done over: there is one order, and it should have one run.
+
+*Listing 15-2a: an order whose address may be wrong (main.leash)*
+
+```leash
+use roles { clerk }
+
+notes log { lines: List<Text> = [] }
+
+workflow put(line: Text) -> Text { note log.lines += [line]  return line }
+
+workflow order(id: Text) -> Text {
+  one per id
+  run put("reserve {id}") -> reserved
+  undo { run put("give {id} back") -> _ }
+  ask clerk -> address: Text { label: "Where to?" }
+  run put("label for {address}") -> labelled
+  undo { run put("void the label for {address}") -> _ }
+  ask clerk -> sent: Bool { label: "Is it on its way?" }
+  return "{address}: {sent}"
+}
+```
+
+The clerk has answered `Paris`, and it is Oslo:
+
+```bash
+leash fork . runs/a.jsonl --to runs/b.jsonl --before address --instead yes --as clerk
+leash notes . log
+```
+
+```text
+runs/b.jsonl: a new run, 7 event(s) of runs/a.jsonl kept, 9 to be played again
+runs/a.jsonl has ended: the new run goes on in its place
+play it on with: leash run . --journal runs/b.jsonl --as clerk
+```
+
+```text
+log  (shared: read by put)
+  lines            = ["reserve o1","label for Paris","void the label for Paris"]
+```
+
+The old run ends (`cancelled`, `goes on as: run b`), and first puts right what it did since that point, with its [`undo`](ch10-03-undo.md)s: the label
+is void. The reservation came before the point, so it stays, and is the new run's to give back should that one fail. Its open questions
+are gone from every worklist. `on cancel` and `on finalize` are not played, for the order is not off. If the workflow is `one per` something, the new run
+is now the one there is. What the old run wrote in [notes](ch12-03-notes.md) or put in a queue since that point stays as it is, unless an `undo` puts it
+right: here `log` has kept `label for Paris`. [`undo` alone](ch10-03-undo.md#what-leash-keeps-it-puts-back-undo-alone) under the `note` or the `add` does that. An item it had taken from a [queue](ch12-03-notes.md) before that point, or a [lock](ch12-04-locks.md) it held there, is the new
+run's from then on, and at no moment free for a third run to take.
+
+It is for a run that is still under way and waits; one that has ended is forked without it. The new journal lies beside the old one.
+
+### Going on from what failed: `--failed`
+
+A run has failed on its last step: the press was down. What came before it took an hour and
+cost money, and none of it was wrong. Once the press is back, `--failed` goes on from there:
+
+```bash
+leash run . --input '{"topics": ["tea", "salt"]}' --journal run.jsonl --as owner --quiet yes
+leash fork . run.jsonl --failed --to again.jsonl
+leash run . --journal again.jsonl --quiet yes
+```
+
+```text
+-- failed: `call send`: HTTP 503 from POST http://127.0.0.1:9602/send: "the press is down"
+   at main.leash:12, in issue/printed
+```
+
+```text
+again.jsonl: a new run that goes on from what failed in run.jsonl; tried again: issue/printed
+play it on with: leash run . --journal again.jsonl --as owner
+```
+
+```text
+printed
+```
+
+You name no step: the new run keeps every step that ended, wherever it stands, and tries again
+those that failed. That is where it differs from `--before`, which keeps what came
+*before* a point. Of ten texts written side by side, one failed: the nine others are kept. So are the other
+items of a loop, and the steps of a workflow the run had started.
+
+- **A task has all its attempts again**, and its agent is told why the last ones were refused, as with one more
+  `retry`. What it had done with its tools is on record: a `once` tool is not called twice with the same input.
+- **A call is asked again under the key it had** (`Idempotency-Key`), so a service that had done the work before the
+  answer was lost does not do it twice. Refused for good (a `422`), it was not done, and has a new key.
+- **What the program dealt with stays as it was**: a step gone on without (`skip`), an item that an
+  `isolated` loop set aside, a race that was won.
+- **It may fail again**, there or further on: take the new run up the same way.
+
+Some runs leave nothing to go on from, and are refused with the reason: one that is done, waits or was
+stopped by a person, one ended by an `ensure` of the program or a person's no, and one that had
+[undone its work](ch10-03-undo.md) or taken it from a queue, which has it back.
 
 `leash trace run.jsonl` writes the run as OpenTelemetry spans (OTLP/JSON):
 printed, written with `--out`, or sent to a collector with `--to
-http://collector:4318`; `leash run --trace URL` sends it when the run ends.
-What a model was sent and answered is not exported; it stays in the journal.
+http://collector:4318`; `leash run --trace URL` sends it when the run ends,
+and `leash serve --trace URL` [while its runs go on](ch15-02-serving.md#traces).
+With `LEASH_TRACE=http://collector:4318` in the environment, both do so without being told; `--trace no` leaves
+one run out.
+What a model was sent and answered stays in the journal, unless you add
+`--trace-words yes`. `--trace-events yes` also tells [what begins and happens as it does](ch15-02-serving.md#what-begins-and-happens-as-it-does).
 
 ## Exit codes
 

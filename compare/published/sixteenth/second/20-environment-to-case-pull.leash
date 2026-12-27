@@ -1,0 +1,40 @@
+// Data 20: any case of Process Suspect may ask the Police Records System, at any time.
+use roles { owner, officer }
+type Record { suspect: Text, entries: Int }
+api police {
+  url: "http://127.0.0.1:21601"
+  tool records(suspect: Text) -> Record reads get "/records/{suspect}" "What the police have of a suspect."
+}
+// What this case knows, for every part of it.
+notes suspect per run { entries: Int = -1  pulled: Int = 0 }
+
+workflow interview(name: Text) -> Text {
+  ask officer -> statement: Text { label: "The statement"  show: { name: name, entries: suspect.entries } }
+  ask officer -> charge: Text { label: "And the charge?"  show: { name: name, entries: suspect.entries } }
+  return "{statement}, {charge}"
+}
+
+main(name: Text) -> Text {
+  call records(suspect: name) -> first: Record            // as the case begins
+  note suspect.entries = first.entries
+  parallel work {
+    run interview(name) -> said
+  } and refresh while work {                              // beside its tasks, as long as these go on
+    follow records(suspect: name) -> r: Record every 6h for 365d until r.entries > 100 {
+      note suspect.entries = r.entries
+      note suspect.pulled += 1
+    }
+  }
+  call records(suspect: name) -> last: Record             // and as it ends
+  return "{said}; {suspect.entries} after {suspect.pulled} pulls; {last.entries} at the end"
+}
+
+test "the case pulls at the start, while a person works, and at the end" {
+  run main(name: "Doe") as owner
+  tool records returns { suspect: "Doe", entries: 1 } then returns { suspect: "Doe", entries: 4 } then returns { suspect: "Doe", entries: 5 } then returns { suspect: "Doe", entries: 7 } then returns { suspect: "Doe", entries: 9 }
+  later 7h
+  answer statement with provide "was at home" as officer
+  later 6h
+  answer charge with provide "none" as officer
+  expect result == "was at home, none; 7 after 3 pulls; 9 at the end"
+}

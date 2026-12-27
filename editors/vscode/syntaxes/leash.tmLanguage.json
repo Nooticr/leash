@@ -63,7 +63,7 @@
       "patterns": [
         {
           "name": "constant.character.escape.leash",
-          "match": "\\\\[n\"\\\\{}]"
+          "match": "\\\\(u\\{[0-9a-fA-F]+\\}|[ntr\"\\\\{}])"
         },
         {
           "name": "meta.interpolation.leash",
@@ -134,7 +134,7 @@
           }
         },
         {
-          "match": "\\b(workflow|task|rule|fn|tool|test|rubric|lessons|tenant)\\s+([\\p{L}_][\\p{L}\\p{N}_]*(?:::[\\p{L}_][\\p{L}\\p{N}_]*)*)",
+          "match": "\\b(workflow|task|rule|fn|tool|test|rubric|lessons|tenant|failures(?=\\s+[\\p{L}_][\\p{L}\\p{N}_]*\\s*\\{))\\s+([\\p{L}_][\\p{L}\\p{N}_]*(?:::[\\p{L}_][\\p{L}\\p{N}_]*)*)",
           "captures": {
             "1": {
               "name": "keyword.declaration.fn.leash storage.type.leash"
@@ -145,7 +145,7 @@
           }
         },
         {
-          "match": "\\b(agent|tools|api|handlers|skill|package|lock)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "match": "\\b(agent|tools|api|handlers|skill|package|lock|(?:oauth|basic|digest|aws|oci|tls)(?=\\s+[\\p{L}_][\\p{L}\\p{N}_]*\\s*\\{))\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
           "captures": {
             "1": {
               "name": "keyword.declaration.struct.leash storage.type.leash"
@@ -198,7 +198,7 @@
     },
     "step": {
       "name": "keyword.control.leash",
-      "match": "\\b(if|else|match|for|in|parallel|repeat|up|to|until|yield|return|await|fail|abort|retry|then|wait|break|continue|hold)\\b"
+      "match": "\\b(if|else|match|for|in|parallel|race|or|repeat|up|to|until|untold|yield|return|await|fail|abort|retry|then|wait|break|continue|hold|undo(?=\\s*(?:\\{|\\}|$)|\\s\\s)|try(?=\\s*(?:\\{|within\\b))|together(?=\\s*\\{)|stages(?=\\s*(?:\\{|(?:from|at\\s+most)\\b))|go(?=\\s+to\\s)|listen(?=\\s*(?:\\{|(?:from\\s+now|timeout|quiet)\\b))|connect(?=\\s+[\\p{L}_][\\p{L}\\p{N}_]*\\s+for\\b)|(?<=not\\s)connected|begin\\s+again(?=\\s*\\()|skip(?=\\s*\\})|(?<=refused\\s)skip|stop(?=\\s+[\\p{L}_][\\p{L}\\p{N}_]*(?:\\s*,\\s*[\\p{L}_][\\p{L}\\p{N}_]*)*\\s*(?:$|\\}|//))|while(?=\\s+[\\p{L}_][\\p{L}\\p{N}_]*(?:\\s*,\\s*[\\p{L}_][\\p{L}\\p{N}_]*)*\\s*(?:\\{|if\\b))|and(?=\\s*\\{|\\s+[\\p{L}_][\\p{L}\\p{N}_]*\\s*\\{|\\s+(?:[\\p{L}_][\\p{L}\\p{N}_]*\\s+)?(?:after|while|if)\\b|\\s+each\\s+signal\\b)|each(?=\\s+signal\\b)|(?<=[(,]\\s)one\\s+of|(?<=\\()one\\s+of)\\b"
     },
     "setting": {
       "match": "(?<![\\p{L}\\p{N}_.])([\\p{L}_][\\p{L}\\p{N}_]*)(?=\\s*:(?!:))",
@@ -222,15 +222,15 @@
     },
     "number": {
       "name": "constant.numeric.leash",
-      "match": "\\b\\d+(\\.\\d+)?(s|m|h|d)?\\b"
+      "match": "\\b(?:(?:\\d+(?:ms|[dhms]))+|\\d+(?:\\.\\d+)?(?:[eE][+\\-]?\\d+)?)\\b"
     },
     "operator": {
       "name": "keyword.operator.leash",
-      "match": "->|=>|==|!=|>=|<=|&&|\\|\\||\\?\\?|\\?\\.|[<>!+\\-*=?]"
+      "match": "->|=>|==|!=|>=|<=|[+\\-]=|&&|\\|\\||\\?\\?|\\?\\.|[<>!+\\-*=?]"
     },
     "action": {
       "name": "keyword.other.leash",
-      "match": "\\b(run|call|start|spawn|ask|expose|ensure|forbid|disclose|persona|check|judge|rubric|lessons|learns|teaches|told|must|should|by|emit|post|notify|escalate|backoff|fails|schedule|cron|every|zone|shift|choices|overlap|moderation|injection_scan|web_search|sandbox|delegates|makes|on|before|after|gate|approve|approves|limit|require|log|expect|cancel|given|returns|calls|called|as|allow|deny|quorum|starter|queued|asked|edits|per|who|clock|mask|egress|private|spotlight|quarantined|pii|secret|datamark|delimit|cascade|sample|best|picks|trusted|snapshot|unsure|with|tenant|quota)\\b"
+      "match": "\\b(run|call|start|spawn|ask|expose|route(?=\\s+(?:get|post|put|patch|delete)\\b)|ensure|forbid|disclose|persona|check|judge|rubric|lessons|learns|reuse|history(?=\\s*:)|without(?=\\s*:)|teaches|told|must|should|by|emit|post|notify|escalate|backoff|plus(?=\\s+\\d+(?:ms|s|m|h|d|w)\\b)|code(?=\\s+\\\"[\\w.-]+\\\"\\s*(?:$|\\}|title\\b))|title(?=\\s+\\\"[^\\\"]*\\\"\\s*(?:$|\\}))|replacing|jitter|fails|schedule|cron|every|webhook|events(?=\\s+\\w+\\s*\\{)|send(?=\\s+\\w)|hear(?=\\s+(?:\"|operation\\b))|operation(?=\\s+\")|zone|program(?=\\s+\\w[\\w.]*\\s*\\{)|version(?=\\s*:)|tags(?=\\s*:\\s*\\[)|metadata(?=\\s*:?\\s*\\{)|shift|choices|overlap|late|moderation|injection_scan|web_search|sandbox|delegates|makes|questions(?=\\s*:)|led(?=\\s+by\\b)|handoffs(?=\\s*:)|speakers(?=\\s*:)|hands(?=\\s+over\\b)|over(?=\\s+to\\b)|says(?=\\s*\\\")|around(?=\\s+[\\p{L}_]+\\s*(?:\\{|,|when\\b))|proceed(?=\\s*(?:$|//|\\}|[\\p{L}_]))|on|before|after|gate|approve|approves|limit|require|log|expect|cancel|given|returns|takes|calls|called|as|allow|deny|quorum|starter|queued|asked|edits|per|who|clock|mask|egress|private|spotlight|quarantined|pii|secret|datamark|delimit|cascade|trial|sample|best|picks|trusted|snapshot|unsure|with|tenant|quota|(?:resource|prompt|list)(?=\\s*\\\")|one(?=\\s+per\\b)|guards(?=\\s+\\w)|holds(?=\\s+\\w)|begin(?=\\s+at\\s+once\\b)|fresh(?=\\s+as\\b)|kept(?=\\s+\\d)|change(?=\\s+[\\w.]+\\s+as\\b)|fork(?=\\s+(?:before|with)\\b)|tell(?=\\s+[\\w:]+\\s*\\()|(?:remember|forget)(?=\\s+\\w+\\s*\\()|recall(?=\\s+\\w)|(?:release|pass|restart|away|back|cover)(?=\\s+[\\w\"])|anyway|shows(?=\\s+\\p{Lu})|show(?=\\s+[\\p{L}\"]))\\b"
     },
     "macro": {
       "name": "entity.name.function.macro.leash",

@@ -1,0 +1,46 @@
+// Pattern 7, Workflow Data: the risk/premium matrix, for every case of Write Insurance Policy and every task in each.
+use roles { owner }
+
+agent writer { provider: http  url: "http://agent.invalid" }
+
+notes office { premiums: Map<Text, Int> = Map { "low": 10, "high": 90 } }   // global, typed, may be changed
+lock desk guards office
+team { goal: "Policies written"  metric policies: Int = 0  target policies >= 100 }
+
+workflow premium(risk: Text) -> Int {                       // a sub-workflow reads it without being given it
+  p = hold desk shared { yield office.premiums.get(risk) ?? 0 }
+  return p
+}
+workflow write_policy(who: Text, risk: Text) -> Text {
+  agent: writer
+  on fail { retry 1  notify owner "no policy"  abort }
+  wait 2d
+  run premium(risk) -> due
+  task draft -> text: Text { goal: "A policy for {who} at {due}"  ensure text.contains("{due}") }
+  post policies += 1
+  return "{text} no {policies}"
+}
+workflow reprice(risk: Text, to: Int) -> Int {              // any case may change it while others go on
+  hold desk { note office.premiums = office.premiums.with(risk, to) }
+  return to
+}
+
+test "a case under way reads what another case has changed" {
+  run write_policy(who: "Ana", risk: "high") as owner
+  expect waiting
+  run reprice(risk: "high", to: 120) as owner
+  expect result == 120
+  expect office.premiums.get("high") == 120
+  later 2d                                                  // the first goes on, and finds 120
+  task draft returns "Ana pays 120"
+  expect told draft "at 120"
+  expect policies == 1
+}
+test "it is read by every case" {
+  given policies = 6
+  run reprice(risk: "low", to: 15) as owner
+  run write_policy(who: "Bo", risk: "low") as owner
+  later 2d
+  task draft returns "Bo pays 15"
+  expect result == "Bo pays 15 no 7"
+}

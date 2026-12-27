@@ -1,0 +1,61 @@
+// WDP12 and 13: data to, and from, a task of many instances.
+use roles { owner, detective }
+agent critic { provider: local  model: hub::text::qwen_0_5b }
+type Review { album: Text, stars: Int }
+
+workflow review_album(house_style: Text, album: Text) -> Review {
+  task listen -> stars: Int { by: critic  goal: "Stars for {album}, in the style {house_style}"  ensure stars >= 1 && stars <= 5 }
+  return Review { album: album, stars: stars }
+}
+
+// One instance for each entry of the list, each with its entry and all with the shared style.
+workflow review_new_albums(albums: List<Text>, house_style: Text) -> Text {
+  reviews = for a in albums parallel 3 {
+    run review_album(house_style, a) -> r
+    yield r
+  }
+  // WDP13: the list of what they gave, in the order of the albums, whoever ended first.
+  let best = reviews.max_by(r => r.stars)
+  return "{reviews.map(r => r.stars)} best {best?.album ?? "none"}"
+}
+
+// Every instance is given the whole list, and a person is each instance.
+workflow interview_witnesses(witnesses: List<Text>) -> List<Text> {
+  said = for w in witnesses parallel 10 {
+    ask detective -> account: Text { label: "What did this witness say?"  show: { witness: w, others: witnesses } }
+    yield "{w}: {account}"
+  }
+  return said
+}
+
+// WDP13 with part of the instances: the first two lap times are enough.
+workflow grid(cars: List<Text>) -> Int {
+  times = for c in cars parallel 3 first 2 {
+    task record_lap_time -> secs: Int { by: critic  goal: "Lap time of {c}"  ensure secs > 0 }
+    yield secs
+  }
+  return times.len
+}
+
+test "each album is one instance's, the shared style is everybody's, the slowest does not disturb the order" {
+  run review_new_albums(albums: ["A", "B", "C"], house_style: "dry") as owner
+  task listen when album == "A" takes 9m returns 3
+  task listen when album == "B" takes 1m returns 5
+  task listen when album == "C" returns 1
+  later 10m
+  expect told listen "in the style dry"
+  expect result == "[3,5,1] best B"
+}
+test "each instance has the whole list" {
+  run interview_witnesses(witnesses: ["Ana", "Bo"]) as owner
+  answer account when w == "Bo" with provide "saw nothing" as detective
+  answer account when w == "Ana" with provide "saw a dog" as detective
+  expect result == ["Ana: saw a dog", "Bo: saw nothing"]
+}
+test "two of three are enough" {
+  run grid(cars: ["x", "y", "z"]) as owner
+  task record_lap_time when c == "x" takes 5m returns 90
+  task record_lap_time returns 80
+  later 1m
+  expect result == 2
+}

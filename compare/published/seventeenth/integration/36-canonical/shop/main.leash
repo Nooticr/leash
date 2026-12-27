@@ -1,0 +1,9 @@
+use roles { owner }
+use model { customer_changed }
+type Shopper { login: Text, name: Text, ref: Text, eu: Bool }
+fn home(c: Customer) -> Shopper = Shopper { login: c.email, name: "{c.first} {c.last}", ref: c.id, eu: ["IT", "FR", "DE"].contains(c.country) }
+workflow learned(c: Customer) -> Shopper { on signal customer_changed as owner  return home(c) }
+test "its own form" {
+  run learned(c: Customer { id: "c7", first: "Ana", last: "Rossi", email: "ana@x.example", country: "IT" }) as owner
+  expect result == Shopper { login: "ana@x.example", name: "Ana Rossi", ref: "c7", eu: true }
+}

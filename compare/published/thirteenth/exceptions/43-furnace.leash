@@ -1,0 +1,66 @@
+// 43 Additional Resources (Blast Furnace Operator asks for Propane Gas during Alloy Preparation).
+use roles { gasman, foreman }
+use tools { new_task }
+
+agent operator { provider: http  url: "http://agent.invalid" }
+agent helper { provider: http  url: "http://agent.invalid" }
+
+lock propane(bay: Text) at most 1
+
+/// Asks the gas man for propane, and answers what came.
+workflow get_gas(kilos: Int) -> Text {
+  access { run: [foreman] decide: [gasman, foreman] }
+  ask gasman -> sent: Text { label: "Propane, please"  show: kilos }
+  return sent
+}
+
+// The operator is at work, and gets a person (get_gas) and another agent (new_task) while it is.
+workflow alloy(metal: Text) -> Text {
+  access { run: [foreman] decide: [foreman, gasman] }
+  agent: operator
+  task prepare -> report: Text {
+    goal: "Prepare the {metal}, and say how it went"
+    tools: [get_gas, new_task]
+    delegates: [helper]
+    ensure report.contains("kg") else "how much gas it took"
+    on fail { notify foreman "no {metal}"  abort }
+  }
+  return report
+}
+
+// A person at work on a question: the program must have foreseen what they may need.
+type Now = "done" | "need gas"
+workflow by_hand(metal: Text) -> Text {
+  access { run: [foreman] decide: [foreman, gasman] }
+  rounds = repeat up to 3 until state == "done" {
+    ask foreman -> state: Now { label: "How is the furnace?" }
+    if state == "need gas" { run get_gas(5) -> got }
+    yield state
+  }
+  return "{metal}: {rounds}"
+}
+
+test "43: the operator asks for gas in the middle of the work, and goes on when it is there" {
+  run alloy(metal: "bronze") as foreman
+  task prepare calls get_gas(kilos: 20) returns "bronze poured, 20 kg of propane"
+  expect waiting
+  expect begun get_gas
+  answer sent with provide "20 kg sent" as gasman
+  expect result == "bronze poured, 20 kg of propane"
+}
+
+test "43: the operator hands a part to another agent while at work" {
+  run alloy(metal: "bronze") as foreman
+  task prepare calls new_task(goal: "Weigh the gas.", tools: [], checks: ["result.words <= 6"], agent: "helper") returns "bronze poured, 20 kg of propane"
+  task subtask returns "20 kg"
+  expect result == "bronze poured, 20 kg of propane"
+  expect event task.made
+}
+
+test "43: a person gets it where the program foresaw it" {
+  run by_hand(metal: "bronze") as foreman
+  answer state with provide "need gas" as foreman
+  answer sent with provide "5 kg" as gasman
+  answer state with provide "done" as foreman
+  expect result == "bronze: done"
+}

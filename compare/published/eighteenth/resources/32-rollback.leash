@@ -1,0 +1,93 @@
+// Recovery action Rollback (RBK): the state goes back to a point before the exception, and what was done since is undone.
+use roles { clerk, manager }
+
+type Stock { sku: Text, left: Int }
+memory stock: Stock by sku { keep 3650d }
+notes log { lines: List<Text> = [] }
+notes kase per run { picked: Int = 0  address: Text = "" }
+signal recalled: Text
+
+api shop {
+  url: "http://127.0.0.1:22411"
+  tool reserve(sku: Text) -> Text  post "/reservations" "Sets one aside, and gives the number."
+  tool release(id: Text)  -> Text  delete "/reservations/{id}" "Lets it go."
+  tool pay(sku: Text) -> Text once post "/payments" "Pays, and gives the receipt."
+}
+
+// From within the program: the point is the head of the `try`; the undoing of what is outside is written beside each step.
+workflow order(sku: Text) -> Text {
+  access { run: [clerk]  decide: [manager] }
+  receipt = try {
+    call reserve(sku: sku) -> held: Text
+    undo { call release(id: held) }
+    call pay(sku: sku) -> paid: Text
+    yield "{held}, {paid}"
+  } on fail transient { retry 2 backoff 5s }
+    on fail { skip }
+  return receipt ?? "not ordered"
+}
+
+// What the engine keeps itself: is it taken back with the block?
+workflow keep(sku: Text) -> Text {
+  access { run: [clerk] }
+  done = try {
+    remember stock(sku) { left: stock.left - 1 }
+    note log.lines += ["took one {sku}"]
+    note kase.picked += 1
+    call pay(sku: sku) -> paid: Text
+    yield paid
+  } on fail transient { retry 1 }
+    on fail { skip }
+  recall stock(sku) -> s
+  return "{done ?? "failed"}: {s?.left ?? 0} left, picked {kase.picked}, {log.lines.len} line(s)"
+}
+
+test "from within: back to the head of the block, what was done in it undone, and forward again" {
+  run order(sku: "lamp") as clerk
+  tool reserve returns "R-1" then returns "R-2"
+  tool release returns "gone"
+  tool pay fails "503 busy" then returns "P-9"
+  expect called pay then release then reserve
+  expect called release(id: "R-1") 1 times
+  expect result == "R-2, P-9"
+}
+
+test "what the engine keeps itself" {
+  given stock("lamp") = Stock { sku: "lamp", left: 5 }
+  run keep(sku: "lamp") as clerk
+  tool pay fails "503 busy" then returns "P-9"
+  expect result == "P-9: 3 left, picked 2, 2 line(s)"        // rolled back it would be 4 left, picked 1, 1 line
+}
+
+// Any preceding point, said when it happens: only from outside the program (`leash fork --before STEP --instead`, POST /runs/ID/fork).
+workflow deliver(sku: Text) -> Text {
+  access { run: [clerk]  decide: [clerk]  fork: [manager]  cancel: [manager] }
+  one per sku
+  remember stock(sku) { left: stock.left - 1 }
+  undo { remember stock(sku) { left: stock.left + 1 } }
+  ask clerk -> address: Text { label: "Where to?" }
+  note kase.address = address
+  note kase.picked += 1
+  note log.lines += ["to {address}"]
+  call reserve(sku: address) -> van: Text
+  undo { call release(id: van) }
+  ask clerk -> sent: Bool { label: "Is it on its way?" }
+  recall stock(sku) -> s
+  return "{kase.address}, {van}, picked {kase.picked}, {s?.left ?? 0} left, {log.lines.len} line(s)"
+}
+
+test "to any preceding point, from outside: the case goes back to it, what came before it stays" {
+  given stock("lamp") = Stock { sku: "lamp", left: 5 }
+  run deliver(sku: "lamp") as clerk
+  answer address with provide "Paris" as clerk
+  tool reserve when sku == "Paris" returns "van P"
+  tool release returns "gone"
+  expect waiting
+
+  fork before address
+  answer address with provide "Oslo" as clerk
+  tool reserve when sku == "Oslo" returns "van O"
+  answer sent with provide true as clerk
+  expect result == "Oslo, van O, picked 1, 4 left, 2 line(s)"   // the case's own data went back; the shared log, with no `undo`, did not
+  // that `van P` is released is not to be shown here: a test's `fork` has no `instead`, and plays no `undo`. See tries/run32.
+}

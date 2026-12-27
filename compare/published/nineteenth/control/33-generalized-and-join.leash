@@ -1,0 +1,96 @@
+use roles { owner, line, fitter }
+
+type Part { car: Text, number: Text }
+signal engine: Part kept 30d
+signal chassis: Part kept 30d
+signal body: Part kept 30d
+
+// Cars of one order are assembled: one engine, one chassis and one body each. What comes too early is kept.
+workflow assemble(order: Text, cars: Int) -> List<Text> {
+  built = for n in range(1, cars) {
+    wait for signal engine and chassis and body
+      where e.car == order && c.car == order && b.car == order
+      timeout 30d -> e, c, b
+    if e == none || c == none || b == none { fail "car {n}: parts are missing" }
+    ask fitter -> ok: Bool { label: "Assemble"  show: "{e.number} {c.number} {b.number}" }
+    yield "{e.number}-{c.number}-{b.number}"
+  }
+  return built
+}
+
+test "engines run ahead: each is kept and used once" {
+  run assemble(order: "o1", cars: 2) as owner
+  signal engine(Part { car: "o1", number: "E1" })
+  signal engine(Part { car: "o1", number: "E2" })
+  signal engine(Part { car: "o2", number: "E9" })
+  signal chassis(Part { car: "o1", number: "C1" })
+  signal body(Part { car: "o1", number: "B1" })
+  // B2 comes while the first is still being put together
+  signal body(Part { car: "o1", number: "B2" })
+  answer ok when n == 1 with provide true
+  signal chassis(Part { car: "o1", number: "C2" })
+  answer ok when n == 2 with provide true
+  expect result == ["E1-C1-B1", "E2-C2-B2"]
+}
+
+test "two engines are no car" {
+  run assemble(order: "o1", cars: 1) as owner
+  signal engine(Part { car: "o1", number: "E1" })
+  signal engine(Part { car: "o1", number: "E2" })
+  signal body(Part { car: "o1", number: "B1" })
+  expect event ask.waiting 0 times
+  expect waiting
+}
+
+// The branches are the case's own: three production lines, each at its own pace, and the join beside them.
+workflow plant(cars: Int = 2) -> List<Text> {
+  let me = run_id()
+  parallel engines {
+    for n in range(1, cars) {
+      ask line -> e_no: Text { label: "Engine"  show: n }
+      emit engine(Part { car: me, number: e_no })
+    }
+  } and frames {
+    for n in range(1, cars) {
+      ask line -> c_no: Text { label: "Chassis"  show: n }
+      emit chassis(Part { car: me, number: c_no })
+    }
+  } and bodies {
+    for n in range(1, cars) {
+      ask line -> b_no: Text { label: "Body"  show: n }
+      emit body(Part { car: me, number: b_no })
+    }
+  } and join {
+    built = for n in range(1, cars) {
+      wait for signal engine and chassis and body
+        where e.car == me && c.car == me && b.car == me
+        timeout 30d -> e, c, b
+      ask fitter -> ok: Bool { label: "Assemble"  show: n }
+      yield "{e?.number ?? "?"}-{c?.number ?? "?"}-{b?.number ?? "?"}"
+    }
+  }
+  return built
+}
+
+test "the case's own branches: engines run ahead" {
+  run plant() as owner
+  answer e_no when n == 1 with provide "E1"
+  answer e_no when n == 2 with provide "E2"
+  answer b_no when n == 1 with provide "B1"
+  answer c_no when n == 1 with provide "C1"
+  answer ok when n == 1 with provide true
+  answer c_no when n == 2 with provide "C2"
+  answer b_no when n == 2 with provide "B2"
+  answer ok when n == 2 with provide true
+  expect result == ["E1-C1-B1", "E2-C2-B2"]
+}
+
+test "the case's own branches: no body, no car" {
+  run plant() as owner
+  answer e_no when n == 1 with provide "E1"
+  answer e_no when n == 2 with provide "E2"
+  answer c_no when n == 1 with provide "C1"
+  answer c_no when n == 2 with provide "C2"
+  expect event ask.waiting 5 times
+  expect waiting
+}

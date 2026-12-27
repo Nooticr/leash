@@ -1,0 +1,43 @@
+use roles { owner, parks_employee }
+
+agent community  { provider: openai  url: "http://127.0.0.1:22800/v1"  model: "community"  key: MADE_UP_KEY  system: "You judge access." }
+agent ecology    { provider: openai  url: "http://127.0.0.1:22800/v1"  model: "ecology"  key: MADE_UP_KEY  system: "You judge ecology." }
+
+type Next = "community" | "ecology" | "myself" | "enough"
+type Floor { next: Next, word: Text }
+
+// A person as the manager of the talk, and one of those who speak in it. `speakers` has no place for either:
+// the loop, whose turn it is, and the thread itself are the program's own.
+workflow led(proposal: Text) -> Text {
+  on fail { retry 1  notify owner "the talk stopped"  abort }
+  thread = repeat until floor.next == "enough" || round == 9 {
+    let before = previous(now) ?? []
+    ask parks_employee -> floor: Floor { label: "Who speaks next?"  show: before }
+    said = if floor.next == "community" || floor.next == "ecology" {
+      let who = if floor.next == "community" { community } else { ecology }
+      task turn -> words: Text {
+        by:   who
+        goal: "A park proposal is debated: {proposal}\nSo far:\n{before.join("\n")}\nYou are asked: {floor.word}\nAnswer in a sentence or two."
+        ensure words.words <= 80
+      }
+      yield "({floor.next}) {words}"
+    } else { yield "(the parks department) {floor.word}" }
+    let now = before + ["(to {floor.next}) {floor.word}", said]
+    yield now
+  }
+  return thread.join("\n")
+}
+
+test "the employee gives the floor, and takes it" {
+  run led(proposal: "A pond") as owner
+  answer floor when round == 1 with provide Floor { next: "ecology", word: "What of the reeds?" } as parks_employee
+  answer floor when round == 2 with provide Floor { next: "myself", word: "The meadow is ours now." } as parks_employee
+  answer floor when round == 3 with provide Floor { next: "community", word: "Then east?" } as parks_employee
+  answer floor when round == 4 with provide Floor { next: "enough", word: "East it is." } as parks_employee
+  task turn when round == 1 returns "They would go."
+  task turn when round == 3 returns "East is fine."
+  expect told turn "(the parks department) The meadow is ours now."
+  expect asked ecology 1 times
+  expect asked community 1 times
+  expect result.ends_with("East it is.")
+}

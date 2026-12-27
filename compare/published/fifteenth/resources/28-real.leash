@@ -1,0 +1,18 @@
+// Resource pattern 28 by the real clock, and exception types: a deadline that passes.
+use roles { office, clerk, cfo }
+workflow earnings(id: Text) -> Text {
+  access { run: [office]  pass: [office]  offered: [office]  taken: [office] }
+  ask clerk -> note: Text { label: "Review the earnings"  show: id  else cfo after 1m  release after 1m  timeout 3m then abort }
+  return "{note} by {work(note).who}"
+}
+workflow moved(id: Text) -> Text {
+  access { run: [office]  pass: [office]  offered: [office]  taken: [office] }
+  ask clerk -> note: Text { label: "Review the earnings"  show: id  pass to cfo("eva") after 1m }
+  return "{note} by {work(note).who}"
+}
+test "28 passed on by the clock" {
+  run moved(id: "Q") as office
+  later 1m
+  answer note with provide "ok" as cfo who eva
+  expect result == "ok by eva"
+}

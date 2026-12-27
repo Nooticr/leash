@@ -1,0 +1,78 @@
+use roles { owner }
+// each comparison of the page: a value of the wrong type, or none at all, compares as false
+fn string_equals(v: Json?, s: Text) -> Bool { match v?.text { none => false, x => x == s } }
+fn string_less(v: Json?, s: Text) -> Bool { v?.jq(r"""type == "string" and . < $s""", s: s)?.bool ?? false }
+fn string_less_eq(v: Json?, s: Text) -> Bool { v?.jq(r"""type == "string" and . <= $s""", s: s)?.bool ?? false }
+fn numeric_less(v: Json?, n: Number) -> Bool { match v?.number { none => false, x => x < n } }
+fn boolean_equals(v: Json?, b: Bool) -> Bool { match v?.bool { none => false, x => x == b } }
+fn timestamp_less(v: Json?, t: Text) -> Bool { match v?.text { none => false, x => x.is_moment && x.is_before(t) } }
+fn is_timestamp(v: Json?) -> Bool { v?.text?.is_moment ?? false }
+fn is_present(d: Json, name: Text) -> Bool { d.keys.contains(name) }
+fn is_null(d: Json, name: Text) -> Bool { d.jq(r"has($n) and .[$n] == null", n: name)?.bool ?? false }
+fn explode(b: Bool) -> Bool { b && [1].at(9) == 1 }
+
+fn d1() -> Json { { s: "foo23.log", n: 5, b: true, z: none, t: "2016-03-14T01:59:00Z", up: "Zebra", other: "foo23.log" } }
+fn d2() -> Json { { s: "x", n: 5, m: 5.0, b: true, t: "2016-03-14T01:59:00Z", bad: "2016-03-14" } }
+fn d3() -> Json { { z: none, n: 5, s: "x", b: false, t: "2016-03-14T01:59:00Z" } }
+
+main(d: Json) -> Json { return { a: is_null(d, "a"), b: is_present(d, "a") } }
+
+test "text" {
+  run main(d: { a: none })
+  expect string_equals(d1().at("s"), "foo23.log")
+  expect !string_equals(d1().at("s"), "FOO23.log")
+  expect !string_equals(d1().at("n"), "5")
+  expect !string_equals(d1().at("missing"), "x")
+  expect d1().at("s")?.text == d1().at("other")?.text
+  // character by character, with no folding: Z is before a
+  expect string_less(d1().at("up"), "a")
+  expect string_less(d1().at("s"), "foo23.lpg")
+  expect !string_less(d1().at("s"), "foo23.log")
+  expect string_less_eq(d1().at("s"), "foo23.log")
+  expect !string_less(d1().at("n"), "z")
+}
+test "patterns" {
+  run main(d: { a: none })
+  expect "foo23.log".matches(r"^foo.*\.log$")
+  expect "zebra.log".matches(r"^.*\.log$")
+  expect "foobar.zebra".matches(r"^foo.*\..*$")
+  expect !"fooXlog".matches(r"^foo.*\.log$")
+  expect "a*b".matches(r"^a\*b$")
+  expect !"axb".matches(r"^a\*b$")
+  expect r"a\b".matches(r"^a\\b$")
+}
+test "numbers, booleans, timestamps" {
+  run main(d: { a: none })
+  expect d2().at("n")?.number == 5
+  expect d2().at("n")?.number == d2().at("m")?.number
+  expect numeric_less(d2().at("n"), 5.5)
+  expect !numeric_less(d2().at("s"), 5.5)
+  expect !numeric_less(d2().at("missing"), 5.5)
+  expect boolean_equals(d2().at("b"), true)
+  expect !boolean_equals(d2().at("s"), true)
+  expect timestamp_less(d2().at("t"), "2016-03-14T02:59:30+01:00")
+  expect !timestamp_less(d2().at("t"), "2016-03-14T02:59:00+01:00")
+  expect !timestamp_less(d2().at("bad"), "2017-03-14T02:59:00Z")
+  expect "2016-03-14T01:59:00Z".time_until("2016-03-14T02:59:00+01:00") == 0s
+}
+test "what is there, and of which type" {
+  run main(d: { a: none })
+  expect is_null(d3(), "z")
+  expect is_present(d3(), "z")
+  expect !is_present(d3(), "nope")
+  expect !is_null(d3(), "nope")
+  expect !is_null(d3(), "n")
+  expect d3().at("n")?.kind == "number"
+  expect d3().at("s")?.kind == "text"
+  expect d3().at("b")?.kind == "bool"
+  expect is_timestamp(d3().at("t"))
+  expect !is_timestamp(d3().at("s"))
+  expect !is_timestamp(d3().at("n"))
+}
+test "and, or, not stop at the first that decides" {
+  run main(d: { a: none })
+  expect !explode(false)
+  expect true || [1].at(9) == 1
+  expect !(true && false)
+  expect result == { a: true, b: true }
+}

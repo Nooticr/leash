@@ -1,0 +1,41 @@
+use roles { reception, mechanic }
+
+type Staff { name: Text, role: Text }
+import "service.json" as staff: List<Staff>
+people: staff
+
+// Pattern 20: Service Car goes to a mechanic once the car is there AND a mechanic has fewer than 2 in hand
+lock bench(who: Text) at most 2
+
+workflow service(car: Text) -> Text {
+  access { run: [reception] }
+  ask reception -> keys: Text { label: "Car here?"  show: car }
+  hold bench(one of staff.filter(p => p.role == "mechanic").map(p => p.name)) within 5d -> who {
+    ask mechanic(who) -> done: Text { label: "Service the car"  show: car }
+  }
+  return "{car}: {done} by {who}"
+}
+
+test "both have two: it is put to nobody until one of them has done one" {
+  run service(car: "c1") as reception who rec
+  answer keys with provide "yes" as reception who rec
+  run service(car: "c2") as reception who rec
+  answer keys with provide "yes" as reception who rec
+  run service(car: "c3") as reception who rec
+  answer keys with provide "yes" as reception who rec
+  run service(car: "c4") as reception who rec
+  answer keys with provide "yes" as reception who rec
+  run service(car: "c5") as reception who rec
+  answer keys with provide "yes" as reception who rec
+  expect waiting
+  expect event lock.waiting
+  expect !event ask.waiting in done
+}
+
+test "one has room" {
+  given bench("mic") held
+  run service(car: "c1") as reception who rec
+  answer keys with provide "yes" as reception who rec
+  answer done with provide "oil" as mechanic who nat
+  expect result == "c1: oil by nat"
+}

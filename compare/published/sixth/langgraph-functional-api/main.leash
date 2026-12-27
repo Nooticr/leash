@@ -1,0 +1,181 @@
+// The functional API page: an essay reviewed by a person, and the page's variants of the same entrypoint.
+
+use roles { caller }
+use tools { write_file }
+
+type Reviewed { essay: Text, is_approved: Json? }
+type Injected { previous: Json?, some_input: Json, has_store: Bool, has_writer: Bool, thread_id: Text }
+type Branch { result: Int, value: Json }
+
+// Long-term memory, one for all the threads.
+notes store { topics: List<Text> = [] }
+
+// ---- "Pause for human review" ----
+
+/// Writes an essay about the given topic (a placeholder for long work).
+workflow write_essay(topic: Text) -> Text {
+  wait 1s
+  return "An essay about topic: {topic}"
+}
+
+/// Writes an essay and pauses for review.
+workflow review(topic: Text, thread_id: Text) -> Reviewed {
+  expose "/review" as caller { open: yes  wait: 20s  page: yes }
+  one per thread_id
+  run write_essay(topic: topic) -> essay
+  ask caller -> is_approved: Json? {
+    label: "Please approve/reject the essay"
+    show:  { essay: essay, action: "Please approve/reject the essay" }
+  }
+  return Reviewed { essay: essay, is_approved: is_approved }
+}
+
+// ---- hello, and what the runtime gives ----
+
+workflow hello(name: Text) -> Text {
+  route get "/hello/{name}" as caller { open: yes  reply: text }
+  return "Hello, {name}"
+}
+
+/// What the run before on this thread gave, the input, the store, the stream and the thread's id.
+/// Keeps `keep` for the next run of the thread, when it is given, instead of what it returns.
+workflow injected(some_input: Json, thread_id: Text, keep: Json? = none) -> Injected {
+  one per thread_id
+  notes { previous: Json? = none }
+  let before = previous
+  say "thread {thread_id} is at work"
+  note store.topics += thread_id
+  let out = Injected {
+    previous: before, some_input: some_input,
+    has_store: store.topics.contains(thread_id), has_writer: true, thread_id: thread_id
+  }
+  let kept: Json = keep ?? out
+  note previous = kept
+  return out
+}
+
+// ---- tasks that overlap ----
+
+workflow slow_computation(input_value: Int) -> Int {
+  wait 1s
+  return input_value * 2
+}
+
+workflow overlap(a: Int, b: Int) -> List<Int> {
+  start slow_computation(input_value: a) -> first
+  start slow_computation(input_value: b) -> second
+  await second -> y
+  await first -> x
+  return [x, y]
+}
+
+// ---- a side effect, the clock and chance, each before a pause ----
+
+workflow write_then_ask() -> Json {
+  call write_file(path: "output.txt", text: "Side effect executed") -> written: Text {
+    on fail { retry 2 backoff 1s  notify caller "output.txt was not written: {failure_reason}"  abort }
+  }
+  ask caller -> value: Json { label: "question" }
+  return value
+}
+
+workflow clock_branch(t0: Text) -> Branch {
+  let t1 = now("ms")
+  result = if t0.ms_until(t1) > 1000 { yield 1 } else { yield 2 }
+  ask caller -> value: Json { label: "question" }
+  return Branch { result: result, value: value }
+}
+
+workflow drawn() -> List<Json> {
+  let n = random(1, 100)
+  ask caller -> first: Json { label: "first question"  show: n }
+  ask caller -> second: Json { label: "second question"  show: n }
+  return [n, first, second]
+}
+
+test "the essay is written, the run waits, and the answer comes back beside it" {
+  run review(topic: "cat", thread_id: "1") as caller
+  expect waiting
+  answer is_approved with provide true
+  expect done
+  expect result.essay == "An essay about topic: cat"
+  expect result.is_approved?.bool == true
+}
+
+test "a no does not fail the run" {
+  run review(topic: "cat", thread_id: "1") as caller
+  answer is_approved with provide { verdict: "rejected", why: "too short" }
+  expect done
+  expect result.is_approved?.at("why")?.text == "too short"
+}
+
+test "the essay is not written again after the pause" {
+  run review(topic: "cat", thread_id: "1") as caller
+  expect waiting
+  later 30d
+  answer is_approved with provide "yes"
+  expect done
+  expect event wait.done 1 time
+}
+
+test "a second run on the thread is given what the first returned, or what it chose to keep" {
+  run injected(some_input: { n: 1 }, thread_id: "a") as caller
+  expect result.previous == none
+  expect result.thread_id == "a"
+
+  run injected(some_input: { n: 2 }, thread_id: "a", keep: "only this") as caller
+  expect result.previous?.at("some_input.n")?.int == 1
+
+  run injected(some_input: { n: 3 }, thread_id: "a") as caller
+  expect result.previous == "only this"
+
+  run injected(some_input: { n: 4 }, thread_id: "b") as caller
+  expect result.previous == none
+  expect store.topics == ["a", "a", "a", "b"]
+}
+
+test "two computations overlap" {
+  run overlap(a: 1, b: 2) as caller
+  expect result == [2, 4]
+}
+
+test "the file is written once, before the pause" {
+  run write_then_ask() as caller
+  tool write_file returns "written"
+  expect waiting
+  answer value with provide "go on"
+  expect result == "go on"
+  expect called write_file 1 time
+}
+
+test "the disk is full: the run fails before it asks anything" {
+  run write_then_ask() as caller
+  tool write_file fails "no space left on device"
+  expect failed "no space left"
+  expect event tool.called 3 times
+  expect notified caller "not written"
+}
+
+test "the clock read before a pause of a day gives the same branch after it" {
+  run clock_branch(t0: "2027-01-01T10:00:00Z") as caller
+  clock "2027-01-01T10:00:00.500Z"
+  expect waiting
+  later 1d
+  answer value with provide "late"
+  expect result == Branch { result: 2, value: "late" }
+}
+
+test "more than a second after t0, the other branch" {
+  run clock_branch(t0: "2027-01-01T10:00:00Z") as caller
+  clock "2027-01-01T10:00:05Z"
+  answer value with provide 7
+  expect result == Branch { result: 1, value: 7 }
+}
+
+test "each answer goes to its own question, and the number drawn does not change" {
+  run drawn() as caller
+  given n = 5
+  answer first with provide "one"
+  answer second with provide ["two"]
+  expect result == [5, "one", ["two"]]
+}

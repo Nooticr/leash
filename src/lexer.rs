@@ -32,6 +32,35 @@ const SYMS: [&str; 33] = [
 pub const OPEN: char = '\u{E000}';
 pub const CLOSE: char = '\u{E001}';
 
+/// What to say of a raw text that was to hold a quote.
+const ENDS: &str = "a raw text ends at its first `\"`: one that holds quotes is written between three, r\"\"\"...\"\"\"";
+
+/// The braces of a text that are braces, and hold no value.
+pub fn braces(text: &str) -> String {
+    let one = |c| match c {
+        OPEN => '{',
+        CLOSE => '}',
+        c => c,
+    };
+    text.chars().map(one).collect()
+}
+
+/// Where the `e23` or `e-9` that stands at `i` ends: there, when none does.
+/// What a letter or a digit follows is something else.
+fn past_exponent(b: &[u8], i: usize) -> usize {
+    let signed = matches!(b.get(i + 1), Some(b'+' | b'-'));
+    let from = i + 1 + usize::from(signed);
+    let digits = (b.iter().skip(from))
+        .take_while(|c| c.is_ascii_digit())
+        .count();
+    let end = from + digits;
+    let ends = |c: &u8| !(c.is_ascii_alphanumeric() || *c == b'_' || !c.is_ascii());
+    match matches!(b.get(i), Some(b'e' | b'E')) && digits > 0 && b.get(end).is_none_or(ends) {
+        true => end,
+        false => i,
+    }
+}
+
 pub fn lex(src: &str) -> Result<Vec<Token>, String> {
     let mut out = Vec::new();
     match read(src, &mut out) {
@@ -125,6 +154,14 @@ fn read(src: &str, out: &mut Vec<Token>) -> Result<(), String> {
                 raw = without_margin(&raw);
             }
             i += close.len();
+            // `r"join(\"-\")"`, `r".a["b"]"`: it was meant to go on.
+            let next = src[i..].chars().next().unwrap_or(' ');
+            let ends = next.is_whitespace() || ")]},.?:;/".contains(next);
+            let escaped = raw.ends_with('\\') && !ends;
+            if !block && (escaped || next == '\\' || next.is_alphanumeric()) {
+                let quote = (i - 1, i + next.len_utf8());
+                return Err(fault::at(src, quote, line, ENDS));
+            }
             out.push(Token {
                 tok: Tok::Str(raw),
                 line: start_line,
@@ -153,12 +190,16 @@ fn read(src: &str, out: &mut Vec<Token>) -> Result<(), String> {
             while i < b.len() && b[i].is_ascii_digit() {
                 i += 1;
             }
-            // `2.50`: an amount of money in the policy, and nothing else.
+            // `2.50`, `6.02e23`, `1e-9`: a number that need not be whole.
+            let whole = i;
             if b.get(i) == Some(&b'.') && b.get(i + 1).is_some_and(|d| d.is_ascii_digit()) {
                 i += 1;
                 while i < b.len() && b[i].is_ascii_digit() {
                     i += 1;
                 }
+            }
+            i = past_exponent(b, i);
+            if i > whole {
                 out.push(Token {
                     tok: Tok::Dec(src[start..i].to_string()),
                     line,
@@ -170,6 +211,18 @@ fn read(src: &str, out: &mut Vec<Token>) -> Result<(), String> {
             let num_end = i;
             while i < b.len() && b[i].is_ascii_alphabetic() {
                 i += 1;
+            }
+            // `1h30m`: one duration, in more units than one.
+            while crate::span::own(&src[start..i]).is_some() {
+                let past = |from: usize, of: fn(&u8) -> bool| {
+                    from + b[from..].iter().take_while(|c| of(c)).count()
+                };
+                let digits = past(i, u8::is_ascii_digit);
+                let end = past(digits, u8::is_ascii_alphabetic);
+                if digits == i || !crate::span::unit(&src[digits..end]) {
+                    break;
+                }
+                i = end;
             }
             let tok = if i > num_end {
                 Tok::Dur(src[start..i].to_string())
@@ -217,10 +270,22 @@ fn read(src: &str, out: &mut Vec<Token>) -> Result<(), String> {
                         i += 1;
                         break;
                     }
+                    // `\u{1F600}`: a character by its number.
+                    b'\\' if b.get(i + 1) == Some(&b'u') => {
+                        let (c, long) = numbered(&src[i + 2..])
+                            .map_err(|(long, m)| fault::at(src, (i, i + 2 + long), line, m))?;
+                        s.push(match c {
+                            '{' => OPEN,
+                            '}' => CLOSE,
+                            c => c,
+                        });
+                        i += 2 + long;
+                    }
                     b'\\' => {
                         match b.get(i + 1) {
                             Some(b'n') => s.push('\n'),
                             Some(b't') => s.push('\t'),
+                            Some(b'r') => s.push('\r'),
                             Some(b'"') => s.push('"'),
                             Some(b'\\') => s.push('\\'),
                             Some(b'{') => s.push(OPEN),
@@ -235,7 +300,7 @@ fn read(src: &str, out: &mut Vec<Token>) -> Result<(), String> {
                                     src,
                                     (i, i + long),
                                     line,
-                                    "unknown escape in string (use \\n, \\t, \\\", \\\\, \\{ or \\})",
+                                    "unknown escape in string (use \\n, \\t, \\r, \\\", \\\\, \\{, \\} or \\u{E9}, a character by its number)",
                                 ));
                             }
                         }
@@ -318,7 +383,7 @@ fn meant_by(c: char) -> Option<&'static str> {
         }
         '&' => "and is written `&&`",
         '^' => "a power is `n.pow(2)`",
-        '$' => "a value is read by its name alone: `{name}` inside a text",
+        '$' => "a value is read by its name alone: `{name}` inside a text. A text with braces of its own, as a GraphQL query has, is raw: `r\"...\"`",
         _ => return None,
     })
 }
@@ -394,6 +459,27 @@ pub fn text_close(b: &[u8], from: usize) -> Option<usize> {
         }
     }
     None
+}
+
+/// What `\u` is followed by: the character, and how long it is written. Or
+/// how much of it is wrong, and why.
+fn numbered(rest: &str) -> Result<(char, usize), (usize, &'static str)> {
+    let within = rest.strip_prefix('{').and_then(|r| r.split_once('}'));
+    let (Some((hex, _)), false) = (within, rest.starts_with("{}")) else {
+        return Err((
+            0,
+            "`\\u` is followed by the number of a character between braces: \\u{E9} is é",
+        ));
+    };
+    let long = hex.len() + 2;
+    let digits = hex.len() <= 6 && hex.bytes().all(|c| c.is_ascii_hexdigit());
+    let c = digits.then(|| u32::from_str_radix(hex, 16).ok()).flatten();
+    match c.and_then(char::from_u32).filter(|c| *c != '\0') {
+        // The two that stand in for braces are no character of a text.
+        Some(c) if c != OPEN && c != CLOSE => Ok((c, long)),
+        // A long wrong one is not underlined whole: it may hold the line's end.
+        _ => Err((long.min(rest.find('\n').unwrap_or(long)), "no character has this number: \\u{E9} takes one to six digits, from 0 to 9 and from A to F")),
+    }
 }
 
 /// Where the value begun by the `{` at `i` ends, just after its `}`, when

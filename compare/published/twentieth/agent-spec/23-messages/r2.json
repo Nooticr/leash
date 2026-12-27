@@ -1,0 +1,1 @@
+{"id":"e9ed45020-3abff5c1b6eb34f8d73b36286e1d255a","state":"waiting","asks":[{"ask":"1.6","n":0,"message":" ","choices":["provide"],"context":{"show":null,"text":true,"wants":"Text","declines":true},"schema":{"type":"string"}}],"said":["Good morning, Ana."],"usage":{"model_turns":0,"input_tokens":0,"output_tokens":0}}

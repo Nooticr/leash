@@ -17,7 +17,7 @@ This section turns the refund program into one that serves two shops.
 
 ## What the program must know of each client: `tenant`
 
-*Listing 15-7: a refund desk for many shops (shops/main.leash)*
+*Listing 15-10: a refund desk for many shops (shops/main.leash)*
 
 ```leash
 use roles { owner, support }
@@ -234,7 +234,7 @@ quota.starts
 ```
 
 **Isolation is the folder.** A tenant's state is `<runs>/tenants/<id>/`:
-its journals, its `board.json` (notes, figures, memory, sessions, lessons,
+its journals, its `board.json` (and `board.json.log`; notes, figures, memory, sessions, lessons,
 locks, rule settings, the windows of its limits), its signals, its versions, its
 quota counts. The engine finds all of it beside the journals, so the folder
 is chosen once, from the id, where a run, a server or a command begins, and
@@ -345,7 +345,7 @@ is accepted, kept, and waits until one of the tenant's own runs ends, the
 other tenants' runs going by it meanwhile. A burst (a dozen mails at once,
 six hires) is played a few at a time, and the caller does not have to send it
 again. A run parked until a person answers, a signal comes, a
-[lock](ch12-04-locks.md) is free or a `wait` of more than an hour is over is not
+[lock](ch12-04-locks.md) is free or a `wait` of more than five seconds is over is not
 being played, and does not count. With `runs 2 per hour`, the third run of the hour for Acme:
 
 ```text
@@ -374,6 +374,11 @@ the tenant that has had the fewest for its weight, and within a tenant to
 its oldest run. A tenant with a hundred runs waiting cannot keep another,
 with one run waiting, behind them. Without `--max-runs`, the server plays
 every run at once.
+
+A plan that is sold with a bigger share says so in the profile. `weight
+tenant.share` reads it there, from an `Int` of the profile (`share: Int = 1`),
+each time a run is taken up: change `tenants/acme.json`, and the next run
+counts by it. It is not read from a profile a tool serves.
 
 The policy's windowed limits (`limit tool_call mail.send to 40 per hour`,
 `limit money "2.00" USD per day`) are always counted on the tenant's board,
@@ -566,6 +571,11 @@ after; one that waits for an answer goes on with the model it began with.
 Anything that is not on the list is not used. If the agent has a `price`, each
 other model of the list needs an agent of the program that gives its own.
 
+A door that is open to anyone (`open: yes`) makes no tenant: `/tenants/zed/hello` is
+a `404` while you know no `zed`. A tenant is known when it has a profile file or a folder,
+a key of its own for that door, or a claim in its people's sign-in, or when the
+caller holds the server's own token.
+
 A tenant whose profile a tool serves has no file the server can find at
 start. Whoever hires says so: `PUT /tenants/acme` makes its folder and starts
 its schedules, before it has begun anything.
@@ -580,6 +590,9 @@ tools nooticr {
   use: [workspace_profile, care_list_threads]
 }
 ```
+
+An `api` takes `per tenant` after its `key:` in the same way. A server that has tenants and a default one, which the operator's own
+schedules and calls run as, asks for `NOOTICR_TOKEN` too as it starts.
 
 The token comes with the tenant: `PUT /tenants/acme` with `{"keys":
 {"NOOTICR_TOKEN": "nk_..."}}` keeps it in Acme's folder (never shown back,

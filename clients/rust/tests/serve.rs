@@ -125,11 +125,17 @@ async fn a_rejected_approval_fails_the_run_with_its_reason() {
     assert_eq!(e.status(), Some(409), "{e}");
     assert!(e.is_conflict());
     assert!(!e.server_message().unwrap_or("").is_empty());
-    // The same answer again is taken as already said.
+    // The same answer again, from the same person (a retry), is taken as
+    // already said; from somebody who gives no name it is another's.
     leash
-        .answer(&started.id, &q.id, "reject", None)
+        .answer_with(&started.id, Answer::reject(&q.id).who("Ann Smith"))
         .await
         .unwrap();
+    let e = leash
+        .answer(&started.id, &q.id, "reject", None)
+        .await
+        .unwrap_err();
+    assert_eq!(e.status(), Some(409), "{e}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -165,7 +171,9 @@ async fn a_signal_begins_runs_and_wakes_those_that_wait_for_it() {
         "{again:?}"
     );
 
-    // A run that waits for the signal goes on when it comes.
+    // A run that waits for the signal goes on when it comes. (One said in the
+    // very millisecond in which the run begins is its own too.)
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     let id = leash.start_run("waits", json!({})).await.unwrap();
     let st = leash.wait_until_done_or_waiting(&id, WAIT).await.unwrap();
     assert_eq!(st.state, RunState::Waiting, "{st:?}");
@@ -213,6 +221,48 @@ async fn a_run_is_stopped_and_its_feed_ends_with_it() {
     leash.wait_until_ended(&done, WAIT).await.unwrap();
     let e = leash.cancel(&done, "too late").await.unwrap_err();
     assert!(e.is_conflict(), "{e}");
+}
+
+/// Paused, a run keeps what it hears and does nothing with it; resumed, it
+/// goes on. The same for all of them at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_and_a_program_are_paused_and_go_on() {
+    let s = Served::start(None);
+    let leash = s.client().as_role("owner");
+    let id = leash.start_run("waits", json!({})).await.unwrap();
+    leash.wait_until_done_or_waiting(&id, WAIT).await.unwrap();
+    let st = leash.pause(&id, "look first").await.unwrap();
+    let held = st.paused.unwrap();
+    assert_eq!((held.of.as_str(), &held.by), ("run", &json!("owner")));
+    assert_eq!(held.reason, json!("look first"));
+    leash.signal("ping", "here").await.unwrap();
+    let st = leash
+        .wait_until(&id, WAIT, |s| s.state == RunState::Paused)
+        .await
+        .unwrap();
+    assert!(st.state.is_settled() && !st.state.is_ended());
+    // Nobody is at work in it who could be told something.
+    assert!(st.at_work.is_empty() && st.told.is_empty());
+    let no = leash.tell(&id, "hello", None).await.unwrap_err();
+    assert!(no.is_conflict(), "{no}");
+    let st = leash.resume(&id).await.unwrap();
+    assert!(st.paused.is_none(), "{st:?}");
+    let st = leash.wait_until_ended(&id, WAIT).await.unwrap();
+    assert_eq!(st.output, json!("here"));
+
+    let on = leash.pause_all(Some("waits"), "all of them").await.unwrap();
+    assert_eq!(on.len(), 1);
+    assert_eq!(on[0].name.as_deref(), Some("waits"));
+    let id = leash.start_run("waits", json!({})).await.unwrap();
+    leash
+        .wait_until(&id, WAIT, |s| s.state == RunState::Paused)
+        .await
+        .unwrap();
+    assert!(leash.resume_all(Some("waits")).await.unwrap().is_empty());
+    leash
+        .wait_until(&id, WAIT, |s| s.state == RunState::Waiting)
+        .await
+        .unwrap();
 }
 
 /// A queued call is approved with an input changed: the call is made with it,

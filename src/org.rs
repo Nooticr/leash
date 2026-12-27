@@ -13,7 +13,7 @@ fn member_json(m: &Member) -> Value {
     let agents: Vec<Value> = f
         .agents
         .iter()
-        .map(|a| json!({"name": a.name, "provider": a.provider, "model": a.model}))
+        .map(|a| json!({"name": a.name, "provider": a.provider, "model": a.model_here()}))
         .collect();
     // Which agent can start which workflow, as a tool of its task.
     let starts = crate::offered::starts(f);
@@ -44,7 +44,7 @@ fn member_json(m: &Member) -> Value {
                 "asks": m.facts.asks.iter().filter(|a| a.workflow == w.name).map(|a| json!({
                     "role": a.role, "label": a.label,
                 })).collect::<Vec<_>>(),
-                "exposes": w.body.exposes.iter().map(|e| json!({"path": e.path, "as": e.role})).collect::<Vec<_>>(),
+                "exposes": w.body.exposes.iter().chain(w.body.routes.iter().map(|r| &r.door)).map(|e| json!({"path": e.path, "as": e.role})).collect::<Vec<_>>(),
                 "shares": w.body.shared,
                 "urgent": w.body.listens.iter().filter_map(|l| l.urgent.as_ref().map(|(_, _, src)| json!({"signal": l.signal, "when": src}))).collect::<Vec<_>>(),
                 "runs": m.facts.runs.get(&w.name).cloned().unwrap_or_default(),
@@ -98,6 +98,11 @@ fn member_json(m: &Member) -> Value {
         },
         "uses": f.uses.iter().map(|u| json!({"member": u.member, "names": u.names})).collect::<Vec<_>>(),
         "tests": f.tests.len(),
+        // Where other services say that something happened, and as what.
+        "webhooks": f.webhooks.iter().filter(|h| h.heard.is_none()).map(|h| json!({
+            "path": h.path, "from": h.from, "as": h.role,
+            "says": h.lines.iter().map(|l| l.signal.clone()).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
         // Work carried between runs, and whose it is.
         "queues": f.queues.iter().map(|q| json!({
             "name": q.name, "type": crate::expr::type_name(&q.ty), "by": q.by, "owner": q.owner,
@@ -105,12 +110,17 @@ fn member_json(m: &Member) -> Value {
         // What one run does at a time.
         "locks": f.locks.iter().map(|l| json!({
             "name": l.name,
+            // One of the workspace: the member whose it is, and whether that
+            // is this one, which lends it to the others.
+            "of": l.of.as_ref().map(|o| o.member.clone()),
+            "public": l.public && !f.borrowed.iter().any(|b| b.name == l.name),
             "key": l.params.iter().map(|(n, t)| json!([n, crate::expr::type_name(t)])).collect::<Vec<_>>(),
             "at_most": l.most,
         })).collect::<Vec<_>>(),
         // Notes several workflows keep, and which read them.
         "shared_notes": f.shared_notes.iter().map(|n| json!({
             "name": n.name,
+            "per_run": n.per_run,
             "notes": n.notes.iter().map(|x| x.name.clone()).collect::<Vec<_>>(),
             "read_by": f.workflows.iter().filter(|w| w.body.shared.contains(&n.name)).map(|w| w.name.clone()).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
@@ -242,8 +252,10 @@ pub fn text(ws: &Workspace) -> String {
                 .flatten()
                 .filter_map(|k| k[0].as_str())
                 .collect();
+            let taken = l["of"].as_str().filter(|_| l["public"] != true);
             out.push_str(&format!(
-                "  lock:      {}{}{}\n",
+                "  lock:      {}{}{}{}{}\n",
+                taken.map(|m| format!("{m}::")).unwrap_or_default(),
                 l["name"].as_str().unwrap_or(""),
                 if key.is_empty() {
                     String::new()
@@ -253,14 +265,23 @@ pub fn text(ws: &Workspace) -> String {
                 l["at_most"]
                     .as_i64()
                     .map(|n| format!(", at most {n}"))
-                    .unwrap_or_default()
+                    .unwrap_or_default(),
+                if l["public"] == true {
+                    ", for every member"
+                } else {
+                    ""
+                }
             ));
         }
         for n in m["shared_notes"].as_array().into_iter().flatten() {
             out.push_str(&format!(
-                "  notes:     {} ({}), shared by {}\n",
+                "  notes:     {} ({}), {} {}\n",
                 n["name"].as_str().unwrap_or(""),
                 names(&n["notes"]).join(", "),
+                match n["per_run"] == true {
+                    true => "each run's own, in",
+                    false => "shared by",
+                },
                 match names(&n["read_by"]) {
                     r if r.is_empty() => "no workflow".to_string(),
                     r => r.join(", "),

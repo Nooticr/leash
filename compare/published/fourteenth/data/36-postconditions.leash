@@ -1,0 +1,41 @@
+// 36 Postcondition, data existence: Rocket Initiation is not done until there is ignition data.
+// 37 Postcondition, data value: Fill Rocket until the volume is 100%.
+use roles { owner }
+agent operator { provider: http  url: "http://agent.invalid" }
+type Ignition { at: Text?, thrust: Int? }
+
+workflow initiate(site: Text = "Kourou") -> Text {
+  agent: operator
+  on fail { retry 3  notify owner "no ignition"  abort }
+  task rocket_initiation -> ignition: Ignition {
+    goal: "Start the rocket at {site}"
+    ensure ignition.at.exists && ignition.thrust.exists else "ignition data"
+  }
+  return "lit at {ignition.at ?? "?"}"
+}
+workflow fill(limit: Int = 100) -> Int {
+  agent: operator
+  on fail { retry 5  notify owner "not full"  abort }
+  task fill_rocket -> volume: Int {
+    goal: "Fill the rocket to {limit}%"
+    ensure volume == limit else "full: {volume}% is not {limit}%"
+  }
+  return volume
+}
+test "36 the task is played again until the data is there" {
+  run initiate() as owner
+  task rocket_initiation returns Ignition { at: none, thrust: none } then returns Ignition { at: "T+0", thrust: none } then returns Ignition { at: "T+1", thrust: 9 }
+  expect result == "lit at T+1"
+  expect event ensure.failed 2 times
+}
+test "36 it does not end without it" {
+  run initiate() as owner
+  task rocket_initiation returns Ignition { at: none, thrust: 4 }
+  expect failed "ignition data"
+}
+test "37 filled again and again" {
+  run fill() as owner
+  task fill_rocket returns 40 then returns 80 then returns 100
+  expect result == 100
+  expect event ensure.failed 2 times
+}

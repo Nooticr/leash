@@ -1,0 +1,37 @@
+use roles { owner, pilot }
+
+type Flight { id: Text, day: Text }
+queue flights: Flight by id for pilot
+signal flown: Flight
+
+// Put to the pilots as the case begins; ready two weeks later; the case goes on when it has been flown.
+workflow ba12(f: Flight) -> Text {
+  defer flights f until "{f.day}" then emit flown(f)
+  let s0 = flights.status(f.id)
+  wait for signal flown where x.id == f.id timeout 30d -> x
+  let s = flights.status(f.id)
+  return "{s0.state}, then {s.state} by {s.by}"
+}
+
+test "kim commits two weeks before, and joe finds it taken" {
+  clock "2026-12-01T09:00:00Z"
+  run ba12(f: Flight { id: "BA12", day: "2026-12-15" }) as owner
+  take flights "BA12" as pilot who kim
+  take flights "BA12" as pilot who joe refused
+  later 14d
+  close flights "BA12" done "landed" as pilot who kim
+  expect result == "deferred, then done by kim"
+}
+test "a run may not take it before its day" {
+  clock "2026-12-01T09:00:00Z"
+  run ba12(f: Flight { id: "BA12", day: "2026-12-15" }) as owner
+  expect flights.first.state == "deferred"
+  expect waiting
+}
+test "nothing keeps it from being closed before its day" {
+  clock "2026-12-01T09:00:00Z"
+  run ba12(f: Flight { id: "BA12", day: "2026-12-15" }) as owner
+  take flights "BA12" as pilot who kim
+  close flights "BA12" done "flown?" as pilot who kim
+  expect result == "deferred, then done by kim"
+}

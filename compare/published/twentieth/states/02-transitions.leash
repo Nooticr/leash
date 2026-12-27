@@ -1,0 +1,34 @@
+use roles { owner }
+api lambda {
+  url: "http://127.0.0.1:23200"
+  tries: 1
+  tool work(n: Int) -> Int reads post "/echo" "does a piece of work"
+}
+// check -> work -> check ... ; two ways into `tidy`; three ways that end: done, refused, failed
+main(n: Int, bad: Bool = false) -> Text {
+  ended = stages from check(n: n) {
+    check(n: Int) {
+      if n > 100 { go to tidy(why: "too many") }
+      if n == 0 { go to tidy(why: "nothing left") }
+      if n < 0 { go to broken }
+      go to work(n: n)
+    }
+    work(n: Int) {
+      call work(n: n) -> done: Int? { on fail { skip } }
+      if done == none { go to tidy(why: "the work failed") }
+      go to check(n: n - 1)
+    }
+    tidy(why: Text) { yield "ended after {round}: {why}" }
+    broken { fail "a number below zero" as validation code "ErrorA" }
+  }
+  return ended
+}
+test "round and round, then the end" {
+  run main(n: 3) as owner
+  tool work returns 1
+  expect result == "ended after 8: nothing left"
+  expect called work 3 times
+}
+test "a second way into tidy" { run main(n: 101) as owner  expect result == "ended after 2: too many" }
+test "a third way into tidy, from a failure" { run main(n: 1) as owner  tool work fails "500 x"  expect result == "ended after 3: the work failed" }
+test "an end that is a failure" { run main(n: -1) as owner  expect failed "a number below zero" }

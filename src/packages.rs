@@ -115,6 +115,7 @@ pub fn declared(src: &str) -> Vec<PackageDecl> {
             name: name.clone(),
             source: plain(source),
             at,
+            brings: None,
             line: toks[i].line,
         });
     }
@@ -242,9 +243,13 @@ pub fn read_lock(root: &Path) -> Result<BTreeMap<String, Locked>, String> {
     Ok(out)
 }
 
-fn write_lock(root: &Path, lock: &BTreeMap<String, Locked>) -> Result<(), String> {
+fn write_lock(
+    root: &Path,
+    lock: &BTreeMap<String, Locked>,
+    documents: &crate::documents::Lock,
+) -> Result<(), String> {
     let path = root.join(LOCK);
-    if lock.is_empty() {
+    if lock.is_empty() && documents.is_empty() {
         if path.exists() {
             std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         }
@@ -257,8 +262,11 @@ fn write_lock(root: &Path, lock: &BTreeMap<String, Locked>) -> Result<(), String
             json!({"source": l.source, "at": l.at, "commit": l.commit, "sha256": l.sha256}),
         );
     }
-    let text =
-        serde_json::to_string_pretty(&json!({"version": 1, "packages": all})).unwrap_or_default();
+    let mut whole = json!({"version": 1, "packages": all});
+    if !documents.is_empty() {
+        whole["documents"] = crate::documents::lock_json(documents);
+    }
+    let text = serde_json::to_string_pretty(&whole).unwrap_or_default();
     std::fs::write(&path, text + "\n").map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -717,7 +725,14 @@ fn commit_of(repo: &Path, at: &str, source: &str) -> Result<String, String> {
 /// Fetches every package from git the program needs, and writes the lock.
 /// A package whose lock line still says what the program declares is kept
 /// at its commit (`update`: every tag and branch is looked up again).
-pub fn fetch(root: &Path, entry: &Path, update: bool) -> Result<Fetched, String> {
+/// Then the documents it names by an address (`documents.rs`), with `keys`
+/// for the hosts that want one.
+pub fn fetch(
+    root: &Path,
+    entry: &Path,
+    update: bool,
+    keys: &std::collections::HashMap<String, String>,
+) -> Result<Fetched, String> {
     let prior = read_lock(root)?;
     let cache = root.join(CACHE);
     let mut lines: Vec<String> = vec![];
@@ -976,16 +991,43 @@ pub fn fetch(root: &Path, entry: &Path, update: bool) -> Result<Fetched, String>
             m.name, m.source
         ));
     }
-    write_lock(root, &locked)?;
-    if mounts.is_empty() {
-        lines.push("no package in this program: nothing to fetch".to_string());
+    // The files of the program, and those of its packages. A file that is a
+    // program of its own shares its folder, and the lock, with others: what
+    // they hold stays.
+    let alone = entry.file_name().is_some_and(|n| n != "main.leash");
+    let mut files = vec![entry.to_path_buf()];
+    match alone {
+        true => {
+            crate::documents::imported_files(entry, &mut files);
+            for (name, l) in &prior {
+                locked.entry(name.clone()).or_insert_with(|| l.clone());
+            }
+        }
+        false => crate::leash_files(root, &mut files),
+    }
+    let own = files.len();
+    for m in &mounts {
+        files.push(m.dir.join("main.leash"));
+        crate::leash_files(&m.dir, &mut files);
+    }
+    let documents = crate::documents::fetch(root, &files, own, alone, update, keys, &mut lines)?;
+    write_lock(root, &locked, &documents)?;
+    if mounts.is_empty() && documents.is_empty() {
+        lines.push(
+            "no package in this program, and nothing it names is at an address: nothing to fetch"
+                .to_string(),
+        );
     }
     Ok(Fetched { lines })
 }
 
 /// The words that begin what a package keeps for itself: its agents,
 /// models, tools, policy, tests and the rest the program does not read.
-pub const OWN: [&str; 19] = [
+pub const OWN: [&str; 24] = [
+    "tls",
+    "program",
+    "trial",
+    "webhook",
     "agent",
     "let",
     "tools",
@@ -1005,13 +1047,18 @@ pub const OWN: [&str; 19] = [
     "injection_scan",
     "web_search",
     "lessons",
+    "around",
 ];
 
 /// The declarations at the top of a file, by their lines: from the line of
 /// the word that begins each to the line before the next, with that word
 /// (`public task` is `task`).
 pub fn spans(src: &str) -> Vec<(usize, usize, String)> {
-    const BEGINS: [&str; 47] = [
+    const BEGINS: [&str; 58] = [
+        "tls",
+        "program",
+        "trial",
+        "webhook",
         "workflow",
         "task",
         "agent",
@@ -1023,6 +1070,12 @@ pub fn spans(src: &str) -> Vec<(usize, usize, String)> {
         "rule",
         "rules",
         "rubric",
+        "failures",
+        "oauth",
+        "basic",
+        "digest",
+        "aws",
+        "oci",
         "tools",
         "api",
         "signal",
@@ -1052,6 +1105,7 @@ pub fn spans(src: &str) -> Vec<(usize, usize, String)> {
         "injection_scan",
         "web_search",
         "lessons",
+        "around",
         "public",
         "private",
         "///",

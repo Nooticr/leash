@@ -1,0 +1,109 @@
+// A chatbot that can search the web: a page to talk on, an agent with two
+// tools, and the last twenty exchanges of each conversation.
+
+use roles { owner, visitor }
+
+import "chat.js" as chat_js
+
+agent assistant {
+  provider: openai
+  model:    "gpt-4o-mini"
+  key:      OPENAI_API_KEY
+  system:   "You are a helpful assistant"
+  on fail { retry 1  notify owner "A chat message was not answered"  abort }
+}
+
+api serp {
+  // SerpApi takes its key in the address and nowhere else, and an `api` can only send a key in a
+  // header. So the variable holds the address WITH the key, and a last parameter that swallows the
+  // "/" a path must begin with: SERP_URL=https://serpapi.com/search.json?api_key=<key>&x=
+  url: SERP_URL
+  tool search(q: Text) -> Json untrusted get "/&engine=google&json_restrictor=answer_box,answer_box_list,events_results,sports_results,top_stories,news_results,jobs_results,questions_and_answers,popular_destinations,top_sights,shopping_results,knowledge_graph,organic_results,buying_guide,local_results,error,images_results,related_questions,related_searches" "a search engine. useful for when you need to answer questions about current events. input should be a search query."
+    fails "error" as ok            // SerpApi says what is wrong in a field of that name, whatever the status
+}
+
+api wikipedia {
+  url: "https://en.wikipedia.org"
+  tool wikipedia(gsrsearch: Text) -> Json untrusted get "/w/api.php?action=query&format=json&generator=search&gsrlimit=3&prop=extracts&exintro=1&explaintext=1" "A tool for looking things up in Wikipedia. Input should be a search query."
+}
+
+session chat by conversation { window 20 turns }
+
+// Two messages of one conversation are answered one after the other.
+lock conversation(id: Text)
+
+workflow talk(session: Text, message: Text untrusted) -> Text {
+  route post "/chat" as visitor { open: yes  reply: text  wait: 2m }
+  access { run: [visitor, owner]  decide: [owner] }
+  agent: assistant
+  hold conversation(session) {
+    task reply -> answer: Text {
+      reads:     [chat(session)]
+      history:   chat
+      prompt:    "{message}"
+      tools:     [search, wikipedia]
+      remembers: chat(session) { user: message, assistant: answer }
+      ensure answer.exists
+    }
+  }
+  return answer
+}
+
+workflow page() -> Text {
+  route get "/" as visitor { open: yes  reply: html  scripts: [chat_js] }
+  access { run: [visitor, owner]  decide: [owner] }
+  return "<!doctype html><title>Chat</title><h1>Chat</h1><ul id=said></ul><form id=ask><input name=message autofocus><button>Send</button></form>"
+}
+
+test "a question is searched, then answered" {
+  run talk(session: "s1", message: "Who won the match last night?") as visitor
+  task reply calls search(q: "match last night result") returns "Lyon won, 2 to 1."
+  tool search returns { answer_box: { answer: "Lyon 2-1" } }
+  expect result == "Lyon won, 2 to 1."
+  expect told reply "Who won the match last night?"
+}
+
+test "a search the service refuses is read by the agent, and the chat goes on" {
+  run talk(session: "s1", message: "Who won?") as visitor
+  task reply calls search(q: "who won") then calls wikipedia(gsrsearch: "match") returns "I could not search just now, sorry."
+  tool search fails "401 {\"error\": \"Invalid API key.\"}"
+  tool wikipedia returns { query: { search: [] } }
+  expect done
+  expect result == "I could not search just now, sorry."
+  expect called search 1 time
+}
+
+test "the model does not answer: the visitor gets an error and the owner is told" {
+  run talk(session: "s1", message: "Hello") as visitor
+  task reply fails "401 bad key"
+  expect failed
+  expect notified owner "not answered"
+  expect chat.len == 0
+}
+
+test "the conversation is kept, twenty exchanges of it, and only one's own" {
+  given chat("s1") = [
+    ChatTurn { user: "my name is Zoe", assistant: "a1" }, ChatTurn { user: "u2", assistant: "a2" },
+    ChatTurn { user: "u3", assistant: "a3" }, ChatTurn { user: "u4", assistant: "a4" },
+    ChatTurn { user: "u5", assistant: "a5" }, ChatTurn { user: "u6", assistant: "a6" },
+    ChatTurn { user: "u7", assistant: "a7" }, ChatTurn { user: "u8", assistant: "a8" },
+    ChatTurn { user: "u9", assistant: "a9" }, ChatTurn { user: "u10", assistant: "a10" },
+    ChatTurn { user: "u11", assistant: "a11" }, ChatTurn { user: "u12", assistant: "a12" },
+    ChatTurn { user: "u13", assistant: "a13" }, ChatTurn { user: "u14", assistant: "a14" },
+    ChatTurn { user: "u15", assistant: "a15" }, ChatTurn { user: "u16", assistant: "a16" },
+    ChatTurn { user: "u17", assistant: "a17" }, ChatTurn { user: "u18", assistant: "a18" },
+    ChatTurn { user: "u19", assistant: "a19" }, ChatTurn { user: "u20", assistant: "a20" }
+  ]
+  run talk(session: "s1", message: "What is my name?") as visitor
+  task reply returns "Zoe."
+  expect told reply "my name is Zoe"
+  expect chat.first.len == 20
+
+  run talk(session: "s1", message: "And now?") as visitor
+  task reply returns "I do not know."
+  expect !told reply "my name is Zoe"
+
+  run talk(session: "s2", message: "Who am I?") as visitor
+  task reply returns "I do not know."
+  expect !told reply "Zoe."
+}

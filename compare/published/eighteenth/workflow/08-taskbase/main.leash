@@ -1,0 +1,84 @@
+use roles { owner }
+
+agent clerk { provider: openai  url: "http://127.0.0.1:22103/v1"  key: STAND_IN_KEY  model: "m" }
+
+type Line { sku: Text, count: Int  require count > 0 else "a line has something in it" }
+type Stock { left: Int, city: Text }
+
+/// `export`: what is kept for the steps after, held to a type.
+type Kept { city: Text, left: Int  require left >= 0 else "never fewer than none" }
+notes order per run { kept: Kept = Kept { city: "", left: 0 }  words: Text = "" }
+
+api shop {
+  url: SHOP_URL
+  tool stock(sku: Text) -> Stock get "/stock/{sku}" "What is left, and where."
+  tool send(sku: Text, count: Int) -> Text once post "/send" "Sends it."
+}
+
+main(line: Line, gift: Bool = false) -> Text {
+  agent: clerk
+
+  // input (`Line`), timeout, output held to a type (`Stock`), `export`
+  call stock(sku: line.sku) -> s: Stock { within: 5s  on fail transient { retry 1  abort } }
+  note order.kept = Kept { city: s.city, left: s.left - line.count }
+
+  // `then: end`
+  if order.kept.left == 0 { return "the last one stays" }
+
+  // `if`, and a task with all of it
+  if gift {
+    task card -> words: Text {
+      metadata: { cost: "low" }
+      require line.count < 100 else "no card for a pallet"
+      goal: "A line for a gift of {line.count} {line.sku}"
+      within: 30s
+      ensure words.words <= 20
+    }
+    note order.words = words.trim        // output `as`
+  }
+
+  call send(sku: line.sku, count: line.count) -> number: Text
+  return "{number} from {order.kept.city}{if order.words == "" { "" } else { ": " + order.words }}"
+}
+
+test "all of it" {
+  run main(line: Line { sku: "mug", count: 2 }, gift: true) as owner
+  tool stock returns Stock { left: 9, city: "Lyon" }
+  task card returns "  Two mugs, with love  "
+  tool send returns "P1"
+  expect result == "P1 from Lyon: Two mugs, with love"
+  expect order.kept.left == 7
+}
+
+test "the condition does not hold" {
+  run main(line: Line { sku: "mug", count: 2 }) as owner
+  tool stock returns Stock { left: 9, city: "Lyon" }
+  tool send returns "P1"
+  expect result == "P1 from Lyon"
+}
+
+test "what is kept is held to its type" {
+  run main(line: Line { sku: "mug", count: 12 }) as owner
+  tool stock returns Stock { left: 9, city: "Lyon" }
+  expect failed "never fewer than none"
+}
+
+test "the end, from here" {
+  run main(line: Line { sku: "mug", count: 9 }) as owner
+  tool stock returns Stock { left: 9, city: "Lyon" }
+  expect result == "the last one stays"
+  expect !called send
+}
+
+test "an input that is none" {
+  run main(line: Line { sku: "mug", count: 0 }) as owner
+  expect refused "a line has something in it"
+}
+
+test "too late twice" {
+  run main(line: Line { sku: "mug", count: 1 }) as owner
+  tool stock takes 9s returns Stock { left: 9, city: "Lyon" }
+  later 5s
+  later 10s
+  expect failed "5s"
+}

@@ -1,0 +1,64 @@
+// 34 Redo, 35 Pre-Do, 36 Commencement on Creation, 37 Commencement on Allocation, 39 Chained Execution.
+use roles { office, inspector, clerk, chief }
+
+workflow crime(id: Text) -> Text {
+  access { run: [office]  fork: [inspector]  cancel: [office, inspector] }
+  person: inspector("morse")
+  ask inspector -> key_witness: Text { label: "Interview the key witness"  show: id  begin at once }
+  ask inspector -> second: Text { label: "Interview the second witness"  show: key_witness  begin at once }
+  ask inspector -> charge: Text { label: "Charge the suspect"  show: id  early: yes }
+  ask inspector -> report: Text { label: "Write the report"  show: "{key_witness}, {second}"  begin at once }
+  return "{key_witness}/{second}/{charge}/{report}"
+}
+
+test "35: the suspect is charged before the interviews" {
+  run crime(id: "C-1") as office
+  answer charge with provide "theft" as inspector who morse
+  answer key_witness with provide "saw it" as inspector who morse
+  answer second with provide "heard it" as inspector who morse
+  answer report with provide "done" as inspector who morse
+  expect result == "saw it/heard it/theft/done"
+}
+
+test "35: charged, while both interviews are still to be held (without `early` nobody would be asked)" {
+  run crime(id: "C-1") as office
+  answer charge with provide "theft" as inspector who morse
+  expect event ask.answered 1 times
+  expect waiting
+}
+
+test "34: the key witness is interviewed again, and what followed is done again" {
+  run crime(id: "C-1") as office
+  answer charge with provide "theft" as inspector who morse
+  answer key_witness with provide "saw it" as inspector who morse
+  answer second with provide "heard it" as inspector who morse
+  expect waiting
+  fork before key_witness
+  answer key_witness with provide "saw nothing" as inspector who morse
+  answer second with provide "heard nothing" as inspector who morse
+  answer charge with provide "nothing" as inspector who morse
+  answer report with provide "closed" as inspector who morse
+  expect result == "saw nothing/heard nothing/nothing/closed"
+}
+
+test "36: it is in his hands, and begun, as it is made: nobody else, and no claim" {
+  run crime(id: "C-1") as office
+  answer key_witness with claim as inspector who lewis refused
+  answer key_witness with draft "saw" as inspector who morse
+  answer key_witness with provide "saw it" as inspector who morse
+  expect waiting
+}
+
+workflow drill(tower: Text) -> Text {
+  access { run: [office] }
+  ask clerk -> out: Text { label: "Practice tower block fire drill"  show: tower  begin at once }
+  return "{out}, by {work(out).who}"
+}
+
+test "37: allocated is begun" {
+  run drill(tower: "T") as office
+  answer out with claim as clerk who ana
+  answer out with provide "all out" as clerk who bo refused "ana"
+  answer out with provide "all out" as clerk who ana
+  expect result == "all out, by ana"
+}

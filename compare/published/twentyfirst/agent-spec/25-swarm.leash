@@ -1,0 +1,107 @@
+// The page's swarm: GeneralPractitioner -> Pharmacist, Dermatologist; Dermatologist -> Pharmacist.
+// NEVER: a call only, the caller stays in charge.  ALWAYS: the whole conversation goes over.  OPTIONAL: as the agent likes.
+use roles { owner, patient }
+
+tools clinic {
+  command: "python3"  args: ["-I", "standin/mcp_stdio.py"]
+  tool symptoms_checker(symptoms: Text) -> Text reads "Checks symptoms against known conditions."
+  tool get_medication_info(drug_name: Text) -> Text reads "Information about a drug."
+  tool knowledge_tool(condition: Text) -> Text reads "A summary of a skin condition."
+}
+
+agent gp { provider: http  url: "http://127.0.0.1:30201/turn/gp"  system: "You are a helpful general practitioner."  can: ["first contact, prescriptions, referrals"]  tools: [symptoms_checker, ask_pharmacist, ask_dermatologist] }
+agent pharmacist { provider: http  url: "http://127.0.0.1:30201/turn/pharmacist"  system: "You are an experienced pharmacist."  can: ["medicines"]  tools: [get_medication_info] }
+agent dermatologist { provider: http  url: "http://127.0.0.1:30201/turn/dermatologist"  system: "You diagnose skin conditions."  can: ["skin conditions"]  tools: [knowledge_tool, ask_pharmacist] }
+agent gp_alone from gp { tools: [symptoms_checker] }
+agent skin_alone from dermatologist { tools: [knowledge_tool] }
+
+session visit by run { window 40 turns  keep 1d }
+
+/// Asks the pharmacist something and gives the answer; the asker stays in charge.
+workflow ask_pharmacist(question: Text) -> Text {
+  on fail { notify owner "the pharmacist is not there"  abort }
+  task pharmacy -> info: Text { by: pharmacist  goal: "{question}"  ensure info.words <= 60 }
+  return info
+}
+/// Asks the dermatologist something and gives the answer; the asker stays in charge.
+workflow ask_dermatologist(question: Text) -> Text {
+  on fail { notify owner "the dermatologist is not there"  abort }
+  task skin -> info: Text { by: dermatologist  goal: "{question}"  ensure info.words <= 60 }
+  return info
+}
+
+/// handoff = NEVER: calls only
+workflow never(message: Text) -> Text {
+  on fail { notify owner "nobody answers"  abort }
+  task consult -> reply: Text {
+    by: gp
+    goal: "{message}"  ensure reply.words <= 80
+  }
+  return "{work(consult).by}: {reply}"
+}
+/// handoff = ALWAYS: the conversation goes over, nothing is called and waited for
+workflow always(message: Text) -> Text {
+  on fail { notify owner "nobody answers"  abort }
+  task consult -> reply: Text {
+    by: gp_alone
+    handoffs: [gp_alone -> [pharmacist, skin_alone], skin_alone -> pharmacist] up to 6
+    goal: "{message}"  ensure reply.words <= 80
+  }
+  return "{work(consult).by}: {reply}"
+}
+/// handoff = OPTIONAL: both, each time as the agent likes; then the user goes on with whoever holds the desk
+workflow optional(message: Text) -> Text {
+  on fail { notify owner "nobody answers"  abort }
+  conversation: visit
+  task consult -> reply: Text {
+    by: gp
+    handoffs: [gp -> [pharmacist, dermatologist], dermatologist -> pharmacist] up to 6
+    goal: "{message}"  ensure reply.words <= 80
+  }
+  say reply
+  ask patient -> more: Text { label: "And?" }
+  let desk = work(consult).by ?? gp
+  task go_on -> second: Text {
+    by: desk
+    handoffs: [gp -> [pharmacist, dermatologist], dermatologist -> pharmacist] up to 6
+    goal: "{more}"  ensure second.words <= 80
+  }
+  return "{work(go_on).by}: {second}"
+}
+
+test "never: the doctor asks, and stays in charge" {
+  run never(message: "My skin itches") as patient
+  task consult calls symptoms_checker(symptoms: "itching") then calls ask_dermatologist(question: "itching, dry skin?") then returns "It is eczema. Use hydrocortisone."
+  tool symptoms_checker returns "eczema?"
+  task skin calls knowledge_tool(condition: "eczema") then calls ask_pharmacist(question: "hydrocortisone, how?") then returns "Eczema: hydrocortisone twice a day."
+  tool knowledge_tool returns "a chronic condition"
+  task pharmacy calls get_medication_info(drug_name: "hydrocortisone") then returns "Twice a day at most."
+  tool get_medication_info returns "twice a day"
+  expect result.starts_with("gp:")
+  expect !event task.handed
+  expect !told pharmacy "My skin itches"
+}
+test "always: the dermatologist has the whole conversation, and is the one who answers" {
+  run always(message: "My skin itches") as patient
+  task consult calls symptoms_checker(symptoms: "itching")
+    then hands over to skin_alone "a skin condition"
+    then calls knowledge_tool(condition: "eczema")
+    then hands over to pharmacist "needs a cream"
+    then returns "Hydrocortisone, twice a day."
+  tool symptoms_checker returns "eczema?"
+  tool knowledge_tool returns "a chronic condition"
+  expect result.starts_with("pharmacist:")
+  expect event task.handed 2 times
+  expect told consult "My skin itches"
+}
+test "optional: called once, handed over once, and the user goes on with whoever has it" {
+  run optional(message: "My skin itches") as patient
+  task consult calls ask_pharmacist(question: "is itching a side effect of ibuprofen?")
+    then hands over to dermatologist "a skin condition"
+    then calls ask_pharmacist(question: "hydrocortisone?")
+    then returns "Eczema."
+  task pharmacy returns "Yes, seldom."
+  answer more with provide "Does it hurt?" as patient
+  task go_on returns "No."
+  expect result == "dermatologist: No."
+}

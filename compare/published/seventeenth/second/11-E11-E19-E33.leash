@@ -1,0 +1,74 @@
+// E11 a document sent whole; E19 routed by what it holds; E33 a filter that leaves out what is not needed and flattens.
+use roles { owner, till }
+
+type Address { street: Text, city: Text, country: Text }
+type Line { sku: Text, n: Int }
+type Parcel { weight: Int, lines: List<Line> }
+type Order {
+  id: Text
+  kind: Text
+  customer: Text
+  to: Address
+  parcels: List<Parcel>
+  gift: Text?
+}
+signal order_in: Order
+signal widgets: Order
+signal gadgets: Order
+queue by_hand: Order by id for till
+
+workflow router(o: Order) -> Text {
+  on signal order_in as till
+  if o.gift.exists { add by_hand o "a gift: wrapped by hand" priority high  return "by hand" }
+  sent = match o.kind {
+    "widget" => { emit widgets(o)  yield "widgets" }
+    "gadget" => { emit gadgets(o)  yield "gadgets" }
+    _ => { add by_hand o "nobody knows this kind"  yield "by hand" }
+  }
+  return sent
+}
+
+// the receiver of the document decides what to do with it
+workflow make_widgets(o: Order) -> Text {
+  on signal widgets as till
+  return "{o.id} for {o.customer} in {o.to.city}: {o.parcels.flat_map(p => p.lines).map(l => l.n).sum}"
+}
+
+// the filter: three levels become a list of two fields
+type Pick { sku: Text, n: Int }
+type PickList { order: Text, picks: List<Pick> }
+signal pick: PickList
+fn slim(o: Order) -> PickList =
+  PickList { order: o.id, picks: o.parcels.flat_map(p => p.lines).map(l => Pick { sku: l.sku, n: l.n }) }
+workflow filter(o: Order) -> Int {
+  on signal gadgets as till
+  emit pick(slim(o))
+  return slim(o).picks.len
+}
+// a message whose shape is not written down: what is not wanted is dropped by its path
+workflow filter_any(m: Json) -> Json { return m.without("customer.card").without("log") }
+
+test "a widget goes to the widgets, whole" {
+  run router(o: { id: "1", kind: "widget", customer: "Ana", to: { street: "a", city: "Lyon", country: "FR" }, parcels: [{ weight: 2, lines: [{ sku: "x", n: 2 }, { sku: "y", n: 1 }] }] }) as till
+  expect emitted widgets(id: "1", customer: "Ana", to: { street: "a", city: "Lyon", country: "FR" }, parcels: [{ weight: 2, lines: [{ sku: "x", n: 2 }, { sku: "y", n: 1 }] }])
+  expect begun make_widgets
+  expect !emitted gadgets
+}
+test "what stands in a field that may be missing decides before the kind" {
+  run router(o: { id: "2", kind: "widget", customer: "Ana", to: { street: "a", city: "Lyon", country: "FR" }, parcels: [], gift: "blue" }) as till
+  expect result == "by hand"
+  expect !emitted widgets
+}
+test "a kind nobody knows is not lost" {
+  run router(o: { id: "3", kind: "gizmo", customer: "Ana", to: { street: "a", city: "Lyon", country: "FR" }, parcels: [] }) as till
+  expect result == "by hand"
+  expect event queue.put
+}
+test "only the lines are left, in one list" {
+  run filter(o: { id: "4", kind: "gadget", customer: "Ana", to: { street: "a", city: "Lyon", country: "FR" }, parcels: [{ weight: 2, lines: [{ sku: "x", n: 2 }] }, { weight: 1, lines: [{ sku: "y", n: 1 }] }] }) as till
+  expect emitted pick(order: "4", picks: [{ sku: "x", n: 2 }, { sku: "y", n: 1 }])
+}
+test "a Json without its card" {
+  run filter_any(m: { id: 1, customer: { name: "Ana", card: "4111" }, log: ["a"] }) as owner
+  expect result == { id: 1, customer: { name: "Ana" } }
+}

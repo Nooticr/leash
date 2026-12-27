@@ -1,0 +1,73 @@
+// Pattern 12, Offer to a single resource: "The Prepare defense work item is offered to a selected Barrister."
+// Pattern 13, Offer to several: "Sell portfolio is offered to multiple Stockbrokers."
+// Pattern 14, Allocation to a single resource: "Cover Comalco AGM should be allocated to the Finance Sub-editor."
+// Pattern 19, Distribution on Enablement. Pattern 21, Resource-Initiated Allocation. Pattern 22, Initiated Execution.
+use roles { barrister, stockbroker, editor, driver, clerk }
+
+// 12. Offered to one; they may say no (a `T?` may be declined), or say nothing: then the next is offered it.
+workflow defence(matter: Text, chambers: List<Text>) -> Text {
+  access { run: [clerk] }
+  for b in chambers {
+    race {
+      ask barrister(b) -> plea: Text? { label: "Would you prepare this defence?"  show: matter }
+      if plea != none { return "{b}: {plea}" }
+    } or {
+      wait 2d
+    }
+  }
+  return "nobody"
+}
+
+// 13.
+workflow portfolio(id: Text) -> Text {
+  access { run: [clerk] }
+  ask stockbroker(["ana", "bo", "cy"]) -> price: Int { label: "Sell this portfolio: at what price?"  show: id }
+  return "{price} by {work(price).who}"
+}
+
+// 14.
+workflow agm(company: Text) -> Text {
+  access { run: [clerk] }
+  ask editor("fin") -> story: Text { label: "Cover the annual meeting"  show: company }
+  return "{story} by {work(story).who}"
+}
+
+test "12: offered to one, who declines; then to the next, who does not answer; then to a third" {
+  run defence(matter: "M-1", chambers: ["ana", "bo", "cy"]) as clerk
+  answer plea with provide "not guilty" as barrister who bo refused "ana"
+  answer plea with reject as barrister who ana
+  answer plea with claim as barrister who bo
+  answer plea with release as barrister who bo
+  later 2d
+  answer plea with provide "not guilty" as barrister who bo refused "cy"
+  answer plea with provide "not guilty" as barrister who cy
+  expect result == "cy: not guilty"
+}
+
+test "13: offered to three; one takes it, thinks better of it, and another does it" {
+  run portfolio(id: "P-1") as clerk
+  answer price with claim as stockbroker who ana
+  answer price with provide 100 as stockbroker who bo refused "ana has this question in hand"
+  answer price with release as stockbroker who ana
+  answer price with provide 100 as stockbroker who dee refused
+  answer price with provide 100 as stockbroker who bo
+  expect result == "100 by bo"
+}
+
+test "14: allocated to one; it is theirs" {
+  run agm(company: "Comalco") as clerk
+  answer story with provide "x" as editor who gus refused "fin"
+  answer story with claim as editor who fin
+  answer story with provide "All went well" as editor who fin
+  expect result == "All went well by fin"
+}
+
+// The book (Work given to people) says that `pass` is to "another, whom it must be for". It is not held to that:
+// this question is for `fin` alone, and `gus` has it after a `pass`, and answers it.
+test "14: and yet they may pass it to anyone of the role" {
+  run agm(company: "Comalco") as clerk
+  answer story with provide "x" as editor who gus refused "fin"
+  answer story with pass "gus" as editor who fin
+  answer story with provide "All went well" as editor who gus
+  expect result == "All went well by gus"
+}

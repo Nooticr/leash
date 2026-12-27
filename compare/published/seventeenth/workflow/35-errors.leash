@@ -1,0 +1,31 @@
+use roles { owner }
+type Problem { type: Text, title: Text, status: Int, detail: Text, instance: Text? }
+api store {
+  url: "http://127.0.0.1:21301"
+  tool pet(id: Int) -> Json get "/v2/pet/{id}" "A pet."
+  tool pet_reply(id: Int) -> HttpReply get "/v2/pet/{id}" "A pet, with its status."
+}
+/// what the engine knows of a failure, each by its name, in the words of a hook
+workflow told(id: Int) -> Text {
+  call pet(id: id) -> p: Json? {
+    on fail { notify owner "kind={failure} from={source} tool={failed_tool} status={failure_status} why={failure_reason}"  skip }
+  }
+  return "gone on: {p.exists}"
+}
+/// a problem document (RFC 9457) as a value: read by the program itself
+workflow as_value(id: Int) -> Text {
+  call pet_reply(id: id) -> r: HttpReply
+  if r.status < 400 { return "fine" }
+  let e = Problem.from_json(r.body)
+  return "{e.status} {e.title}: {e.detail} ({e.type})"
+}
+test "each part by its name" {
+  run told(id: 404) as owner
+  tool pet fails "404 no pet"
+  expect notified owner "kind=capability from=store tool=store.pet status=404"
+}
+test "as a value" {
+  run as_value(id: 404) as owner
+  tool pet_reply returns HttpReply { status: 404, body: "\{\"type\":\"https://x/missing\",\"title\":\"Missing\",\"status\":404,\"detail\":\"no pet\"\}", type: "application/problem+json" }
+  expect result == "404 Missing: no pet (https://x/missing)"
+}

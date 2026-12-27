@@ -7,6 +7,7 @@ workflow main() -> Text {
   let (a, b) = pair
   tone = "long"
   signups += count
+  left -= 1
   verdict: Text = task check {
     goal: "Is this right? {text}"
     ensure verdict.lower.starts_with("yes")   else "not good enough yet"
@@ -52,6 +53,9 @@ workflow main() -> Text {
       (assignment
         (identifier)
         (identifier))
+      (assignment
+        (identifier)
+        (integer))
       (field
         (field_name
           (identifier))
@@ -177,8 +181,7 @@ schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner
       (clause
         (identifier)
         (identifier)
-        (decimal)
-        (type_identifier)
+        (amount)
         (identifier)
         (identifier))))
   (clause
@@ -513,3 +516,782 @@ main {
             (identifier)
             (string
               (string_content))))))))
+
+==================
+Ways and branches side by side, joined by a word
+==================
+
+main() {
+  answer = race isolated as lost {
+    yield 1
+  } or {
+    yield 2
+  }
+  parallel {
+    wait 1s
+  } and {
+    wait 2s
+  }
+  yes = for x in xs parallel 3 first 2 { yield x }
+}
+
+---
+
+(source_file
+  (clause
+    (call_expression
+      (identifier)
+      (arguments))
+    (block
+      (assignment
+        (identifier)
+        (identifier))
+      (clause
+        (identifier)
+        (identifier)
+        (identifier)
+        (block
+          (clause
+            (identifier)
+            (integer)))
+        (identifier)
+        (block
+          (clause
+            (identifier)
+            (integer))))
+      (clause
+        (identifier)
+        (block
+          (clause
+            (identifier)
+            (duration)))
+        (identifier)
+        (block
+          (clause
+            (identifier)
+            (duration))))
+      (assignment
+        (identifier)
+        (for_expression
+          (identifier)
+          (identifier)
+          (identifier)
+          (integer)
+          (identifier)
+          (integer)
+          (block
+            (clause
+              (identifier)
+              (identifier))))))))
+
+================================================================================
+Branches with heads, and a loop that is given more items
+================================================================================
+
+main() {
+  parallel news { let n = 1 }
+  and report after news if n > 1 { let r = 2 }
+  for c in cs and each signal claim where c.case == id parallel 5 { say c }
+  once 2 { say "two" }
+  for c in cs and each signal claim until once parallel 5 { say c }
+  for c in cs and each signal claim until done parallel 5 { say c }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (clause
+    (call_expression
+      (identifier)
+      (arguments))
+    (block
+      (clause
+        (identifier)
+        (identifier)
+        (block
+          (let_statement
+            (identifier)
+            (integer))))
+      (clause
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier)
+        (if_expression
+          (binary_expression
+            (identifier)
+            (integer))
+          (block
+            (let_statement
+              (identifier)
+              (integer)))))
+      (clause
+        (for_expression
+          (identifier)
+          (identifier)
+          (for_more
+            (identifier)
+            (binary_expression
+              (field_expression
+                (identifier)
+                (field_identifier))
+              (identifier)))
+          (identifier)
+          (integer)
+          (block
+            (clause
+              (identifier)
+              (identifier)))))
+      (clause
+        (identifier)
+        (integer)
+        (block
+          (clause
+            (identifier)
+            (string
+              (string_content)))))
+      (clause
+        (for_expression
+          (identifier)
+          (identifier)
+          (for_more
+            (identifier))
+          (identifier)
+          (integer)
+          (block
+            (clause
+              (identifier)
+              (identifier)))))
+      (clause
+        (for_expression
+          (identifier)
+          (identifier)
+          (for_more
+            (identifier)
+            (identifier))
+          (identifier)
+          (integer)
+          (block
+            (clause
+              (identifier)
+              (identifier))))))))
+
+============================================================
+What begins a run, what a lock guards, what must hold before a task
+============================================================
+
+lock account(id: Text) guards balances
+signal pallet: Pallet kept 30d
+
+workflow order() -> Text {
+  when shop.mugs < 3 as clerk
+  on change shop.mugs as clerk
+  cancel every claim "closed" -> stopped
+  task t -> r: Text? {
+    require shop.mugs > 0 else wait timeout 3d
+    goal: "x"
+  }
+}
+
+------------------------------------------------------------
+
+(source_file
+  (clause
+    (identifier)
+    (call_expression
+      (identifier)
+      (arguments
+        (named_argument
+          (field_name
+            (identifier))
+          (type_identifier))))
+    (identifier)
+    (identifier))
+  (clause
+    (identifier)
+    (identifier)
+    (type_annotation
+      (type_identifier))
+    (identifier)
+    (duration))
+  (workflow_declaration
+    (identifier)
+    (parameters)
+    (arrow_binding
+      (type_identifier))
+    (block
+      (clause
+        (identifier)
+        (binary_expression
+          (field_expression
+            (identifier)
+            (field_identifier))
+          (integer))
+        (identifier)
+        (identifier))
+      (clause
+        (identifier)
+        (identifier)
+        (field_expression
+          (identifier)
+          (field_identifier))
+        (identifier)
+        (identifier))
+      (clause
+        (identifier)
+        (identifier)
+        (identifier)
+        (string
+          (string_content))
+        (arrow_binding
+          (identifier)))
+      (clause
+        (task_expression
+          (identifier)
+          (arrow_binding
+            (identifier)
+            (optional_type
+              (type_identifier)))
+          (block
+            (clause
+              (identifier)
+              (binary_expression
+                (field_expression
+                  (identifier)
+                  (field_identifier))
+                (integer))
+              (identifier)
+              (identifier)
+              (identifier)
+              (duration))
+            (field
+              (field_name
+                (identifier))
+              (string
+                (string_content)))))))))
+
+==================
+several steps tried as one, and a policy with a name
+==================
+
+failures patient {
+  on fail transient { retry 5 backoff 2s plus 3s up to 1m jitter }
+}
+
+main() {
+  r = try {
+    call pay(id: "a") -> p: Text
+    yield p
+  } on fail as patient
+  fail "none left" as validation code "out_of_stock"
+}
+
+---
+
+(source_file
+  (clause
+    (identifier)
+    (identifier)
+    (block
+      (clause
+        (identifier)
+        (identifier)
+        (identifier)
+        (block
+          (clause
+            (identifier)
+            (integer)
+            (identifier)
+            (duration)
+            (identifier)
+            (duration)
+            (identifier)
+            (identifier)
+            (duration)
+            (identifier))))))
+  (clause
+    (call_expression
+      (identifier)
+      (arguments))
+    (block
+      (assignment
+        (identifier)
+        (identifier))
+      (clause
+        (block
+          (clause
+            (identifier)
+            (call_expression
+              (identifier)
+              (arguments
+                (named_argument
+                  (field_name
+                    (identifier))
+                  (string
+                    (string_content)))))
+            (arrow_binding
+              (identifier)
+              (type_identifier)))
+          (clause
+            (identifier)
+            (identifier)))
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier))
+      (clause
+        (identifier)
+        (string
+          (string_content))
+        (identifier)
+        (identifier)
+        (identifier)
+        (string
+          (string_content))))))
+
+===================================
+some of what a queue holds
+===================================
+
+main() {
+  for j in jobs.ready where j.size > 2 limit 5 {
+    close jobs j done
+  }
+  for j in jobs.ready limit 5 where j.size > 2 {
+    close jobs j done
+  }
+}
+
+---
+
+(source_file
+  (clause
+    (call_expression
+      (identifier)
+      (arguments))
+    (block
+      (clause
+        (for_expression
+          (identifier)
+          (field_expression
+            (identifier)
+            (field_identifier))
+          (binary_expression
+            (field_expression
+              (identifier)
+              (field_identifier))
+            (integer))
+          (integer)
+          (block
+            (clause
+              (identifier)
+              (identifier)
+              (identifier)
+              (identifier)))))
+      (clause
+        (for_expression
+          (identifier)
+          (field_expression
+            (identifier)
+            (field_identifier))
+          (integer)
+          (binary_expression
+            (field_expression
+              (identifier)
+              (field_identifier))
+            (integer))
+          (block
+            (clause
+              (identifier)
+              (identifier)
+              (identifier)
+              (identifier))))))))
+
+==================
+steps with a time together, and a limit that is worked out
+==================
+
+main(most: Int, hours: Int) {
+  x = try within hours * 1h { yield 1 } on fail { skip }
+  for f in fixes.ready where f.mins > 1 limit most - 1 { close fixes f done }
+  add fixes f due in 2 * 1h expires in hours * 1h
+  fail "none left" as validation code "out_of_stock" title "Out of stock"
+}
+
+---
+
+(source_file
+  (clause
+    (call_expression
+      (identifier)
+      (arguments
+        (named_argument
+          (field_name
+            (identifier))
+          (type_identifier))
+        (named_argument
+          (field_name
+            (identifier))
+          (type_identifier))))
+    (block
+      (assignment
+        (identifier)
+        (identifier))
+      (clause
+        (identifier)
+        (binary_expression
+          (identifier)
+          (duration))
+        (block
+          (clause
+            (identifier)
+            (integer)))
+        (identifier)
+        (identifier)
+        (block
+          (clause
+            (identifier))))
+      (clause
+        (for_expression
+          (identifier)
+          (field_expression
+            (identifier)
+            (field_identifier))
+          (binary_expression
+            (field_expression
+              (identifier)
+              (field_identifier))
+            (integer))
+          (binary_expression
+            (identifier)
+            (integer))
+          (block
+            (clause
+              (identifier)
+              (identifier)
+              (identifier)
+              (identifier)))))
+      (clause
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier)
+        (binary_expression
+          (integer)
+          (duration))
+        (identifier)
+        (identifier)
+        (binary_expression
+          (identifier)
+          (duration)))
+      (clause
+        (identifier)
+        (string
+          (string_content))
+        (identifier)
+        (identifier)
+        (identifier)
+        (string
+          (string_content))
+        (identifier)
+        (string
+          (string_content))))))
+
+==================
+An input that is named like a keyword
+==================
+
+workflow main(type: Text, enum: Text) -> Text {
+  let kind = detect(type, enum)
+  return type
+}
+
+type Order { id: Text }
+
+---
+
+(source_file
+  (workflow_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier))
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (arrow_binding
+      (type_identifier))
+    (block
+      (let_statement
+        (identifier)
+        (call_expression
+          (identifier)
+          (arguments
+            (identifier)
+            (identifier))))
+      (clause
+        (identifier)
+        (identifier))))
+  (type_declaration
+    (type_identifier)
+    (field_declaration_list
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier)))))
+
+==================
+Steps around each step of a kind
+==================
+
+around call, run when step.name != "clock.now" {
+  run told(step.name)
+  proceed
+  say "{step.output}"
+}
+
+main {
+  around emit { say "a"  proceed }
+}
+
+---
+
+(source_file
+  (clause
+    (identifier)
+    (identifier))
+  (clause
+    (identifier)
+    (identifier)
+    (binary_expression
+      (field_expression
+        (identifier)
+        (field_identifier))
+      (string
+        (string_content)))
+    (block
+      (clause
+        (identifier)
+        (call_expression
+          (identifier)
+          (arguments
+            (field_expression
+              (identifier)
+              (field_identifier)))))
+      (clause
+        (identifier))
+      (clause
+        (identifier)
+        (string
+          (interpolation
+            (field_expression
+              (identifier)
+              (field_identifier)))))))
+  (clause
+    (identifier)
+    (block
+      (clause
+        (identifier)
+        (identifier)
+        (block
+          (clause
+            (identifier)
+            (string
+              (string_content))
+            (identifier)))))))
+
+==================
+Steps a run goes between
+==================
+
+main {
+  text = stages from draft at most 6 {
+    draft(notes: Text = "") { go to ship(text: notes) }
+    ship(text: Text) { yield text }
+  }
+}
+
+---
+
+(source_file
+  (clause
+    (identifier)
+    (block
+      (assignment
+        (identifier)
+        (identifier))
+      (clause
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier)
+        (integer)
+        (block
+          (clause
+            (call_expression
+              (identifier)
+              (arguments
+                (named_argument
+                  (field_name
+                    (identifier))
+                  (type_identifier)
+                  (string))))
+            (block
+              (clause
+                (identifier)
+                (identifier)
+                (call_expression
+                  (identifier)
+                  (arguments
+                    (named_argument
+                      (field_name
+                        (identifier))
+                      (identifier)))))))
+          (clause
+            (call_expression
+              (identifier)
+              (arguments
+                (named_argument
+                  (field_name
+                    (identifier))
+                  (type_identifier))))
+            (block
+              (clause
+                (identifier)
+                (identifier)))))))))
+
+==================
+Several kinds of signal
+==================
+
+main {
+  chart = listen timeout 30d quiet 12h {
+    on pulse -> p { yield p }
+    until signal closed -> c
+  }
+}
+
+---
+
+(source_file
+  (clause
+    (identifier)
+    (block
+      (assignment
+        (identifier)
+        (identifier))
+      (clause
+        (identifier)
+        (duration)
+        (identifier)
+        (duration)
+        (block
+          (clause
+            (identifier)
+            (identifier)
+            (arrow_binding
+              (identifier))
+            (block
+              (clause
+                (identifier)
+                (identifier))))
+          (clause
+            (identifier)
+            (identifier)
+            (identifier)
+            (arrow_binding
+              (identifier))))))))
+
+==================
+Who may hand a task to whom
+==================
+
+task reply -> answer: Text {
+  handoffs: [triage -> [billing, tech], tech -> billing, boss] up to 4
+}
+
+---
+
+(source_file
+  (clause
+    (task_expression
+      (identifier)
+      (arrow_binding
+        (identifier)
+        (type_identifier))
+      (block
+        (field
+          (field_name
+            (identifier))
+          (list
+            (link
+              (identifier)
+              (list
+                (identifier)
+                (identifier)))
+            (link
+              (identifier)
+              (identifier))
+            (identifier)))
+        (clause
+          (identifier)
+          (identifier)
+          (integer))))))
+
+==================
+When a loop stops, and what is around two kinds of step
+==================
+
+for x in xs parallel (most / 2) isolated as lost trip most in all or limits.share% of all { say x }
+around if, match { proceed }
+public(input: Json) { yield 1 }
+
+---
+
+(source_file
+  (clause
+    (for_expression
+      (identifier)
+      (identifier)
+      (identifier)
+      (parenthesized_expression
+        (binary_expression
+          (identifier)
+          (integer)))
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (field_identifier)
+      (identifier)
+      (identifier)
+      (block
+        (clause
+          (identifier)
+          (identifier)))))
+  (clause
+    (identifier)
+    (identifier))
+  (clause
+    (identifier)
+    (block
+      (clause
+        (identifier))))
+  (clause
+    (call_expression
+      (identifier)
+      (arguments
+        (named_argument
+          (field_name
+            (identifier))
+          (type_identifier))))
+    (block
+      (clause
+        (identifier)
+        (integer)))))

@@ -1,0 +1,107 @@
+// E22 Recipient List, E23 Splitter, E26 Composed Message Processor.
+use roles { system, owner }
+policy { egress allow ["http://127.0.0.1"] }
+
+type Notice { id: Text, topic: Text, text: Text, cc: List<Url> }
+api channels {
+  tries: 1
+  tool send(to: Url, message: Notice) -> Text once post "{to}" body message "Puts a message in a channel."
+}
+notes book { subscribers: Map<Text, List<Text>> = {} }        // topic -> addresses
+
+// E22. First part: compute the list (who the message names, and who wants its topic). Second: a copy to each.
+fn recipients(n: Notice, known: Map<Text, List<Text>>) -> List<Text> = n.cc.map(a => "{a}").union(known.get(n.topic) ?? []).unique
+workflow forward(n: Notice) -> List<Text> {
+  let to_all = recipients(n, book.subscribers)
+  sent = for to in to_all parallel 10 isolated as lost {
+    call send(to: to, message: n) -> ok: Text
+    yield to
+  }
+  if lost.len > 0 { notify owner "{lost.len} recipient(s) did not get {n.id}" }
+  return sent
+}
+test "each on the list gets a copy, and one that is down holds up nobody" {
+  given book.subscribers = { "tides": ["http://127.0.0.1:21510/ch/a", "http://127.0.0.1:21510/ch/b"] }
+  run forward(n: Notice { id: "1", topic: "tides", text: "high", cc: ["http://127.0.0.1:21510/ch/b", "http://127.0.0.1:21510/ch/c"] }) as system
+  tool send when to == "http://127.0.0.1:21510/ch/a" fails "422 no"
+  tool send returns "ok"
+  expect called send 3 times
+  expect result == ["http://127.0.0.1:21510/ch/b", "http://127.0.0.1:21510/ch/c"]
+  expect notified owner "1 recipient"
+}
+test "nobody is on it" {
+  run forward(n: Notice { id: "2", topic: "x", text: "high", cc: [] }) as system
+  expect !called send
+  expect result == []
+}
+
+// E23. One message for each element, each with what ties it to the whole; or for each few of them.
+type Item { sku: Text, kind: Text, count: Int }
+type Order { number: Text, customer: Text, items: List<Item> }
+type Line { order: Text, customer: Text, at: Int, of: Int, item: Item }
+type Part { order: Text, at: Int, of: Int, items: List<Item> }
+signal order_came: Order
+signal line: Line
+signal part: Part
+workflow split(o: Order) -> Int {
+  on signal order_came as system
+  for (i, it) in o.items.enumerate {
+    emit line(Line { order: o.number, customer: o.customer, at: i, of: o.items.len, item: it })
+  }
+  return o.items.len
+}
+workflow split_by_two(o: Order) -> Int {
+  let parts = o.items.chunks(2)
+  for (i, p) in parts.enumerate { emit part(Part { order: o.number, at: i, of: parts.len, items: p }) }
+  return parts.len
+}
+// each line is then treated in its own way
+workflow widget_line(l: Line) -> Text { on signal line as system skip l when l.item.kind != "widget"  return "w{l.at}" }
+workflow gadget_line(l: Line) -> Text { on signal line as system skip l when l.item.kind != "gadget"  return "g{l.at}" }
+
+test "one message for each item, and each knows its order" {
+  run split(o: Order { number: "A7", customer: "Ana", items: [{ sku: "a", kind: "widget", count: 1 }, { sku: "b", kind: "gadget", count: 2 }, { sku: "c", kind: "widget", count: 3 }] }) as system
+  expect emitted line 3 times
+  expect emitted line(order: "A7", at: 2, of: 3, customer: "Ana")
+  expect begun widget_line 2 times
+  expect begun gadget_line 1 times
+}
+test "or for each two" {
+  run split_by_two(o: Order { number: "A7", customer: "Ana", items: [{ sku: "a", kind: "widget", count: 1 }, { sku: "b", kind: "gadget", count: 2 }, { sku: "c", kind: "widget", count: 3 }] }) as system
+  expect emitted part 2 times
+  expect result == 2
+}
+
+// E26. Split, each part to the inventory of its kind, and one message out of the answers.
+type Stock { sku: Text, there: Bool }
+type Checked { number: Text, complete: Bool, lines: List<Stock>, missing: Int }
+api widgets { url: "http://127.0.0.1:21510"  tries: 1  tool widget_stock(sku: Text, count: Int) -> Int post "/widget_stock" "How many widgets there are." }
+api gadgets { url: "http://127.0.0.1:21510"  tries: 1  tool gadget_stock(sku: Text) -> Int get "/gadget_stock/{sku}" "How many gadgets there are." }
+workflow check_order(o: Order) -> Checked {
+  let lines = for it in o.items parallel 10 {
+    left = match it.kind {
+      "widget" => { call widget_stock(sku: it.sku, count: it.count) -> n: Int? { within: 5s  on fail { retry 1  skip } }  yield n ?? 0 }
+      "gadget" => { call gadget_stock(sku: it.sku) -> n: Int? { within: 5s  on fail { retry 1  skip } }  yield n ?? 0 }
+      _ => { yield 0 }
+    }
+    yield Stock { sku: it.sku, there: left >= it.count }
+  }
+  return Checked { number: o.number, complete: lines.all(l => l.there), lines: lines, missing: lines.count(l => !l.there) }
+}
+test "each item goes to its own inventory, and one answer comes back in the order's order" {
+  run check_order(o: Order { number: "A7", customer: "Ana", items: [{ sku: "a", kind: "widget", count: 1 }, { sku: "b", kind: "gadget", count: 2 }, { sku: "c", kind: "widget", count: 3 }] }) as system
+  tool widget_stock when sku == "a" takes 3s returns 10
+  tool widget_stock when sku == "c" returns 2
+  tool gadget_stock returns 5
+  later 3s
+  expect called widget_stock 2 times
+  expect called gadget_stock 1 times
+  expect result.lines.map(l => l.sku) == ["a", "b", "c"]
+  expect result.missing == 1
+  expect !result.complete
+}
+test "an inventory that does not answer counts as none, and the order still comes out" {
+  run check_order(o: Order { number: "A8", customer: "Ana", items: [{ sku: "b", kind: "gadget", count: 2 }] }) as system
+  tool gadget_stock fails "503 down"
+  expect result.missing == 1
+}

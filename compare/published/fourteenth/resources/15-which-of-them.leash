@@ -1,0 +1,90 @@
+// Pattern 15, Random Allocation: "Judge case is allocated to a Magistrate on a random basis."
+// Pattern 16, Round Robin: "Umpire Match tasks are allocated to each available Referee on a cyclic basis."
+// Pattern 17, Shortest Queue: "The Heart Bypass Procedure is allocated to the Surgeon who has the least number of
+//   operations allocated to them."
+// Pattern 20, Late Distribution: "Service Car is allocated to a Mechanic after the car has been delivered for repair
+//   and the mechanic has less than 5 items in their worklist."
+use roles { magistrate, referee, surgeon, mechanic, clerk }
+
+workflow judge_case(id: Text, bench: List<Text>) -> Text {
+  access { run: [clerk] }
+  let who = random(bench)
+  ask magistrate(who) -> verdict: Text { label: "Judge this case"  show: id }
+  return "{who}: {verdict}"
+}
+
+workflow umpire(game: Text, referees: List<Text>) -> Text {
+  access { run: [clerk] }
+  let who = in_turn(referees)
+  ask referee(who) -> score: Text { label: "Umpire this match"  show: game }
+  return "{who}: {score}"
+}
+
+lock theatre(surgeon: Text) at most 1000
+
+workflow bypass(patient: Text, team: List<Text>) -> Text {
+  access { run: [clerk] }
+  let said = hold theatre(one of team) within 30d -> who {
+    ask surgeon(who) -> out: Text { label: "Heart bypass"  show: patient }
+    yield "{who}: {out}"
+  }
+  return said
+}
+
+signal car_delivered: Car
+type Car { plate: Text }
+lock bench(mechanic: Text) at most 2
+
+workflow service(plate: Text, mechanics: List<Text>) -> Text {
+  access { run: [clerk] }
+  wait for signal car_delivered where c.plate == plate timeout 30d -> c
+  let said = hold bench(one of mechanics) within 30d -> who {
+    ask mechanic(who) -> done: Text { label: "Service this car"  show: plate }
+    yield "{who}: {done}"
+  }
+  return said
+}
+
+test "15: it goes to the one drawn, and to no other" {
+  run judge_case(id: "C-1", bench: ["ana", "bo", "cy"]) as clerk
+  given who = "bo"
+  answer verdict with provide "guilty" as magistrate who ana refused "bo"
+  answer verdict with provide "guilty" as magistrate who bo
+  expect result == "bo: guilty"
+  expect event random.drawn
+}
+
+test "16: round, and round again, whoever is busy; and somebody new comes first" {
+  run umpire(game: "1", referees: ["ana", "bo"]) as clerk
+  answer score with provide "1-0" as referee who bo refused "ana"
+  answer score with provide "1-0" as referee who ana
+  run umpire(game: "2", referees: ["ana", "bo"]) as clerk
+  answer score with provide "1-0" as referee who bo
+  run umpire(game: "3", referees: ["ana", "bo", "cy"]) as clerk
+  answer score with provide "1-0" as referee who cy
+  run umpire(game: "4", referees: ["ana", "bo", "cy"]) as clerk
+  answer score with provide "1-0" as referee who ana
+  expect result == "ana: 1-0"
+}
+
+test "17: the next goes to whoever has the fewest" {
+  run bypass(patient: "p1", team: ["ana"]) as clerk
+  run bypass(patient: "p2", team: ["ana"]) as clerk
+  run bypass(patient: "p3", team: ["bo"]) as clerk
+  run bypass(patient: "p4", team: ["ana", "bo"]) as clerk
+  answer out with provide "well" as surgeon who ana refused "bo"
+  answer out with provide "well" as surgeon who bo
+  expect result == "bo: well"
+}
+
+test "20: enabled, and nobody is given it while they all have enough" {
+  run service(plate: "A", mechanics: ["max"]) as clerk
+  signal car_delivered(Car { plate: "A" })
+  run service(plate: "B", mechanics: ["max"]) as clerk
+  signal car_delivered(Car { plate: "B" })
+  run service(plate: "C", mechanics: ["max"]) as clerk
+  signal car_delivered(Car { plate: "C" })
+  expect waiting
+  expect event lock.waiting
+  expect !event ask.waiting
+}

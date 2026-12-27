@@ -1,0 +1,68 @@
+// P14: the page's flow with two ends, each with its own output, the other one's by default; and a graph that goes round.
+use roles { owner }
+
+type Branch = "a" | "b" | "given_up"
+
+/// What the flow gives, whichever end it came to.
+type Ended {
+  branch:   Branch
+  output_a: Text = "default_value_a"   /// only end_node_a gives it
+  output_b: Text = "default_value_b"   /// only end_node_b gives it
+  rounds:   Int                        /// every end gives it
+}
+
+agent writer { provider: http  url: "http://127.0.0.1:30100/writer" }
+agent critic { provider: http  url: "http://127.0.0.1:30100/critic" }
+type Verdict { ok: Bool, why: Text = "" }
+
+workflow two_ends(to_a: Bool, value: Text = "value_a") -> Ended {
+  if to_a { return Ended { branch: "a", output_a: value, rounds: 0 } }   // end_node_a
+  return Ended { branch: "b", output_b: value, rounds: 0 }               // end_node_b
+}
+
+/// A graph with a way back, a way past a node, and three ends, one of them with a default of its own.
+workflow graph(topic: Text, short: Bool = false) -> Ended {
+  on fail { retry 0  notify owner "stopped"  abort }
+  stages at most 7 {
+    draft(notes: Text = "", n: Int = 1) {
+      task write -> text: Text { by: writer  goal: "Write of {topic}. {notes}"  ensure text.words >= 1 }
+      if short { return Ended { branch: "a", output_a: text, rounds: n } }
+      go to review(text: text, n: n)
+    }
+    review(text: Text, n: Int) {
+      task judge -> v: Verdict { by: critic  goal: "Is it good? {text}"  ensure v.ok || v.why != "" }
+      if v.ok { return Ended { branch: "b", output_b: text, rounds: n } }
+      if n >= 3 { return Ended { branch: "given_up", output_a: "nothing good", rounds: n } }
+      go to draft(notes: v.why, n: n + 1)
+    }
+  }
+}
+
+/// The flow as one node of another: what follows depends on the end it came to.
+workflow outer(topic: Text) -> Text {
+  run graph(topic: topic) -> e
+  match e.branch {
+    "a"        => { return "A: {e.output_a}" }
+    "b"        => { return "B: {e.output_b} / {e.output_a} after {e.rounds}" }
+    "given_up" => { return "gave up: {e.output_a}" }
+  }
+}
+
+test "end a: b by default" { run two_ends(to_a: true) as owner  expect result == Ended { branch: "a", output_a: "value_a", output_b: "default_value_b", rounds: 0 } }
+test "end b: a by default" { run two_ends(to_a: false, value: "value_b") as owner  expect result == Ended { branch: "b", output_a: "default_value_a", output_b: "value_b", rounds: 0 } }
+test "round twice, then on by the branch" {
+  run outer(topic: "tea") as owner
+  task write returns "one"
+  task write when round == 3 returns "two"
+  task judge returns { ok: false, why: "too short" }
+  task judge when round == 4 returns { ok: true }
+  expect result == "B: two / default_value_a after 2"
+  expect told write "too short"
+}
+test "the third end, with another default" {
+  run outer(topic: "tea") as owner
+  task write returns "one"
+  task judge returns { ok: false, why: "no" }
+  expect result == "gave up: nothing good"
+}
+test "past a node" { run graph(topic: "tea", short: true) as owner  task write returns "one"  expect result.branch == "a"  expect !event task.started in judge }

@@ -1,0 +1,6 @@
+[
+  {"name": "ana", "role": "clerk", "region": "north", "under": "mia"},
+  {"name": "bo",  "role": "clerk", "region": "north", "under": "mia"},
+  {"name": "cy",  "role": "clerk", "region": "south", "under": "mia"},
+  {"name": "mia", "role": "manager", "region": "", "under": null}
+]

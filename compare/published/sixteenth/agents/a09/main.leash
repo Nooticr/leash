@@ -1,0 +1,108 @@
+// A9: agents in a simulated world: begin it, perceive, plan, act, score, learn, and try again.
+use roles { lab, pilot, owner }
+use tools { append_file }
+
+agent rover { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY
+  on fail { retry 1  notify owner "A rover stopped"  abort } }
+
+type Move = "north" | "south" | "east" | "west" | "wait"
+type Seen { x: Int, y: Int, blocked: List<Move>, goal_x: Int, goal_y: Int, reward: Int, over: Bool, others: List<Text> }
+
+api world {                                         // the simulator: a grid, a robot world, a synthetic stream
+  url: SIM_URL  tries: 3
+  tool start(world: Text, seed: Int, bodies: List<Text>) -> Json post "/worlds/{world}" "Starts a world with a seed."
+  tool sense(world: Text, body: Text) -> Seen get "/worlds/{world}/{body}" "What this body perceives."
+  tool step(world: Text, body: Text, move: Move) -> Seen post "/worlds/{world}/{body}/step" "Moves a body, and says what it perceives then."
+  tool stop(world: Text) -> Json delete "/worlds/{world}" "Ends a world."
+}
+
+type Strategy { scenario: Text, tips: List<Text>, walls: List<Text>, episodes: Int, best: Int? }
+memory strategy: Strategy by scenario { keep 365d }
+
+type Choice { move: Move, why: Text, sure: Bool }
+type Run { body: Text, reward: Int, steps: Int, arrived: Bool, walls: List<Text> }
+type Logged { scenario: Text, episode: Int, reward: Int, runs: List<Run> }
+type Report { rewards: List<Int>, best: Int, tips: List<Text> }
+
+workflow drive(world: Text, body: Text, goal: Text, scenario: Text, limit: Int, watched: Bool) -> Run {
+  access { run: [lab, owner]  decide: [pilot, owner] }
+  agent: rover
+  call sense(world: world, body: body) -> first: Seen
+  walked = repeat up to limit until now_at.over || round == limit untold {
+    let at = previous(now_at) ?? first
+    let trail = previous(path) ?? []
+    task decide -> c: Choice {
+      goal:  "{goal} You are {body} at ({at.x},{at.y}); the goal is at ({at.goal_x},{at.goal_y}). Choose one move."
+      reads: [at, trail, strategy(scenario)]
+      ensure !at.blocked.contains(c.move)  else "that way is blocked"
+      ensure c.why.words <= 25
+    }
+    let move = if watched && !c.sure {              // a person at the stick where the agent is not sure
+      ask pilot -> m: Move { label: "A body is not sure: which way?"  show: { body: body, at: at, choice: c } }
+      yield m
+    } else { yield c.move }
+    call step(world: world, body: body, move: move) -> now_at: Seen
+    let path = trail + ["({at.x},{at.y}) {move}: {now_at.reward - at.reward}"]
+    yield now_at
+  }
+  let seen_walls = walked.blocked.map(m => "({walked.x},{walked.y}) {m}")
+  return Run { body: body, reward: walked.reward, steps: 0, arrived: walked.over, walls: seen_walls }
+}
+
+workflow train(scenario: Text = "maze-1", episodes: Int = 3, bodies: List<Text> = ["a"], goal: Text = "Reach the goal in as few moves as you can.", watched: Bool = false) -> Report {
+  access { run: [lab, owner]  decide: [pilot, owner] }
+  agent: rover
+  let me = run_id()
+  rewards = for e in range(1, episodes) {
+    let world = "{scenario}-{e}-{me}"
+    call start(world: world, seed: 7, bodies: bodies) -> _up: Json     // the same seed: the same world again
+    undo { call stop(world: world) -> _gone: Json }
+    runs = for b in bodies parallel 4 { run drive(world: world, body: b, goal: goal, scenario: scenario, limit: 12, watched: watched) -> r  yield r }
+    call stop(world: world) -> _down: Json
+    let reward = runs.map(r => r.reward).sum
+
+    // what it learnt: kept for the next episode, and logged for a fine-tuning later
+    task reflect -> tips: List<Text> {
+      goal:  "Episode {e} of {scenario} ended with {reward}. From what happened, write at most five tips for the next one."
+      reads: [runs, strategy(scenario)]
+      ensure tips.len >= 1 && tips.len <= 5
+      ensure tips.all(t => t.words <= 20)
+    }
+    remember strategy(scenario) { tips: tips, walls: (strategy.walls + runs.flat_map(r => r.walls)).unique(), episodes: strategy.episodes + 1, best: [strategy.best ?? reward, reward].max }
+    let logged = Logged { scenario: scenario, episode: e, reward: reward, runs: runs }
+    call append_file(path: "episodes.ndjson", text: "{logged}\n") -> _logged: Text
+    yield reward
+  }
+  recall strategy(scenario) -> s
+  return Report { rewards: rewards, best: rewards.max ?? 0, tips: s?.tips ?? [] }
+}
+
+test "a wall is learnt in the first episode and in front of the agent in the second" {
+  run train(episodes: 2) as lab
+  tool start returns { up: true }
+  tool sense returns { x: 0, y: 0, blocked: ["west"], goal_x: 1, goal_y: 0, reward: 0, over: false, others: [] }
+  tool step when move == "east" returns { x: 1, y: 0, blocked: ["north"], goal_x: 1, goal_y: 0, reward: 9, over: true, others: [] }
+  tool step returns { x: 0, y: 0, blocked: ["west"], goal_x: 1, goal_y: 0, reward: -1, over: false, others: [] }
+  tool stop returns { up: false }
+  task decide when strategy.episodes == 0 && trail.len == 0 returns { move: "west", why: "try", sure: true } then returns { move: "north", why: "try", sure: true }
+  task decide when strategy.episodes == 0 && trail.len == 1 returns { move: "east", why: "goal", sure: true }
+  task decide when strategy.episodes == 1 returns { move: "east", why: "the tip says so", sure: true }
+  task reflect returns ["go east first"]
+  tool append_file returns "ok"
+  expect told decide "that way is blocked"
+  expect told decide "go east first"
+  expect called step 3 times
+  expect strategy.first.episodes == 2
+  expect strategy.first.walls == ["(1,0) north"]
+  expect called append_file 2 times
+}
+
+test "a person takes the stick where the agent is not sure" {
+  run drive(world: "w", body: "a", goal: "Go.", scenario: "s", limit: 3, watched: true) as lab
+  tool sense returns { x: 0, y: 0, blocked: [], goal_x: 1, goal_y: 0, reward: 0, over: false, others: [] }
+  tool step returns { x: 1, y: 0, blocked: [], goal_x: 1, goal_y: 0, reward: 9, over: true, others: [] }
+  task decide returns { move: "wait", why: "fog", sure: false }
+  answer m with provide "east" as pilot
+  expect called step(move: "east")
+  expect result.arrived
+}

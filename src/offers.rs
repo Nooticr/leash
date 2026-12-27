@@ -44,29 +44,77 @@ const STRUCT: u8 = 22;
 const EVENT: u8 = 23;
 
 /// The words that begin a declaration at the top of a file.
-const TOP: [&str; 33] = [
-    "workflow", "task", "agent", "type", "enum", "fn", "trait", "impl", "rule", "tools", "api",
-    "db", "handlers", "signal", "policy", "team", "test", "eval", "use", "import", "public",
-    "private", "let", "skill", "rubric", "lessons", "tenant", "quota", "zone", "sandbox",
-    "package", "lock", "shift",
+const TOP: [&str; 50] = [
+    "tls",
+    "workflow",
+    "task",
+    "agent",
+    "type",
+    "enum",
+    "fn",
+    "trait",
+    "impl",
+    "rule",
+    "tools",
+    "api",
+    "db",
+    "handlers",
+    "signal",
+    "policy",
+    "team",
+    "test",
+    "eval",
+    "use",
+    "import",
+    "public",
+    "private",
+    "let",
+    "skill",
+    "rubric",
+    "lessons",
+    "tenant",
+    "quota",
+    "zone",
+    "sandbox",
+    "package",
+    "lock",
+    "shift",
+    "trial",
+    "webhook",
+    "failures",
+    "oauth",
+    "basic",
+    "digest",
+    "aws",
+    "oci",
+    "program",
+    "queue",
+    "notes",
+    "memory",
+    "knowledge",
+    "session",
+    "main",
+    "around",
 ];
 
 /// The words that begin a line of a workflow.
-const STEPS: [&str; 33] = [
-    "task", "workflow", "run", "spawn", "call", "let", "await", "say", "wait", "fail", "emit",
-    "post", "start", "ask", "for", "if", "match", "repeat", "ensure", "return", "yield", "agent",
-    "agents", "access", "budget", "schedule", "expose", "before", "after", "on", "break",
-    "continue", "hold",
+const STEPS: [&str; 51] = [
+    "undo", "task", "workflow", "run", "spawn", "call", "let", "await", "say", "wait", "fail",
+    "emit", "post", "start", "ask", "for", "if", "match", "repeat", "ensure", "return", "yield",
+    "agent", "agents", "access", "budget", "schedule", "expose", "route", "before", "after", "on",
+    "break", "continue", "hold", "race", "listen", "stages", "calls", "stop", "try", "together",
+    "note", "add", "close", "version", "tags", "metadata", "connect", "around", "with",
 ];
 
 /// The words that begin a line of a test.
-const TESTS: [&str; 11] = [
-    "run", "given", "tool", "task", "judge", "trusted", "answer", "later", "cancel", "expect",
-    "tenant",
+const TESTS: [&str; 16] = [
+    "run", "fork", "given", "tool", "task", "judge", "trusted", "answer", "later", "cancel",
+    "expect", "tenant", "trial", "webhook", "events", "connect",
 ];
 
 /// What an agent is given.
-const AGENT: [&str; 35] = [
+const AGENT: [&str; 54] = [
+    "can",
     "provider",
     "model",
     "does",
@@ -80,11 +128,21 @@ const AGENT: [&str; 35] = [
     "serve",
     "url",
     "key",
+    "oauth",
+    "basic",
+    "digest",
+    "aws",
+    "oci",
     "system",
     "thinking",
     "tool_calls",
+    "interface",
     "tools",
+    "knows",
     "context",
+    "long_messages",
+    "long_answers",
+    "long_conversation",
     "port",
     "max_tokens",
     "max_turns",
@@ -92,26 +150,40 @@ const AGENT: [&str; 35] = [
     "top_p",
     "stop",
     "seed",
+    "parameters",
+    "metadata",
     "rules",
     "ensure",
     "forbid",
     "persona",
     "timeout",
+    "quiet",
+    "poll",
+    "concurrent",
+    "rest",
     "price",
     "choices",
     "on",
     "quarantined",
+    "record",
+    "headers",
     "spotlight",
 ];
 
 /// What a task is given.
-const TASK: [&str; 17] = [
+const TASK: [&str; 28] = [
     "label",
     "by",
     "system",
     "goal",
+    "history",
+    "without",
     "tools",
     "requires",
+    "questions",
+    "conversation",
+    "handoffs",
+    "speakers",
     "reads",
     "learns",
     "autonomy",
@@ -119,15 +191,20 @@ const TASK: [&str; 17] = [
     "example",
     "empty",
     "unchecked",
+    "trace",
     "best",
     "ensure",
     "should",
+    "within",
+    "quiet",
+    "reuse",
+    "metadata",
     "on",
 ];
 
 /// What is said of a failure, and around a step.
-const HOOK: [&str; 8] = [
-    "retry", "then", "notify", "ask", "escalate", "abort", "call", "log",
+const HOOK: [&str; 11] = [
+    "retry", "backoff", "wait", "then", "notify", "ask", "escalate", "abort", "skip", "call", "log",
 ];
 
 /// The words a value may begin with.
@@ -136,9 +213,9 @@ const VALUES: [&str; 9] = [
 ];
 
 /// The types the language has of its own.
-const TYPES: [&str; 13] = [
-    "Text", "Int", "Bool", "Url", "Audio", "Image", "Video", "Document", "Model3D", "File", "List",
-    "Approval", "Agent",
+const TYPES: [&str; 19] = [
+    "Text", "Int", "Number", "Bool", "Money", "Duration", "Url", "Json", "Audio", "Image", "Video",
+    "Document", "Model3D", "File", "List", "Map", "Approval", "Agent", "Secret",
 ];
 
 /// A bracket that is open where the editor stands.
@@ -369,7 +446,7 @@ fn plain(t: &Type) -> &Type {
 /// What reading `.name` of a value of a type gives, when that can be told
 /// without the compiler.
 fn read_of(f: &ast::File, t: &Type, name: &str) -> Option<Type> {
-    let t = plain(t);
+    let t = f.solid(plain(t));
     if let Type::Named(n) = t {
         if let Some(d) = f.type_decl(n) {
             if let Some((_, ty)) = d.fields.iter().find(|(field, _)| field == name) {
@@ -381,7 +458,9 @@ fn read_of(f: &ast::File, t: &Type, name: &str) -> Option<Type> {
         ("exists", _) => Some(Type::Bool),
         ("len" | "words" | "int", _) => Some(Type::Int),
         ("lower" | "upper" | "trim" | "host" | "is", _) => Some(Type::Text),
-        ("lines" | "paragraphs" | "headings", _) => Some(Type::List(Box::new(Type::Text))),
+        ("lines" | "paragraphs" | "sentences" | "headings", _) => {
+            Some(Type::List(Box::new(Type::Text)))
+        }
         ("reverse" | "unique" | "sort", Type::List(_)) => Some(t.clone()),
         ("first" | "last", Type::List(inner)) => Some((**inner).clone()),
         (n, Type::Tuple(parts)) => n.parse::<usize>().ok().and_then(|i| parts.get(i)).cloned(),
@@ -486,6 +565,7 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
                 ("trim", "Text"),
                 ("lines", "List<Text>"),
                 ("paragraphs", "List<Text>"),
+                ("sentences", "List<Text>"),
                 ("headings", "List<Text>"),
                 ("host", "Text"),
                 ("int", "Int"),
@@ -516,6 +596,10 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
                 methods_of(f, &d.name, out);
             }
             Some(d) if !d.choices.is_empty() => text(out),
+            Some(d) if d.held.is.is_some() => {
+                members(f, f.under(t), out);
+                methods_of(f, &d.name, out);
+            }
             Some(d) => {
                 for (name, ty) in &d.fields {
                     out.add(name, FIELD, &type_name(ty));
@@ -546,8 +630,8 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
                 ("unique", "the list"),
                 ("sort", "the list"),
             ];
-            if **inner == Type::Int {
-                fields.push(("sum", "Int"));
+            if matches!(f.under(inner), Type::Int | Type::Number) {
+                fields.push(("sum", item.as_str()));
             }
             own(
                 out,
@@ -584,6 +668,15 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
         Type::Tuple(parts) => {
             for (i, p) in parts.iter().enumerate() {
                 out.add(&i.to_string(), FIELD, &type_name(p));
+            }
+        }
+        Type::Json => {
+            for (name, gives, _) in crate::json::METHODS {
+                let kind = match crate::json::BARE.contains(&name) {
+                    true => FIELD,
+                    false => METHOD,
+                };
+                out.add(name, kind, gives);
             }
         }
         Type::Map(inner) => {
@@ -687,8 +780,15 @@ fn tools(f: &ast::File, sets: bool, out: &mut Out) {
         if sets && !e.builtin && !e.workflows {
             out.add(&e.name, MODULE, "tools");
         }
-        for t in &e.names {
+        for t in e.names.iter().filter(|n| *n != ast::EVERY) {
             out.add(t, FUNCTION, &format!("tool of {}", e.name));
+        }
+        if e.all {
+            out.add(
+                &format!("{}.*", e.name),
+                FUNCTION,
+                "every tool its server lists",
+            );
         }
     }
 }
@@ -723,7 +823,8 @@ fn values(f: &ast::File, out: &mut Out) {
         );
         out.add(&d.name, FUNCTION, &detail);
     }
-    for d in &f.rules {
+    let inner = f.inner_rules();
+    for d in (f.rules.iter()).filter(|d| !inner.contains(d.name.as_str())) {
         out.add(&d.name, FUNCTION, "rule");
     }
     for t in &f.types {
@@ -859,6 +960,7 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
                     | "db"
                     | "handlers"
                     | "task"
+                    | "call"
                     | "access"
                     | "on"
                     | "before"
@@ -1261,11 +1363,63 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
                 return out.0;
             }
             (_, "tools") => {
-                out.words(&["url", "key", "use", "reads", "untrusted", "tool", "timeout"]);
+                out.words(&[
+                    "url",
+                    "command",
+                    "args",
+                    "env",
+                    "client",
+                    "protocol",
+                    "key",
+                    "oauth",
+                    "basic",
+                    "digest",
+                    "aws",
+                    "oci",
+                    "use",
+                    "reads",
+                    "untrusted",
+                    "tool",
+                    "timeout",
+                    "quiet",
+                    "rest",
+                    "hosts",
+                ]);
                 return out.0;
             }
             (_, "api" | "handlers") => {
-                out.words(&["url", "key", "tool", "header", "timeout"]);
+                out.words(&[
+                    "url",
+                    "hosts",
+                    "openapi",
+                    "proto",
+                    "a2a",
+                    "call_back",
+                    "key",
+                    "oauth",
+                    "basic",
+                    "digest",
+                    "aws",
+                    "oci",
+                    "tool",
+                    "header",
+                    "query",
+                    "cookie",
+                    "headers",
+                    "timeout",
+                    "quiet",
+                    "poll",
+                    "tries",
+                    "rest",
+                ]);
+                return out.0;
+            }
+            (_, "oauth") => {
+                out.words(&crate::oauth::HOLDS);
+                return out.0;
+            }
+            (_, "aws" | "oci") => {
+                out.words(&crate::clouds::words(place));
                 return out.0;
             }
             (_, "db") => {
@@ -1275,6 +1429,10 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
             (_, "access") => return vec![],
             (_, "on" | "before" | "after") => {
                 out.words(&HOOK);
+                return out.0;
+            }
+            (_, "call" | "calls") => {
+                out.words(&["within", "quiet", "on"]);
                 return out.0;
             }
             (_, "task") => out.words(&TASK),

@@ -1,0 +1,91 @@
+// Handling SRS, restart: the work is under way, what was done of it is dropped, and the same one begins again.
+use roles { owner, clerk }
+
+agent writer { provider: openai  url: "http://127.0.0.1:21206/v1"  key: STANDIN_KEY  model: "m" }
+
+type News { order: Text, what: Text }
+signal news: News
+
+// A person's: `restart`, a step.
+workflow refund(order: Text) -> Text {
+  race {
+    ask clerk -> word: Text { label: "What does the customer say?"  show: order }
+    return "{word}, says {work(word).who}"
+  } or {
+    repeat up to 50 until n.what == "withdrawn" {
+      wait for signal news where n.order == order -> n
+      if n.what == "photo" { restart word "there is a photo now" -> moved  say "restarted: {moved}" }
+    }
+    return "withdrawn"
+  }
+}
+
+// An item of a queue.
+type Job { id: Text, what: Text }
+queue jobs: Job by id for clerk
+workflow file(id: Text) -> Text { add jobs Job { id: id, what: "mend" }  return id }
+workflow again(id: Text) -> Text {
+  restart jobs Job { id: id, what: "mend" } "the wrong part came" -> moved
+  return "{moved}"
+}
+
+// An agent's, when it failed: `retry`, a new conversation with the same agent.
+workflow line(topic: Text) -> Text {
+  agent: writer
+  on fail { retry 2  notify owner "no line"  abort }
+  task write -> text: Text { goal: "A line on {topic}"  ensure text.words <= 5 }
+  return text
+}
+
+// An agent's, while it is at work, for a reason from outside: no step for it, a race in a loop.
+workflow report(topic: Text) -> Text {
+  agent: writer
+  on fail { notify owner "no report"  abort }
+  whole = repeat up to 5 until got != "" {
+    let got = race {
+      task compose -> text: Text { goal: "Report on {topic}"  ensure text.words >= 1 }
+      yield text
+    } or {
+      wait for signal news where n.order == topic -> n
+      yield ""
+    }
+    yield got
+  }
+  return whole
+}
+
+test "SRS: ana is at it, and begins again from nothing" {
+  run refund(order: "A-1") as owner
+  answer word with begin as clerk who ana
+  answer word with draft "it was bro" as clerk who ana
+  signal news(News { order: "A-1", what: "photo" })
+  answer word with provide "x" as clerk who bo refused "ana has this question in hand"
+  answer word with provide "it is a scratch" as clerk who ana
+  expect said "restarted: true"
+  expect result == "it is a scratch, says ana"
+}
+test "SRS: an item of a queue" {
+  run file(id: "J1") as owner
+  take jobs "J1" as clerk who ana
+  run again(id: "J1") as owner
+  expect result == "true"
+  close jobs "J1" done as clerk who ana
+  expect jobs.first.state == "done"
+}
+test "SRS: an agent tries again when it failed" {
+  run line(topic: "tea") as owner
+  task write returns "this line is a great deal too long" then returns "Tea is a leaf"
+  expect asked writer 2 times
+  expect result == "Tea is a leaf"
+}
+test "SRS: an agent at work, begun again for a reason from outside" {
+  run report(topic: "tea") as owner
+  task compose takes 10m returns "All of it"
+  later 5m
+  signal news(News { order: "tea", what: "new" })
+  later 9m
+  expect waiting
+  later 1m
+  expect result == "All of it"
+  expect asked writer 2 times
+}

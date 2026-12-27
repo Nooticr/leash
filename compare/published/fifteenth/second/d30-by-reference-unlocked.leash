@@ -1,0 +1,44 @@
+// WDP30: finalise_interviewees hands on only WHERE the shortlist is (its key); later tasks read and change it there, with no lock.
+use roles { hr }
+
+type Shortlist { post: Text, names: List<Text> }
+memory shortlists: Shortlist by post
+
+workflow finalise(post: Text, names: List<Text>) -> Text {
+  remember shortlists(post) { names: names }
+  return post                                   // the location, not the names
+}
+
+workflow add_late(list: Text, who: Text) -> Int {
+  remember shortlists(list) { names: shortlists.names + [who] }
+  recall shortlists(list) -> now
+  return now?.names?.len ?? 0
+}
+
+workflow hire(post: Text, names: List<Text>) -> Text {
+  run finalise(post: post, names: names) -> list
+  parallel {
+    ask hr -> room: Text { label: "Book a room" }
+  } and {
+    ask hr -> late: Text { label: "Somebody late?" }
+    run add_late(list: list, who: late) -> _
+  }
+  recall shortlists(list) -> on_it
+  return "{room}: {on_it?.names?.join("+") ?? "nobody"}"
+}
+
+test "what one task changes there, the next one finds there" {
+  run hire(post: "baker", names: ["Ana", "Bo"]) as hr
+  answer late with provide "Cy"
+  answer room with provide "12"
+  expect result == "12: Ana+Bo+Cy"
+}
+
+test "another case that has the key writes in the same place, meanwhile, unhindered" {
+  run hire(post: "baker", names: ["Ana"]) as hr
+  answer late with provide "Bo"
+  run add_late(list: "baker", who: "Di") as hr
+  expect result == 3
+  run add_late(list: "baker", who: "Ed") as hr
+  expect result == 4
+}

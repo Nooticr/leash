@@ -1,0 +1,75 @@
+// O8: what every task may have
+use roles { owner }
+
+agent writer { provider: remote  url: "http://127.0.0.1:22513" }
+type Order { id: Text, cents: Int, note: Text }
+type Price { cents: Int }
+fn patience() -> Int = 20        // a timeout kept once, by name
+
+api shop {
+  url: "http://127.0.0.1:22513"  tries: 1
+  tool price(id: Text) -> Json get "/price/{id}" "What it costs today."
+}
+
+workflow slow(id: Text) -> Text { wait 2h  return "slow {id}" }
+
+workflow handle(o: Order, ask_price: Bool = true) -> Text {
+  agent: writer
+  notes { last: Text = "" }                       // kept for later runs
+  // if, input.from, output.schema, output.as, timeout
+  let cents = if ask_price {
+    call price(id: o.id.trim.upper) -> raw: Json? { within: patience() * 1s  on fail { notify owner "{failure_reason}"  skip } }
+    yield raw?.at("cents")?.int ?? -1
+  } else { yield o.cents }
+  if cents < 0 { return "no price" }              // then: end
+  // input.schema (types), timeout, metadata, output.schema and more (ensure), output.as (fix)
+  task sum -> line: Text {
+    goal: "One line on {o.id} at {cents}"
+    metadata: { desk: "orders", tier: 2 }
+    within: patience() * 1s
+    fix: line.trim
+    ensure line.contains(o.id)
+    on fail { retry 0  notify owner "no line"  abort }
+  }
+  note last = line                                // export
+  // a timeout around any other step: a race
+  how = race { run slow(o.id) -> s  yield s } or { wait patience() * 1m  yield "left" }
+  // then: <the name of a task>, earlier or later: a state kept by hand
+  walked = repeat up to 10 until state == "end" {
+    let at = previous(state) ?? "pack"
+    let state = match at {
+      "pack" => { say "packed"  yield if cents > 500 { "check" } else { "send" } }
+      "check" => { say "checked"  yield "send" }
+      _ => { say "sent"  yield "end" }
+    }
+    yield state
+  }
+  return "{line}; {how}; {last}"
+}
+
+test "all of it" {
+  run handle(o: { id: "a7", cents: 1, note: "" }) as owner
+  tool price when id == "A7" returns { cents: 900 }
+  task sum returns "  a7 costs 900  "
+  later 20m
+  expect said "checked"
+  expect result == "a7 costs 900; left; a7 costs 900"
+}
+test "the condition does not hold: the step is not played" {
+  run handle(o: { id: "a7", cents: 3, note: "" }, ask_price: false) as owner
+  task sum returns "a7 costs 3"
+  later 20m
+  expect !called price
+  expect !said "checked"
+}
+test "the price is too slow: the timeout, and the end" {
+  run handle(o: { id: "a7", cents: 3, note: "" }) as owner
+  tool price takes 1m returns { cents: 900 }
+  later 1m
+  expect result == "no price"
+}
+test "a result that is not of the schema" {
+  run handle(o: { id: "a7", cents: 3, note: "" }, ask_price: false) as owner
+  task sum returns "nothing to say"
+  expect failed
+}

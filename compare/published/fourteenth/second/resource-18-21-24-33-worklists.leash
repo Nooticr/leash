@@ -1,0 +1,54 @@
+use roles { owner, clerk, pilot }
+
+type Item { id: Text, what: Text }
+queue planning: Item by id for clerk
+queue flights: Item by id for pilot
+
+workflow town(items: List<Text>) -> Text {
+  for i in items {
+    if i.starts_with("!") { add planning Item { id: i, what: "x" } priority urgent }
+    else if i.starts_with("~") { add planning Item { id: i, what: "x" } due in 1d }
+    else { add planning Item { id: i, what: "x" } }
+  }
+  return "in"
+}
+
+// 18: the flight is put to the pilots two weeks before it can be flown.
+workflow flight(id: Text) -> Text {
+  defer flights Item { id: id, what: "Captain BA12" } for 14d
+  return "advertised"
+}
+
+// 21: a question is taken in hand, and answered later.
+workflow question(id: Text) -> Text {
+  ask clerk -> said: Text { label: "Town planning"  show: id }
+  return "{work(said).who}: {said}"
+}
+
+// 33: a piece of work that may be left out.
+workflow pitch() -> Text {
+  ask clerk("cur") -> rolled: Text? { label: "Roll the pitch"  timeout 9d then abort }
+  ask clerk("cur") -> marked: Text { label: "Mark the pitch" }
+  return "{rolled ?? "not rolled"}, {marked}"
+}
+
+test "21: taken by one, begun later, and nobody else may" {
+  run question(id: "a") as owner
+  answer said with claim as clerk who ana
+  answer said with provide "no" as clerk who bo refused "in hand"
+  later 3d
+  answer said with provide "yes" as clerk who ana
+  expect result == "ana: yes"
+}
+test "33: skipped, and the next goes on" {
+  run pitch() as owner
+  answer rolled with claim as clerk who cur
+  answer rolled with reject as clerk who cur
+  answer marked with provide "marked" as clerk who cur
+  expect result == "not rolled, marked"
+}
+test "18: can a pilot take it before its day?" {
+  run flight(id: "BA12") as owner
+  take flights "BA12" as pilot who kim
+  expect flights.first.state == "taken"
+}

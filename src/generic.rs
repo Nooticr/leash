@@ -59,7 +59,7 @@ pub fn language_method(name: &str) -> bool {
     OWN_METHODS.contains(&name)
         || LAMBDA_METHODS.contains(&name)
         || crate::members::FIELDS.contains(&name)
-        || crate::members::known(name)
+        || crate::members::reserved(name)
         || name == "zip"
 }
 
@@ -98,6 +98,13 @@ pub fn made(base: &TypeDecl, name: &str, args: &[Type], applied: &mut Applied) -
         .zip(args.iter().cloned())
         .collect();
     TypeDecl {
+        held: Held {
+            defaults: base.held.defaults.clone(),
+            usual: base.held.usual.clone(),
+            ..Held::default()
+        },
+        guards: vec![],
+        from: None,
         name: name.to_string(),
         params: vec![],
         origin: Some((base.name.clone(), args.to_vec())),
@@ -274,6 +281,10 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
                 | "Int"
                 | "Bool"
                 | "Url"
+                | "Number"
+                | "Money"
+                | "Duration"
+                | "Json"
                 | "Audio"
                 | "Image"
                 | "Video"
@@ -299,7 +310,9 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
             }
         }
         for m in &i.methods {
-            if language_method(m) {
+            let of_money = i.of == "Money" && !declared && crate::members::of_money(m);
+            let of_time = i.of == "Duration" && !declared && crate::members::of_time(m);
+            if language_method(m) || of_money || of_time {
                 errs.push(format!(
                     "line {}: `.{m}(...)` is the language's own: give the method another name",
                     i.line
@@ -501,35 +514,61 @@ pub fn each_expr(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
         }
     }
     for t in &mut file.tests {
-        for (_, value) in &mut t.args {
-            go(value, f);
-        }
-        for s in &mut t.steps {
-            match s {
-                TestStep::Given(_, e)
-                | TestStep::Tool(_, e, _)
-                | TestStep::Answer(_, _, Some(e)) => go(e, f),
-                TestStep::GivenKept(_, k, e) => {
-                    go(k, f);
+        t.plays_mut(&mut |t| {
+            for (_, value) in &mut t.args {
+                go(value, f);
+            }
+            for s in &mut t.steps {
+                if let TestStep::Tool(_, _, Some(e))
+                | TestStep::Task(_, _, Some(e))
+                | TestStep::Answer(_, _, _, Some(e), _) = s
+                {
                     go(e, f);
                 }
-                TestStep::Task(_, attempts, _) => {
-                    for a in attempts {
-                        for (_, args) in &mut a.calls {
-                            for (_, e) in args {
-                                go(e, f);
-                            }
+                match s {
+                    TestStep::Given(_, e) | TestStep::Answer(_, _, Some(e), ..) => go(e, f),
+                    TestStep::Fork(fork) => fork.set.iter_mut().for_each(|(_, e)| go(e, f)),
+                    TestStep::Tool(_, says, _) => {
+                        for s in says {
+                            go(s.expr_mut(), f);
                         }
-                        if let Some(e) = &mut a.returns {
+                    }
+                    TestStep::Sends(_, says, _) => {
+                        says.iter_mut().flatten().for_each(|e| go(e, f));
+                    }
+                    TestStep::GivenKept(_, k, e) => {
+                        go(k, f);
+                        go(e, f);
+                    }
+                    TestStep::GivenRun(g) => {
+                        go(&mut g.which, f);
+                        for e in g.shows.iter_mut().chain(&mut g.returns).chain(&mut g.why) {
                             go(e, f);
                         }
                     }
+                    TestStep::Task(_, attempts, _) => {
+                        for a in attempts {
+                            for (_, args) in &mut a.calls {
+                                for (_, e) in args {
+                                    go(e, f);
+                                }
+                            }
+                            for e in a.values_mut() {
+                                go(e, f);
+                            }
+                        }
+                    }
+                    TestStep::Expect(Expectation::Expr(e, _), _)
+                    | TestStep::Expect(Expectation::Snapshot { of: e, .. }, _) => go(e, f),
+                    TestStep::Expect(other, _) => {
+                        for (_, e) in other.seen_mut().iter_mut().flat_map(|c| &mut c.args) {
+                            go(e, f);
+                        }
+                    }
+                    _ => {}
                 }
-                TestStep::Expect(Expectation::Expr(e, _), _)
-                | TestStep::Expect(Expectation::Snapshot { of: e, .. }, _) => go(e, f),
-                _ => {}
             }
-        }
+        });
     }
     for a in &mut file.agents {
         for d in a.params.iter_mut().filter_map(|p| p.default.as_mut()) {
@@ -546,6 +585,20 @@ pub fn each_expr(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
     for r in &mut file.rules {
         go(&mut r.body, f);
     }
+    for s in file.events.iter_mut().flat_map(|d| &mut d.sends) {
+        for e in s.to.iter_mut().chain(s.headers.iter_mut().map(|(_, e)| e)) {
+            go(e, f);
+        }
+    }
+    for l in file.webhooks.iter_mut().flat_map(|h| &mut h.lines) {
+        for e in l.said.iter_mut().flat_map(|s| s.exprs_mut()) {
+            go(e, f);
+        }
+        if let Some((cond, _)) = &mut l.cond {
+            go(cond, f);
+        }
+        go(&mut l.value, f);
+    }
     for d in &mut file.fns {
         fn_exprs(d, f);
     }
@@ -559,6 +612,69 @@ pub fn each_expr(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
             }
         }
         body(&mut w.body, f);
+    }
+}
+
+/// The expressions `each_expr` leaves out, since no method of the program is
+/// called in them: those of the policy, of the team's targets, of what a note
+/// is before it is written, of an agent's own words, of evals.
+fn each_other(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
+    let mut all: Vec<&mut Expr> = vec![];
+    let gates = file.policy_gates.iter_mut().chain(
+        file.agent_policies
+            .iter_mut()
+            .flat_map(|p| p.gates.iter_mut().map(|(gate, _)| gate)),
+    );
+    all.extend(gates.filter_map(|h| match h {
+        Hook::Gate(_, e, _) => Some(e),
+        _ => None,
+    }));
+    for r in &mut file.autonomy_rules {
+        let arms = r.arms.iter_mut().filter_map(|a| a.when.as_mut());
+        let bounds = r.bounds.iter_mut().filter_map(|b| b.when.as_mut());
+        all.extend(arms.chain(bounds).map(|w| &mut w.0));
+    }
+    if let Some(team) = &mut file.team {
+        all.extend(team.targets.iter_mut().map(|t| &mut t.0));
+    }
+    for set in &mut file.shared_notes {
+        all.extend(set.notes.iter_mut().map(|n| &mut n.default));
+    }
+    for a in &mut file.agents {
+        let own = a.system_parts.iter_mut().flatten();
+        let house = a.house.persona.iter_mut().flat_map(|p| p.parts.iter_mut());
+        all.extend(own.chain(house).filter_map(|p| match p {
+            Part::Expr(e) => Some(e),
+            Part::Lit(_) => None,
+        }));
+    }
+    for w in &mut file.workflows {
+        all.extend(w.body.notes.iter_mut().map(|n| &mut n.default));
+        all.extend(w.body.schedules.iter_mut().filter_map(|s| s.cond.as_mut()));
+    }
+    for ev in &mut file.evals {
+        all.extend(ev.args.iter_mut().map(|(_, e)| e));
+        all.extend(ev.answers.iter_mut().filter_map(|(_, _, e)| e.as_mut()));
+        match &mut ev.cases {
+            EvalCases::List(e) => all.push(e),
+            EvalCases::Run(m) => all.extend(m.args.iter_mut().map(|(_, e)| e)),
+            EvalCases::File(_) => {}
+        }
+        let given = ev.measures.iter_mut().flat_map(|m| &mut m.args);
+        all.extend(given.map(|(_, e)| e));
+        for s in &mut ev.scores {
+            all.push(&mut s.cond);
+            all.extend(&mut s.because);
+        }
+    }
+    fn go(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+        for (inner, _) in e.inner_mut() {
+            go(inner, f);
+        }
+        f(e);
+    }
+    for e in all {
+        go(e, f);
     }
 }
 
@@ -678,18 +794,63 @@ pub struct Settled {
     /// `m.len()`), by the place of the expression: each is written again
     /// as a call no record field can be (`crate::maps::MARK`).
     pub maps: HashSet<usize>,
+    /// The same for what is asked of a `Json` (`crate::json::MARK`).
+    pub json: HashSet<usize>,
+    /// Where a division, or the mean of a list, is one of `Number`s, by the
+    /// place of the expression: 3 is held as a whole number is, and only its
+    /// type says that a half of it is 1.5.
+    pub numbers: HashSet<usize>,
+    /// Where an operator stands between two durations, by the place of the
+    /// expression: they are held as texts, and only their type says so.
+    pub spans: HashSet<usize>,
+    /// The defaults a record written with no type (`{ name: "x" }`) is given
+    /// by the type it is written for, by the place of the expression.
+    pub fills: std::collections::HashMap<usize, Vec<(String, serde_json::Value)>>,
     /// For each task (`name@line`), the names its `reads:` lists whose
     /// values are files (`Image`, `Audio`, `Video`, `Document`, `Model3D`,
-    /// `File`, or a list of them): what its model is shown.
-    pub files_read: std::collections::HashMap<String, Vec<String>>,
+    /// `File`) or hold some, and the type of each: what its model is shown.
+    pub files_read: std::collections::HashMap<String, Vec<(String, Type)>>,
+    /// The type of what each `let` of a workflow gives (`name@line`).
+    pub lets: std::collections::HashMap<String, Type>,
+    /// The agents that a step names outright (`agent: writer`, `by: senior`),
+    /// and those an expression makes a value of, to be chosen among.
+    pub agents_named: HashSet<String>,
+    pub agents_held: HashSet<String>,
 }
 
 /// Puts in place what the types pass settled. After it, a method call is
 /// a call of an `fn`, and nothing is left numbered.
-pub fn settle(file: &mut File, mut settled: Settled) {
+///
+/// What the types pass saw and this does not reach would be worked out as if
+/// it had no type, and a division cut to a whole number: such a program is
+/// refused.
+pub fn settle(file: &mut File, mut settled: Settled) -> Vec<String> {
     file.files_read = std::mem::take(&mut settled.files_read);
+    file.lets = std::mem::take(&mut settled.lets);
+    let held = std::mem::take(&mut settled.agents_held);
+    file.agents_chosen = held
+        .into_iter()
+        .filter(|a| !settled.agents_named.contains(a))
+        .collect();
     let maps = std::mem::take(&mut settled.maps);
+    let numbers = std::mem::take(&mut settled.numbers);
+    let json = std::mem::take(&mut settled.json);
+    let spans = std::mem::take(&mut settled.spans);
+    let fills = std::mem::take(&mut settled.fills);
+    let mut reached: HashSet<usize> = HashSet::new();
     let place = |e: &mut Expr| {
+        reached.insert(e as *const Expr as usize);
+        if let (Some(more), Expr::Struct(_, items)) =
+            (fills.get(&(e as *const Expr as usize)), &mut *e)
+        {
+            let more = more.iter();
+            let more = more.map(|(f, v)| StructItem::Field(f.clone(), Expr::Lit(v.clone())));
+            // What another record brings stands before them.
+            match items.iter().any(|i| matches!(i, StructItem::Spread(_))) {
+                true => drop(items.splice(0..0, more)),
+                false => items.extend(more),
+            }
+        }
         if maps.contains(&(e as *const Expr as usize)) {
             // A program's method of the same name was numbered: as written.
             unmark(e);
@@ -700,6 +861,42 @@ pub fn settle(file: &mut File, mut settled: Settled) {
                 }
                 other => other,
             };
+            return;
+        }
+        if json.contains(&(e as *const Expr as usize)) {
+            unmark(e);
+            match e {
+                Expr::Call(_, name, _) => *name = format!("{}{name}", crate::json::MARK),
+                Expr::Field(of, name) => {
+                    let of = std::mem::replace(of, Box::new(Expr::Lit(serde_json::Value::Null)));
+                    *e = Expr::Call(of, format!("{}{name}", crate::json::MARK), vec![]);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if spans.contains(&(e as *const Expr as usize)) {
+            unmark(e);
+            match e {
+                Expr::Binary(_, op, _) => *op = crate::span::marked(op),
+                Expr::Call(_, name, _) => *name = format!("{}{name}", crate::span::MARK),
+                Expr::Field(of, name) => {
+                    let of = std::mem::replace(of, Box::new(Expr::Lit(serde_json::Value::Null)));
+                    *e = Expr::Call(of, format!("{}{name}", crate::span::MARK), vec![]);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if numbers.contains(&(e as *const Expr as usize)) {
+            unmark(e);
+            if let Expr::Binary(_, op, _) = e {
+                *op = crate::expr::as_numbers(op);
+            }
+            if let Expr::Field(of, name) | Expr::Call(of, name, _) = e {
+                let of = std::mem::replace(of, Box::new(Expr::Lit(serde_json::Value::Null)));
+                *e = Expr::Call(of, crate::members::of_numbers(name).into(), vec![]);
+            }
             return;
         }
         if let Expr::Agent(r) = e {
@@ -715,5 +912,16 @@ pub fn settle(file: &mut File, mut settled: Settled) {
         fn_exprs(d, &mut place);
     }
     each_expr(file, &mut place);
+    each_other(file, &mut place);
+    let all = [&maps, &numbers, &json, &spans];
+    let all = all.into_iter().flatten().chain(fills.keys());
+    let left = all.filter(|n| !reached.contains(n));
+    let left = left.count();
     file.fns.extend(settled.fns.into_iter().map(|d| *d));
+    match left {
+        0 => vec![],
+        n => vec![format!(
+            "{n} of its values stand where Leash does not work out their type: this is a fault of Leash's own, and the program is not run rather than worked out wrongly"
+        )],
+    }
 }

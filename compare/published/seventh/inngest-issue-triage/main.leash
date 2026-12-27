@@ -1,0 +1,127 @@
+// An agent that labels every reported issue and links duplicates.
+use roles { owner, app }
+
+/// A bug somebody reported, as the webhook route or the form sends it.
+type Bug { issue: Int, title: Text untrusted, body: Text untrusted }
+signal bug_reported: Bug
+
+agent claude {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+  system:   "Find similar issues, label this one, comment once. Link duplicates."
+  on fail transient { retry 3 backoff 2s }
+  on fail { retry 1  notify owner "An issue was not triaged: {failure_reason}"  abort }
+}
+
+type Label = "bug" | "feature" | "question" | "duplicate"
+type Similar { number: Int, title: Text }
+type Found { items: List<Similar> }
+type Labeled { labeled: List<Label> }
+type Commented { commented: Bool }
+
+api github {
+  url: "https://api.github.com"
+  key: GITHUB_TOKEN
+  tool search_issues(query: Text) -> Found  get "/search/issues?q=repo:acme/app is:issue is:open {query}&per_page=5"  "Search issues"
+  tool add_labels(number: Int, labels: List<Label>) -> Json once  post "/repos/acme/app/issues/{number}/labels"  "Add labels to an issue"
+  tool add_comment(number: Int, body: Text) -> Json once  post "/repos/acme/app/issues/{number}/comments"  "Add a comment to an issue"
+    require !body.matches(r"(ghp_|github_pat_|sk-|AKIA|xox[bp]-)[A-Za-z0-9_-]{8,}") else "no text that looks like a secret"
+}
+
+// The three tools the model sees. Each is one GitHub call, and answers what the page's tool answers.
+
+/// Search open issues for similar reports
+workflow findSimilar(query: Text) -> List<Similar> {
+  call search_issues(query: query) -> found: Found
+  return found.items
+}
+
+/// Label the issue
+workflow label(number: Int, labels: List<Label>) -> Labeled {
+  call add_labels(number: number, labels: labels) -> done: Json
+  return Labeled { labeled: labels }
+}
+
+/// Comment on the issue
+workflow comment(number: Int, body: Text) -> Commented {
+  call add_comment(number: number, body: body) -> done: Json
+  return Commented { commented: true }
+}
+
+// each issue is its own thread
+session thread by issue { window 20 turns  keep 365d }
+
+workflow triage(bug: Bug) -> Text {
+  on signal bug_reported as app
+  one per bug.issue            // two reports of one issue are taken one after the other
+  agent: claude
+  let said_by_reporter = "Issue #{bug.issue}: {bug.title}\n\n{bug.body}".vouch("as on the page, whoever reports may have issues labelled and commented on, with no person asked")
+  task answer -> said: Text {
+    history: thread
+    reads:     [thread(bug.issue).vouch("the page asks no person: whoever reports may have the issue labelled and commented on, and nothing else")]
+    prompt:    "{said_by_reporter}"
+    tools:     [findSimilar, label, comment]
+    remembers: thread(bug.issue) { user: said_by_reporter, assistant: said }
+    empty:     ok
+    ensure said.len <= 8000
+  }
+  return said
+}
+
+test "a duplicate is labelled and linked" {
+  run triage(bug: Bug { issue: 214, title: "Dev server crashes when a step returns undefined", body: "Returning undefined from step.run stops the dev server." }) as app
+  task answer calls findSimilar(query: "step returns undefined") then calls label(number: 214, labels: ["bug"]) then calls comment(number: 214, body: "Thanks. This looks like #198, which has a fix in review.") then returns "Labelled #214 and linked #198."
+  tool search_issues returns { items: [{ number: 198, title: "undefined crashes the dev server" }] }
+  tool add_labels returns [{ name: "bug" }]
+  tool add_comment returns { id: 1 }
+  expect done
+  expect called add_labels(number: 214, labels: ["bug"]) then add_comment
+}
+
+test "GitHub is down for the comment alone: the label is not sent twice" {
+  run triage(bug: Bug { issue: 214, title: "Crash", body: "It stops." }) as app
+  task answer calls label(number: 214, labels: ["bug"]) then calls comment(number: 214, body: "Thanks.") then returns "Done."
+  tool add_labels returns [{ name: "bug" }]
+  tool add_comment fails "HTTP 503: down"
+  expect called add_labels 1 time
+}
+
+test "a label the page does not know never reaches GitHub" {
+  run triage(bug: Bug { issue: 7, title: "Slow", body: "It is slow." }) as app
+  task answer calls label(number: 7, labels: ["urgent"]) then calls label(number: 7, labels: ["question"]) then returns "Labelled."
+  tool add_labels returns [{ name: "question" }]
+  expect done
+  expect called add_labels 1 time
+  expect called add_labels(labels: ["question"])
+}
+
+test "a secret is not posted" {
+  run triage(bug: Bug { issue: 7, title: "Slow", body: "It is slow." }) as app
+  task answer calls comment(number: 7, body: "Use ghp_abcdefghijklmnop1234") then calls comment(number: 7, body: "Use your token.") then returns "Commented."
+  tool add_comment returns { id: 2 }
+  expect called add_comment 1 time
+  expect called add_comment(body: "Use your token.")
+}
+
+test "a second report of one issue goes on in the same thread" {
+  tool add_labels returns [{ name: "bug" }]
+  run triage(bug: Bug { issue: 214, title: "Crash", body: "It stops." }) as app
+  task answer returns "It looks like #198."
+  run triage(bug: Bug { issue: 214, title: "Crash", body: "Still there on 2.0." }) as app
+  task answer returns "Noted."
+  expect told answer "It looks like #198."
+  expect told answer "Still there on 2.0."
+  expect thread.first.len == 2
+  run triage(bug: Bug { issue: 9, title: "Other", body: "Else." }) as app
+  task answer returns "New."
+  expect !told answer "It looks like #198."
+}
+
+test "GitHub says no" {
+  run triage(bug: Bug { issue: 214, title: "Crash", body: "It stops." }) as app
+  task answer calls label(number: 214, labels: ["bug"]) then returns "I could not label it."
+  tool add_labels fails "HTTP 403: Resource not accessible"
+  expect done
+  expect result == "I could not label it."
+}

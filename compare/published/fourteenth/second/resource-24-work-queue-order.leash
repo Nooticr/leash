@@ -1,0 +1,23 @@
+use roles { owner, clerk }
+type Item { id: Text, what: Text }
+queue planning: Item by id for clerk
+
+// A run is handed what is ready in the order the program gave: urgent, then due, then oldest.
+workflow work_off() -> Text {
+  order = for i in planning.ready { close planning i done "ok"  yield i.id }
+  return order.join(" ")
+}
+test "24: a run is given the urgent, then the due, then the oldest" {
+  run work_off() as owner
+  clock "2026-12-15T10:00:00Z"
+  given queue planning has [
+    { id: "a1", what: "x" }, { id: "low", what: "x", priority: "low" }, { id: "d", what: "x", due: "2026-12-16" },
+    { id: "u", what: "x", priority: "urgent" }, { id: "a2", what: "x" },
+  ]
+  expect result == "u d a1 a2 low"
+}
+workflow bring_in() -> Text {
+  add planning Item { id: "a1", what: "x" } priority low
+  add planning Item { id: "u", what: "x" } priority urgent
+  return "in"
+}

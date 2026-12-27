@@ -1,0 +1,1 @@
+{"rules":[{"path":"/helper","replies":[{"json":{"text":"","calls":[{"id":"1","name":"rate","args":{"pair":"EURUSD"}}]}},{"json":{"text":"","calls":[{"id":"9","name":"submit","args":{"said":"done"}}]}}]}]}

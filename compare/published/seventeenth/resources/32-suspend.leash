@@ -1,0 +1,50 @@
+// Resource 32, Suspension/Resumption.
+use roles { owner, secretary }
+
+workflow board(item: Text) -> Text {
+  ask secretary -> done: Text {
+    label: "Prepare the board meeting"
+    show:  item
+    release after 2d
+    suspend up to 60d
+    timeout 10d then abort
+  }
+  return "{done}, by {work(done).who}"
+}
+
+type Job { id: Text, what: Text }
+queue jobs: Job by id for secretary at most 1 taken
+workflow file(id: Text) -> Text { add jobs Job { id: id, what: "minutes" }  return id }
+
+test "laid aside while the board is reconstituted, still hers, and taken up when she likes" {
+  run board(item: "M-1") as owner
+  answer done with begin as secretary who sue
+  answer done with draft "agenda" as secretary who sue
+  answer done with suspend as secretary who sue
+  later 30d
+  answer done with claim as secretary who tom refused "sue"
+  answer done with resume as secretary who sue
+  answer done with provide "agenda sent" as secretary who sue
+  expect result == "agenda sent, by sue"
+}
+
+test "without it the clock would have run out" {
+  run board(item: "M-1") as owner
+  answer done with begin as secretary who sue
+  later 30d
+  expect failed
+}
+
+test "an item laid aside leaves room for another" {
+  run file(id: "J1") as owner
+  run file(id: "J2") as owner
+  take jobs "J1" as secretary who sue
+  take jobs "J2" as secretary who sue refused
+  suspend jobs "J1" as secretary who sue
+  take jobs "J2" as secretary who sue
+  resume jobs "J1" as secretary who sue refused
+  close jobs "J2" done as secretary who sue
+  resume jobs "J1" as secretary who sue
+  close jobs "J1" done as secretary who sue
+  expect jobs.filter(j => j.state == "done").len == 2
+}

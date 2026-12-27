@@ -1,0 +1,24 @@
+// A catalogue of functions, kept in a repository of its own.
+use roles { owner }
+
+public type Pet { id: Int, name: Text }
+
+/// Greets somebody.
+public fn greeting(name: Text) -> Text = "Hello, {name}"
+
+/// A price with its tax.
+public workflow with_tax(cents: Int, percent: Int = 25) -> Int {
+  require percent >= 0 else "a tax is not under 0"
+  return cents + cents * percent / 100
+}
+
+api store {
+  url: "http://127.0.0.1:22201"
+  tool get_pet(id: Int) -> Pet get "/pet/{id}" "One pet."
+}
+
+/// Finds a pet, and says its name.
+public workflow pet_name(id: Int) -> Text {
+  call get_pet(id: id) -> p: Pet { on fail transient { retry 1 backoff 1s } }
+  return p.name
+}

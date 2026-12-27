@@ -1,0 +1,26 @@
+asyncapi: 3.0.0
+info: { title: Shop, version: "2" }
+servers:
+  staging:
+    host: "{where}:{port}"
+    protocol: mqtt5
+    variables:
+      where: { default: "127.0.0.1", enum: ["127.0.0.1", "mq.shop.example"] }
+      port: { default: "1883" }
+channels:
+  orders:
+    address: "r21c-orders/{city}"
+    parameters: { city: {} }
+    messages:
+      placed:
+        headers: { type: object, properties: { x-shop: { type: string } } }
+        payload: { type: object, required: [id, city], properties: { id: { type: string }, city: { type: string } } }
+  parcels:
+    address: "r21c-parcels/{number}/moved"
+    parameters: { number: {} }
+    messages:
+      moved:
+        payload: { type: object, required: [number, state], properties: { number: { type: string }, state: { type: string }, weight: { type: integer } } }
+operations:
+  placeOrder: { action: send, channel: { $ref: "#/channels/orders" } }
+  onMoved: { action: receive, channel: { $ref: "#/channels/parcels" } }

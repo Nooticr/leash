@@ -1,0 +1,122 @@
+// WCP 10 Arbitrary Cycles, 38 General Synchronizing Merge
+use roles { owner, clerk }
+
+type Place = "p3" | "p4" | "out" | "refused"
+
+// 10: figure 13, two ways in (p3, p4) and two ways out: written as a table of places
+workflow permit(from: Place) -> Text {
+  last = repeat up to 50 until next == "out" || next == "refused" {
+    let here = previous(next) ?? from
+    at = match here {
+      "p3" => {
+        ask clerk -> complete: Bool { label: "Examine the file: complete?" }
+        yield if complete { "p4" } else { "refused" }
+      }
+      "p4" => {
+        ask clerk -> agreed: Bool { label: "Inspect the site: in order?" }
+        yield if agreed { "out" } else { "p3" }
+      }
+      _ => { yield "out" }
+    }
+    let next: Place = match at { "p3" => "p3"  "p4" => "p4"  "refused" => "refused"  _ => "out" }
+    yield next
+  }
+  if last == "refused" { return "refused after examination" }
+  return "granted after inspection"
+}
+
+test "10 enter at the second place, go back to the first, leave by the second exit" {
+  run permit(from: "p4") as owner
+  answer agreed with provide false
+  answer complete with provide true
+  answer agreed with provide true
+  expect result == "granted after inspection"
+}
+
+test "10 enter at the first, leave by the first exit" {
+  run permit(from: "p3") as owner
+  answer complete with provide false
+  expect result == "refused after examination"
+}
+
+// 10 without a table: a loop with a break in the middle has two exits and one entry
+workflow permit2() -> Text {
+  way = repeat up to 50 until agreed {
+    ask clerk -> complete: Bool { label: "Examine the file: complete?" }
+    yield "refused after examination"
+    if !complete { break }
+    ask clerk -> agreed: Bool { label: "Inspect the site: in order?" }
+    yield "granted after inspection"
+  }
+  return way
+}
+
+// 38: figure 56. The lower branch may send the file back (F) to where B stands; E waits until nothing more can come
+workflow both(first: Bool, second: Bool) -> Text {
+  parallel upper if first {
+    repeat up to 20 until !again {
+      ask clerk -> b: Text { label: "B" }
+      ask clerk -> again: Bool { label: "Once more?" }
+      if again { say "F" }
+    }
+    say "D"
+  } and lower if second {
+    ask clerk -> c: Text { label: "C" }
+  } and e after upper, lower {
+    say "E"
+  }
+  return "done"
+}
+
+test "38 C is there, the loop goes round: E waits" {
+  run both(first: true, second: true) as owner
+  answer c with provide "c"
+  answer b with provide "b"
+  answer again with provide true
+  expect waiting
+  expect said "F"
+  expect !said "E"
+}
+
+test "38 the loop ends: E, once" {
+  run both(first: true, second: true) as owner
+  answer c with provide "c"
+  answer b with provide "b"
+  answer again with provide true
+  answer b with provide "b"
+  answer again with provide false
+  expect result == "done"
+  expect said "D"
+  expect event said 3 times
+}
+
+test "38 only the lower was chosen: E does not wait for the upper" {
+  run both(first: false, second: true) as owner
+  answer c with provide "c"
+  expect result == "done"
+}
+
+// 38, the second half of the definition: a branch that can never come any more is not waited for
+signal withdrawn: Text
+workflow never(id: Text) -> Text {
+  parallel upper {
+    ask clerk -> b: Text { label: "B"  show: id }
+  } and lower {
+    ask clerk -> c: Text { label: "C"  show: id }
+  } and e after upper, lower {
+    say "E"
+  } and watch while upper {
+    wait for signal withdrawn where w == id -> w
+    stop upper
+  }
+  return "done"
+}
+
+test "38 the upper is stopped after the lower has come: E goes at once" {
+  run never(id: "X") as owner
+  answer c with provide "c"
+  expect waiting
+  signal withdrawn("X")
+  expect result == "done"
+  expect said "E"
+}

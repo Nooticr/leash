@@ -240,6 +240,25 @@ check("the view's page is built from the plan's JSON, safe and offline", async (
   assert.ok(drawn.includes('class="arm s-skipped"'));
 });
 
+check("what goes on at the same time is drawn side by side, each way with its word", async () => {
+  const { graph } = vscode.extensions.getExtension("nooticr.leashlang").exports;
+  const step = (kind, name, children = [], more = {}) => ({ addr: "1", kind, name, file: "/p/main.leash", line: 1, children, ...more });
+  const wait = (note) => step("wait", "wait", [], { note });
+  const draw = (...steps) => graph.draw({ mode: "plan", workflow: step("workflow", "main", steps) });
+  const labels = (html) => [...html.matchAll(/class="arm-label"[^>]*>([^<]*)</g)].map((m) => m[1]);
+  const race = draw(step("race", "race, the first to end counts", [step("way", "way 1", [wait("1s")]), step("way", "or", [wait("2s")])]));
+  assert.deepStrictEqual(labels(race), ["way 1", "or"]);
+  assert.ok(race.includes("race, the first to end counts"), race);
+  const both = draw(step("parallel", "parallel", [step("branch", "branch 1", [wait("1s")]), step("branch", "and", [wait("2s")])]));
+  assert.deepStrictEqual(labels(both), ["branch 1", "and"]);
+  assert.deepStrictEqual(labels(draw(step("parallel", "parallel", [wait("1s"), wait("2s")]))), []);
+  const some = draw(step("for", "for r", [wait("1s")], { var: "r", parallel: 3, first: "2" }));
+  assert.ok(some.includes("for each r, 3 at a time, the first 2"), some);
+  const held = draw(step("hold", "hold desk", [wait("1s"), step("branch", "else", [wait("2s")])]));
+  assert.ok(held.includes("1s") && held.includes("2s"), "the steps under a lock are drawn");
+  assert.deepStrictEqual(labels(held), ["else"]);
+});
+
 check("Show Workflow draws the program's plan, and a click opens its line", async () => {
   await vscode.window.showTextDocument(doc);
   const ext = vscode.extensions.getExtension("nooticr.leashlang");

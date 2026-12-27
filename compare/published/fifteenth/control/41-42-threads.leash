@@ -1,0 +1,114 @@
+// WCP 41 Thread Merge, 42 Thread Split
+use roles { owner, clerk, reviewer }
+
+signal vehicle: Text
+
+// 42: the paper is confirmed; three independent reviews of it, each going on along the same branch
+workflow paper(title: Text) -> Text {
+  ask owner -> got: Text { label: "Confirm the receipt of the paper"  show: title }
+  for n in range(1, 3) parallel 3 {
+    ask reviewer -> review: Text { label: "Review the paper"  show: n }
+    ask clerk -> filed: Text { label: "File this review"  show: review }
+  }
+  return "all filed"
+}
+
+test "42 none before the receipt" {
+  run paper(title: "T") as owner
+  expect waiting
+  expect event ask.waiting in review 0 times
+}
+
+test "42 three threads, each at its own step" {
+  run paper(title: "T") as owner
+  answer got with provide "yes"
+  answer review when n == 2 with provide "good"
+  expect waiting
+  expect event ask.waiting in review 3 times
+  expect event ask.waiting in filed 1 times
+}
+
+// 41: ten registrations make a batch, once; other registrations run on
+workflow registration(first_ones: List<Text>) -> Text {
+  all = for car in first_ones and each signal vehicle parallel 100 {
+    ask clerk -> plate: Text { label: "Register the vehicle"  show: car }
+    yield plate
+  } once 10 as batch {
+    say "batch of {batch.len}"
+  }
+  return "{all.len}"
+}
+
+test "41 nine make no batch" {
+  run registration(first_ones: ["1","2","3","4","5","6","7","8","9","10","11"]) as owner
+  answer plate when car != "3" && car != "7" with provide "P"
+  expect waiting
+  expect !said "batch"
+}
+
+test "41 ten do, and the eleventh is still under way" {
+  run registration(first_ones: ["1","2","3","4","5","6","7","8","9","10","11"]) as owner
+  answer plate when car != "3" with provide "P"
+  expect waiting
+  expect said "batch of 10"
+  expect event said 1 times
+}
+
+// 41: every ten: two tens make two batches. `once` is played once only.
+workflow registration2(first_ones: List<Text>) -> Text {
+  all = for car in first_ones and each signal vehicle parallel 100 {
+    ask clerk -> plate: Text { label: "Register the vehicle"  show: car }
+    yield plate
+  } once early.len % 2 == 0 as early {
+    say "batch of {early.len}"
+  }
+  return "{all.len}"
+}
+
+test "41 once is once: four completed threads make one batch of two, not two" {
+  run registration2(first_ones: ["1","2","3","4","5"]) as owner
+  answer plate when car != "3" with provide "P"
+  expect waiting
+  expect event said 1 times
+}
+
+// 41: every two, over and over, by a signal the run says to itself: a thread that merges takes two of them
+signal registered: Text
+workflow registration3(cars: List<Text>) -> Text {
+  let me = run_id()
+  parallel threads {
+    for car in cars parallel 100 {
+      ask clerk -> plate: Text { label: "Register the vehicle"  show: car }
+      emit registered("{me} {car}")
+    }
+  } and merge {
+    for b in range(1, cars.len / 2) {
+      two = for k in range(1, 2) parallel 2 {
+        wait for signal registered where r.starts_with(me) timeout 300d -> r
+        yield r ?? ""
+      }
+      say "batch {b} of {two.len}"
+    }
+  }
+  return "over"
+}
+
+test "41 by hand: four threads, two batches" {
+  run registration3(cars: ["1","2","3","4"]) as owner
+  given me = "r"
+  answer plate with provide "P"
+  answer plate with provide "P"
+  answer plate with provide "P"
+  expect waiting
+  expect event said 1 times
+}
+test "41 by hand: the fourth makes the second" {
+  run registration3(cars: ["1","2","3","4"]) as owner
+  given me = "r"
+  answer plate with provide "P"
+  answer plate with provide "P"
+  answer plate with provide "P"
+  answer plate with provide "P"
+  expect result == "over"
+  expect event said 2 times
+}

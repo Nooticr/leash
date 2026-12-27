@@ -1,0 +1,62 @@
+// 38 Piled Execution (one task, many cases), 40/41 Configurable visibility, 43 Additional Resources.
+use roles { desk, cleaner, manager, guest, plumber }
+
+type Stay { room: Text, floor: Int }
+
+workflow room(s: Stay) -> Text {
+  access { run: [desk] }
+  ask cleaner -> clean: Text { label: "Clean this room"  show: s  begin at once }
+  ask cleaner -> checked: Bool { label: "Check the minibar"  show: s }
+  return "{s.room}: {clean} by {work(clean).who}"
+}
+
+workflow site(job: Text) -> Text {
+  access { run: [desk]  offered: [manager]  taken: [cleaner, manager] }
+  ask cleaner -> done: Text { label: "A job on the site"  show: job }
+  return done
+}
+
+workflow secret(job: Text) -> Text {
+  access { run: [desk] }
+  ask cleaner -> done: Text { label: "A job nobody else hears of"  show: job }
+  return done
+}
+
+type Fix { door: Text }
+queue fixes: Fix by door for cleaner seen by manager
+queue quiet: Fix by door for cleaner at most 1 taken
+
+workflow broken(door: Text) -> Text {
+  access { run: [desk] }
+  add fixes Fix { door: door }
+  add quiet Fix { door: door }
+  return door
+}
+
+workflow alloy(batch: Text) -> Text {
+  access { run: [desk] }
+  ask cleaner -> done: Text { label: "Prepare the alloy"  show: batch }
+  return "{done}, by {work(done).who}"
+}
+
+test "43: whoever is at it asks for a second pair of hands, who may then write on it and end it" {
+  run alloy(batch: "B-1") as desk
+  answer done with begin as cleaner who ana
+  answer done with provide "x" as cleaner who bo refused "ana"
+  answer done with share "bo" as cleaner who ana
+  answer done with draft "half" as cleaner who bo
+  answer done with provide "both of us" as cleaner who bo
+  expect result == "both of us, by bo"
+}
+
+test "42: at most one of `quiet` in hand; of `fixes`, as many as one likes" {
+  run broken(door: "a") as desk
+  take fixes "a" as cleaner who ana
+  take quiet "a" as cleaner who ana
+  run broken(door: "b") as desk
+  take fixes "b" as cleaner who ana
+  take quiet "b" as cleaner who ana refused
+  close fixes "b" done as cleaner who ana
+  close fixes "a" done as cleaner who ana
+  expect fixes.filter(f => f.state == "done").len == 2
+}

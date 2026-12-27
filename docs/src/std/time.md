@@ -4,11 +4,13 @@ A workflow deals with time in two ways. It reads and computes **dates**: an
 invoice is due thirty days after it was sent, a reply is late, a report
 covers last week. And it **waits**: three days for a customer's reply,
 forty-eight hours for an approval, an hour before trying a tool again. Leash
-keeps the two apart. A date is a value, written as a text. A duration is not
-a value at all: it is part of the steps and settings that wait.
+keeps the two apart. A date is a value, written as a text. A length of time is a
+[`Duration`](#durations): `90s`, `1h30m`, `2d`.
 
-There is no `Time`, `Date` or `Duration` type, and no clock a program can
-read in the middle of a run. This page explains why, and what to use.
+There is no `Time` or `Date` type, and an `fn` cannot read a
+clock: what it gives depends on what it is handed and on nothing else. A
+workflow reads the time as a step, which is written down. This page explains
+why, and what to use.
 
 ## Dates are texts written YYYY-MM-DD
 
@@ -92,7 +94,7 @@ main(a: Text = "2027-03-30", b: Text = "2027-04-05") {
 ```
 
 ```text
-main.leash:2:17: the left of `<` is a Text, where an Int is expected
+main.leash:2:17: `<` puts numbers and amounts in order, not texts: of two days or two moments, `a.is_before(b)` says that `b` is later; texts are put in order by `xs.sort`
 ```
 
 ### Dates that are not dates
@@ -117,9 +119,8 @@ Both are read from the first line of the run's journal, so they are the
 same every time the run is played or resumed, on whichever machine and
 whichever day. That is what makes a run replayable; it also means `today`
 does **not** move while a run waits. A run that began on Monday and waited
-three days still reads Monday's date. To work with the day a step is reached,
-start the work that needs it as a new run (with `spawn`, a `schedule`, or a
-signal) after the wait.
+three days still reads Monday's date. For the moment a step is reached, there
+is [`now()`](#the-moment-a-step-is-reached-now).
 
 `started` is not a date written `YYYY-MM-DD`: `started.to_date` is `none`.
 Use `today` for the day.
@@ -173,10 +174,36 @@ test "half past midnight in Paris is already the second" {
   reads UTC's day.
 - A test's `clock` is read in the zone too, as above.
 
-Without a `zone`, the day is UTC's, as it always was. There is still no clock
-to read in the middle of a run: a time of day that matters to a business
-(opening hours, a cut-off) is an input, a context value, or something a tool
-answers.
+Without a `zone`, the day is UTC's, as it always was.
+
+### The moment a step is reached: `now()`
+
+`started` does not move while the run goes on. `let at = now()` reads the clock
+at that step, in the same form (`"2027-01-01T23:30:00Z"`). It is a step and not
+a function: it stands alone in a `let` of a workflow, its answer is written on
+the journal, and a run played again reads the same moment. The day it falls on,
+or the hour, is asked of it: `at.day_in("Europe/Paris")`, `at.time_in("Europe/Paris")`.
+`now("ms")` reads it to the millisecond, `"2027-01-01T23:30:00.250Z"`, for what is over in less than
+a second.
+
+```leash
+use roles { owner }
+
+main(order: Text = "A-17") {
+  let asked = now()
+  ask owner -> ok: Approval { label: "Send it?"  show: order }
+  let answered = now()
+  return "{order} waited {asked.minutes_until(answered)} minutes"
+}
+
+test "a slow answer" {
+  run main() as owner
+  clock "2027-03-02T10:00:00Z"
+  later 90m
+  answer ok with approve
+  expect result == "A-17 waited 90 minutes"
+}
+```
 
 ### Moments
 
@@ -188,8 +215,16 @@ know; the methods below know the calendar and the time zones:
 |---|---|
 | `m.is_moment` | whether `m` is a moment written so |
 | `m.add_minutes(n)`, `m.add_hours(n)` | the moment `n` minutes (hours) later, in UTC |
-| `a.minutes_until(b)` | the whole minutes from `a` to `b`, below zero when `b` comes first |
+| `m.add_seconds(n)`, `m.add_ms(n)` | the same in seconds, or milliseconds |
+| `m.later_by(d)` | the moment a [duration](#durations) later, in UTC: `started.later_by(1h30m)`. Of a day, the day so many whole days later |
+| `a.time_until(b)` | the duration from `a` to `b`, two moments or two days, below zero when `b` comes first |
+| `a.minutes_until(b)`, `a.seconds_until(b)`, `a.ms_until(b)` | the whole minutes, seconds or milliseconds from `a` to `b`, below zero when `b` comes first |
+| `a.is_before(b)` | whether `a` comes first, of two moments (whatever zone each is written in) or of two dates |
 | `m.day_in(zone)`, `m.time_in(zone)` | the date, and the hour as `HH:MM`, at that moment in an IANA time zone (`"Europe/Paris"`) |
+| `m.next_at("02:00", zone)` | the next moment, after `m`, at which a clock there says so |
+| `m.next_cron("0 */2 * * *", zone)` | the next moment, after `m`, that a cron of five fields lets through, on the clocks there |
+| `t.is_cron` | whether a text is such a cron, and some day fits it: `0 0 31 2 *` is none |
+| `day.moment_at("09:00", zone)` | from a date: the moment that day at which a clock there says so |
 
 ```leash
 fn answer_by(received: Text) -> Text {
@@ -207,41 +242,147 @@ test "two working days from a Friday night in Paris" {
 }
 ```
 
+`next_at` and `moment_at` are how a run waits for an hour somebody chose, where that
+person lives ([Long lives](../ch11-06-long-lives.md)). An hour is written `HH:MM`, from
+`00:00` to `23:59`. Where the clocks go forward over the hour, the moment is the one they
+come out at; where they go back over it, it is the first of the two:
+
+```leash
+main {
+  let night = "2027-01-10T20:00:00Z"
+  say night.next_at("02:00", "Europe/Paris")
+  say "2027-07-01".moment_at("09:00", "Europe/Paris")
+  say "2027-03-28".moment_at("02:30", "Europe/Paris")    // no clock there says 02:30 that night
+}
+```
+
+```text
+2027-01-11T01:00:00Z
+2027-07-01T07:00:00Z
+2027-03-28T01:00:00Z
+```
+
 ## Durations
 
-A duration is a whole number and a unit, written together:
+A duration is a length of time, written as whole numbers and their units, the
+larger units first:
 
 | Written | Means |
 |---|---|
 | `30s` | thirty seconds |
 | `10m` | ten minutes |
-| `48h` | forty-eight hours |
+| `1h30m` | an hour and a half |
 | `3d` | three days |
+| `200ms`, `1s500ms` | a fifth of a second, a second and a half |
 
-There is no `w` for weeks or `ms` for milliseconds: a week is `7d`. A
-duration is not a value. It cannot be named with `let`, added, or passed to a
-function:
+There is no `w` for weeks: a week is `7d`. A month has no length of its own: move a
+date with `add_months`.
+
+It is a value of the type `Duration`. A workflow takes one as an input, a record
+holds one, and it is worked with like a number that has a unit:
+
+```leash
+use roles { owner }
+
+type Visit { place: Text  lasts: Duration }
+
+fn whole_day(visits: List<Visit>, travel: Duration) -> Duration {
+  visits.map(v => v.lasts).sum() + travel * visits.len
+}
+
+main(travel: Duration = 20m) {
+  let day = whole_day([
+    Visit { place: "Lyon", lasts: 1h30m },
+    Visit { place: "Vienne", lasts: 45m },
+  ], travel)
+  say "{day}, {day.in_minutes} minutes, {day.to_iso}"
+  if day > 8h { say "too long for one day" }
+  return "2027-03-08T09:00:00Z".later_by(day)
+}
+
+test "two visits, and half an hour between them" {
+  run main(travel: 30m) as owner
+  expect result == "2027-03-08T12:15:00Z"
+}
+```
+
+```bash
+$ leash run . --quiet yes travel=PT5M
+2h25m, 145 minutes, PT2H25M
+```
+
+| Written | Gives |
+|---|---|
+| `a + b`, `a - b`, `-a` | a `Duration`, below zero where it comes to that |
+| `d * n`, `n * d`, `d / n` | a `Duration`, `n` being an `Int` or a `Number`, kept to the thousandth of a second |
+| `a / b` | how many times `b` goes into `a`: a `Number` |
+| `a < b`, `a >= b`, `a == b` | by how long they are: `60s == 1m` |
+| `d.in_seconds`, `d.in_minutes`, `d.in_hours`, `d.in_days` | a `Number`: `(90s).in_minutes` is `1.5`. `d.in_ms` is an `Int` |
+| `d.in_units`, `d.to_iso` | texts: `"1h30m"`, `"PT1H30M"` |
+| `d.abs`, `a.min(b)`, `a.max(b)` | without its sign, the shorter, the longer |
+| `ds.sum`, `.average`, `.min`, `.max`, `.sort`, `.unique` | of a `List<Duration>`, by how long each is |
+| `t.to_duration` | the `Duration?` that a text writes, none where it writes no such thing |
+
+**From outside.** A caller, a file, a service or a model writes one the same way, or as ISO
+8601 does (`PT1H30M`, `P2DT12H`, `PT0.5S`); anything else is refused, and a month (`P1M`) with it.
+JSON has no durations, so there it is a text. It stays as it was written until it is worked with, so in a record
+compared whole with `==`, `"60s"` and `"1m"` are not the same.
+
+A number has no unit, and a text is no duration until it is read as one:
 
 ```leash,fails
-main {
-  let delay = 5m
-  say "{delay}"
+main(minutes: Int = 5) {
+  wait minutes
 }
 ```
 
 ```text
-main.leash:2:15: `5m` is a time, and no value: it stands where a step or a setting waits, `wait 5m`
+main.leash:2:3: how long it waits is an Int, and lacks a unit: `minutes * 1s` is that many seconds (or `* 1m`, `* 1h`, `* 1d`)
 ```
 
-It is written where a step or a setting waits or keeps something:
+**One time for several settings.** A setting outside a workflow is read before any run, so
+it takes a duration that is written out. To write it once, name it with an `fn` that takes nothing:
+
+```leash
+use roles { owner }
+
+fn patience() -> Duration { 1m30s }
+
+api shop {
+  url: "https://shop.example"
+  timeout: patience()
+  tool stock(item: Text) -> Int reads get "/stock/{item}" "How many are left."
+}
+
+api bank {
+  url: "https://bank.example"
+  timeout: patience()
+  tool balance() -> Int reads get "/balance" "What is on the account."
+}
+
+main(item: Text = "lamp", limit: Duration = 10s) -> Int {
+  call stock(item: item) -> n: Int { within: limit }     // in a workflow, any duration
+  return n
+}
+
+test "a slow shop is given up" {
+  tool stock takes 20s returns 3
+  run main() as owner
+  expect failed "10s"
+}
+```
+
+It stands where a step or a setting waits or keeps something. A step takes any duration the run works out,
+and a number of times one (`wait n * 6h`); a setting takes one written out:
 
 | Where | Example | Chapter |
 |---|---|---|
-| `wait` | `wait 3d` | [Waiting](../ch11-02-waiting.md) |
+| `wait` | `wait 3d`, `wait pause`, `wait n * 6h`, `wait (n + 1) * 5m` | [Waiting](../ch11-02-waiting.md) |
 | `wait for signal … timeout` | `wait for signal replied timeout 3d -> r` | [Waiting](../ch11-02-waiting.md) |
 | an `ask`'s `timeout` | `timeout 48h then notify admin "…"` | [Roles and `ask`](../ch09-01-ask.md) |
 | `follow … every … for` | `every 30m for 2d` | [Waiting](../ch11-02-waiting.md) |
-| `on fail` | `retry 3 backoff 2s`, `wait 1h` | [`on fail`](../ch10-01-on-fail.md) |
+| `within`, of a task, a call, a `run` or a `try` | `within: 2m`, `try within limit { … }` | [A step that takes too long](../ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped) |
+| `on fail` | `retry 3 backoff 2s`, `backoff base up to base * 10`, `wait 1h` | [`on fail`](../ch10-01-on-fail.md) |
 | `schedule every`, `watch … every` | `schedule every 6h as owner` | [Watchers and follow-ups](../ch11-03-watchers.md) |
 | `on signal … gather` | `gather 2m` | [Signals](../ch11-01-signals.md) |
 | `defer … for` | `defer q item for 1d` | [Notes and carried work](../ch12-03-notes.md) |

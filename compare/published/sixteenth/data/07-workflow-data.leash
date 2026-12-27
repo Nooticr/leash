@@ -1,0 +1,49 @@
+// Pattern 7, Workflow Data: "The risk/premium matrix can be utilised by all of the cases of the Write
+// Insurance Policy workflow and all tasks within each case." It may change while cases run.
+// Also 23 to 26: the same data, and the world outside (tried for real with `leash serve`, see RATINGS.md).
+use roles { owner, broker }
+
+notes tariff {
+  matrix:  Map<Text, Int> = { "low": 100, "high": 400 }      // premium in cents, by risk
+  written: Int = 0
+}
+
+team {
+  goal: "Policies written at the right price"
+  metric surcharge: Int = 0                                   // read as it stands at each step
+}
+
+workflow price(risk: Text) -> Int {                           // a part of a case: nothing of the matrix is handed to it
+  return (tariff.matrix.get(risk) ?? 0) + surcharge
+}
+
+workflow write_policy(risk: Text) -> Text {
+  run price(risk) -> before
+  ask broker -> ok: Approval { label: "Agreed?"  show: before }
+  run price(risk) -> now_it_is
+  note tariff.written += 1
+  return "{before} then {now_it_is}"
+}
+
+workflow change(risk: Text, cents: Int, more: Int) -> Int {
+  note tariff.matrix = tariff.matrix.with(risk, cents)
+  post surcharge = more
+  return cents
+}
+
+test "two cases read one matrix, and a change reaches the next case, and the figure the one under way" {
+  run write_policy(risk: "high") as owner
+  expect waiting
+  run change(risk: "high", cents: 500, more: 7) as owner
+  run write_policy(risk: "high") as owner
+  answer ok with approve as broker
+  expect result == "507 then 507"
+  expect tariff.written == 1
+}
+
+test "what the case under way sees" {
+  run write_policy(risk: "low") as owner
+  given surcharge = 3
+  answer ok with approve as broker
+  expect result == "103 then 103"
+}

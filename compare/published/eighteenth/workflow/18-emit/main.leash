@@ -1,0 +1,37 @@
+use roles { owner }
+
+type Client { firstName: Text, lastName: Text }
+type Item { breed: Text, quantity: Int }
+type Order { client: Client, items: List<Item> }
+
+signal order_placed: Order
+signal order_seen: Order
+
+/// Where the program's signals go as CloudEvents 1.0.
+events petstore {
+  url:    EVENTS_URL
+  key:    EVENTS_KEY
+  source: "https://petstore.com"
+  send order_placed as "com.petstore.order.placed.v1", order_seen
+}
+
+main(id: Text = "", quantity: Int = 101) -> Text {
+  let order = Order { client: Client { firstName: "Cruella", lastName: "de Vil" }, items: [Item { breed: "dalmatian", quantity: quantity }] }
+  emit order_placed(order)
+  let at = now()
+  emit order_seen(order) {
+    id: if id == "" { "seen-{quantity}" } else { id }
+    subject: "orders/{quantity}"
+    source: "https://petstore.com/desk"
+    time: at
+    attributes: Map { "region": "eu", "dataschema": "https://petstore.com/order.json" }
+  }
+  return "placed"
+}
+
+test "what is said" {
+  run main() as owner
+  expect result == "placed"
+  expect emitted order_placed(items: [Item { breed: "dalmatian", quantity: 101 }])
+  expect emitted order_seen(client: Client { firstName: "Cruella", lastName: "de Vil" })
+}

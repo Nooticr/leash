@@ -1,0 +1,33 @@
+// E42 Competing Consumers, E41 Event-Driven Consumer.
+use roles { system, owner }
+policy { egress allow ["http://127.0.0.1"] }
+type Job { id: Text, ms: Int }
+queue jobs: Job by id
+signal task: Job
+api out { url: "http://127.0.0.1:21510"  tries: 1  tool work(who: Text, ms: Int, id: Text) -> Text once post "/slow/{who}/{ms}" "Does the work of one message." }
+
+workflow put(js: List<Job>) -> Int { for j in js { add jobs j }  return js.len }
+
+// A. Three consumers on one channel; each begins by itself when there is work, and takes one after the other
+workflow consumer1() -> Int { on ready jobs as system  for j in jobs.ready limit 1 { call work(who: "c1", ms: j.ms, id: j.id) -> ok: Text  close jobs j done }  return 1 }
+workflow consumer2() -> Int { on ready jobs as system  for j in jobs.ready limit 1 { call work(who: "c2", ms: j.ms, id: j.id) -> ok: Text  close jobs j done }  return 1 }
+workflow consumer3() -> Int { on ready jobs as system  for j in jobs.ready limit 1 { call work(who: "c3", ms: j.ms, id: j.id) -> ok: Text  close jobs j done }  return 1 }
+
+// B. A run for each message, as many side by side as the servers have room for
+workflow handle(j: Job) -> Text {
+  on signal task as system
+  call work(who: "h", ms: j.ms, id: j.id) -> ok: Text
+  return j.id
+}
+test "two consumers never take the same one" {
+  run put(js: [Job { id: "1", ms: 0 }, Job { id: "2", ms: 0 }]) as system
+  run consumer1() as system
+  tool work returns "ok"
+  expect called work(id: "1")
+  run consumer2() as system
+  tool work returns "ok"
+  expect called work(id: "2")
+  run consumer3() as system
+  expect !called work
+  expect jobs.filter(j => j.state == "done").len == 2
+}

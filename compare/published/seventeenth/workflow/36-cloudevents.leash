@@ -1,0 +1,44 @@
+use roles { owner, bus }
+/// The envelope, written by hand: nothing in the language knows it
+type Order { id: Text, total: Int }
+type CloudEvent { specversion: Text, id: Text, source: Text, type: Text, time: Text?, subject: Text?, datacontenttype: Text?, dataschema: Text?, data: Order }
+signal arrived: CloudEvent
+signal arrived_binary: Order
+
+/// in, structured mode: the whole envelope is the body
+webhook "/events" from token "X-Key" key BUS_KEY as bus {
+  on any e: CloudEvent where e.type == "com.petstore.order.placed.v1" emit arrived(e)
+}
+/// in, binary mode: the envelope is in the headers; the id is read, the type chooses the line
+webhook "/binary" from token "X-Key" key BUS_KEY as bus {
+  event: "ce-type"
+  id: "ce-id"
+  on "com.petstore.order.placed.v1" o: Order emit arrived_binary(o)
+}
+/// out: a post, the envelope made by hand
+api sink {
+  url: "http://127.0.0.1:21301"
+  tool put_event(event: Json) -> Json once post "/echo" body event "Says an event."
+}
+workflow takes(e: CloudEvent) -> Text {
+  on signal arrived as owner
+  let id = uuid()
+  let at = now()
+  let o = e.data.id.vouch("an order number of our own shop")
+  call put_event(event: { specversion: "1.0", id: id, source: "https://petstore.example/leash", type: "com.petstore.order.fulfilled.v1", time: at, subject: o, datacontenttype: "application/json", data: { order: o } }) -> r: Json
+  return "{e.id} of {e.source} at {e.time ?? "?"}: {e.data.id}; {r.at("headers.content-type")?.text ?? r.at("headers")?.to_json ?? ""}"
+}
+workflow takes_binary(o: Order) -> Text {
+  on signal arrived_binary as owner
+  return "{o.id} by delivery {received.first?.id ?? "?"}"
+}
+test "an envelope is read" {
+  run takes from webhook "/events" { specversion: "1.0", id: "e-1", source: "https://petstore.example", type: "com.petstore.order.placed.v1", data: { id: "o-1", total: 3 } }
+  tool put_event returns {}
+  expect result.starts_with("e-1 of https://petstore.example at ?: o-1")
+  expect called put_event
+}
+test "another type begins nothing" {
+  run takes from webhook "/events" { specversion: "1.0", id: "e-1", source: "https://petstore.example", type: "other", data: { id: "o-1", total: 3 } }
+  expect refused
+}

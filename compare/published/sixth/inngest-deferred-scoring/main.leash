@@ -1,0 +1,185 @@
+// Deferred scoring: a ticket is answered at once; how good the answer was is
+// scored days later, by a run of its own, when the customer or a reviewer says so.
+
+use roles { owner, app }
+
+type Ticket     { ticketId: Text, message: Text untrusted, experiment: Text? }
+type Feedback   { ticketId: Text, helpful: Json? }
+type Review     { ticketId: Text, scores: Json? }
+type Experiment { id: Text, variant: Text }
+// The run that is scored, and the variant that served it if it was in an experiment.
+type Parent     { runId: Text, experiment: Experiment? }
+
+signal ticket_created: Ticket
+signal feedback_received: Feedback
+signal review_completed: Review
+
+// So many scores are written at once, whatever the number of scorers.
+lock writing at most 5
+
+api scores {
+  url: SCORES_URL
+  key: SCORES_KEY
+  tool write_score(runId: Text, name: Text, value: Json, experiment: Experiment?) -> Json once post "/scores" "Writes one score of a run."
+}
+
+agent plain { provider: openai  model: "gpt-5.4-mini"  key: OPENAI_API_KEY }
+agent warm from plain { system: "Begin with a word that shows you understood the trouble." }
+
+workflow answer_ticket(ticket: Ticket) -> Text {
+  on signal ticket_created as app
+  access { run: [app, owner]  decide: [owner] }
+  on fail { retry 2  notify owner "Ticket {ticket.ticketId} was not answered"  abort }
+
+  let draw = random(1, 100)
+  let served_by = if ticket.experiment.exists && draw > 50 { warm } else { plain }
+
+  task write_answer -> answer: Text {
+    by:   served_by
+    goal: "Answer this support message: {ticket.message}"
+    ensure answer.words >= 3
+    ensure answer.words <= 200
+  }
+
+  let me = run_id()
+  let parent = Parent {
+    runId: me,
+    experiment: match ticket.experiment { none => none, e => Experiment { id: e, variant: "{served_by}" } },
+  }
+  spawn feedback_scorer(ticketId: ticket.ticketId, parent: parent)
+  spawn review_scorer(ticketId: ticket.ticketId, parent: parent)
+  return answer
+}
+
+/// One score: did the customer find it helpful? Nothing said in a week: nothing written.
+workflow feedback_scorer(ticketId: Text, parent: Parent) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+    calls { on fail { retry 3 backoff 2s  notify owner "The feedback on {ticketId} was not written"  abort } }
+
+  wait for signal feedback_received where f.ticketId == ticketId timeout 7d -> f
+  if f == none { return "unknown" }
+  let helpful = f.helpful?.bool ?? false
+  hold writing {
+    call write_score(runId: parent.runId, name: "customer-helpful", value: helpful, experiment: parent.experiment) -> done: Json
+  }
+  return "customer-helpful: {helpful}"
+}
+
+/// Several scores: whatever the reviewer measured.
+workflow review_scorer(ticketId: Text, parent: Parent) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+    calls { on fail { retry 3 backoff 2s  notify owner "The review of {ticketId} was not written"  abort } }
+
+  wait for signal review_completed where r.ticketId == ticketId timeout 14d -> r
+  let given = r?.scores ?? {}
+  written = for name in given.keys {
+    let value = given.get(name) ?? {}
+    if value.kind != "number" && value.kind != "bool" { continue }
+    hold writing {
+      call write_score(runId: parent.runId, name: name, value: value, experiment: parent.experiment) -> done: Json
+    }
+    yield name
+  }
+  return "written: {written.join(", ")}"
+}
+
+/// The application sends every event to one address, by its name:
+/// { "name": "support/feedback.received", "data": { "ticketId": "tk_123", "helpful": true } }
+workflow event(event: Json) -> HttpReply {
+  route post "/events" as app { key: EVENT_KEY  body: event }
+  access { run: [app]  decide: [owner] }
+  let data = event.at("data") ?? {}
+  match event.at("name")?.text ?? "" {
+    "support/ticket.created"    => { emit ticket_created(Ticket.from_json(data)) }
+    "support/feedback.received" => { emit feedback_received(Feedback.from_json(data)) }
+    "support/review.completed"  => { emit review_completed(Review.from_json(data)) }
+    _ => { return HttpReply { status: 404  body: { error: "no such event" }.to_json } }
+  }
+  return HttpReply { status: 200  body: { ok: true }.to_json }
+}
+
+test "the answer goes out at once, and two scorers begin" {
+  run answer_ticket(ticket: Ticket { ticketId: "tk_123", message: "My cup is broken" }) as app
+  given me = "run-1"
+  task write_answer returns "We will send you a new cup."
+  expect done
+  expect result == "We will send you a new cup."
+  expect begun feedback_scorer(ticketId: "tk_123", parent: Parent { runId: "run-1" })
+  expect begun review_scorer(ticketId: "tk_123")
+}
+
+test "in an experiment, the variant that served it is told to the scorer" {
+  run answer_ticket(ticket: Ticket { ticketId: "tk_9", message: "My cup is broken", experiment: "tone" }) as app
+  given me = "run-9"
+  given draw = 80
+  task write_answer returns "Oh no. We will send you a new cup."
+  expect begun feedback_scorer(parent: Parent { runId: "run-9", experiment: Experiment { id: "tone", variant: "warm" } })
+}
+
+test "the customer's word, five days later, is written for the run that answered" {
+  run feedback_scorer(ticketId: "tk_123", parent: Parent { runId: "run-1" }) as app
+  later 5d
+  signal feedback_received(Feedback { ticketId: "tk_other", helpful: false })
+  signal feedback_received(Feedback { ticketId: "tk_123", helpful: true })
+  tool write_score returns { ok: true }
+  expect done
+  expect called write_score(runId: "run-1", name: "customer-helpful", value: true) 1 time
+}
+
+test "nothing said in a week: nothing written, not a zero" {
+  run feedback_scorer(ticketId: "tk_123", parent: Parent { runId: "run-1" }) as app
+  later 7d
+  expect result == "unknown"
+  expect !called write_score
+}
+
+test "a word that is not true counts as false" {
+  run feedback_scorer(ticketId: "tk_1", parent: Parent { runId: "run-1" }) as app
+  signal feedback_received(Feedback { ticketId: "tk_1", helpful: "yes" })
+  tool write_score returns { ok: true }
+  expect called write_score(value: false)
+}
+
+test "every measure of the review, under its own name, for the variant that served it" {
+  run review_scorer(ticketId: "tk_9", parent: Parent { runId: "run-9", experiment: Experiment { id: "tone", variant: "warm" } }) as app
+  signal review_completed(Review { ticketId: "tk_9", scores: { tone: 0.8, correct: true, remark: "nice" } })
+  tool write_score returns { ok: true }
+  expect result == "written: tone, correct"
+  expect called write_score(name: "tone", value: 0.8, experiment: Experiment { id: "tone", variant: "warm" })
+    then write_score(name: "correct", value: true)
+  expect called write_score 2 times
+}
+
+test "scores that are no object write nothing" {
+  run review_scorer(ticketId: "tk_9", parent: Parent { runId: "run-9" }) as app
+  signal review_completed(Review { ticketId: "tk_9", scores: [1, 2] })
+  expect result == "written: "
+}
+
+test "a score that cannot be written is tried again, then the owner hears of it" {
+  run feedback_scorer(ticketId: "tk_1", parent: Parent { runId: "run-1" }) as app
+  signal feedback_received(Feedback { ticketId: "tk_1", helpful: true })
+  tool write_score fails "503 down"
+  expect failed
+  expect called write_score 1 time       // the four attempts are one call
+  expect notified owner "tk_1"
+}
+
+test "down three times, then written" {
+  run feedback_scorer(ticketId: "tk_1", parent: Parent { runId: "run-1" }) as app
+  signal feedback_received(Feedback { ticketId: "tk_1", helpful: true })
+  tool write_score fails "503 down" then fails "503 down" then fails "503 down" then returns { ok: true }
+  expect result == "customer-helpful: true"
+  expect !notified owner
+}
+
+test "the event of the application, by its own name" {
+  run event(event: { name: "support/feedback.received", data: { ticketId: "tk_1", helpful: true } }) as app
+  expect result.status == 200
+  expect emitted feedback_received(ticketId: "tk_1")
+}
+
+test "an event nobody knows" {
+  run event(event: { name: "support/nothing" }) as app
+  expect result.status == 404
+}

@@ -1,0 +1,20 @@
+// Data 27 and 28: Identify Successful Applicant takes role and salary by value, and gives the applicant's name back.
+use roles { owner, hr }
+type Offer { role: Text, salary: Money, needs: List<Text> }
+
+workflow identify_successful_applicant(role: Text, salary: Money, offer: Offer) -> Text {
+  let salary_seen = salary * 2          // its own copy: the caller's stays as it was
+  ask hr -> name: Text { label: "Who gets it?"  show: { role: role, salary: salary_seen, needs: offer.needs } }
+  return name
+}
+
+main(role: Text = "welder", salary: Money = 40000 EUR) -> Text {
+  run identify_successful_applicant(role: role, salary: salary, offer: { role: role, salary: salary, needs: ["steel"] }) -> applicant
+  return "{applicant} is {role} for {salary}"
+}
+
+test "values go in, the name comes out, the caller's are untouched" {
+  run main() as owner
+  answer name with provide "Ana" as hr
+  expect result == "Ana is welder for 40000.00 EUR"
+}

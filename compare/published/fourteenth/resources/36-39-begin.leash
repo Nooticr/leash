@@ -1,0 +1,102 @@
+// 36 Commencement on creation, 37 on allocation, 38 Piled execution, 39 Chained execution
+use roles { boss, clerk }
+
+agent accountant { provider: local  model: hub::text::qwen_0_5b }
+agent red { provider: local  model: hub::text::qwen_0_5b }
+agent blue { provider: local  model: hub::text::qwen_0_5b }
+
+fn teams() -> List<Agent> = [red, blue]
+lock engine(who: Agent) at most 1
+
+// 36: the task is made, is the accountant's and is begun, all in one step
+workflow month(name: Text) -> Text {
+  task close_books -> total: Text {
+    by: accountant
+    goal: "Close the books of {name}"
+    ensure total.exists
+    on fail { notify boss "It failed"  abort }
+  }
+  return total
+}
+test "36: created, the accountant's, and begun at the same moment" {
+  run month(name: "May") as boss
+  task close_books returns "closed"
+  expect event task.started
+  expect result == "closed"
+}
+
+// 37: a fire drill waits for a team with room; the moment it is allocated, the team begins
+workflow drill(tower: Text) -> Text {
+  hold engine(one of teams()) -> team {
+    task practice -> said: Text {
+      by: team
+      goal: "Practise the fire drill in {tower}"
+      ensure said.exists
+      on fail { notify boss "It failed"  abort }
+    }
+  }
+  let which = if (work(practice).by ?? red) == blue { "blue" } else { "red" }
+  return "{tower}: {said} by {which}"
+}
+test "37: begun when a team is allocated, not before" {
+  given engine(red) held
+  given engine(blue) held
+  run drill(tower: "East") as boss
+  expect waiting
+  expect !event task.started
+}
+test "37: a team is free, it is allocated, and begins" {
+  given engine(red) held
+  run drill(tower: "East") as boss
+  task practice returns "drilled"
+  expect result == "East: drilled by blue"
+}
+
+// 38: rooms of many bookings are cleaned by one maid, one after the other, once the maid says so
+type Room { number: Int }
+queue rooms: Room by number for clerk
+lock piled(q: Text) at most 1
+
+workflow pile(who: Text) -> List<Text> {
+  access { run: [clerk]  watch: [clerk]  decide: [clerk] }
+  hold piled("rooms") {
+    done = repeat until more == 0 {
+      cleaned = for r in rooms.ready limit 1 {
+        ask clerk(who) -> how: Text { label: "Clean this room"  show: r.number }
+        close rooms r done "{how}"
+        yield "{r.number} by {work(how).who}"
+      }
+      let more = cleaned.len
+      let sofar = [...(previous(sofar) ?? []), ...cleaned]
+      yield sofar
+    }
+  }
+  return done
+}
+test "38: one done, the next is ana's by itself" {
+  given queue rooms has [{ number: 101 }, { number: 102 }, { number: 103 }]
+  run pile(who: "ana") as clerk
+  answer how with provide "ok" as clerk who ana
+  answer how with provide "ok" as clerk who bo refused
+  answer how with provide "ok" as clerk who ana
+  answer how with provide "ok" as clerk who ana
+  expect result == ["101 by ana", "102 by ana", "103 by ana"]
+}
+
+// 39: the end of one step begins the next at once, whoever does it
+workflow rescue(place: Text) -> Text {
+  task locate -> at: Text { by: red  goal: "Where in {place} is the accident?"  ensure at.exists  on fail { notify boss "It failed"  abort } }
+  task send -> sent: Text { by: blue  goal: "Send the nearest ambulance to {at}"  ensure sent.exists  on fail { notify boss "It failed"  abort } }
+  ask clerk -> met: Text { label: "Who met the ambulance?"  show: sent }
+  ask clerk(work(met).who) -> hosp: Text { label: "Which hospital?"  show: met }
+  return "{at}, {sent}, {met}, {hosp}"
+}
+test "39: each begins as the one before ends" {
+  run rescue(place: "Mill") as boss
+  task locate returns "Mill Lane"
+  task send returns "A7"
+  answer met with provide "Stone" as clerk who ana
+  answer hosp with provide "North" as clerk who bo refused
+  answer hosp with provide "North" as clerk who ana
+  expect result == "Mill Lane, A7, Stone, North"
+}

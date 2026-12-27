@@ -1,0 +1,13 @@
+use roles { owner }
+workflow fixed() -> Text { wait 30s  return "awake" }
+workflow worked_out(n: Int = 2) -> Text { wait n * 1m  return "awake" }
+workflow till(day: Text) -> Text { wait until day  return "awake" }
+workflow short() -> Text { wait 500ms  return "awake" }
+/// days, hours, minutes and seconds together, as the page's inline duration
+workflow mixed(days: Int = 1, hours: Int = 2, minutes: Int = 3) -> Text { wait (days * 86400 + hours * 3600 + minutes * 60) * 1s  return "awake" }
+test "not before" { run fixed() as owner  later 29s  expect waiting }
+test "then" { run fixed() as owner  later 30s  expect result == "awake" }
+test "worked out, not before" { run worked_out(n: 3) as owner  later 2m  expect waiting }
+test "worked out, then" { run worked_out(n: 3) as owner  later 3m  expect done }
+test "until a day" { run till(day: "2027-01-14T09:00:00Z") as owner  clock "2027-01-13T09:00:00Z"  later 24h  expect done }
+test "a day, two hours, three minutes" { run mixed() as owner  later 26h  expect waiting }

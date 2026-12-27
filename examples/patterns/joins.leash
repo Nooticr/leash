@@ -1,0 +1,197 @@
+// How branches come together again when not all of them are waited for:
+// patterns 9 and 28 to 36 of the catalogue (workflowpatterns.com).
+//
+//   leash test examples/patterns
+
+type Ended { order: Text, by: Text, ok: Bool }
+signal packed: Ended
+signal billed: Ended
+
+// 9. Structured discriminator: the first quote to come lets the order go on. The
+// other is waited for too, but holds nothing back, and orders nothing again.
+workflow p09_discriminator(item: Text) -> Text {
+  parallel north { call quote(item: item, from: "north") -> n: Int }
+  and south { call quote(item: item, from: "south") -> s: Int }
+  and buy after 1 of north, south {
+    call ship(order: item, with: "{n ?? s}") -> sent: Text
+  }
+  return "{sent}; asked {n} and {s}"
+}
+
+// 30. Structured partial join: the same, for two of three.
+workflow p30_partial_join(item: Text) -> Text {
+  parallel north { call quote(item: item, from: "north") -> n: Int }
+  and south { call quote(item: item, from: "south") -> s: Int }
+  and east { call quote(item: item, from: "east") -> e: Int }
+  and buy after 2 of north, south, east {
+    call ship(order: item, with: "{[n, s, e].filter_map(q => q).min ?? 0}") -> sent: Text
+  }
+  return "{sent}; asked {[n, s, e].join(", ")}"
+}
+
+// 34. Static partial join for multiple instances: as many people as there
+// are look at it, two are enough to go on, and the others are heard as well.
+workflow p34_partial_join_of_many(order: Text, by: List<Text>, enough: Int = 2) -> Int {
+  let looked = for person in by parallel 5 {
+    call review(order: order, by: person) -> ok: Bool
+    yield person
+  } once enough as first {
+    call ship(order: order, with: first.join(" and ")) -> sent: Text
+  }
+  return looked.len
+}
+
+// 29. Cancelling discriminator: the first to end counts, the others are
+// stopped there and then.
+workflow p29_cancelling_discriminator(item: Text) -> Text {
+  let cents = race {
+    call quote(item: item, from: "north") -> n: Int
+    yield n
+  } or {
+    call quote(item: item, from: "south") -> s: Int
+    yield s
+  }
+  return "{item}: {cents}"
+}
+
+// 32. Cancelling partial join, and 35. Cancelling partial join for multiple
+// instances: so many good answers are enough, and the rest are stopped.
+workflow p32_p35_enough(order: Text, by: List<Text>, votes: Int = 2) -> Text {
+  let yes = for person in by parallel 5 first votes {
+    call review(order: order, by: person) -> ok: Bool
+    if ok { yield person }
+  }
+  ensure yes.len >= votes  else "only {yes.len} of {votes} said yes"
+  call ship(order: order, with: yes.join(" and ")) -> sent: Text
+  return sent
+}
+
+// 28. Blocking discriminator, and 31. Blocking partial join: orders that go
+// one after the other through the same join. The first to end lets this one go
+// on; the next is held back until every branch of this one has ended.
+workflow p28_round_by_round(items: List<Text>) -> Text {
+  let all = for item in items {
+    parallel north { call quote(item: item, from: "north") -> n: Int }
+    and south { call quote(item: item, from: "south") -> s: Int }
+    and buy after 1 of north, south {
+      call ship(order: item, with: "{n ?? s}") -> sent: Text
+    }
+    yield sent
+  }
+  return all.join(", ")
+}
+
+workflow p31_round_by_round(orders: List<Text>, by: List<Text>) -> Int {
+  let all = for order in orders {
+    let looked = for person in by parallel 5 {
+      call review(order: order, by: person) -> ok: Bool
+      yield person
+    } once 2 as first {
+      call ship(order: order, with: first.join(" and ")) -> sent: Text
+    }
+    yield looked.len
+  }
+  return all.sum
+}
+
+// 33. Generalised AND-join: two streams that meet, each at its own pace. The
+// run of an order takes what is said of that order from each, whatever else
+// has arrived meanwhile and in whatever order.
+workflow p33_streams_that_meet(order: Text) -> Text {
+  parallel {
+    wait for signal packed where p.order == order timeout 30d -> p
+    wait for signal billed where b.order == order timeout 30d -> b
+  }
+  return "packed by {p?.by ?? "nobody"}, billed by {b?.by ?? "nobody"}"
+}
+
+test "9. Structured discriminator: the south is first, and the north is heard" {
+  run p09_discriminator(item: "kettle") as owner
+  tool quote when from == "north" takes 1h returns 3900
+  tool quote when from == "south" returns 4100
+  tool ship when with == "4100" returns "sent"
+  expect called ship 1 times
+  expect waiting
+  later 1h
+  expect result == "sent; asked 3900 and 4100"
+}
+
+test "30. Partial join: two of three, and the third goes on" {
+  run p30_partial_join(item: "kettle") as owner
+  tool quote when from == "north" takes 1h returns 3900
+  tool quote when from == "south" returns 4100
+  tool quote when from == "east" returns 4000
+  tool ship when with == "4000" returns "sent"
+  expect called ship 1 times
+  expect waiting
+  later 1h
+  expect result == "sent; asked 3900, 4100, 4000"
+}
+
+test "34. Partial join of many: two of three, and the third goes on" {
+  run p34_partial_join_of_many(order: "A-1", by: ["ana", "bo", "cy"]) as owner
+  tool review when by == "ana" takes 1h returns true
+  tool review returns true
+  tool ship when with == "bo and cy" returns "sent"
+  expect called ship 1 times
+  expect waiting
+  later 1h
+  expect result == 3
+}
+
+test "29. Cancelling discriminator" {
+  run p29_cancelling_discriminator(item: "kettle") as owner
+  tool quote when from == "north" returns 3900
+  expect done
+  expect event race.won
+  expect result == "kettle: 3900"
+}
+
+test "32, 35. Cancelling partial join: a no is not counted" {
+  run p32_p35_enough(order: "A-1", by: ["ana", "bo", "cy", "di"]) as owner
+  tool review when by == "ana" returns false
+  tool review returns true
+  tool ship when with == "bo and cy" returns "sent"
+  expect done
+  expect event loop.enough
+}
+
+test "32, 35. Cancelling partial join: too few" {
+  run p32_p35_enough(order: "A-1", by: ["ana", "bo"]) as owner
+  tool review when by == "ana" returns false
+  tool review returns true
+  expect failed
+}
+
+test "28. Blocking discriminator: the lamp waits until both have said what a kettle costs" {
+  run p28_round_by_round(items: ["kettle", "lamp"]) as owner
+  tool quote when item == "kettle" && from == "north" takes 1h returns 3900
+  tool quote when from == "south" returns 4100
+  tool quote returns 700
+  tool ship when order == "kettle" returns "kettle sent"
+  tool ship when order == "lamp" returns "lamp sent"
+  expect waiting
+  later 30m
+  expect waiting
+  later 30m
+  expect result == "kettle sent, lamp sent"
+}
+
+test "31. Blocking partial join" {
+  run p31_round_by_round(orders: ["A-1", "A-2"], by: ["ana", "bo", "cy"]) as owner
+  tool review when order == "A-1" && by == "cy" takes 1h returns true
+  tool review returns true
+  tool ship returns "sent"
+  later 1h
+  expect called ship 2 times
+  expect result == 6
+}
+
+test "33. Generalised AND-join" {
+  run p33_streams_that_meet(order: "A-1") as owner
+  signal billed(Ended { order: "A-2", by: "di", ok: true })
+  signal billed(Ended { order: "A-1", by: "bo", ok: true })
+  signal packed(Ended { order: "A-1", by: "ana", ok: true })
+  expect done
+  expect result == "packed by ana, billed by bo"
+}

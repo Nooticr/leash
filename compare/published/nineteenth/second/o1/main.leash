@@ -1,0 +1,26 @@
+program shop.orders {
+  leash:    "2.8"
+  version:  "1.4.0-rc.1+build.5"
+  title:    "Orders of the shop"
+  summary:  "What is **ordered**, paid and sent.\n\n- one\n- two"
+  tags:     { region: "eu", tier: "gold", desk: 12, live: true }
+  metadata: { team: "payments", contacts: ["ana", "bo"], sla: { hours: 4, on_call: { name: "ana" } } }
+}
+
+use roles { owner }
+
+/// Sends one order.
+workflow ship(order: Text) -> Text {
+  version: "2.0.0"
+  label: "Send it"
+  tags: { region: "us" }
+  metadata: { team: "dispatch" }
+  access { run: [owner] }
+  let me = this_run()
+  return "{order}|{me.program ?? "-"}|{me.version ?? "-"}|{me.tags.join(",")}|{me.metadata.at("team")?.text ?? "?"}|{me.metadata.at("sla.on_call.name")?.text ?? "?"}"
+}
+
+test "a run says what it is of" {
+  run ship(order: "A7") as owner
+  expect result == "A7|shop.orders|2.0.0|tier=gold,desk=12,live=true,region=us|dispatch|ana"
+}

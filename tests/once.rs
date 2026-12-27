@@ -379,6 +379,7 @@ fn a_thing_under_way_in_another_run_is_not_sent_and_one_that_failed_is_sent_agai
         "elsewhere",
         "k-elsewhere",
         &json!({}),
+        None,
     )
     .unwrap();
     let host = Desk::new(vec![("refund", json!({"order": "A-1"}))]);
@@ -634,5 +635,7 @@ test "the retry finds the refund the owner let through" {
     assert_eq!(reports.len(), 1);
     assert!(reports[0].failures.is_empty(), "{:?}", reports[0].failures);
     let attempts: Vec<u32> = reports[0].said.iter().map(|x| x.attempt).collect();
-    assert_eq!(attempts, vec![1, 1, 1, 2, 2], "{attempts:?}");
+    // The turn that asked for the refund, and the one after the yes: the
+    // first is not asked again.
+    assert_eq!(attempts, vec![1, 1, 2, 2], "{attempts:?}");
 }

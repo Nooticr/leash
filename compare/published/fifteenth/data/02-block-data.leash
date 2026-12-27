@@ -1,0 +1,33 @@
+// Pattern 2, Block Data: every part of the block Assess Investment Risk reads the security details,
+// those given to the block and those declared inside it. One block lies deeper (cascading).
+use roles { owner }
+
+agent analyst { provider: http  url: "http://agent.invalid" }
+
+type Security { isin: Text, price: Int }
+
+workflow invest(isin: Text) -> Text {
+  agent: analyst
+  on fail { retry 1  notify owner "no assessment of {isin}"  abort }
+  let desk = "Paris"                                               // of the block task's surroundings
+
+  workflow assess_risk(id: Text = isin) -> risk: Text {
+    let security = Security { isin: id, price: 120 }               // block data, declared in the block
+    task market -> m: Text { goal: "Market risk of {security.isin} at {security.price}"  ensure m.contains(security.isin) }
+    task credit -> c: Text { goal: "Credit risk of {security.isin} at {security.price}"  ensure c.contains(security.isin) }
+    workflow deeper(of: Text = security.isin) -> d: Text {
+      let d = "{of} {security.price} {desk}"                       // the block's and the case's data, not passed
+    }
+    let risk = "{m} / {c} / {d}"
+  }
+  return risk
+}
+
+test "each part of the block reads the security details" {
+  run invest(isin: "FR1") as owner
+  task market when security.price == 120 returns "FR1 low"
+  task credit when security.isin == "FR1" returns "FR1 high"
+  expect told market "120"
+  expect told credit "120"
+  expect result == "FR1 low / FR1 high / FR1 120 Paris"
+}

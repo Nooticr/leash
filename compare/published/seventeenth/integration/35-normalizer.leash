@@ -1,0 +1,88 @@
+// E35 Normalizer: who watched what, from affiliates that each write it their own way, in one common format.
+use roles { owner, link }
+
+type View { affiliate: Text, viewer: Text, movie: Text, day: Text }     // the common format
+enum Kind { Typed(name: Text)  RootA  RootB(nested: Bool)  Csv3  Csv4  Unknown }
+
+signal views_in: Raw
+type Raw { affiliate: Text, file: Text?, kind: Text?, body: Text }
+signal view: View
+queue not_understood: Raw by affiliate for owner
+
+// the router: a type field, the XML's root element and its sub-nodes, the fields of a CSV, the file's folder
+fn root(x: Text) -> Text = x.replace_all(r"<\?.*?\?>", "").capture(r"<([A-Za-z]\w*)") ?? ""
+fn kind(r: Raw) -> Kind {
+  if r.kind != none { Typed(r.kind) }
+  else if (r.file ?? "").starts_with("json/") { Typed("json") }
+  else if r.body.trim.starts_with("<") {
+    if root(r.body) == "viewing" { RootA }
+    else if root(r.body) == "report" { RootB(r.body.elements("subscriber").exists) }
+    else { Unknown }
+  }
+  else if first_row(r).len == 3 && first_row(r).at(3).is_date { Csv3 }
+  else if first_row(r).len == 4 && first_row(r).at(1).is_int { Csv4 }
+  else { Unknown }
+}
+fn rows(r: Raw) -> List<List<Text>> = [csv_header(r.body), ...csv_rows(r.body)]     // these files have no header
+fn first_row(r: Raw) -> List<Text> = csv_header(r.body)
+
+// one translator for each format
+fn from_js(r: Raw) -> List<View> = (Json.from_json(r.body).at("views")?.items ?? []).map(v =>
+  View { affiliate: r.affiliate, viewer: v.at("who")?.text ?? "", movie: v.at("what")?.text ?? "", day: (v.at("when")?.text ?? "").to_date ?? "" })
+fn from_a(r: Raw) -> List<View> = r.body.elements("view").map(v =>
+  View { affiliate: r.affiliate, viewer: v.attribute("view", "user") ?? "", movie: v.element("title") ?? "", day: (v.element("date") ?? "").to_date ?? "" })
+fn from_b(r: Raw, nested: Bool) -> List<View> =
+  if nested { r.body.elements("subscriber").flat_map(s => s.elements("film").map(f =>
+    View { affiliate: r.affiliate, viewer: s.element("id") ?? "", movie: f.element("name") ?? "", day: (f.element("on") ?? "").to_date ?? "" })) }
+  else { r.body.elements("row").map(v => View { affiliate: r.affiliate, viewer: v.element("id") ?? "", movie: v.element("name") ?? "", day: (v.element("on") ?? "").to_date ?? "" }) }
+fn from_csv3(r: Raw) -> List<View> = rows(r).map(c => View { affiliate: r.affiliate, viewer: c.at(1), movie: c.at(2), day: c.at(3).to_date ?? "" })
+fn from_csv4(r: Raw) -> List<View> = rows(r).map(c => View { affiliate: r.affiliate, viewer: c.at(2), movie: c.at(3), day: c.at(4).to_date ?? "" })
+
+workflow normalize(r: Raw) -> List<View> {
+  on signal views_in as link
+  let views = match kind(r) {
+    Typed("json") => from_js(r)
+    RootA         => from_a(r)
+    RootB(nested) => from_b(r, nested)
+    Csv3          => from_csv3(r)
+    Csv4          => from_csv4(r)
+    _             => none
+  }
+  if views == none { add not_understood r "no format we know"  return [] }
+  for v in views { emit view(v) }
+  return views
+}
+
+fn ana(a: Text) -> View = View { affiliate: a, viewer: "ana", movie: "Alien", day: "2026-12-15" }
+
+test "a type field" {
+  run normalize(r: Raw { affiliate: "a", file: none, kind: "json", body: "{\"views\": [{\"who\": \"ana\", \"what\": \"Alien\", \"when\": \"2026-12-15\"}]}" }) as link
+  expect result == [ana("a")]
+  expect emitted view(viewer: "ana", movie: "Alien", day: "2026-12-15") 1 times
+}
+test "the folder the file was in" {
+  run normalize(r: Raw { affiliate: "a", file: "json/today.txt", kind: none, body: "{\"views\": [{\"who\": \"ana\", \"what\": \"Alien\", \"when\": \"2026-12-15\"}]}" }) as link
+  expect result == [ana("a")]
+}
+test "the root element" {
+  run normalize(r: Raw { affiliate: "b", file: none, kind: none, body: "<?xml version='1.0'?><viewing><view user='ana'><title>Alien</title><date>15 Dec 2026</date></view></viewing>" }) as link
+  expect result == [ana("b")]
+}
+test "one root, two formats, told apart by their sub-nodes" {
+  run normalize(r: Raw { affiliate: "c", file: none, kind: none, body: "<report><subscriber><id>ana</id><film><name>Alien</name><on>2026-12-15</on></film></subscriber></report>" }) as link
+  expect result == [ana("c")]
+  run normalize(r: Raw { affiliate: "d", file: none, kind: none, body: "<report><row><id>ana</id><name>Alien</name><on>2026-12-15</on></row></report>" }) as link
+  expect result == [ana("d")]
+}
+test "CSV by the number and the kind of its fields" {
+  run normalize(r: Raw { affiliate: "e", file: none, kind: none, body: "ana,Alien,2026-12-15\nbo,\"Up, up\",2026-12-16" }) as link
+  expect result.len == 2
+  expect result.first == ana("e")
+  run normalize(r: Raw { affiliate: "f", file: none, kind: none, body: "17,ana,Alien,2026-12-15" }) as link
+  expect result == [ana("f")]
+}
+test "a format nobody knows" {
+  run normalize(r: Raw { affiliate: "g", file: none, kind: none, body: "ana saw Alien" }) as link
+  expect result == []
+  expect not_understood.first.reason == "no format we know"
+}

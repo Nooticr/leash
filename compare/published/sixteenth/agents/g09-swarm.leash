@@ -1,0 +1,115 @@
+// G9: a dispatcher picks who begins; then the agents speak to one another and hand the floor on themselves, with nobody above them,
+// until they agree, twelve turns have gone by or the time is over. The dispatcher gives the user the outcome.
+use roles { owner }
+
+agent base {
+  provider:  http
+  url:       MODEL_URL
+  max_turns: 6
+  on fail { retry 1  notify owner "The design group stopped"  abort }
+}
+agent dispatcher from base { system: "You take requests to a group of colleagues and bring back what they decide. You take no side." }
+agent market     from base { can: ["what customers want"]  system: "You are the market researcher." }
+agent engineer   from base { can: ["what can be built"]    system: "You are the engineer." }
+agent finance    from base { can: ["what it costs and earns"]  system: "You are the financial modeller." }
+
+type Who = "market" | "engineer" | "finance"
+type Line { from: Text, to: Text, said: Text }
+enum Move {
+  Tell                      /// only say something
+  Propose(spec: Text)       /// put a new version of the design on the table
+  Agree                     /// the design on the table is right as it stands
+}
+type Turn {
+  move: Move
+  said: Text                /// what you say to the others
+  to:   Who                 /// who has the floor next
+}
+
+// What all of them see.
+notes table per run {
+  talk:   List<Line> = []
+  spec:   Text = ""
+  agreed: List<Text> = []
+}
+
+fn agent_of(w: Who) -> Agent = match w { "market" => market  "engineer" => engineer  "finance" => finance }
+
+workflow swarm(request: Text, first: Who, most: Int = 12) -> Text {
+  repeat up to most until table.agreed.len == 3 untold {
+    let me: Who = previous(next) ?? first
+    let who = agent_of(me)
+    task speak -> turn: Turn {
+      by:      who
+      goal:    "The group designs: {request}\nThe floor is yours. Your colleagues: market, engineer, finance."
+      reads:   [table]
+      ensure turn.move != Agree || table.spec != "" else "there is no design to agree to yet"
+      ensure turn.to != me else "hand the floor to somebody else"
+    }
+    let next = turn.to
+    note table.talk += Line { from: me, to: turn.to, said: turn.said }
+    match turn.move {
+      Tell => {}
+      Propose(spec) => { note table.spec = spec  note table.agreed = [me] }
+      Agree => { if !table.agreed.contains(me) { note table.agreed += me } }
+    }
+  }
+  return table.spec
+}
+
+main(request: Text) -> Text {
+  agent: dispatcher
+  task pick -> first: Who {
+    goal: "Who should begin with this? {request}"
+    unchecked: ok
+  }
+  ended = race {
+    run swarm(request, first) -> spec
+    yield "agreed"
+  } or {
+    wait 20m
+    yield "out of time"
+  }
+  task answer -> said: Text {
+    goal: "Tell the user what the group decided ({ended}): {table.spec}"
+    ensure said.words >= 2
+  }
+  return said
+}
+
+test "they debate, hand the floor on themselves, and agree" {
+  run main(request: "a camping lamp") as owner
+  task pick returns "market"
+  task speak when me == "market" && round == 1 returns Turn { move: Tell, said: "Campers want 40 hours.", to: "engineer" }
+  task speak when me == "market" && round > 1 returns Turn { move: Agree, said: "Good.", to: "finance" }
+  task speak when me == "engineer" && round == 2 returns Turn { move: Propose("40 h, 300 g"), said: "Can we pay for that cell?", to: "finance" }
+  task speak when me == "engineer" && round > 2 returns Turn { move: Agree, said: "It can be built.", to: "market" }
+  task speak when me == "finance" returns Turn { move: Propose("30 h, 250 g, 39 euros"), said: "40 h costs too much.", to: "engineer" }
+  task answer returns "A 30 h lamp for 39 euros."
+  expect done
+  expect asked market in speak 2 times
+  expect asked engineer in speak 2 times
+  expect asked finance in speak 1 times
+  expect told speak "Campers want 40 hours."
+  expect told speak "40 h costs too much."
+  expect told answer "30 h, 250 g, 39 euros"
+}
+
+test "they never agree: twelve turns, and the owner hears of it" {
+  run main(request: "a camping lamp") as owner
+  task pick returns "market"
+  task speak when me == "market" returns Turn { move: Tell, said: "40 hours!", to: "finance" }
+  task speak when me == "finance" returns Turn { move: Tell, said: "Too dear!", to: "market" }
+  expect failed "12"
+}
+
+test "the time is over first" {
+  run main(request: "a camping lamp") as owner
+  task pick returns "engineer"
+  task speak when me == "engineer" returns Turn { move: Propose("40 h"), said: "So?", to: "market" }
+  task speak when me == "market" takes 1h returns Turn { move: Agree, said: "Yes", to: "finance" }
+  later 20m
+  task answer returns "No agreement; the last design had 40 h."
+  expect done
+  expect told answer "(out of time): 40 h"
+}

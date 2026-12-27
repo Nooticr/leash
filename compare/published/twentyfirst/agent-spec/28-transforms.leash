@@ -1,0 +1,133 @@
+// MessageSummarizationTransform and ConversationSummarizationTransform.
+use roles { owner, user }
+
+api library { url: "http://127.0.0.1:30201/api"  tool page(n: Int) -> Text reads get "/page/{n}" "One page." }
+
+agent small { provider: http  url: "http://127.0.0.1:30201/turn/small" }
+agent reader {
+  provider: http  url: "http://127.0.0.1:30201/turn/reader"
+  long_answers:      digest over 1000 characters
+  long_conversation: digest over 3000 characters keep 1 turns
+}
+session talk by person { window 50 turns  keep 30d }
+
+/// the summary: its own model, its own instruction; kept for a day and given again to any run (the cache)
+workflow digest(said: Text untrusted) -> Text {
+  task shorten -> short: Text {
+    by: small  reuse: 1d
+    goal: "Summarize in a sentence, keep names and numbers.\n\n{said}"
+    ensure short.len < 500
+    on fail { notify owner "not summed up" }
+  }
+  return short
+}
+
+/// a long answer of a tool
+workflow tool_message() -> Text {
+  task answer -> found: Text { by: reader  tools: [page]  goal: "What does page 1 say?"  ensure found.len > 1  on fail { notify owner "no answer" } }
+  return found
+}
+
+/// a long message of the user, now and in what was said before
+workflow chat(person: Text, text: Text) -> Text {
+  access { run: [user, owner] }
+  conversation: talk(person)
+  task reply -> said: Text { by: reader  goal: "{text}"  ensure said.len > 1  on fail { notify owner "no answer" } }
+  return said
+}
+
+/// the same, with the program summing up what the user wrote before the agent reads it
+workflow chat2(person: Text, text: Text) -> Text {
+  access { run: [user, owner] }
+  let short = if text.len > 1000 { run digest(text) -> s  yield "Summarized message: {s}" } else { yield text }
+  task reply2 -> said: Text { by: reader  goal: "{short}"  ensure said.len > 1  on fail { notify owner "no answer" } }
+  return said
+}
+
+test "a long answer of a tool is read as its summary" {
+  run tool_message() as owner
+  tool page returns "Tea, and tea again. ".repeat(100)
+  task shorten returns "It is about tea."
+  task answer calls page(n: 1) then returns "Tea."
+  expect event context.summed 1 times
+}
+test "a long message of the user goes to the model whole, whatever the settings say" {
+  run chat(person: "ana", text: "Tea, and tea again. ".repeat(100)) as user
+  task reply returns "Tea."
+  expect event context.summed 0 times
+  expect told reply "Tea, and tea again. Tea, and tea again. "
+}
+test "summed up by the program's own step" {
+  run chat2(person: "ana", text: "Tea, and tea again. ".repeat(100)) as user
+  task shorten returns "It is about tea."
+  task reply2 returns "Tea."
+  expect told reply2 "Summarized message: It is about tea."
+  expect !told reply2 "tea again"
+}
+test "the same long message in another run is not paid for twice" {
+  run chat2(person: "ana", text: "Tea, and tea again. ".repeat(100)) as user
+  task shorten returns "It is about tea."
+  task reply2 returns "Tea."
+  run chat2(person: "bob", text: "Tea, and tea again. ".repeat(100)) as user
+  task reply2 returns "Tea."
+  expect event task.reused 1 time
+}
+// Changed since: `long_conversation` counts what a session brings from earlier runs too. The test was called "a long conversation,
+// said in earlier runs, goes to the model whole: the setting does not count what a session holds", with `context.summed 0 times`.
+test "a long conversation, said in earlier runs, is summed up" {
+  given talk("ana") = [
+    TalkTurn { user: "I am Ana and I like tea. ".repeat(50), assistant: "Noted. ".repeat(50) }
+  , TalkTurn { user: "Two pots. ".repeat(100), assistant: "Noted too. ".repeat(50) }
+  , TalkTurn { user: "The third thing", assistant: "Yes." }
+  ]
+  run chat(person: "ana", text: "What do I like?") as user
+  task shorten returns "Ana likes tea."
+  task reply returns "Tea."
+  expect event context.summed 1 time
+  expect told reply "Ana likes tea."
+  expect !told reply "I am Ana and I like tea. I am Ana and I like tea."
+}
+
+workflow read_all() -> Text {
+  task all -> found: Text { by: reader  tools: [page]  goal: "Read the pages from 1 on."  ensure found.len > 1  on fail { notify owner "no answer" } }
+  return found
+}
+test "a long conversation of one task is summed up, all but its last turn" {
+  run read_all() as owner
+  tool page returns "Tea, and tea again. ".repeat(45)
+  task all calls page(n: 1) then calls page(n: 2) then calls page(n: 3) then calls page(n: 4) then calls page(n: 5) then calls page(n: 6) then returns "Tea."
+  task shorten returns "Pages of tea."
+  expect event context.summed
+}
+
+// The way the book has for a conversation of many runs: the turns that leave the window are folded by a step of the program.
+session desk by person { window 2 turns  summarized  keep 30d }
+type Note { person: Text, summary: Text untrusted }
+memory note_of: Note by person { keep 30d }
+workflow talk_on(person: Text, text: Text) -> Text {
+  access { run: [user, owner] }
+  task answer_on -> said: Text {
+    by: reader  reads: [desk(person), note_of(person)]  history: desk
+    remembers: desk(person) { user: text, assistant: said }
+    goal: "So far: {note_of.summary}\n\n{text}"  ensure said.len > 1  on fail { notify owner "no answer" }
+  }
+  recall desk(person) leaving -> waiting
+  if waiting.len >= 1 {
+    task fold -> r: Text {
+      by: small  reads: [desk(person) leaving, note_of(person)]  remembers: note_of(person) { summary: r }
+      goal: "So far: {note_of.summary}. Add what was said since: {desk}"  ensure r.len > 1  on fail { notify owner "not folded" }
+    }
+  }
+  return said
+}
+test "what leaves the window is folded, and read in the next run" {
+  given desk("ana") = [DeskTurn { user: "I am Ana.", assistant: "Hello." }, DeskTurn { user: "I like tea.", assistant: "Noted." }]
+  run talk_on(person: "ana", text: "And cake.") as user
+  task answer_on returns "Noted too."
+  task fold returns "Her name is Ana."
+  run talk_on(person: "ana", text: "Who am I?") as user
+  task answer_on returns "Ana."
+  task fold returns "Ana, likes tea."
+  expect told answer_on "So far: Her name is Ana."
+  expect !told answer_on "I am Ana."
+}

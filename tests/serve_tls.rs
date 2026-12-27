@@ -7,6 +7,8 @@
 //! thrown away), all with `openssl` and `-days 36500`. The key guards
 //! nothing.
 
+mod support_port;
+
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
 use serde_json::Value;
@@ -93,11 +95,7 @@ fn the_server_answers_over_tls_and_not_in_the_clear() {
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(d.join("main.leash"), SHOP).unwrap();
     let program = leash::Program::load(&d.to_string_lossy()).unwrap();
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let runs = d.join("runs").to_string_lossy().to_string();
     std::thread::spawn(move || {
         leash::serve::serve(program, &runs, &format!("127.0.0.1:{port}")).unwrap();

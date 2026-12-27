@@ -1,0 +1,98 @@
+// Exceptions, SRS: a started piece of work is halted and begun again from the beginning, by whoever had it.
+use roles { owner, clerk }
+
+agent writer { provider: openai  model: "stand-in"  url: "http://127.0.0.1:21670/v1"  key: MADE_UP_KEY  on fail { retry 1  notify owner "no letter"  abort } }
+
+type Change { order: Text, what: Text }
+type Repair { store: Text, problem: Text }
+signal changed: Change
+queue repairs: Repair by store for clerk
+
+// a question to a person
+workflow refund(order: Text) -> Text {
+  race {
+    ask clerk -> word: Text { label: "What does the customer say?"  show: order  release after 2h }
+    return "{word} ({work(word).who})"
+  } or {
+    repeat until false {
+      wait for signal changed where c.order == order -> c
+      restart word "{c.what}" -> moved
+      say "restarted: {moved}"
+    }
+  }
+  return "never"
+}
+
+// an item of a queue
+workflow door(store: Text) -> Text {
+  let r = Repair { store: store, problem: "door" }
+  add repairs r "reported"
+  wait for signal changed where c.order == store timeout 5d -> c
+  restart repairs r "{c?.what ?? "time"}" -> moved
+  return "restarted: {moved}"
+}
+
+// a task of an agent, and a whole workflow
+workflow letter(order: Text) -> Text {
+  last = repeat up to 5 until done != "again" {
+    done = race {
+      run write(order) -> t
+      yield t
+    } or {
+      wait for signal changed where c.order == order -> c
+      yield "again"
+    }
+    yield done
+  }
+  return last
+}
+workflow write(order: Text) -> Text {
+  agent: writer
+  task text -> t: Text { goal: "A letter on {order}"  ensure t.words < 50 }
+  ask clerk -> seen: Text { label: "Read it"  show: t }
+  return "{t}/{seen}"
+}
+
+test "begun, with a draft: hers still, from nothing" {
+  run refund(order: "A") as owner
+  answer word with begin as clerk who ana
+  answer word with draft "it was bro" as clerk who ana
+  signal changed({ order: "A", what: "there is a photo now" })
+  answer word with provide "x" as clerk who bo refused "ana has this question in hand"
+  answer word with provide "a scratch" as clerk who ana
+  expect said "restarted: true"
+  expect result == "a scratch (ana)"
+}
+test "nobody had it" {
+  run refund(order: "A") as owner
+  signal changed({ order: "A", what: "a photo" })
+  answer word with provide "ok" as clerk who bo
+  expect said "restarted: false"
+}
+test "her time counts anew" {
+  run refund(order: "A") as owner
+  answer word with begin as clerk who ana
+  later 90m
+  signal changed({ order: "A", what: "a photo" })
+  later 90m
+  answer word with provide "x" as clerk who bo refused "ana"
+  later 40m
+  answer word with provide "ok" as clerk who bo
+  expect result == "ok (bo)"
+}
+test "an item of a queue" {
+  run door(store: "north") as owner
+  take repairs "north" as clerk who ana
+  begin repairs "north" as clerk who ana
+  draft repairs "north" "hinge" as clerk who ana
+  signal changed({ order: "north", what: "another door" })
+  expect result == "restarted: true"
+}
+test "an agent's work begins again" {
+  run letter(order: "A") as owner
+  task text returns "two"
+  signal changed({ order: "A", what: "x" })
+  answer seen with provide "ok" as clerk who ana
+  expect event task.done 2 times
+  expect result == "two/ok"
+}

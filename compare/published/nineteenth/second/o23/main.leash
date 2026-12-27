@@ -1,0 +1,41 @@
+use roles { owner }
+use tools { run_python, run_js, run_shell }
+import "scripts/count.py" as count_py
+import "scripts/log.js" as log_js
+sandbox { timeout: 5s }
+tools machine { allow: [python3, node] root: "." paths: any }
+tools boxed { image: "python:3.13-alpine" allow: [python3 as py] }
+
+workflow inline(message: Text) -> Text {
+  call run_js(code: r"console.log(process.argv.slice(2)[0])", args: [message]) -> out: Text
+  return out.trim
+}
+workflow external(items: List<Text>, mode: Text) -> Json {
+  let doc: Json = { items: items }
+  call run_python(code: count_py, args: ["--x", "a b"], stdin: doc.to_json, env: Map { "MODE": mode }) -> all: ProcessReply
+  let v: Json = { code: all.code, out: Json.from_json(all.output), err: all.errors.trim }
+  return v
+}
+workflow external_js(who: Text) -> Text { call run_js(code: log_js, args: ["one", "two"], env: Map { "WHO": who }) -> o: Text  return o.trim }
+workflow bad() -> Text {
+  call run_python(code: r"import sys; print('half'); sys.exit(3)") -> all: ProcessReply
+  call run_python(code: r"raise SystemExit('boom')") -> t: Text? { on fail { skip } }
+  call run_python(code: r"import time; time.sleep(30)") -> s: ProcessReply? { on fail { skip } }
+  return "{all.code} {all.output.trim} | {work(t).failure?.kind ?? "other"} {work(t).failure?.reason ?? ""} | {work(s).failure?.kind ?? "other"} {work(s).failure?.reason ?? ""}"
+}
+workflow file_itself() -> Text { call python3(args: ["scripts/count.py", "q"], stdin: r"""{"items": [1,2]}""") -> o: Text  return o.trim }
+workflow net() -> Text {
+  call run_python(code: r"import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:22601/pet/7').read())") -> a: ProcessReply
+  call python3(args: ["-c", r"import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:22601/pet/7').read())"]) -> b: ProcessReply
+  return "{a.code} / {b.code} {b.output.trim}"
+}
+workflow aside(ms: Int) -> Text { call run_python(code: r"import time; time.sleep(1); print('late')") -> o: Text  say "script said {o.trim}"  return o }
+workflow no_wait() -> Text { spawn aside(1000) -> id  return "gone on" }
+test "inline" { tool run_js returns "hi\n"  run inline(message: "hi") as owner  expect result == "hi"  expect called run_js(args: ["hi"]) }
+test "its exit code is an answer" {
+  tool run_python returns ProcessReply { code: 0, output: "\{\"n\":2}", errors: "w" }
+  run external(items: ["a", "b"], mode: "m") as owner
+  expect result.at("out.n")?.int == 2
+  expect called run_python(env: Map { "MODE": "m" })
+}
+test "a script that fails" { tool run_js fails "boom"  run inline(message: "hi") as owner  expect failed "boom" }

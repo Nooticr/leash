@@ -1,0 +1,88 @@
+// O14: every method of the MCP call, over HTTP and over stdio.
+use roles { owner }
+
+type Named { name: Text, description: Text? }
+type Resource { uri: Text, name: Text }
+type Template { uriTemplate: Text, name: Text }
+type Price { item: Text, price: Int }
+type Sum { sum: Int }
+type Said { role: Text, text: Text }
+
+tools web {
+  url:      "http://127.0.0.1:22200/mcp"
+  key:      WEB_TOKEN
+  headers { "X-Desk": "north", "X-Org": ORG_ID }
+  timeout:  2s
+  client:   { name: "acme-desk"  version: "3.1" }
+  protocol: "2025-06-18"
+  tool known_tools() -> List<Named> list "tools" "What it can do."
+  tool known_prompts() -> List<Named> list "prompts" "Its prompts."
+  tool known_resources() -> List<Resource> list "resources" "What it holds."
+  tool known_templates() -> List<Template> list "templates" "The addresses it fills in."
+  tool greet(name: Text) -> Text "Greets somebody."
+  tool add(a: Int, b: Int) -> Sum reads "Adds."
+  tool "slow-tool" as slow(seconds: Int) -> Text reads "Takes its time."
+  tool bad() -> Text acts "Always fails."
+  tool how(code: Text, most: Int? as "max lines" = none) -> Text prompt "review" "The words for a review."
+  tool how_said(code: Text) -> List<Said> prompt "review" "The words for a review, one by one."
+  tool page(name: Text) -> Text resource "docs://{name}" "One page."
+  tool prices() -> List<Price> resource "docs://prices" "The prices."
+}
+
+tools here {
+  command: "python3"
+  args:    ["standins/mcp_server.py", "stdio", "logs/stdio.log"]
+  env:     { PLACE: "attic" }
+  timeout: 3s
+  client:  { name: "acme-desk"  version: "3.1" }
+  tool "greet" as greet_here(name: Text) -> Text "Greets somebody."
+  tool tools_here() -> List<Named> list "tools" "What it can do."
+  tool page_here(name: Text) -> Text resource "docs://{name}" "One page."
+}
+
+main(who: Text = "Ana") -> Text {
+  access { run: [owner] }
+  call known_tools() -> tools_of: List<Named>
+  call known_prompts() -> prompts_of: List<Named>
+  call known_resources() -> resources_of: List<Resource>
+  call known_templates() -> templates_of: List<Template>
+  call greet(name: who) -> hello: Text
+  call add(a: 2, b: 40) -> total: Sum
+  call how(code: "x = 1", most: 9) -> words: Text
+  call how_said(code: "x = 1") -> said: List<Said>
+  call page(name: "care") -> care: Text
+  call prices() -> sold: List<Price>
+  call bad() -> gone: Text? { on fail { skip } }
+  return "{tools_of.len} {prompts_of.first?.name} {resources_of.len} {templates_of.first?.uriTemplate} | {hello} | {total.sum} | {words} | {said.map(s => s.role)} | {care} | {sold.first?.price} | {gone}"
+}
+
+workflow too_slow() -> Text {
+  access { run: [owner] }
+  call slow(seconds: 4) -> x: Text? { on fail { retry 0 skip } }
+  return "{x} because {work(x).failed}"
+}
+
+workflow on_this_machine(who: Text = "Bo") -> Text {
+  access { run: [owner] }
+  call greet_here(name: who) -> hello: Text
+  call tools_here() -> known: List<Named>
+  call page_here(name: "care") -> care: Text
+  return "{hello} | {known.len} | {care}"
+}
+
+test "all seven methods" {
+  run main() as owner
+  tool known_tools returns [Named { name: "greet", description: none }]
+  tool known_prompts returns [Named { name: "review", description: none }]
+  tool known_resources returns []
+  tool known_templates returns [Template { uriTemplate: "docs://\{name\}", name: "a page" }]
+  tool greet returns "Hello"
+  tool add returns Sum { sum: 42 }
+  tool how returns "Review"
+  tool how_said returns [Said { role: "user", text: "Review" }]
+  tool page returns "By hand"
+  tool prices returns [Price { item: "cup", price: 7 }]
+  tool bad fails "out of stock"
+  expect called greet(name: "Ana")
+  expect result.contains("| 42 | Review |")
+}

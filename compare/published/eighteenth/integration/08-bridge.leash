@@ -1,0 +1,78 @@
+use roles { owner, bridge }
+
+// E08 Messaging Bridge: channel by channel between two messaging systems, both ways, each in its own format.
+// System A is pulled over HTTP (a lease, then a delete). System B speaks CloudEvents over HTTP.
+
+// ---- the formats
+type AMessage { id: Text, receipt: Text, channel: Text, order_no: Text, total: Text }      // A: totals as text
+type APulled  { messages: List<AMessage> }
+type AOut     { id: Text, channel: Text, order_no: Text, total: Text }
+type BOrder   { id: Text, cents: Int }                                                     // B: cents
+type BRefund  { order: Text, cents: Int }
+
+api a { url: A_URL  key: A_KEY
+  tool receive() -> APulled reads post "/q/receive" "Up to ten messages, for three seconds."
+  tool delete(receipt: Text) -> Json once post "/q/delete/{receipt}" "This one is done."
+  tool publish(message: AOut) -> Json once post "/publish" body message "Onto a channel of A."
+}
+
+// ---- A -> B
+signal orders_to_b: BOrder
+signal refunds_to_b: BRefund
+events b { url: B_URL  key: B_KEY  source: "https://bridge.example/a"
+  send orders_to_b as "orders", refunds_to_b as "refunds" }
+
+workflow from_a() -> Int {
+  schedule every 2s as bridge
+  on fail { notify owner "The bridge does not hear A: {failure_reason}"  abort }
+  call receive() -> got: APulled
+  n = for m in got.messages {
+    match m.channel {
+      "orders"  => { emit orders_to_b(BOrder { id: m.order_no, cents: m.total.to_cents ?? 0 }) { id: m.id } }
+      "refunds" => { emit refunds_to_b(BRefund { order: m.order_no, cents: m.total.to_cents ?? 0 }) { id: m.id } }
+      _         => { notify owner "No channel of B for {m.channel}" }
+    }
+    call delete(receipt: m.receipt)            // off A only once it is on the record here
+    yield 1
+  }
+  return n.len
+}
+
+// ---- B -> A
+signal orders_to_a: BOrder
+webhook "/b" from cloudevents key B_KEY as bridge {
+  on "orders" o: BOrder emit orders_to_a(o)
+}
+workflow to_a(o: BOrder) -> Text {
+  on signal orders_to_a as bridge
+  skip o when (received(o).source ?? "") == "https://bridge.example/a"       // what we sent there ourselves
+  on fail { notify owner "Not on A: {o.id}"  abort }
+  let id = (received(o)?.id ?? o.id).vouch("a bridge passes on what it hears, and chooses nothing by it")
+  let m = o.vouch("a bridge passes on what it hears, and chooses nothing by it")
+  call publish(message: AOut { id: id, channel: "orders", order_no: m.id, total: m.cents.to_money }) {
+    on fail { retry 5 backoff 1s }
+  }
+  say "on A: {m.id} {m.cents.to_money}"
+  return o.id
+}
+
+test "from A to B, each channel to its own, in B's format" {
+  run from_a() as bridge
+  tool receive returns APulled { messages: [
+    { id: "m1", receipt: "r1", channel: "orders", order_no: "A7", total: "1,060.50" },
+    { id: "m2", receipt: "r2", channel: "refunds", order_no: "A6", total: "3.00" },
+    { id: "m3", receipt: "r3", channel: "gossip", order_no: "", total: "" }] }
+  tool delete returns { ok: true }
+  expect emitted orders_to_b(id: "A7", cents: 106050) 1 times
+  expect emitted refunds_to_b(order: "A6", cents: 300) 1 times
+  expect notified owner "gossip"
+  expect called delete 3 times
+}
+test "from B to A" {
+  run to_a from webhook "/b" "orders" { id: "B1", cents: 1999 }
+  tool publish fails "503 down" then returns { ok: true }
+  later 1m
+  expect called publish 1 times
+  expect said "on A: B1 19.99"
+  expect !notified owner
+}

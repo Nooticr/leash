@@ -1,0 +1,177 @@
+// A Telegram bot that answers typed and spoken messages, and remembers each chat.
+
+zone "Australia/Sydney"
+use roles { owner, telegram }
+
+agent assistant {
+  provider: openai
+  url:      OPENAI_URL
+  key:      OPENAI_API_KEY
+  model:    "gpt-4o"
+}
+
+agent ear {
+  provider: openai
+  url:      OPENAI_URL
+  key:      OPENAI_API_KEY
+  does:     speech_to_text
+  model:    "whisper-1"
+}
+
+type Chat    { id: Int }
+type Voice   { file_id: Text }
+type Message { chat: Chat, text: Text? untrusted, voice: Voice? }
+
+type FileInfo { file_path: Text }
+type FileReply { result: FileInfo }
+
+signal message_came: Message
+
+// TELEGRAM_URL is https://api.telegram.org/bot<token>, TELEGRAM_FILES https://api.telegram.org/file/bot<token>
+api bot {
+  url: TELEGRAM_URL
+  tool typing(chat_id: Int, action: Text) -> Json        post "/sendChatAction" "Show that the bot is typing."
+  tool send_message(chat_id: Int, text: Text) -> Json once post "/sendMessage"   "Send a message to a chat."
+  tool file_info(file_id: Text) -> FileReply              get  "/getFile"        "Where a file of Telegram is."
+}
+api files {
+  url: TELEGRAM_FILES
+  tool fetch_voice(folder: Text, name: Text) -> Audio get "/{folder}/{name}" "A voice note, at voice/file_7.oga say."
+}
+
+session chat by chat_id { window 10 turns }
+
+/// 2025-06-05T15:13:35+10:00, as a clock in Sydney writes it
+fn sydney(at: Text) -> Text {
+  let there = "{at.day_in("Australia/Sydney")}T{at.time_in("Australia/Sydney")}"
+  let utc   = "{at.day_in("UTC")}T{at.time_in("UTC")}:00Z"
+  let ahead = utc.minutes_until("{there}:00Z")
+  "{there}+{padded(ahead / 60, 2)}:{padded(ahead % 60, 2)}"
+}
+
+/// What Telegram calls, for every update of the bot
+workflow update(message: Message? = none) -> HttpReply {
+  route post "/telegram" as telegram { open: yes }
+  access { run: [telegram] decide: [owner] }
+  if message != none { emit message_came(message) }
+  return HttpReply { status: 200  body: "" }
+}
+
+workflow answer(message: Message) -> Text {
+  on signal message_came as telegram
+  access { run: [telegram] decide: [owner] }
+  agents: [assistant, ear]
+  on fail { retry 2  notify owner "A message in chat {message.chat.id} was not answered"  abort }
+
+  parallel {
+    call typing(chat_id: message.chat.id, action: "typing") { on fail { skip } }
+  } and {
+    let said = if message.text != none {
+      yield message.text
+    } else if message.voice != none {
+      call file_info(file_id: message.voice.file_id) -> info: FileReply
+      let place = info.result.file_path.split("/")
+      call fetch_voice(folder: place.first ?? "", name: place.last ?? "") -> note: Audio
+      task hear -> words: Text { by: ear  reads: [note]  ensure words.exists }
+      yield words
+    } else {
+      yield none
+    }
+    if said != none {
+      let now_there = now()
+      task reply -> out: Text {
+        by:      assistant
+        reads:   [chat(message.chat.id)]
+        history: chat
+        system:  "# Overview\nYou are a personal assistant that helps user to fulfill their request.\n\nWhen you are asked to perform a task on the current date, please use the current time and date: {sydney(now_there)}\n\n## Output\nYou should output the result and don't include any link. Just mentioned where you added it to."
+        prompt:  "{said}"
+        ensure out.exists
+      }
+      remember chat(message.chat.id) { user: said, assistant: out }
+      call send_message(chat_id: message.chat.id, text: out.vouch("the answer goes to the chat that asked, and nowhere else"))
+    }
+  }
+  return "done"
+}
+
+test "Sydney's clock, in summer and in winter" {
+  run update() as telegram
+  expect sydney("2027-01-14T09:05:59Z") == "2027-01-14T20:05+11:00"
+  expect sydney("2027-07-14T20:59:01Z") == "2027-07-15T06:59+10:00"
+}
+
+test "a typed message is answered in its chat" {
+  clock "2027-01-14T09:05:00Z"
+  given chat(7) = [ChatTurn { user: "I am Ana.", assistant: "Hello, Ana." }]
+  run answer(message: Message { chat: { id: 7 }, text: "Who am I?" }) as telegram
+  tool typing returns { ok: true }
+  task reply when chat.len == 1 returns "You are Ana."
+  tool send_message returns { ok: true }
+  expect called typing(chat_id: 7, action: "typing") 1 time
+  expect called send_message(chat_id: 7, text: "You are Ana.") 1 time
+  expect told reply "Who am I?"
+  expect told reply "Hello, Ana."
+  expect chat.first.len == 2
+}
+
+test "a voice note is written down first" {
+  run answer(message: Message { chat: { id: 7 }, voice: { file_id: "f-1" } }) as telegram
+  tool typing returns { ok: true }
+  tool file_info returns { ok: true, result: { file_id: "f-1", file_path: "voice/file_7.oga" } }
+  tool fetch_voice returns "out/files/file_7.oga"
+  task hear returns "What day is it?"
+  task reply when said == "What day is it?" returns "Thursday."
+  tool send_message returns { ok: true }
+  expect called file_info(file_id: "f-1") then fetch_voice
+  expect called send_message(text: "Thursday.")
+  expect chat.first.last.user == "What day is it?"
+}
+
+test "a photo shows typing, and gets no answer" {
+  run answer(message: Message { chat: { id: 7 } }) as telegram
+  tool typing returns { ok: true }
+  expect done
+  expect called typing
+  expect !called send_message
+}
+
+test "typing fails, the answer still comes" {
+  run answer(message: Message { chat: { id: 7 }, text: "Hi" }) as telegram
+  tool typing fails "400 chat not found"
+  task reply returns "Hello."
+  tool send_message returns { ok: true }
+  expect done
+  expect called send_message
+}
+
+test "the voice cannot be written down: the owner hears of it" {
+  run answer(message: Message { chat: { id: 7 }, voice: { file_id: "f-1" } }) as telegram
+  tool typing returns { ok: true }
+  tool file_info returns { result: { file_path: "voice/file_7.oga" } }
+  tool fetch_voice returns "out/files/file_7.oga"
+  task hear fails "400 bad audio"
+  expect failed
+  expect notified owner "chat 7"
+  expect !called send_message
+}
+
+test "eleven exchanges on, the first is forgotten, and another chat knows nothing" {
+  given chat(7) = [ChatTurn { user: "u1", assistant: "a1" }, ChatTurn { user: "u2", assistant: "a2" }, ChatTurn { user: "u3", assistant: "a3" }, ChatTurn { user: "u4", assistant: "a4" }, ChatTurn { user: "u5", assistant: "a5" }, ChatTurn { user: "u6", assistant: "a6" }, ChatTurn { user: "u7", assistant: "a7" }, ChatTurn { user: "u8", assistant: "a8" }, ChatTurn { user: "u9", assistant: "a9" }, ChatTurn { user: "u10", assistant: "a10" }]
+  tool typing returns { ok: true }
+  tool send_message returns { ok: true }
+  run answer(message: Message { chat: { id: 7 }, text: "eleven" }) as telegram
+  task reply when chat.len == 10 returns "a11"
+  expect done
+  run answer(message: Message { chat: { id: 7 }, text: "twelve" }) as telegram
+  task reply when chat.len == 10 && chat.first?.user == "u2" returns "a12"
+  expect done
+  run answer(message: Message { chat: { id: 8 }, text: "hello" }) as telegram
+  task reply when chat.len == 0 returns "hi"
+  expect done
+}
+
+test "an update that is no message begins no answer" {
+  run update() as telegram
+  expect result.status == 200
+  expect !begun answer
+}

@@ -1,0 +1,106 @@
+// A7: an event comes in; the orchestrator looks up who can do what and how well it went before, plans, words each worker's
+// task, hands it on, follows it, tries another worker, passes results along, and asks a person where a person is the worker.
+use roles { system, clerk, owner }
+
+agent planner { provider: anthropic  model: "claude-opus-5-6"  key: ANTHROPIC_API_KEY
+  on fail { retry 1  notify owner "No plan could be made"  abort } }
+agent base(topic: Text) { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY  system: "You work on {topic}." }
+agent reader  from base { can: ["extract", "invoices"] }
+agent lawyer  from base { model: "claude-sonnet-5-6"  can: ["contracts", "law"] }
+agent counsel from base { model: "claude-opus-5-6"  can: ["contracts", "law"] }
+agent erp { provider: remote  url: ERP_AGENT_URL  key: ERP_KEY  timeout: 10m  can: ["bookings"] }
+
+type Doc { id: Text, kind: Text, text: Text untrusted }
+signal arrived: Doc
+
+/// What became of the work of one worker in one domain: the registry's record.
+memory record: Tally by id { keep 365d }
+type Tally { id: Text, done: Int, failed: Int }
+
+knowledge handbook { from: "kb/*.md"  index: bm25 }
+
+type Candidate { who: Agent, can: List<Text>, rate: Int }
+type Step { domain: Text, prompt: Text, person: Bool }
+type Plan { steps: List<Step> }
+type Did { domain: Text, by: Text, result: Text }
+
+workflow step_by(step: Step, who: Agent, so_far: List<Did>, doc: Doc) -> Text {
+  on fail { retry 1  notify owner "{who.name} did not manage {step.domain}"  abort }
+  task work -> result: Text {
+    by:    who
+    goal:  "{step.prompt}"
+    reads: [doc, so_far]
+    ensure result.words >= 2 && result.words <= 200
+  }
+  return result
+}
+
+workflow note_down(id: Text, well: Bool) -> Int {
+  recall record(id) -> t
+  let good = (t?.done ?? 0) + (if well { 1 } else { 0 })
+  let bad = (t?.failed ?? 0) + (if well { 0 } else { 1 })
+  remember record(id) { done: good, failed: bad }
+  return good
+}
+
+workflow orchestrate(doc: Doc) -> List<Did> {
+  on signal arrived as system
+  schedule cron "0 6 * * 1" as system with (doc: Doc { id: "weekly", kind: "review", text: "The week's open contracts" })
+  access { run: [system, owner]  decide: [clerk, owner] }
+  let workers = [reader("invoices"), lawyer("contracts"), counsel("contracts"), erp]
+  let domains = workers.flat_map(w => w.can).unique()
+  task plan -> p: Plan {
+    by:    planner
+    goal:  "Plan the work on this {doc.kind}, a step after the other. Each step names a domain among {domains.join(", ")}, or a person where it needs a judgement; write the prompt of each."
+    reads: [doc]
+    knows: [handbook top 2 about "{doc.kind}"]
+    ensure p.steps.len >= 1 && p.steps.len <= 6
+    ensure p.steps.all(s => s.person || domains.contains(s.domain))  else "only domains somebody can do"
+  }
+  done = for step in p.steps {
+    let so_far = previous(so_far_now) ?? []
+    let did = if step.person {
+      ask clerk -> said: Text { label: "A step for you"  show: step  timeout 1d then notify owner "{doc.id} waits" }
+      yield Did { domain: "person", by: "clerk", result: said }
+    } else {
+      let domain = domains.find(d => d == step.domain) ?? "none"
+      // the best record first; the next one takes over where it fails
+      ranked = for w in workers.filter(w => w.can.contains(domain)) {
+        recall record("{w.name}/{domain}") -> t
+        let all = (t?.done ?? 0) + (t?.failed ?? 0)
+        yield Candidate { who: w, can: w.can, rate: if all == 0 { 50 } else { 100 * (t?.done ?? 0) / all } }
+      }
+      let order = ranked.sort_by(c => 0 - c.rate)
+      tried = for c in order first 1 isolated as lost {
+        run step_by(step: step, who: c.who, so_far: so_far, doc: doc) -> r
+        yield Did { domain: step.domain, by: c.who.name, result: r }
+      }
+      for (i, _why) in lost { run note_down(id: "{order.at(i).who.name}/{domain}", well: false) -> _n }
+      if tried.is_empty { fail "nobody managed {step.domain}" }
+      run note_down(id: "{tried.at(1).by}/{domain}", well: true) -> _m
+      yield tried.at(1)
+    }
+    let so_far_now = so_far + [did]
+    yield did
+  }
+  return done
+}
+
+test "planned, given to the one with the better record, handed on, a person in between, a failure taken over" {
+  given record("counsel/contracts") = Tally { id: "counsel/contracts", done: 9, failed: 1 }
+  given record("lawyer/contracts") = Tally { id: "lawyer/contracts", done: 2, failed: 8 }
+  run orchestrate(doc: Doc { id: "d-1", kind: "contract", text: "We rent the hall for 12000 euros" }) as system
+  task plan returns { steps: [{ domain: "magic", prompt: "?", person: false }] }
+    then returns { steps: [{ domain: "extract", prompt: "Take out the sums", person: false }, { domain: "", prompt: "Is the sum right?", person: true }, { domain: "contracts", prompt: "Which clause is a risk?", person: false }] }
+  task work when who.name == "reader" returns "12000 euros"
+  answer said with provide "yes, it is"
+  task work when who.name == "counsel" fails "529 overloaded"
+  task work when who.name == "lawyer" returns "Clause four, the deposit."
+  expect told plan "only domains somebody can do"
+  expect told plan "seen by a person"
+  expect told work "Which clause is a risk?"
+  expect result.map(d => d.by) == ["reader", "clerk", "lawyer"]
+  expect record.filter(t => t.id == "counsel/contracts").first.failed == 2
+  expect record.filter(t => t.id == "lawyer/contracts").first.done == 3
+  expect notified owner "counsel did not manage contracts"
+}

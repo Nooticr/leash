@@ -1,0 +1,56 @@
+// 35 Pre-Do (Charge Suspect before Interview Witness): there is nothing for it; the nearest ways.
+use roles { inspector }
+
+type Charge { suspect: Text }
+signal charged: Charge
+
+fn said(c: Charge?) -> Text { if c.exists { c.suspect } else { "nobody charged" } }
+
+// (a) The word is said before the case comes to where it waits for it.
+workflow by_signal() -> Text {
+  access { run: [inspector] decide: [inspector] }
+  ask inspector -> witness: Text { label: "What did the key witness say?" }
+  wait for signal charged timeout 1h -> c
+  return "{witness} / {said(c)}"
+}
+
+// (b) The program foresees it: the charge is put beside the interview, and may be answered first.
+workflow side_by_side() -> Text {
+  access { run: [inspector] decide: [inspector] }
+  parallel {
+    ask inspector -> witness: Text { label: "What did the key witness say?" }
+  } and {
+    ask inspector -> charge: Text { label: "Whom do you charge?" }
+  }
+  return "{witness} / {charge}"
+}
+
+// (c) A step in line: the charge is not open before the interview is done.
+workflow in_line() -> Text {
+  access { run: [inspector] decide: [inspector] }
+  ask inspector -> witness: Text { label: "What did the key witness say?" }
+  ask inspector -> charge: Text { label: "Whom do you charge?" }
+  return "{witness} / {charge}"
+}
+
+test "35b: written side by side, the charge is made before the interview" {
+  run side_by_side() as inspector
+  answer charge with provide "Bill" as inspector
+  expect waiting
+}
+
+test "35c: in line, the charge cannot be answered before the interview" {
+  run in_line() as inspector
+  // `answer charge with provide "Bill"` here fails the test: "was never asked for"
+  expect waiting
+  expect event ask.waiting in witness
+  expect !event ask.waiting in charge
+}
+
+test "35a: a signal said before the case comes to it" {
+  run by_signal() as inspector
+  signal charged(Charge { suspect: "Bill" })
+  answer witness with provide "saw Bill" as inspector
+  expect done
+  expect result == "saw Bill / Bill"
+}

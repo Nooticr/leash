@@ -1,0 +1,63 @@
+use roles { owner }
+use tools { write_file }
+type Row { n: Int }
+type Stock { prod: Text, quantity: Int }
+api store {
+  url: "http://127.0.0.1:23200"
+  tries: 1
+  // the items are in another place, and are read from there
+  tool items(prefix: Text) -> List<Row> reads get "/items" "the items under a name"
+  tool gone(id: Text, codes: List<Text>) -> List<Row> reads post "/seq" "a reader that fails"
+  tool page(cursor: Text) -> Json reads get "/page" "one page of them"
+  tool ship(prod: Json) -> Json post "/ship" "one item"
+  tool keep(results: List<Json>, where: Text) -> Json post "/store" "keeps the results, and says what it kept"
+  tool refuse(id: Text, codes: List<Text>) -> Json post "/seq" "a writer that fails"
+}
+main(max: Int = 3, prefix: Text = "orders/") -> Json {
+  call items(prefix: prefix) -> all: List<Row>
+  r = for i in all.take(max) parallel 2 { call ship(prod: i) -> x: Json  yield x }
+  let id = run_id()
+  call keep(results: r, where: "results/{id}.json") -> kept: Json
+  return { written: kept, count: r.len }
+}
+// from a file: CSV, or a JSON value on each line
+workflow from_file(path: Text = "items.csv", max: Int = 2) -> List<Text> {
+  let rows = Stock.from_csv(read(path))
+  r = for s in rows.take(max) { yield "{s.prod}:{s.quantity}" }
+  text = for s in r { yield s }
+  call write_file(path: "out/results.json", text: r.map(x => json(x)).join("\n")) -> _w: Text
+  return text
+}
+// a source in pages: read until there is enough
+workflow paged(max: Int = 5) -> List<Int> {
+  got = repeat until next == none || rows.len >= max {
+    let from = previous(next) ?? ""
+    let before = previous(rows) ?? []
+    call page(cursor: from) -> p: Json
+    let rows = before + (p.at("data")?.items ?? [])
+    let next = p.at("next")?.text
+    yield rows
+  }
+  r = for i in got.take(max) { yield i.at("n")?.int ?? 0 }
+  return r
+}
+// reader and writer fail each with a name of its own
+workflow failing(reader: Bool, id: Text = "x") -> Text {
+  r = try {
+    if reader { try { call gone(id: id, codes: ["E1", "E1"]) -> all: List<Row> } on fail { abort } }
+    else { call refuse(id: id, codes: ["E2", "E2"]) -> k: Json }
+    yield "fine"
+  } on fail { skip }
+  if r != none { return r }
+  let f = work(r).failure
+  return match f?.tool ?? "" { "store.gone" => "States.ItemReaderFailed {f?.code ?? ""}"  "store.refuse" => "States.ResultWriterFailed {f?.code ?? ""}"  _ => "? {f?.tool ?? "-"}" }
+}
+test "at most so many, and written elsewhere" {
+  run main(max: 2) as owner
+  tool items returns [{ n: 1 }, { n: 2 }, { n: 3 }]
+  tool ship returns { ok: true }
+  tool keep returns { bucket: "b", key: "k" }
+  expect called ship 2 times
+  expect called keep(results: [{ ok: true }, { ok: true }]) 1 times
+  expect result == { written: { bucket: "b", key: "k" }, count: 2 }
+}

@@ -1,0 +1,12 @@
+use roles { owner }
+/// The call through a program of the machine, which is not Leash's.
+tools cli { allow: [grpcurl] }
+main(id: Text = "7") -> Json {
+  call grpcurl(args: ["-plaintext", "-proto", "user.proto", "-d", "\{\"id\":\"{id}\"\}", "127.0.0.1:21305", "user.UserService/GetUser"]) -> out: Text
+  return Json.from_json(out)
+}
+test "the arguments" {
+  run main() as owner
+  tool grpcurl returns "\{\"name\":\"Ana\"\}"
+  expect result == { name: "Ana" }
+}

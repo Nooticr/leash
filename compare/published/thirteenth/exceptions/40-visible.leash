@@ -1,0 +1,43 @@
+// 40/41 who may know of work not yet given, and of work that is: by role, for a whole workflow.
+use roles { worker, foreman, visitor, driver }
+
+type Job { id: Text, what: Text }
+agent ann { provider: http  url: "http://agent.invalid" }
+queue jobs: Job by id
+
+// Only the foreman may follow; the worker sees it because they decide.
+workflow closed(job: Job) -> Text {
+  access { run: [foreman] watch: [foreman] decide: [worker] }
+  ask worker -> done: Text { label: "Done?"  show: job }
+  ask foreman -> seen: Text { label: "Seen?"  show: done }
+  return done
+}
+
+// No `watch`: every role follows it.
+workflow open_to_all(job: Job) -> Text {
+  access { run: [foreman] decide: [worker] }
+  ask worker -> done: Text { label: "Done?"  show: job }
+  return done
+}
+
+workflow take() -> Text {
+  access { run: [worker] watch: [foreman] decide: [worker] }
+  let did = for j in jobs.ready limit 1 {
+    ask worker -> done: Text { label: "Done?"  show: j }
+    close jobs j done
+    yield done
+  }
+  return did.join("")
+}
+
+test "40: what a worker is asked, and by whom it may be answered" {
+  run closed(job: Job { id: "1", what: "dig" }) as foreman
+  answer done with provide "dug" as worker
+  answer seen with provide "yes" as foreman
+  expect result == "dug"
+}
+
+test "40: a visitor may not start it" {
+  run closed(job: Job { id: "1", what: "dig" }) as visitor
+  expect refused
+}

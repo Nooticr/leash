@@ -1,0 +1,190 @@
+// A nightly import of any size: a coordinator that only counts, one run for each
+// page, a cap on what goes on at once, and a review that waits for a yes.
+
+use roles { owner, app, night, worker }
+
+fn page_records() -> Int { 500 }
+fn most_in_a_send() -> Int { 5000 }
+fn pause(tries: Int) -> Int { min(5 * pow(3, tries - 1), 300) }
+
+type Page      { page: Int, page_size: Int, import_id: Text?, tenant: Text?, pages: Int? }
+type PageDone  { page: Int, transformed: Int, matched: Int }
+type Totals    { total: Int, pages: Int }
+type Finished  { import_id: Text }
+type Approved  { import_id: Text }
+type Report    { id: Text }
+
+signal page_ready: Page
+signal import_finished: Finished
+signal import_approved: Approved
+
+// The database and the services stand behind HTTP: Leash has no SQL of its own
+api store {
+  url:   STORE_URL
+  tries: 1
+  tool count_pending_records(tenant: Text) -> Int                                  get  "/pending/count" "How many records wait to be imported. Never the records."
+  tool transform_and_stage(page: Int, page_size: Int, import_id: Text, key: Text) -> Int once by key post "/transform"     "Loads, transforms and stages a page; answers a count."
+  tool match_staged(page: Int, page_size: Int, import_id: Text, key: Text) -> Int once by key       post "/match"         "Matches the staged records of a page; answers a count."
+  tool build_import_report(import_id: Text) -> Report                              post "/reports"       "Builds the report of an import."
+  tool escalate(report_id: Text) -> Text once                                      post "/escalate"      "Nobody approved the import."
+  tool publish_import(import_id: Text) -> Text once                                post "/publish"       "Publishes an import."
+}
+
+policy {
+  // page runs begun in a minute, for each tenant
+  limit tool_call starts.echo to 100 per sliding 1m per tenant(args) else wait
+  migrate waiting runs auto     // a deploy: runs go on in the new code
+}
+
+tools starts { allow: [echo] }
+
+lock steps(tenant: Text) at most 50        // steps that execute at once, over all the pages of a tenant
+lock finishing(import_id: Text)
+
+notes imports { finished_pages: Map<Text, Int> = Map {} }
+
+workflow nightly_import(tenant: Text = "") -> Totals {
+  schedule cron "0 1 * * *" as night
+  access { run: [night, app, owner]  decide: [owner] }
+
+  call count_pending_records(tenant: tenant) -> total: Int { on fail when true { retry 3 backoff 5s } }
+  let pages = (total + page_records() - 1) / page_records()
+  let import_id = run_id()
+  // `range` gives at most 10000 numbers, so the pages go in sends of 5000, as in the original
+  for send in range(0, (pages - 1) / most_in_a_send()) {
+    for page in range(send * most_in_a_send(), min((send + 1) * most_in_a_send(), pages) - 1) {
+      emit page_ready(Page { page: page  page_size: page_records()  import_id: import_id  tenant: tenant  pages: pages })
+    }
+  }
+  return Totals { total: total  pages: pages }
+}
+
+workflow process_record_page(p: Page) -> PageDone {
+  on signal page_ready as worker
+  access { run: [worker, app, owner]  decide: [owner] }
+  let import_id = p.import_id ?? ""
+  let pages = p.pages ?? 0
+  let tenant = p.tenant ?? ""
+  let run_name = run_id()
+
+  // A limit counts calls, not runs, and a call that waits for its limit inside a `hold` keeps the
+  // place it holds. So the start of a page is a call of its own, which does nothing.
+  call echo(args: [tenant]) -> _started: Text
+
+  // the place is let go of between two tries, so a page that waits to try again stops no other
+  staged = repeat up to 6 until transformed != none {
+    if round > 1 { wait pause(round - 1) * 1s }
+    hold steps(tenant) within 7d {
+      call transform_and_stage(page: p.page, page_size: p.page_size, import_id: import_id, key: "{run_name}-transform") -> transformed: Int? { on fail { retry 0  skip } }
+    }
+    if round == 6 && transformed == none { fail "page {p.page} was not transformed: {work(transformed).failed ?? ""}" }
+    yield transformed
+  }
+  matching = repeat up to 6 until matched != none {
+    if round > 1 { wait pause(round - 1) * 1s }
+    hold steps(tenant) within 7d {
+      call match_staged(page: p.page, page_size: p.page_size, import_id: import_id, key: "{run_name}-match") -> matched: Int? { on fail { retry 0  skip } }
+    }
+    if round == 6 && matched == none { fail "page {p.page} was not matched: {work(matched).failed ?? ""}" }
+    yield matched
+  }
+
+  // the last page to finish says that the import is finished
+  if pages > 0 {
+    hold finishing(import_id) {
+      let n = (imports.finished_pages.get(import_id) ?? 0) + 1
+      note imports.finished_pages = imports.finished_pages.with(import_id, n)
+      if n == pages { emit import_finished(Finished { import_id: import_id }) }
+    }
+  }
+  return PageDone { page: p.page  transformed: staged ?? 0  matched: matching ?? 0 }
+}
+
+workflow review_import(f: Finished) -> Text {
+  on signal import_finished as worker
+  access { run: [worker, app, owner]  decide: [owner] }
+    calls { on fail when true { retry 3 backoff 5s } }
+
+  call build_import_report(import_id: f.import_id) -> report: Report
+  wait for signal import_approved where a.import_id == f.import_id timeout 3d -> a
+  if a == none {
+    call escalate(report_id: report.id) -> said: Text
+    return "nobody approved {f.import_id}"
+  }
+  call publish_import(import_id: f.import_id) -> done: Text
+  return "published {f.import_id}"
+}
+
+test "1201 records are three pages, numbered from 0" {
+  run nightly_import() as night
+  tool count_pending_records returns 1201
+  expect result == Totals { total: 1201  pages: 3 }
+  expect emitted page_ready 3 times
+}
+
+test "nothing pending: no page" {
+  run nightly_import() as night
+  tool count_pending_records returns 0
+  expect result == Totals { total: 0  pages: 0 }
+  expect emitted page_ready 0 times
+}
+
+test "a page: two counts" {
+  run process_record_page(p: Page { page: 2  page_size: 500 }) as worker
+  tool echo returns ""
+  tool transform_and_stage returns 500
+  tool match_staged returns 498
+  expect result == PageDone { page: 2  transformed: 500  matched: 498 }
+}
+
+test "matching fails twice: transforming is not done again" {
+  run process_record_page(p: Page { page: 2  page_size: 500 }) as worker
+  tool echo returns ""
+  tool transform_and_stage returns 500
+  tool match_staged fails "503 busy" then fails "503 busy" then returns 498
+  expect result.matched == 498
+  expect called transform_and_stage 1 times
+  expect event tool.called 5 times
+}
+
+test "a step that uses up its retries fails the page" {
+  run process_record_page(p: Page { page: 2  page_size: 500 }) as worker
+  tool echo returns ""
+  tool transform_and_stage returns 500
+  tool match_staged fails "503 busy"
+  expect failed "page 2 was not matched"
+  expect called transform_and_stage 1 times
+  expect event tool.called 8 times
+}
+
+test "the last page says that the import is finished" {
+  run process_record_page(p: Page { page: 2  page_size: 500  import_id: "i1"  pages: 3 }) as worker
+  given imports.finished_pages = Map { "i1": 2 }
+  tool echo returns ""
+  tool transform_and_stage returns 500
+  tool match_staged returns 498
+  expect emitted import_finished 1 times
+}
+
+test "approved: published" {
+  run review_import(f: Finished { import_id: "i1" }) as worker
+  tool build_import_report returns Report { id: "r1" }
+  tool publish_import returns "ok"
+  later 2d
+  signal import_approved(Approved { import_id: "i2" })
+  later 1h
+  signal import_approved(Approved { import_id: "i1" })
+  expect result == "published i1"
+  expect called escalate 0 times
+}
+
+test "another import's yes does not publish this one; after three days it is escalated" {
+  run review_import(f: Finished { import_id: "i1" }) as worker
+  tool build_import_report returns Report { id: "r1" }
+  tool escalate returns "ok"
+  signal import_approved(Approved { import_id: "i2" })
+  later 73h
+  expect result == "nobody approved i1"
+  expect called escalate(report_id: "r1")
+  expect called publish_import 0 times
+}

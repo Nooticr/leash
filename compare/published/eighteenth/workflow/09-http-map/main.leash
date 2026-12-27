@@ -1,0 +1,6 @@
+use roles { owner }
+api a { url: PETS_URL
+  tool ask(q: Text) -> Json reads get "/echo?{+q}" "x"
+}
+main(more: Map<Text, Text>) -> Json { 
+  call ask(q: more.entries.map((k, v) => "{k.url_encoded}={v.url_encoded}").join("&")) -> j: Json return j }

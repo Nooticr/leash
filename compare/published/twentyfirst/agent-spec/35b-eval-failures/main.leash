@@ -1,0 +1,32 @@
+// on_failure of a metric: raise, set_none, set_zero, a rule of one's own; an intermediate worked out once for two metrics.
+use roles { owner }
+agent judge  { provider: http  url: "http://127.0.0.1:30201/turn/judge_c" }
+agent reader { provider: http  url: "http://127.0.0.1:30201/turn/facts" }
+type Verdict { same: Bool, why: Text }
+workflow given_answer(response: Text) -> Text { return response }
+
+workflow strict(reference: Text, response: Text untrusted) -> Number {
+  on fail { retry 1  notify owner "no verdict"  abort }
+  task a -> v: Verdict { by: judge  goal: "Same? {reference} / {response}"  ensure v.why != "" }
+  return if v.same { 1.0 } else { 0.0 }
+}
+workflow lenient(reference: Text, response: Text untrusted) -> Number? {
+  run strict(reference, response) -> n { on fail { skip } }
+  return n
+}
+workflow facts(response: Text untrusted) -> List<Text> {
+  on fail { notify owner "no facts"  abort }
+  task f -> found: List<Text> { by: reader  goal: "The facts in: {response}"  ensure found.len > 0 }
+  return found
+}
+workflow count(found: List<Text>) -> Int { return found.len }
+
+eval "raise" { cases [{ r: "Geneva" }, { r: "Bern" }]  run given_answer(response: case.r) as owner  run strict(reference: case.r, response: result) -> m  score "m": m at least 0.1 }
+eval "none"  { cases [{ r: "Geneva" }, { r: "Bern" }]  run given_answer(response: case.r) as owner  run lenient(reference: case.r, response: result) -> m  score "m": m  score "there": m != none }
+eval "zero"  { cases [{ r: "Geneva" }, { r: "Bern" }]  run given_answer(response: case.r) as owner  run lenient(reference: case.r, response: result) -> m  score "m": m ?? 0.0  score "own rule": m ?? 0.25 }
+eval "shared" {
+  cases [{ r: "Bern" }]  run given_answer(response: case.r) as owner
+  run facts(response: result) -> f
+  run count(found: f) -> n
+  score "how many": f.len  score "the same": n == f.len
+}

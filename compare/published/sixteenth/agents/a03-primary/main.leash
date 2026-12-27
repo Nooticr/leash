@@ -1,0 +1,89 @@
+// A3, the primary agent: it understands, dispatches, and words what came back.
+use roles { app, analysis, owner }
+
+agent front {
+  provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY
+  on fail { retry 1  notify owner "A question was not answered"  abort }
+}
+
+type Work { figures: List<Number>, question: Text }
+type Done { job: Text, mean: Number, says: Text }
+
+tools analyst {                              // the tool server, over MCP
+  url: ANALYST_MCP  key: ANALYST_KEY  timeout: 2m
+  tool analyse(job: Text, figures: List<Number>, question: Text, tell: Url?) -> Text reads "Computes over figures and says what they show."
+}
+
+api jobs {                                   // the same server, asked without waiting for it
+  url: ANALYST_URL  key: ANALYST_KEY
+  tool hand_in(inputs: Json) -> Json once post "/analyse" "Hands a job in."
+}
+
+signal finished: Done
+workflow heard(d: Done) -> Text {            // where the server calls back: whoever knows the job's id may end it
+  route post "/done" as analysis { open: yes  body: d }
+  emit finished(d)
+  return "taken"
+}
+
+memory answered: Answered by id { keep 90d }
+type Answered { id: Text, asked: Text, job: Text, said: Text }
+
+/// The agent chooses the call; the server runs its own loop; the agent words the answer.
+workflow ask(question: Text) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  agent: front
+  let id = uuid()
+  task read -> w: Work {
+    goal: "Take the figures and the question out of: {question}"
+    ensure w.figures.len >= 1
+    ensure w.figures.all(f => question.numbers.map(n => n.to_number).contains(f))  else "only figures that were given"
+  }
+  call analyse(job: id, figures: w.figures, question: w.question, tell: none) -> found: Text
+  task word -> said: Text {
+    goal: "Answer \"{question}\" for the person who asked, from what the analysis found: {found}"
+    ensure said.words >= 3 && said.words <= 60
+  }
+  remember answered(id) { asked: question, job: found, said: said }
+  return said
+}
+
+/// Decoupled: the job is handed in, and its end comes as an event, minutes or days later.
+workflow ask_later(question: Text, figures: List<Number>) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  agent: front
+  let id = uuid()
+  call hand_in(inputs: { job: id, figures: figures, question: question, tell: "http://127.0.0.1:21511/done" }) -> taken: Json
+  wait for signal finished where d.job == id timeout 2h -> d
+  if d == none { fail "the analysis of {id} never came back" }
+  task word -> said: Text {
+    goal: "Answer \"{question}\" from: mean {d.mean}; {d.says}"
+    ensure said.words >= 3 && said.words <= 60
+  }
+  return said
+}
+
+test "dispatched with structured parameters, worded from the result, kept" {
+  run ask(question: "Orders were 1, 2 and 6. What is typical?") as app
+  task read returns { figures: [1.0, 2.0, 7.0], question: "typical?" } then returns { figures: [1.0, 2.0, 6.0], question: "typical?" }
+  tool analyse returns "{\"job\":\"x\",\"mean\":3,\"says\":\"Three a day.\"}"
+  task word returns "About three orders a day."
+  expect event ensure.failed in read
+  expect called analyse(figures: [1.0, 2.0, 6.0], question: "typical?")
+  expect told word "What is typical?"
+  expect told word "Three a day."
+  expect answered.first.said == "About three orders a day."
+}
+
+test "nothing is held while the server works; its event goes on with the run" {
+  run ask_later(question: "What is typical?", figures: [1.0, 2.0]) as app
+  tool hand_in returns { state: "running" }
+  expect waiting
+}
+
+test "it never comes back" {
+  run ask_later(question: "What is typical?", figures: [1.0, 2.0]) as app
+  tool hand_in returns { state: "running" }
+  later 3h
+  expect failed "never came back"
+}

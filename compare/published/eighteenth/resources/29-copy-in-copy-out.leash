@@ -1,0 +1,83 @@
+// Data pattern 29, Data Transfer - Copy In/Copy Out: the Review Witness Statements task works on copies.
+use roles { clerk, detective }
+
+agent reviewer { provider: openai  url: "http://127.0.0.1:22410/v1"  key: MADE_UP_KEY  model: "stand-in" }
+
+type Statement { id: Text, words: Text, reviewed: Bool, remarks: List<Text>, rev: Int }
+type Review    { words: Text, remarks: List<Text> }
+
+// Where the statements live within the process environment.
+memory statement: Statement by id { keep 3650d }
+
+// Where they live outside of it: another department's database.
+api archive {
+  url: "http://127.0.0.1:22411"
+  tool get_statement(id: Text) -> Statement                              get "/statements/{id}" "One statement."
+  tool put_statement(id: Text, rev: Int, words: Text, remarks: List<Text>) -> Text once put "/statements/{id}" "Writes a statement back."
+}
+
+// 1. The construct: copied in as the task commences (`reads`), copied back once it is accepted (`remembers`).
+workflow review(id: Text) -> Text {
+  agent: reviewer
+  access { run: [clerk]  decide: [detective] }
+  on fail { retry 1  notify detective "a statement could not be reviewed"  abort }
+  task check_statement -> r: Review {
+    goal:      "Correct the spelling of this witness statement and list what is unclear in it: {statement.words}"
+    reads:     [statement(id)]
+    remembers: statement(id) { words: r.words, remarks: r.remarks, reviewed: true, rev: statement.rev + 1 }
+    ensure r.words.words >= 3                  else "the whole statement, not a remark on it"
+    ensure r.remarks.len >= 1                  else "at least one remark"
+  }
+  return r.words
+}
+
+// 2. A source outside, and work that a person does: the copy in and the copy out are steps of the program's own.
+workflow review_from_archive(id: Text) -> Text {
+  access { run: [clerk]  decide: [detective] }
+  on fail { retry 1  notify detective "a statement could not be reviewed"  abort }
+  call get_statement(id: id) -> copy: Statement
+  ask detective -> r: Review { label: "Review this witness statement"  show: copy }
+  call put_statement(id: id, rev: copy.rev, words: r.words, remarks: r.remarks) -> receipt: Text
+  return receipt
+}
+
+fn first() -> Statement = Statement { id: "w-1", words: "I sew him at the station", reviewed: false, remarks: [], rev: 0 }
+
+test "the copy is read as the task commences, and written back once, after the attempt that is accepted" {
+  given statement("w-1") = first()
+  run review(id: "w-1") as clerk
+  task check_statement when statement.words == "I sew him at the station"
+    returns Review { words: "saw", remarks: [] }
+    then returns Review { words: "I saw him at the station", remarks: ["which station?"] }
+  expect done
+  expect event memory.written 1 times
+  expect statement.first.words == "I saw him at the station"
+  expect statement.first.remarks == ["which station?"]
+  expect statement.first.rev == 1
+}
+
+test "a task that is never accepted leaves the source as it was" {
+  given statement("w-1") = first()
+  run review(id: "w-1") as clerk
+  task check_statement returns Review { words: "saw", remarks: [] }
+  expect failed
+  expect event memory.written 0 times
+  expect statement.first.words == "I sew him at the station"
+}
+
+test "from outside: the program copies in, and copies back when the person is done" {
+  run review_from_archive(id: "w-1") as clerk
+  tool get_statement returns first()
+  tool put_statement returns "kept"
+  answer r with provide Review { words: "I saw him at the station", remarks: ["which station?"] } as detective
+  expect called get_statement then put_statement
+  expect called put_statement(rev: 0, words: "I saw him at the station")
+  expect result == "kept"
+}
+
+// For the real run: somebody writes the statement while the reviewer is at work on the copy.
+workflow file_statement(id: Text, words: Text) -> Text {
+  access { run: [clerk] }
+  remember statement(id) { words: words, reviewed: false, remarks: [], rev: statement.rev + 1 }
+  return words
+}

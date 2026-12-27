@@ -1,0 +1,38 @@
+use roles { owner }
+
+/// The ends of the sub-flow, each with what it gives: they are the branches after it.
+enum Ended {
+  Found(order: Text)
+  Unknown(why: Text)
+  Closed
+}
+workflow sub(id: Text) -> Ended {
+  if id == "" { return Unknown(why: "no number") }
+  if id.starts_with("X") { return Closed }
+  return Found(order: "order {id}")
+}
+
+// the page's branching step: a value, a table, a `default`
+workflow branching(kind: Text) -> Text {
+  match kind {
+    "yes" | "y" => { say "proceed"  return "went on" }
+    "no"        => { return "stopped" }
+    _           => { return "default: {kind}" }
+  }
+}
+workflow outer(id: Text) -> Text {
+  run sub(id) -> e
+  out = match e {
+    Found(order) => { run branching("yes") -> b  yield "{order}: {b}" }
+    Unknown(why) => { yield "asked again: {why}" }
+    Closed       => { yield "closed" }
+  }
+  return out
+}
+test "mapped" { run branching(kind: "yes") as owner  expect result == "went on"  expect said "proceed" }
+test "two values, one branch" { run branching(kind: "y") as owner  expect result == "went on" }
+test "another" { run branching(kind: "no") as owner  expect result == "stopped"  expect !said "proceed" }
+test "default" { run branching(kind: "perhaps") as owner  expect result == "default: perhaps" }
+test "end 1" { run outer(id: "7") as owner  expect result == "order 7: went on" }
+test "end 2" { run outer(id: "") as owner  expect result == "asked again: no number" }
+test "end 3" { run outer(id: "X1") as owner  expect result == "closed" }

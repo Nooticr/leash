@@ -1,0 +1,78 @@
+// M4: a maker and a checker with written acceptance criteria take turns; at the cap either a person decides, or the best version goes out with a warning.
+use roles { editor, owner }
+
+agent base { provider: http  url: MODEL_URL
+  on fail { retry 1  notify owner "A text is stuck"  abort } }
+agent maker   from base { system: "You write product texts." }
+agent checker from base { system: "You hold a text against the criteria, one by one, and say of each what is missing." }
+
+type AtCap = "ask a person" | "best with a warning"
+type Criterion { name: Text, asks: Text }
+type Gap { criterion: Text, feedback: Text }
+type Out { text: Text, warning: Text? }
+
+fn criteria() -> List<Criterion> = [
+  Criterion { name: "size",   asks: "It gives the size in centimetres" },
+  Criterion { name: "care",   asks: "It says how to wash it" },
+  Criterion { name: "honest", asks: "It claims nothing the facts do not say" },
+]
+
+main(facts: Text, at_cap: AtCap = "ask a person", cap: Int = 3) -> Out {
+  let must = criteria()
+  last = repeat until passed || round == cap {
+    let gaps_before = previous(gaps) ?? []
+    let draft_before = previous(draft) ?? ""
+    task make -> draft: Text {
+      by: maker
+      goal: "Write the text for this product: {facts}"
+      reads: [draft_before, gaps_before]
+      ensure draft.words >= 2 && draft.words <= 120
+    }
+    task check -> gaps: List<Gap> {
+      by: checker
+      goal: "Which of the criteria does this draft not meet? None: hand in an empty list."
+      reads: [draft, facts, must]
+      ensure gaps.all(g => criteria().any(c => c.name == g.criterion)) else "only the criteria there are"
+    }
+    let passed = gaps.is_empty
+    let so_far = previous(best) ?? Best { text: draft, gaps: gaps }
+    let best = if gaps.len < so_far.gaps.len { Best { text: draft, gaps: gaps } } else { so_far }
+    yield best
+  }
+  if last.gaps.is_empty { return Out { text: last.text } }
+  if at_cap == "ask a person" {
+    ask editor -> mended: Text { label: "The checker still objects. Write it as it should be."  show: last }
+    return Out { text: mended }
+  }
+  return Out { text: last.text, warning: "not met: {last.gaps.map(g => g.criterion).join(", ")}" }
+}
+type Best { text: Text, gaps: List<Gap> }
+
+test "sent back with what is missing, then passed" {
+  run main(facts: "bowl, 12 cm, dishwasher") as owner
+  task make when round == 1 returns "A lovely bowl."
+  task check when round == 1 returns [Gap { criterion: "size", feedback: "no size" }, Gap { criterion: "care", feedback: "no washing" }]
+  task make when round == 2 returns "A bowl of 12 cm, for the dishwasher."
+  task check when round == 2 returns []
+  expect result.text == "A bowl of 12 cm, for the dishwasher."
+  expect result.warning == none
+  expect told make "no washing"
+  expect told check "how to wash it"
+}
+test "at the cap, the best of them with a warning" {
+  run main(facts: "bowl", at_cap: "best with a warning") as owner
+  task make when round == 1 returns "First bowl."
+  task make when round == 2 returns "Second bowl."
+  task make when round == 3 returns "Third bowl."
+  task check when round == 2 returns [Gap { criterion: "size", feedback: "no size" }]
+  task check when round != 2 returns [Gap { criterion: "size", feedback: "no" }, Gap { criterion: "care", feedback: "no" }]
+  expect result == Out { text: "Second bowl.", warning: "not met: size" }
+}
+test "at the cap, a person" {
+  run main(facts: "bowl") as owner
+  task make returns "A bowl."
+  task check returns [Gap { criterion: "size", feedback: "no size" }]
+  answer mended with provide "A bowl of 12 cm." as editor
+  expect asked checker 3 times
+  expect result.text == "A bowl of 12 cm."
+}

@@ -1,0 +1,62 @@
+// Pattern 21: a clerk takes the Town Planning items they will do today, and begins only one.
+// Pattern 22: a courier begins a delivery that is theirs, when they choose; also an item of a queue.
+use roles { council, clerk, courier }
+
+type Parcel { id: Text, to: Text }
+queue parcels: Parcel by id for courier
+
+workflow planning(plot: Text) -> Text {
+  access { run: [council] }
+  ask clerk -> judged: Text { label: "Town planning"  show: plot }
+  return "{judged} by {work(judged).who}"
+}
+
+workflow delivery(to: Text, driver: Text) -> Text {
+  access { run: [council] }
+  ask courier(driver) -> signed: Text { label: "Deliver"  show: to }
+  return "{signed} by {work(signed).who}"
+}
+
+workflow post(id: Text, to: Text) -> Text {
+  access { run: [council] }
+  add parcels Parcel { id: id, to: to } "from the counter"
+  return "queued"
+}
+
+test "21: taken and not begun: theirs, and nobody else's, for days" {
+  run planning(plot: "P-1") as council
+  answer judged with claim as clerk who eve
+  expect waiting
+  later 5d
+  answer judged with begin as clerk who fay refused "eve"
+  answer judged with begin as clerk who eve
+  answer judged with provide "yes" as clerk who eve
+  expect result == "yes by eve"
+}
+
+test "21: put back unbegun" {
+  run planning(plot: "P-1") as council
+  answer judged with claim as clerk who eve
+  answer judged with release as clerk who eve
+  answer judged with provide "no" as clerk who fay
+  expect result == "no by fay"
+}
+
+test "22: given to one, begun when they choose" {
+  run delivery(to: "Elm 4", driver: "gus") as council
+  later 2d
+  answer signed with begin as courier who hal refused "gus"
+  answer signed with begin as courier who gus
+  answer signed with provide "A. Roe" as courier who gus
+  expect result == "A. Roe by gus"
+}
+
+test "22: an item of a queue, taken now and begun later" {
+  run post(id: "p1", to: "Elm 4") as council
+  take parcels "p1" as courier who gus
+  later 1d
+  begin parcels "p1" as courier who hal refused
+  begin parcels "p1" as courier who gus
+  close parcels "p1" done "signed" as courier who gus
+  expect parcels.first.state == "done"
+}

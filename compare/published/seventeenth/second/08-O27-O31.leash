@@ -1,0 +1,45 @@
+// O27: data worked out and kept. O31: wait for a time, given here or worked out.
+use roles { owner }
+
+type Seen { startEvent: Text, count: Int, tags: List<Text> }
+notes ctx per run { state: Json = {}, colour: Text = "" }
+
+workflow set(shape: Text, size: Int) -> Json {
+  let made = { shape: shape, size: size, fill: "{shape}-{size * 2}" }   // data set for the steps below
+  note ctx.state = { shape: made.shape }                                 // kept in the context of the run
+  note ctx.state = ctx.state.with("fill", made.fill).with("n.deep", [size, 1])
+  note ctx.colour = "red"
+  run reads_it() -> c
+  return ctx.state.with("colour", c)
+}
+workflow reads_it() -> Text { return ctx.colour }
+
+workflow delays(ms: Int, hours: Int, at: Text) -> Text {
+  wait 500ms
+  wait ms * 1ms
+  wait hours * 1h
+  wait (2 * 24 * 60 + 3 * 60 + 4) * 1m       // days: 2, hours: 3, minutes: 4
+  say "two days, three hours and four minutes more"
+  wait until at
+  return now_is(at)
+}
+fn now_is(at: Text) -> Text = "past {at}"
+
+test "set, changed, and read by a workflow it plays" {
+  run set(shape: "circle", size: 3) as owner
+  expect result == { shape: "circle", fill: "circle-6", n: { deep: [3, 1] }, colour: "red" }
+}
+test "each wait lasts what it says" {
+  clock "2027-01-01T00:00:00Z"
+  run delays(ms: 1500, hours: 2, at: "2027-02-01T00:00:00Z") as owner
+  later 2s
+  expect waiting
+  later 2h
+  later 3063m
+  expect waiting
+  later 1m
+  expect said "two days"
+  expect waiting
+  later 29d
+  expect done
+}

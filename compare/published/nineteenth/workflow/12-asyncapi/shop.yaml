@@ -1,0 +1,29 @@
+asyncapi: 3.0.0
+info: { title: Shop, version: "2" }
+servers:
+  live: { host: "mq.shop.example", protocol: mqtts, security: [{ type: userPassword }] }
+  test: { host: "127.0.0.1:{port}", protocol: mqtt, variables: { port: { default: "1883", enum: ["1883", "21883"] } } }
+channels:
+  orders:
+    address: "r1/orders/{city}"
+    parameters: { city: { description: Where it goes } }
+    messages:
+      placed: { payload: { $ref: "#/components/schemas/Order" } }
+  parcels:
+    address: "r1/parcels/{number}/moved"
+    parameters: { number: {} }
+    messages:
+      moved:
+        payload:
+          type: object
+          required: [number, state]
+          properties: { number: { type: string }, state: { enum: [out, in, lost] }, weight: { type: integer } }
+operations:
+  placeOrder: { action: receive, channel: { $ref: "#/channels/orders" } }
+  onParcelMoved: { action: send, channel: { $ref: "#/channels/parcels" } }
+components:
+  schemas:
+    Order:
+      type: object
+      required: [id, city, total]
+      properties: { id: { type: string }, city: { type: string }, total: { type: integer } }

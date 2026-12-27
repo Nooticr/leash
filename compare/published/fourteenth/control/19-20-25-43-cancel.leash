@@ -1,0 +1,124 @@
+use roles { owner, clerk }
+
+type Claim { id: Text }
+signal expired: Claim
+signal skip_inspection: Claim
+signal evidence_closed: Claim
+
+api expert {
+  url: "http://127.0.0.1:18100"
+  tool book(id: Text) -> Text once post "/book/{id}" "Books an expert."
+  tool unbook(id: Text) -> Text once post "/unbook/{id}" "Lets the expert go."
+}
+
+// 19 Cancel task: the building inspection may be withdrawn, whether begun or not, and the rest goes on.
+workflow purchase(id: Text) -> Text {
+  parallel contract { ask owner -> signed: Text { label: "Sign the contract" show: id } }
+  and inspection after contract {
+    ask clerk -> report: Text { label: "Inspect the building" show: id }
+  } and withdrawn while inspection {
+    wait for signal skip_inspection where c.id == id -> c
+    stop inspection
+  }
+  return "{signed}, {report ?? "not inspected"}"
+}
+test "19 withdrawn while it is under way" {
+  run purchase(id: "P") as owner
+  answer signed with provide "signed"
+  later 1m
+  signal skip_inspection(Claim { id: "P" })
+  expect event ask.waiting 2 times
+  expect result == "signed, not inspected"
+}
+test "19 withdrawn before it is enabled" {
+  run purchase(id: "P") as owner
+  signal skip_inspection(Claim { id: "P" })
+  answer signed with provide "signed"
+  expect result == "signed, not inspected"
+}
+
+// 20 Cancel case: the policy has expired, and everything of the case ends; it is recorded as failed.
+workflow assess(id: Text) -> Text {
+  on cancel { notify owner "assessment of {id} dropped" }
+  call book(id: id) -> b: Text
+  undo { call unbook(id: id) -> u: Text }
+  ask clerk -> r: Text { label: "What does the expert say?" show: id }
+  return r
+}
+workflow insurance(id: Text) -> Text {
+  parallel {
+    run assess(id: id) -> said
+    ask owner -> pay: Approval { label: "Pay?" show: said }
+  } and {
+    ask clerk -> photos: Text { label: "Collect the photos" show: id }
+  } and watch {
+    wait for signal expired where c.id == id timeout 30d -> c
+    if c != none { fail "the policy of {id} has expired" }
+  }
+  return "paid"
+}
+test "20 from inside: all of it ends, and it ends unsuccessfully" {
+  run insurance(id: "I") as owner
+  tool book returns "b1"
+  tool unbook returns "ok"
+  signal expired(Claim { id: "I" })
+  expect failed "has expired"
+  expect called unbook
+}
+test "20 from outside: `cancel`" {
+  run insurance(id: "I") as owner
+  tool book returns "b1"
+  tool unbook returns "ok"
+  cancel as owner "the customer withdraws"
+  expect cancelled
+  expect called unbook
+  expect notified owner "assessment of I dropped"
+}
+
+// 43 Explicit termination: the case is done, successfully, when a nominated point is reached; what is left is withdrawn.
+workflow search(id: Text) -> Text {
+  parallel {
+    for shelf in ["a", "b", "c"] parallel 3 {
+      ask clerk -> there: Bool { label: "Is it there?" show: "{id} on {shelf}" }
+      if there { return "found on {shelf}" }
+    }
+  } and {
+    ask owner -> letter: Text { label: "Write to the customer that we look for it" }
+  }
+  return "not found"
+}
+test "43 reached with three tasks still open: done" {
+  run search(id: "X") as owner
+  answer there when shelf == "b" with provide true
+  expect done
+  expect result == "found on b"
+}
+
+// 11 Implicit termination: three branches, each with an end of its own, and no step that joins them.
+main {
+  parallel {
+    ask clerk -> a: Text { label: "One" }
+    notify owner "end of one"
+  } and {
+    wait 3d
+    notify owner "end of two"
+  } and {
+    ask owner -> c: Bool { label: "Three?" }
+    if c { ask clerk -> d: Text { label: "Four" }  notify owner "end of four" } else { notify owner "end of three" }
+  }
+}
+test "11 not over while there is work left" {
+  run main() as owner
+  answer a with provide "x"
+  answer c with provide false
+  later 2d
+  expect waiting
+  expect notified owner "end of three"
+}
+test "11 over once nothing is left" {
+  run main() as owner
+  answer a with provide "x"
+  answer c with provide false
+  later 3d
+  expect done
+}

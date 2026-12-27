@@ -1,0 +1,119 @@
+// 12 Offer to one, 13 Offer to several, 14 Allocation to one.
+use roles { office, barrister, clerk, sub_editor }
+
+agent rumpole { provider: http  url: "http://agent.invalid" }
+agent erskine { provider: http  url: "http://agent.invalid" }
+
+type Brief { case: Text, crime: Text }
+
+queue office_work: Brief by case
+queue for_rumpole: Brief by case owned by rumpole     // one worker's own list
+queue chambers:    Brief by case                      // everybody's list
+
+// 12, an agent: offered to rumpole, who has a day to take it, and may refuse it.
+workflow offer(case: Text, crime: Text) -> Text {
+  let b = Brief { case: case, crime: crime }
+  add office_work b
+  for w in office_work.ready limit 1 {
+    hand office_work w to for_rumpole within 1d else notify office "rumpole did not take {w.case}"
+  }
+  return "offered"
+}
+workflow rumpole_looks() -> Text {
+  agent: rumpole
+  on fail { notify office "no defence"  abort }
+  said = for b in for_rumpole.ready limit 1 {
+    if b.crime == "fraud" {
+      refuse for_rumpole b "I never do fraud"
+      yield "refused"
+    } else {
+      task defend -> plea: Text { goal: "Prepare the defence of {b.case}: {b.crime}"  ensure plea.words <= 20 }
+      close for_rumpole b done "defended"
+      yield plea
+    }
+  }
+  return said.join("; ")
+}
+
+// 12, a person: a role of one. Said no to, or left for a day, the brief goes on to the clerk.
+workflow offer_person(case: Text) -> Text {
+  access { run: [office]  decide: [barrister, clerk] }
+  ask barrister -> defence: Text? { label: "Will you prepare this defence?"  show: case  else clerk after 1d }
+  if defence == none {
+    ask clerk -> other: Text { label: "The barrister declined. Find somebody else"  show: case }
+  }
+  return defence ?? "passed on"
+}
+
+// 13, agents: one list, and whoever comes first has the item.
+workflow put_out(case: Text) -> Text {
+  add chambers Brief { case: case, crime: "theft" }
+  return "out"
+}
+workflow comes_by(who: Agent) -> Text {
+  agent: who
+  on fail { notify office "no defence"  abort }
+  got = for b in chambers.ready limit 1 {
+    task defend -> plea: Text { goal: "Prepare the defence of {b.case}"  ensure plea.words <= 20 }
+    close chambers b done "by {who}"
+    yield b.case
+  }
+  return got.join(", ")
+}
+
+// 14: allocated, and it is theirs. An agent is given it by name; a person only as a role.
+workflow cover_agm(company: Text) -> Text {
+  on fail { notify office "the AGM is not covered"  abort }
+  task cover -> story: Text { by: erskine  goal: "Cover the AGM of {company}"  ensure story.words <= 20 }
+  return story
+}
+
+test "12: offered, not taken in a day, it is escalated" {
+  run offer(case: "R v Smith", crime: "theft") as office
+  later 2d
+  expect done
+  expect for_rumpole.first.accepted == false
+  expect for_rumpole.first.escalated == true
+}
+test "12: offered and refused, it is open again where it came from" {
+  run offer(case: "R v Smith", crime: "fraud") as office
+  run rumpole_looks() as office
+  expect result == "refused"
+  expect for_rumpole.first.state == "blocked"
+  expect office_work.first.state == "ready"
+  expect office_work.first.reopened == 1
+}
+test "12: offered and taken" {
+  run offer(case: "R v Smith", crime: "theft") as office
+  run rumpole_looks() as office
+  task defend returns "He was at home."
+  expect for_rumpole.first.accepted == true
+  expect for_rumpole.first.state == "done"
+}
+test "12: a barrister says no, and it goes to the clerk" {
+  run offer_person(case: "R v Smith") as office
+  answer defence with reject as barrister
+  answer other with provide "Miss Trant" as clerk
+  expect result == "passed on"
+}
+test "12: a barrister says nothing for a day, and the clerk may answer" {
+  run offer_person(case: "R v Smith") as office
+  later 25h
+  answer defence with provide "I have asked Miss Trant" as clerk
+  expect result == "I have asked Miss Trant"
+  expect event ask.escalated in defence
+}
+test "13: the first to come has it, the second finds nothing" {
+  run put_out(case: "R v Jones") as office
+  run comes_by(who: erskine) as office
+  task defend returns "He was at home."
+  expect result == "R v Jones"
+  run comes_by(who: rumpole) as office
+  expect result == ""
+}
+test "14: erskine and nobody else" {
+  run cover_agm(company: "Comalco") as office
+  task cover returns "A quiet meeting."
+  expect asked erskine in cover
+  expect !asked rumpole
+}

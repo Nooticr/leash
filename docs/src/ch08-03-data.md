@@ -30,6 +30,10 @@ tool find(id: Text) -> Customer pii get "/customers/{id}" "Find a customer."
   phone, card, iban, ssn)` names the kinds.
 - `secret` says the value holds a secret.
 - They go on a field of a type, on an input, or on a tool's answer.
+- They say where a value may go, and not what the record of the run keeps: the [journal](ch15-01-runs.md) holds a value marked
+  `secret` as it is, since a run that goes on after a stop needs it. Only the values of the machine's keys, and of a tenant's, are written
+  there as `[secret:NAME]`. Keep the journals of such a program where you would keep the secret, and not for longer than you need
+  (`keep journals 7d`).
 
 The compiler follows them through `let`, `fn`, task results and loops. What
 a value is made from carries what it holds. A value that can only be one of
@@ -42,7 +46,7 @@ A prompt injection that steals data needs three things at once: something
 private to read, text from outside that tells the agent to send it, and a
 way out. The compiler refuses a task that has all three:
 
-*Listing 8-16: a task that reads private data and untrusted text, and may
+*Listing 8-18: a task that reads private data and untrusted text, and may
 reach the network*
 
 ```leash,fails
@@ -125,10 +129,10 @@ policy {
 - **`allow emails to tool crm.*`**: an exception to a `deny` written in the
   same place. An `allow` with nothing to be an exception to is refused.
 
-Listing 8-17 masks addresses, keeps cards from every model, and keeps
+Listing 8-19 masks addresses, keeps cards from every model, and keeps
 personal data from every tool except the CRM's, whose work it is:
 
-*Listing 8-17: masks and denials (main.leash)*
+*Listing 8-19: masks and denials (main.leash)*
 
 ```leash
 use roles { owner, clerk }
@@ -230,7 +234,7 @@ main/write  (agent care, attempt 1)
     | 
     | When `said` is ready, call `submit` with it. Nothing else counts as finishing.
     | 
-    | This task is done with `add_note`: call it first. You can hand in only after it has answered.
+    | This task is done with `add_note`: call it before you hand in. You can hand in only after it has answered.
     | 
     | `said` is accepted only if every one of these holds:
     | - said.contains(to): it says who the note is for
@@ -256,7 +260,7 @@ masked words the turn sent, and counts (`data.masked`), never the values.
 The compiler applies the same lines to what it can see. A `call` that gives
 a tool data the policy shuts out of it is refused before the run:
 
-*Listing 8-18: an address given to a tool the policy shuts it out of*
+*Listing 8-20: an address given to a tool the policy shuts it out of*
 
 ```leash,fails
 use roles { owner }
@@ -306,7 +310,7 @@ engine may send requests to for the program:
 
 ```leash,fragment
 policy {
-  egress allow [<host>, "*.<domain>", ...]
+  egress allow [<host>, "*.<domain>", "https://<host>/<path>/", "http://<host>", ...]
   egress deny private
 }
 policy for <agent> { egress allow [<host>, ...] }
@@ -314,7 +318,13 @@ policy for <agent> { egress allow [<host>, ...] }
 
 - `egress allow` lists hosts by name (`api.crm.example`), or every name
   under a domain, in quotes (`"*.shop.example"`, which does not include
-  `shop.example` itself).
+  `shop.example` itself). An address that comes with a call is held to `https://`; `"http://old.example"` lets that host be
+  asked without it, and `"http://*"` any public one.
+- `"https://api.crm.example/orders/"` names a part of a service: what is below
+  that address, over that scheme and port, and nothing else of the host. It
+  holds however an address is written: `/orders/../customers/1` and
+  `/orders/%2e%2e/customers/1` are refused, and so is a redirect that leads
+  there. Code in the sandbox can only be let to a whole host.
 - `egress deny private` refuses loopback, link-local (`169.254.169.254`,
   where clouds serve their credentials), private ranges and the like,
   however the address is written. It is checked again on the address a name
@@ -327,7 +337,7 @@ policy for <agent> { egress allow [<host>, ...] }
 The compiler reads every address the program writes. One that no list
 allows is refused:
 
-*Listing 8-19: a tool set at a host `egress` does not allow*
+*Listing 8-21: a tool set at a host `egress` does not allow*
 
 ```leash,fails
 use roles { owner }
@@ -367,7 +377,7 @@ not checked until these are fixed: where each agent's failure goes, where text f
 Addresses the program does not write, such as the `Url` an agent passes to
 `read_page`, are held by the engine as each call is made:
 
-*Listing 8-20: an agent that reads pages, and one that is sent to the
+*Listing 8-22: an agent that reads pages, and one that is sent to the
 machine's own network (main.leash)*
 
 ```leash
@@ -451,5 +461,5 @@ Private data is marked `pii` or `secret`; the policy masks it from models,
 denies it to tools, and keeps the engine to the hosts it lists.
 
 Several of these ways out end with a person: `approve tool_call ... by
-owner`. The next chapter, [People and approvals](ch09-00-people.md), is
-about them.
+owner`. The next section, [Agents that buy](ch08-04-buying.md), is where that
+matters most: calls that spend money.

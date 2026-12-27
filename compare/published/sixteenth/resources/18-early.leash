@@ -1,0 +1,49 @@
+// Pattern 18, Early Distribution: Captain BA12 is offered to the chief pilots two weeks before the flight.
+use roles { planner, pilot }
+
+workflow flight(number: Text, at: Text) -> Text {
+  access { run: [planner] }
+  ask planner -> crewed: Bool { label: "Is the crew complete?"  show: number }
+  wait 14d
+  ask pilot -> landed: Text { label: "Captain this flight"  show: "{number}, {at}"  early: yes }
+  return "{landed} by {work(landed).who}"
+}
+
+test "a pilot commits before the run is there, and flies when it is" {
+  run flight(number: "BA12", at: "2027-01-08") as planner who pat
+  answer landed with claim as pilot who amy
+  answer landed with claim as pilot who bev refused "amy"
+  answer crewed with provide true as planner who pat
+  later 14d
+  answer landed with provide "Bangkok" as pilot who bev refused "amy"
+  answer landed with begin as pilot who amy
+  answer landed with provide "Bangkok" as pilot who amy
+  expect result == "Bangkok by amy"
+}
+
+test "nobody commits early: it is still on offer when its turn comes" {
+  run flight(number: "BA12", at: "2027-01-08") as planner who pat
+  answer crewed with provide true as planner who pat
+  later 14d
+  answer landed with provide "Bangkok" as pilot who bev
+  expect result == "Bangkok by bev"
+}
+
+// or, where nobody may begin before the time: the yes is early, and the work is theirs when it comes
+workflow booked(number: Text) -> Text {
+  access { run: [planner] }
+  wait 14d
+  ask pilot -> yes: Bool { label: "Will you captain it?"  show: number  early: yes }
+  ask pilot(work(yes).who) -> landed: Text { label: "Captain it now"  show: number }
+  return "{landed} by {work(landed).who}"
+}
+
+test "booked two weeks ahead, and theirs on the day" {
+  run booked(number: "BA12") as planner who pat
+  answer yes with provide true as pilot who amy
+  expect waiting
+  later 14d
+  answer landed with provide "Bangkok" as pilot who bev refused "amy"
+  answer landed with provide "Bangkok" as pilot who amy
+  expect result == "Bangkok by amy"
+}

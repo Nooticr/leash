@@ -1,0 +1,75 @@
+// O9: an HTTP call.
+use roles { owner }
+
+type Pet { id: Int, name: Text, status: Text? }
+
+api store {
+  url: STORE_URL
+  key: STORE_KEY
+  tries: 4
+  headers { "x-app": "r1" }
+  tool pet(petId: Int) -> Pet                                    get "/pets/{petId}" "One pet."
+  tool maybe(petId: Int) -> Pet?                                 get "/pets/{petId}" "One pet, or none."
+  tool whole(petId: Int) -> HttpReply                            get "/pets/{petId}" "The whole answer."
+  tool echo(m: Json, tag: List<Text> as query "tag", more: Map<Text, Text> as query, extra: Map<Text, Text> as headers, trace: Text as header "X-Trace") -> Json  put "/echo" body m "Says it back."
+  tool words(t: Text) -> Json                                    post "/echo" body t as "text/plain" "Sends a text."
+  tool find_props(depth: Int as header "Depth") -> Json reads    method "PROPFIND" "/echo" "Another method."
+  tool bytes() -> File                                           get "/bin" "What is no text."
+  tool text(petId: Int) -> Text                                  get "/pets/{petId}" "As it is."
+  tool moved() -> Json                                           get "/moved" "Leads elsewhere."
+  tool moved_ok() -> Text                                        get "/moved" "Leads elsewhere, and that is an answer."
+    fails 302 as ok
+  tool moved_whole() -> HttpReply                                get "/moved" "Leads elsewhere, whole."
+  tool there(petId: Int) -> HttpReply                            head "/pets/{petId}" "Only the headers."
+  tool nothing(petId: Int)                                       delete "/none" "Nothing comes back."
+}
+api anywhere {
+  hosts: ["127.0.0.1"]
+  tool fetch(to: Url) -> Json get "{to}" "An address worked out."
+}
+
+workflow show(id: Int) -> Text {
+  call pet(petId: id) -> p: Pet
+  return "{p.id} {p.name} {p.status ?? ""}"
+}
+workflow reply(id: Int) -> Text {
+  call whole(petId: id) -> r: HttpReply
+  return "{r.status} {r.type ?? ""} {r.headers?.get("x-total-count") ?? "-"} {r.headers?.get("etag") ?? "-"} {r.body}"
+}
+workflow say_back(m: Json) -> Json {
+  let more = Map { "a b": "1&2", "c": "é" }
+  call echo(m: m, tag: ["x", "y"], more: more, extra: Map { "x-one": "1" }, trace: "t-1") -> e: Json
+  return e
+}
+workflow others() -> Text {
+  call words(t: "hello") -> w: Json
+  call find_props(depth: 1) -> f: Json
+  call bytes() -> b: File
+  call text(petId: 7) -> t: Text
+  call there(petId: 7) -> h: HttpReply
+  call nothing(petId: 7)
+  return "{w} | {f} | {b} | {t} | {h.status} {h.headers?.get("content-length") ?? "?"}"
+}
+workflow redirect() -> Text {
+  call moved() -> m: Json? { on fail { skip } }
+  call moved_ok() -> o: Text
+  call moved_whole() -> r: HttpReply
+  return "{m ?? "an error"} {work(m).failure?.status ?? 0} / {o} / {r.status} {r.location ?? "-"}"
+}
+workflow missing(id: Int) -> Text {
+  call maybe(petId: id) -> p: Pet?
+  call pet(petId: id) -> q: Pet? { on fail { skip } }
+  let f = work(q).failure
+  return "{p.exists} {f?.kind ?? "other"} {f?.status ?? 0} {f?.code ?? "-"} {f?.title ?? "-"}"
+}
+
+test "a pet" { run show(id: 7) as owner  tool pet returns { id: 7, name: "Rex" }  expect result.contains("7 Rex")  expect called pet(petId: 7) }
+test "whole" { run reply(id: 7) as owner  tool whole returns HttpReply { status: 418, body: "tea" }  expect result.contains("418") }
+test "a redirect is an error, or not" {
+  run redirect() as owner
+  tool moved fails "302"
+  tool moved_ok returns "go there"
+  tool moved_whole returns HttpReply { status: 302, body: "", location: "/x" }
+  expect result.contains("an error") && result.contains("302 /x")
+}
+test "none, and a failure" { run missing(id: 404) as owner  tool maybe returns none  tool pet fails "404 no_pet"  expect result.contains("false capability 404") }

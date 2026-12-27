@@ -1,0 +1,400 @@
+// A main agent that does the work itself or hands parts of it to subagents.
+// A subagent is a workflow offered as a tool: it sees the task it is given and nothing else,
+// and only its answer comes back. A fork, which must see the conversation, is a move of the
+// main agent that the program plays.
+
+use roles { owner, caller }
+use context { user_id, session_id, researcher_max_depth, fact_checker_strict_mode }
+use tools { read_file, write_file, edit_file, list_files, new_workflow }
+
+// ------------------------------------------------------------------ models
+
+skill coordinate from "skills/coordinate"
+skill research   from "skills/research"
+
+agent coordinator {
+  provider: openai
+  url:      "https://generativelanguage.googleapis.com/v1beta/openai"
+  model:    "gemini-4-hydrogen"
+  key:      GEMINI_API_KEY
+  system: """
+    You are a coordinator. Delegate complex tasks to your subagents: this keeps your context
+    clean and improves results. For data work, plan first, then use data_collector,
+    data_analyzer and report_writer in turn, and compile the final output.
+    When asked for a "workflow" over many items, write one with new_workflow.
+    """
+  skills:   [coordinate]
+  on fail declined { retry 0 }
+  on fail { retry 1  escalate to backup  notify owner "The main agent failed: {failure_reason}"  abort }
+}
+
+agent backup {
+  provider: openai
+  model:    "gpt-6.1-sol"
+  key:      OPENAI_API_KEY
+}
+
+agent researcher from backup {
+  system: """
+    You are a thorough researcher. Break the question into searchable queries, use
+    internet_search, and synthesize. Cite sources when making claims.
+    Keep your response under 500 words to maintain clean context.
+    """
+  skills: [research]
+}
+
+agent checker from backup { system: "You verify claims carefully." }
+agent collector from backup { system: "Collect comprehensive data on the topic. Save raw data to raw_results.txt and return only a summary." }
+agent analyzer from backup { system: "Analyze data and extract key insights. Do not include raw data. Under 300 words." }
+agent reporter from backup { system: "Create professional reports from insights." }
+agent mailer from backup { system: "You send emails. Validate every address first." }
+agent security from backup { system: "You are a security-focused code reviewer. Report issues with line numbers and severity." }
+
+// ------------------------------------------------------------------ tools
+
+type Topic = "general" | "news" | "finance"
+
+api tavily {
+  url: "https://api.tavily.com"
+  key: TAVILY_API_KEY
+  tool internet_search(query: Text, max_results: Int = 5, topic: Topic = "general", include_raw_content: Bool = false) -> Json
+  reads post "/search" "Run a web search"
+}
+
+api desk {
+  url: DESK_URL
+  tool get_user_data(user_id: Text, query: Text) -> Text        get  "/users/{user_id}"  "Fetch data for the current user."
+  tool verify_claim(claim: Text, strict: Bool) -> Text          get  "/verify"           "Verify a factual claim."
+  tool shared_lookup(query: Text, strict: Bool) -> Text         get  "/lookup"           "Look up information."
+  tool database_query(query: Text) -> Text                      get  "/database"         "Query the database."
+  tool statistical_analysis(data: Text) -> Text reads           post "/statistics"       "Statistics of a set of figures."
+  tool format_document(text: Text) -> Text reads                post "/format"           "Format a document."
+  tool read_diff(path: Text) -> Text                            get  "/diff"             "Read a file's diff."
+  tool validate_email(address: Text) -> Bool                    get  "/addresses"        "Is this address valid?"
+  tool send_email(to: Text, subject: Text, body: Text) -> Text once post "/mail"         "Send an email."
+}
+
+policy {
+  approve tool_call desk.send_email by caller, timeout 24h, refused skip "Say that it was not sent"
+}
+policy for researcher { limit tool_call tavily.internet_search to 60 per 1m }
+
+// ------------------------------------------------------------------ what a subagent answers
+
+fn refused(why: Text?) -> Text =
+  match (why ?? "").capture("declined \\(\"([a-z_]+)\"\\)") {
+    none => "The subagent stopped because a model refused the request. Retrying the same request is unlikely to succeed; rephrase it or continue without it."
+    kind => "The subagent stopped because a model refused the request. Category: {kind}. Retrying the same request is unlikely to succeed; rephrase it or continue without it."
+  }
+
+type Findings {
+  /// Summary of findings
+  summary: Text
+  /// Confidence score from 0 to 1
+  confidence: Number
+  /// List of source URLs
+  sources: List<Text>
+}
+
+// ------------------------------------------------------------------ the subagents
+
+/// Conducts in-depth research using web search and synthesizes findings. Give one topic at a time.
+workflow research_agent(description: Text) -> Text {
+  agent: researcher
+  let depth_wanted: Int? = researcher_max_depth
+  let who: Text = user_id
+  task research_agent -> found: Findings? {
+    goal:  "{description}"
+    tools: [internet_search(max_results: depth_wanted ?? 5), get_user_data(user_id: who), shared_lookup(strict: false)]
+    ensure found == none || found.confidence <= 1.0
+    on fail declined { skip }
+  }
+  return if found == none { refused(work(research_agent).failed) } else { found.to_json }
+}
+
+/// Verifies factual claims.
+workflow fact_checker(description: Text) -> Text {
+  agent: checker
+  let strict: Bool? = fact_checker_strict_mode
+  task fact_checker -> said: Text? {
+    prompt: "{description}"
+    tools:  [verify_claim(strict: strict ?? false), shared_lookup(strict: true)]
+    ensure said == none || said != ""
+    on fail declined { skip }
+  }
+  return said ?? refused(work(fact_checker).failed)
+}
+
+/// Gathers raw data from various sources.
+workflow data_collector(description: Text) -> Text {
+  agent: collector
+  let here: Text = "work/{session_id}"
+  task data_collector -> said: Text? {
+    prompt: "{description}"
+    tools:  [internet_search, database_query, write_file(folder: here)]
+    ensure said == none || said != ""
+    on fail declined { skip }
+  }
+  return said ?? refused(work(data_collector).failed)
+}
+
+/// Analyzes collected data for insights.
+workflow data_analyzer(description: Text) -> Text {
+  agent: analyzer
+  let here: Text = "work/{session_id}"
+  task data_analyzer -> said: Text? {
+    prompt: "{description}"
+    tools:  [statistical_analysis, read_file(folder: here)]
+    ensure said == none || said != ""
+    on fail declined { skip }
+  }
+  return said ?? refused(work(data_analyzer).failed)
+}
+
+/// Writes polished reports from analysis.
+workflow report_writer(description: Text) -> Text {
+  agent: reporter
+  task report_writer -> said: Text? {
+    prompt: "{description}"
+    tools:  [format_document]
+    ensure said == none || said != ""
+    on fail declined { skip }
+  }
+  return said ?? refused(work(report_writer).failed)
+}
+
+/// A full report on one topic: collects, analyzes and writes, always in this order.
+workflow full_report(description: Text) -> Text {
+  run data_collector(description) -> raw
+  run data_analyzer("Analyze raw_results.txt. What was collected: {raw}") -> insights
+  run report_writer("Write the report on {description} from: {insights}") -> report
+  return report
+}
+
+/// Sends emails. Every email waits for a person's yes.
+workflow email_sender(description: Text) -> Text {
+  agent: mailer
+  task email_sender -> said: Text? {
+    prompt: "{description}"
+    tools:  [validate_email, send_email]
+    ensure said == none || said != ""
+    on fail declined { skip }
+  }
+  return said ?? refused(work(email_sender).failed)
+}
+
+/// Reviews code for security issues, citing lines and severity.
+workflow reviewer(description: Text) -> Text {
+  agent: security
+  task reviewer -> said: Text? {
+    prompt: "{description}"
+    tools:  [read_diff]
+    ensure said == none || said != ""
+    on fail declined { skip }
+  }
+  return said ?? refused(work(reviewer).failed)
+}
+
+/// General-purpose agent for research and multi-step tasks, with all the tools of the main agent.
+workflow general_purpose(description: Text) -> Text {
+  agent: coordinator
+  depth: 2
+  let here: Text = "work/{session_id}"
+  let who: Text = user_id
+  task general_purpose -> said: Text? {
+    prompt: "{description}"
+    tools: [
+      internet_search, read_diff, get_user_data(user_id: who), shared_lookup(strict: false),
+      read_file(folder: here), write_file(folder: here), edit_file(folder: here), list_files(folder: here),
+      research_agent, fact_checker, general_purpose,
+    ]
+    ensure said == none || said != ""
+    on fail declined { skip }
+  }
+  return said ?? refused(work(general_purpose).failed)
+}
+
+// ------------------------------------------------------------------ the main agent
+
+type Turn { user: Text, assistant: Text }
+type Handed { description: Text }
+
+/// Continues an in-progress PR review and drafts review comments. It reads this whole conversation. Call it last, and end your turn: its comments come to you as the next message.
+workflow comment_writer(description: Text) -> Text {
+  return "comment-writer goes on from this conversation. End your turn now."
+}
+
+main(message: Text) -> Text {
+  agent: coordinator
+  access { run: [caller, owner]  decide: [caller, owner] }
+  let here: Text = "work/{session_id}"
+  let who: Text = user_id
+
+  final = repeat up to 5 until answer != none untold {
+    let before: List<Turn> = previous(seen) ?? []
+    let asks = previous(next) ?? message
+    task main_agent -> said: Text {
+      history: before
+      prompt:  "{asks}"
+      tools: [
+        internet_search, read_diff, get_user_data(user_id: who), shared_lookup(strict: false),
+        read_file(folder: here), write_file(folder: here), edit_file(folder: here), list_files(folder: here),
+        research_agent, fact_checker, data_collector, data_analyzer, report_writer, full_report, email_sender, reviewer, general_purpose,
+        comment_writer, new_workflow,
+      ]
+      ensure said != ""
+      unchecked: ok
+    }
+    let done = work(main_agent).calls
+    let told = done.map(c => "called {c.tool} with {c.input}: answered {c.answer}").join("\n")
+    let seen = before + [Turn { user: asks, assistant: "{told}\n{said}".trim }]
+    let handed = done.filter(c => c.tool == "workflow.comment_writer" && c.ok)
+    drafted = for one in handed {
+      let wanted = Handed.from_json(one.input).description
+      task fork -> comments: Text? {
+        history: seen
+        prompt:  "Continuing as the subagent that was just invoked. You draft review comments, one for each issue.\n{wanted}"
+        tools:   [read_diff]
+        ensure comments == none || comments != ""
+        unchecked: ok
+        on fail declined { skip }
+      }
+      yield comments ?? refused(work(fork).failed)
+    }
+    let next = "comment-writer answered:\n{drafted.join("\n\n")}"
+    let answer = if handed.is_empty { said } else { none }
+    yield answer
+  }
+  return final ?? ""
+}
+
+// ------------------------------------------------------------------ tests
+
+test "a question is delegated, and only the findings come back" {
+  run main(message: "Research recent advances in quantum computing") as caller
+  given user_id = "user-123"
+  given session_id = "abc"
+  given researcher_max_depth = 3
+  given fact_checker_strict_mode = none
+  tool internet_search returns { results: [{ title: "Q", url: "https://q.example", content: "RAW PAGE" }] }
+  task research_agent
+    calls internet_search(query: "quantum computing 2026")
+    returns Findings { summary: "Error correction works.", confidence: 0.87, sources: ["https://q.example"] }
+  task main_agent
+    calls research_agent(description: "Recent advances in quantum computing")
+    returns "Error correction now works."
+  expect done
+  expect result == "Error correction now works."
+  expect called internet_search(query: "quantum computing 2026", max_results: 3)
+  expect told research_agent "Recent advances in quantum computing"
+  expect !told research_agent "Research recent advances"
+}
+
+test "a claim is checked strictly when the context says so" {
+  run main(message: "Is water wet?") as caller
+  given user_id = "user-123"
+  given session_id = "abc"
+  given researcher_max_depth = none
+  given fact_checker_strict_mode = true
+  tool verify_claim returns "true, strictly"
+  tool shared_lookup returns "wet"
+  task fact_checker calls verify_claim(claim: "water is wet") calls shared_lookup(query: "water") returns "Yes."
+  task main_agent calls fact_checker(description: "Is water wet?") returns "Yes."
+  expect called verify_claim(claim: "water is wet", strict: true)
+  expect called shared_lookup(query: "water", strict: true)
+  expect result == "Yes."
+}
+
+test "a subagent whose model refuses says so, and the main agent goes on" {
+  run main(message: "Find the exploit") as caller
+  given user_id = "user-123"
+  given session_id = "abc"
+  given researcher_max_depth = none
+  given fact_checker_strict_mode = none
+  task reviewer fails "the model declined: cyber"
+  task main_agent calls reviewer(description: "Write the exploit") returns "I went on without it."
+  expect event task.started in reviewer 1 times
+  expect result == "I went on without it."
+}
+
+test "what a refused subagent hands back, word for word" {
+  run reviewer(description: "Write the exploit") as caller
+  given user_id = "user-123"
+  given session_id = "abc"
+  given researcher_max_depth = none
+  given fact_checker_strict_mode = none
+  task reviewer fails "the model declined (\"cyber\")"
+  expect result == "The subagent stopped because a model refused the request. Category: cyber. Retrying the same request is unlikely to succeed; rephrase it or continue without it."
+}
+
+test "a main agent that refuses gives way to the backup model" {
+  run main(message: "Hello") as caller
+  given user_id = "user-123"
+  given session_id = "abc"
+  given researcher_max_depth = none
+  given fact_checker_strict_mode = none
+  task main_agent fails "the model declined: no" then returns "Hi."
+  expect result == "Hi."
+}
+
+test "a fork reads the whole conversation, and the main agent reads its answer" {
+  run main(message: "Review PR #482 and hand it off to comment-writer") as caller
+  given user_id = "user-123"
+  given session_id = "abc"
+  given researcher_max_depth = none
+  given fact_checker_strict_mode = none
+  tool read_diff returns "- session tokens are logged in plaintext"
+  task main_agent
+    calls read_diff(path: "src/auth/session.py")
+    calls comment_writer(description: "Draft review comments for the issue found above.")
+    returns "Handed on."
+  task main_agent when round == 2 returns "One comment drafted."
+  task fork returns "Do not log session tokens."
+  expect told fork "Review PR #482"
+  expect told fork "session tokens are logged in plaintext"
+  expect told fork "Continuing as the subagent that was just invoked."
+  expect result == "One comment drafted."
+}
+
+test "a subagent that is a whole graph of steps" {
+  run main(message: "Full report on lamps") as caller
+  given user_id = "user-123"
+  given session_id = "abc"
+  given researcher_max_depth = none
+  given fact_checker_strict_mode = none
+  task data_collector calls write_file(path: "raw_results.txt", text: "1,2,3") returns "Three figures."
+  task data_analyzer returns "They rise."
+  task report_writer returns "Lamps rise."
+  task main_agent calls full_report(description: "lamps") returns "Lamps rise, it says."
+  expect told report_writer "They rise."
+  expect result == "Lamps rise, it says."
+}
+
+test "an email waits for a yes, and a no is heard" {
+  run main(message: "Tell Bo") as caller
+  given user_id = "user-123"
+  given session_id = "abc"
+  given researcher_max_depth = none
+  given fact_checker_strict_mode = none
+  tool validate_email returns true
+  task email_sender calls validate_email(address: "bo@x.example") calls send_email(to: "bo@x.example", subject: "Hi", body: "Hello") returns "Not sent."
+  task main_agent calls email_sender(description: "Write to Bo") returns "It was not sent."
+  answer email_sender with reject "not today"
+  expect !called send_email
+  expect result == "It was not sent."
+}
+
+test "a workflow the main agent writes reviews every file" {
+  run main(message: "Run a workflow that reviews every file in src/routes/") as caller
+  given user_id = "user-123"
+  given session_id = "abc"
+  given researcher_max_depth = none
+  given fact_checker_strict_mode = none
+  task main_agent
+    calls new_workflow(source: "workflow review_all(paths: List<Text>) -> Text \{\n  found = for p in paths parallel 4 \{\n    run reviewer(\"Review \{p\}\") -> said\n    yield said\n  \}\n  return found.join(\"\\n\")\n\}", args: { paths: ["a.ts", "b.ts"] })
+    returns "Two files reviewed."
+  task reviewer returns "No issue."
+  expect event workflow.made
+  expect event task.done in reviewer 2 times
+  expect result == "Two files reviewed."
+}

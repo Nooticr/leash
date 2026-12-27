@@ -1,0 +1,64 @@
+use roles { shop, clerk }
+
+signal returned: Text
+
+// Two ways into the cycle (fill, check), two out of it (dropped, sent), and one back from outside it.
+workflow order(id: Text, by_phone: Bool = false) -> Text {
+  ended = stages at most 12 {
+    begin { if by_phone { go to fill }  go to check }
+    fill(why: Text = "new") {
+      ask clerk -> lines: Int { label: "Fill it in"  show: why }
+      go to check(lines: lines)
+    }
+    check(lines: Int = 1) {
+      ask clerk -> word: Text { label: "good, bad or drop?"  show: lines }
+      if word == "bad" { go to fill(why: "bad") }
+      if word == "drop" { go to dropped }
+      go to send(lines: lines)
+    }
+    send(lines: Int) {
+      say "{id}: {lines} sent"
+      wait for signal returned where r == id timeout 10d -> r
+      if r != none { go to fill(why: "came back") }
+      yield "sent {lines}"
+    }
+    dropped { yield "dropped in step {round}" }
+  }
+  return ended
+}
+
+test "in by the first way, out by the first" {
+  run order(id: "A") as shop
+  answer word with provide "drop"
+  expect result == "dropped in step 3"
+}
+
+test "in by the second, once round, out by the other, and in again from there" {
+  run order(id: "A", by_phone: true) as shop
+  answer lines with provide 3
+  answer word with provide "bad"
+  answer lines with provide 4
+  answer word with provide "good"
+  expect said "A: 4 sent"
+  signal returned("A")
+  answer lines with provide 5
+  answer word with provide "good"
+  later 10d
+  expect result == "sent 5"
+}
+
+test "it cannot go round for ever" {
+  run order(id: "A") as shop
+  answer word with provide "bad"
+  answer lines with provide 1
+  answer word with provide "bad"
+  answer lines with provide 1
+  answer word with provide "bad"
+  answer lines with provide 1
+  answer word with provide "bad"
+  answer lines with provide 1
+  answer word with provide "bad"
+  answer lines with provide 1
+  answer word with provide "bad"
+  expect failed
+}

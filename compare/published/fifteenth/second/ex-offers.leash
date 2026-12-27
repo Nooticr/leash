@@ -1,0 +1,84 @@
+// Exceptions, at the work item: re-offer from the offered state (ORO), reallocate (ARA); the type Resource Unavailability;
+// at the case: continue with the current case (CWC).
+use roles { desk, clerk, manager }
+
+signal wrong_team: Text
+signal ana_away: Text
+
+// ORO: offered to two; nobody takes it for a day: that offer is withdrawn and two others have it
+workflow reoffer(what: Text) -> Text {
+  ask clerk(["Ana", "Bo"]) -> done_by: Text {
+    label: "Who does this?"
+    show: what
+    pass to clerk(["Cy", "Di"]) after 1d
+  }
+  return "{done_by}/{work(done_by).who}"
+}
+
+// ORO for another reason than time: there is no step that re-offers an open question; the program withdraws it and puts a second
+workflow reoffer_on_word(what: Text) -> Text {
+  first = race {
+    ask clerk(["Ana", "Bo"]) -> a: Text { label: "Who does this?"  show: what }
+    yield a
+  } or {
+    wait for signal wrong_team where w == what -> w
+    yield none
+  }
+  if first != none { return first }
+  ask clerk(["Cy", "Di"]) -> b: Text { label: "Who does this?"  show: what }
+  return b
+}
+
+// ARA: by whoever has it, by a manager at any time, and by itself after two days
+workflow reallocate(what: Text) -> Text {
+  access { run: [desk]  pass: [manager]  taken: [manager] }
+  ask clerk("Ana") -> fixed: Text {
+    label: "Fix this"
+    show: what
+    pass to clerk("Cy") after 2d
+  }
+  return "{fixed}/{work(fixed).who}"
+}
+
+test "ORO: a day later others have the offer, and the first have it no more" {
+  run reoffer(what: "roof") as desk
+  later 1d
+  answer done_by with claim as clerk who "Ana" refused
+  answer done_by with claim as clerk who "Di"
+  answer done_by with provide "x" as clerk who "Cy" refused "Di"
+  answer done_by with provide "ok" as clerk who "Di"
+  expect result == "ok/Di"
+}
+
+test "ORO: before that it is the first two's" {
+  run reoffer(what: "roof") as desk
+  answer done_by with claim as clerk who "Cy" refused
+  answer done_by with provide "ok" as clerk who "Bo"
+  expect result == "ok/Bo"
+}
+
+test "ORO on a word: the first offer is withdrawn" {
+  run reoffer_on_word(what: "roof") as desk
+  signal wrong_team("roof")
+  answer b with provide "ok" as clerk who "Ana" refused
+  answer b with provide "ok" as clerk who "Di"
+  expect result == "ok"
+}
+
+test "ARA: a manager takes it from Ana, who had it begun, and gives it to Bo" {
+  run reallocate(what: "roof") as desk
+  answer fixed with begin as clerk who "Ana"
+  answer fixed with pass "Bo" as manager who "Max"
+  answer fixed with provide "x" as clerk who "Ana" refused "Bo"
+  answer fixed with provide "ok" as clerk who "Bo"
+  expect result == "ok/Bo"
+}
+
+test "ARA: after two days by itself" {
+  run reallocate(what: "roof") as desk
+  answer fixed with begin as clerk who "Ana"
+  later 2d
+  answer fixed with provide "x" as clerk who "Ana" refused
+  answer fixed with provide "ok" as clerk who "Cy"
+  expect result == "ok/Cy"
+}

@@ -1,0 +1,9 @@
+use roles { owner }
+use model { customer_changed }
+type Debtor { konto: Text, bezeichnung: Text }
+fn home(c: Customer) -> Debtor = Debtor { konto: "1{c.id.digits.pad_start(4, "0")}", bezeichnung: "{c.last.upper} {c.first}" }
+workflow learned(c: Customer) -> Debtor { on signal customer_changed as owner  return home(c) }
+test "its own form" {
+  run learned(c: Customer { id: "c7", first: "Ana", last: "Rossi", email: "ana@x.example", country: "IT" }) as owner
+  expect result == Debtor { konto: "10007", bezeichnung: "ROSSI Ana" }
+}

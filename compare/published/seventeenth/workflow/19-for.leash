@@ -1,0 +1,31 @@
+use roles { owner }
+type Pet { id: Int, vet: Text? }
+type Upd { pet: Int, result: Text }
+api clinic {
+  url: "http://127.0.0.1:21301"
+  tool check(petId: Int) -> Text get "/check/{petId}" "Checks a pet."
+}
+signal healthy: Int
+/// The page's example: for each pet, while it has a vet
+workflow checkup(pets: List<Pet>) -> List<Text> {
+  out = for (index, pet) in pets.enumerate {
+    if !pet.vet.exists { break }                         // while: .vet != null
+    call check(petId: pet.id) -> r: Text
+    emit healthy(pet.id)
+    yield "{index}:{r}"
+  }
+  return out
+}
+test "all with a vet, until one has none" {
+  run checkup(pets: [Pet { id: 7, vet: "Ana" }, Pet { id: 8, vet: "Bo" }, Pet { id: 9 }, Pet { id: 10, vet: "Cy" }]) as owner
+  tool check returns "ok"
+  expect called check 2 times
+  expect emitted healthy 2 times
+  expect result == ["1:ok", "2:ok"]
+}
+test "one that fails ends the loop" {
+  run checkup(pets: [Pet { id: 7, vet: "Ana" }, Pet { id: 8, vet: "Bo" }]) as owner
+  tool check when petId == 7 fails "404 no"
+  expect failed
+  expect called check 1 time
+}

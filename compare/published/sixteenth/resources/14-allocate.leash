@@ -1,0 +1,16 @@
+// Pattern 14, Allocation to a single resource: Cover Comalco AGM is the Finance Sub-editor's, and stays theirs.
+use roles { editor, subeditor }
+
+workflow agm(desk: Text) -> Text {
+  access { run: [editor]  pass: [editor]  release: [editor] }
+  ask subeditor(desk) -> story: Text { label: "Cover the AGM"  begin at once }
+  return "{story} by {work(story).who}"
+}
+
+test "theirs from the start, and not to be handed on" {
+  run agm(desk: "finn") as editor who ed
+  answer story with claim as subeditor who gus refused "finn"
+  answer story with pass "gus" as subeditor who finn refused "editor"
+  answer story with provide "s" as subeditor who finn
+  expect result == "s by finn"
+}

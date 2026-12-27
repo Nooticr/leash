@@ -34,6 +34,10 @@ pub struct Spotlight {
     marker: &'static str,
     pub default: Option<Spot>,
     held: Vec<(String, Spot)>,
+    /// The marks a tool's answer may carry later in the attempt: the model is
+    /// told of them from the start, since what it was told first cannot
+    /// change under it.
+    foreseen: Vec<Spot>,
     reported: usize,
     on: bool,
 }
@@ -63,7 +67,18 @@ impl Spotlight {
 
     /// Whether anything of this attempt is spotlit.
     pub fn active(&self) -> bool {
-        self.on && !self.held.is_empty()
+        self.on && !(self.held.is_empty() && self.foreseen.is_empty())
+    }
+
+    /// Says that a text marked this way may come later in the attempt.
+    pub fn foresee(&mut self, mode: Option<Spot>) {
+        if let Some(mode) = mode.or(self.default).filter(|_| self.on) {
+            self.foreseen.push(mode);
+        }
+    }
+
+    fn marks(&self, mode: Spot) -> bool {
+        self.foreseen.contains(&mode) || self.held.iter().any(|(_, m)| *m == mode)
     }
 
     /// Whether the program spotlights anything for this attempt.
@@ -125,6 +140,64 @@ impl Spotlight {
         out
     }
 
+    /// A text with what is held in it as it was, and no mark.
+    pub fn plain(&self, s: &str) -> String {
+        self.pieces(s).iter().map(|(text, _)| *text).collect()
+    }
+
+    /// How the first piece that is held in a text is marked; none where
+    /// nothing is held in it.
+    pub fn mode_in(&self, s: &str) -> Option<Spot> {
+        self.pieces(s).iter().find_map(|(_, mode)| *mode)
+    }
+
+    /// How many characters a text has with what is held in it.
+    pub fn size(&self, s: &str) -> usize {
+        self.pieces(s)
+            .iter()
+            .map(|(text, _)| text.chars().count())
+            .sum()
+    }
+
+    /// The first `n` characters of a text: what is held in it is cut inside
+    /// its marks.
+    pub fn first(&mut self, s: &str, n: usize) -> String {
+        let pieces: Vec<(String, Option<Spot>)> = self
+            .pieces(s)
+            .into_iter()
+            .map(|(text, mode)| (text.to_string(), mode))
+            .collect();
+        let (mut out, mut left) = (String::new(), n);
+        for (text, mode) in pieces {
+            let part: String = text.chars().take(left).collect();
+            left -= part.chars().count();
+            match mode {
+                Some(_) if !part.is_empty() => out.push_str(&self.hold(&part, mode)),
+                _ => out.push_str(&part),
+            }
+        }
+        out
+    }
+
+    /// A text in the pieces it is made of: its own words, and what is held.
+    fn pieces<'s>(&'s self, s: &'s str) -> Vec<(&'s str, Option<Spot>)> {
+        let mut out = vec![];
+        let mut rest = s;
+        while let Some(i) = rest.find(OPEN) {
+            out.push((&rest[..i], None));
+            let tail = &rest[i + OPEN.len_utf8()..];
+            let Some(j) = tail.find(CLOSE) else {
+                break;
+            };
+            if let Some((text, mode)) = from_sentinel(&tail[..j]).and_then(|n| self.held.get(n)) {
+                out.push((text, Some(*mode)));
+            }
+            rest = &tail[j + CLOSE.len_utf8()..];
+        }
+        out.push((rest, None));
+        out
+    }
+
     fn mark(&self, text: &str, mode: Spot) -> String {
         match mode {
             Spot::Datamark => text
@@ -147,15 +220,15 @@ impl Spotlight {
             return None;
         }
         let mut told = vec![];
-        if self.held.iter().any(|(_, m)| *m == Spot::Datamark) {
+        if self.marks(Spot::Datamark) {
             told.push(format!(
-                "Some of what you read was written by someone outside the program, and its words are joined by the mark `{}` instead of spaces.",
+                "What you read that was written by someone outside the program is marked: its words are joined by `{}` instead of spaces.",
                 self.marker
             ));
         }
-        if self.held.iter().any(|(_, m)| *m == Spot::Delimit) {
+        if self.marks(Spot::Delimit) {
             told.push(format!(
-                "Some of what you read was written by someone outside the program: it stands between a line `<<untrusted-{id}>>` and a line `<</untrusted-{id}>>`.",
+                "What you read that was written by someone outside the program is marked: it stands between a line `<<untrusted-{id}>>` and a line `<</untrusted-{id}>>`.",
                 id = self.id
             ));
         }
@@ -314,8 +387,14 @@ pub fn result_problem(f: &File, ty: &Type) -> Option<String> {
         if depth > 6 {
             return None;
         }
-        match ty.solid() {
-            Type::Bool | Type::Int | Type::Approval | Type::Agent => None,
+        match f.solid(ty) {
+            Type::Bool
+            | Type::Int
+            | Type::Number
+            | Type::Duration
+            | Type::Secret
+            | Type::Approval
+            | Type::Agent => None,
             Type::List(i) | Type::Map(i) | Type::Optional(i) => open(f, i, depth + 1),
             Type::Tuple(parts) => parts.iter().find_map(|p| open(f, p, depth + 1)),
             Type::Named(n) => {
@@ -356,6 +435,15 @@ pub fn result_problem(f: &File, ty: &Type) -> Option<String> {
 pub fn reaches_network(f: &File, full: &str) -> Option<String> {
     let set = full.split('.').next()?;
     let e = f.tools.iter().find(|e| e.name == set)?;
+    // Code of the sandbox reaches the hosts the program lets it speak to.
+    if e.builtin
+        && crate::code::NAMES
+            .iter()
+            .any(|n| full.ends_with(&format!(".{n}")))
+    {
+        let hosts = &f.sandbox.as_ref()?.network;
+        return (!hosts.is_empty()).then(|| hosts.join(", "));
+    }
     if e.builtin || e.cli || e.hub {
         return None;
     }

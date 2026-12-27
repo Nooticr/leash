@@ -1,0 +1,228 @@
+// Going round, and stopping: patterns 10, 11, 19 to 22, 25 and 43.
+//
+//   leash test examples/patterns
+
+type Order { order: Text }
+signal order_withdrawn: Order
+
+// 10. Arbitrary cycles: a circle with two ways in and two ways out. The desks
+// stand under their names, and each says where the order goes next.
+workflow p10_arbitrary_cycles(order: Text) -> Text {
+  last = stages at most 20 {
+    sales {
+      call look(order: order, at: "sales") -> next: Text
+      if next == "stock" { go to stock }
+      go to legal
+    }
+    legal {
+      call look(order: order, at: "legal") -> next: Text
+      if next == "stock" { go to stock }
+      yield "{round}: legal"
+    }
+    stock {
+      call look(order: order, at: "stock") -> next: Text
+      if next == "legal" { go to legal }
+      yield "{round}: stock"
+    }
+  }
+  return last
+}
+
+// 11. Implicit termination: a run ends when nothing is left to do. A `return`
+// is reached once every branch before it has ended, so none is cut off by it.
+workflow p11_implicit_termination(order: Text) -> Text {
+  parallel {
+    call pack(order: order) -> parcel: Text
+    say "packing {order}"
+  }
+  return "nothing left to do"
+}
+
+// 19. Cancel task: one piece of work is withdrawn, and the run goes on.
+workflow p19_cancel_task(order: Text) -> Text {
+  let packed = race {
+    call pack(order: order) -> parcel: Text
+    yield parcel
+  } or {
+    wait for signal order_withdrawn where w.order == order timeout 30d -> w
+    yield "withdrawn"
+  }
+  say "{order}: {packed}"
+  return packed
+}
+
+// 20. Cancel case: the whole run is told to stop, by whoever may
+// (`leash cancel`), and is wound up by its `on cancel`.
+workflow p20_cancel_case(order: Text) -> Text {
+  access { run: [owner]  decide: [owner] }
+  on cancel { notify owner "{order} was cancelled" }
+  ask owner -> go: Approval { label: "Send it?"  show: order }
+  call ship(order: order, with: "the post") -> sent: Text
+  return sent
+}
+
+// 21. Structured loop: `repeat ... until` looks after each round, `for` and
+// `repeat` with a `break` look wherever they are told to.
+workflow p21_structured_loop(order: Text) -> Int {
+  let tries = repeat up to 5 until state == "done" {
+    call look(order: order, at: "stock") -> state: Text
+    yield round
+  }
+  return tries
+}
+
+// 22. Recursion: a workflow runs itself on each part of what it is given. It
+// says how deep it may go, so that its plan has an end. A function calls
+// itself as deep as its value goes (`pieces`).
+type Piece { name: Text, parts: List<Piece> }
+fn pieces(p: Piece) -> Int { 1 + p.parts.map(x => pieces(x)).sum }
+
+workflow p22_recursion(whole: Piece) -> Text {
+  depth: 5
+  packed = for part in whole.parts parallel 2 {
+    run p22_recursion(part) -> inside
+    yield inside
+  }
+  call pack(order: whole.name) -> parcel: Text
+  return "{[parcel, ...packed].join(", ")}"
+}
+
+// 25. Cancel region: several steps, and all that is under way in them, are
+// withdrawn together. What was held is let go of, and what was done is put
+// right by whoever did it.
+workflow packing(order: Text) -> Text {
+  on cancel { notify owner "{order} is packed and must go back on the shelves" }
+  hold desk {
+    call pack(order: order) -> parcel: Text
+    ask owner -> go: Approval { label: "Send it?"  show: parcel }
+    call ship(order: order, with: "the post") -> sent: Text
+  }
+  return sent
+}
+
+workflow p25_cancel_region(order: Text) -> Text {
+  parallel packed {
+    run packing(order) -> sent
+  } and billed {
+    ask owner -> paid: Approval { label: "Has it been paid?"  show: order }
+  } and checked {
+    call look(order: order, at: "legal") -> state: Text
+  } and withdrawn while packed, billed {
+    wait for signal order_withdrawn where w.order == order -> w
+    // These two, wherever they have got to. The check goes on.
+    stop packed, billed
+  }
+  // The desk is free: the region has been wound up.
+  hold desk within 0s { say "{order} is over: {state}" }
+  return sent ?? "withdrawn, and {state}"
+}
+
+// 43. Explicit termination: the run is over as soon as a `return` is reached,
+// whatever else is under way, and it ends well.
+workflow p43_explicit_termination(order: Text) -> Text {
+  parallel {
+    call look(order: order, at: "legal") -> state: Text
+    if state == "sold out" { return "sold out: nothing to do" }
+  } and {
+    call pack(order: order) -> parcel: Text
+    ask owner -> go: Approval { label: "Send it?"  show: order }
+  }
+  call ship(order: order, with: parcel) -> sent: Text
+  return sent
+}
+
+test "10. Arbitrary cycles: back to a desk it has been to" {
+  run p10_arbitrary_cycles(order: "A-1")
+  tool look when at == "sales" returns "legal"
+  tool look when at == "legal" returns "stock"
+  tool look when at == "stock" returns "legal" then returns "done"
+  expect done
+  expect result == "5: stock"
+}
+
+test "10. Arbitrary cycles: in by the other way, and out by the other" {
+  run p10_arbitrary_cycles(order: "A-1")
+  tool look when at == "sales" returns "stock"
+  tool look when at == "stock" returns "legal"
+  tool look when at == "legal" returns "done"
+  expect result == "3: legal"
+}
+
+test "11. Implicit termination" {
+  run p11_implicit_termination(order: "A-1")
+  tool pack returns "a parcel"
+  expect done
+}
+
+test "19. Cancel task: withdrawn while it waits" {
+  run p19_cancel_task(order: "A-1") as owner
+  tool pack returns "a parcel"
+  expect done
+  expect result == "a parcel"
+}
+
+test "20. Cancel case" {
+  run p20_cancel_case(order: "A-1") as owner
+  cancel as owner "wrong customer"
+  expect cancelled
+  expect event notify.sent
+}
+
+test "21. Structured loop" {
+  run p21_structured_loop(order: "A-1")
+  tool look returns "done"
+  expect result == 1
+}
+
+test "22. Recursion" {
+  run p22_recursion(whole: Piece { name: "car", parts: [Piece { name: "wheel", parts: [] }, Piece { name: "door", parts: [Piece { name: "handle", parts: [] }] }] })
+  tool pack when order == "car" returns "the car"
+  tool pack when order == "wheel" returns "a wheel"
+  tool pack when order == "door" returns "a door"
+  tool pack when order == "handle" returns "its handle"
+  expect result == "the car, a wheel, a door, its handle"
+}
+
+test "25. Cancel region: the desk is let go of, and somebody is told" {
+  run p25_cancel_region(order: "A-1") as owner
+  tool pack returns "a parcel"
+  tool look takes 2h returns "lawful"
+  later 1h
+  signal order_withdrawn(Order { order: "A-1" })
+  expect waiting
+  later 1h
+  expect done
+  expect result == "withdrawn, and lawful"
+  expect called ship 0 times
+  expect event workflow.cancelled in packing
+  expect event notify.sent
+}
+
+test "25. Cancel region: nobody withdraws it, and nobody watches any longer" {
+  run p25_cancel_region(order: "A-1") as owner
+  tool pack returns "a parcel"
+  tool look returns "lawful"
+  tool ship returns "sent"
+  answer go with approve
+  answer paid with approve
+  expect done
+  expect result == "sent"
+}
+
+test "43. Explicit termination: over, with a question still open" {
+  run p43_explicit_termination(order: "A-1") as owner
+  tool pack returns "a parcel"
+  tool look returns "sold out"
+  expect done
+  expect result == "sold out: nothing to do"
+}
+
+test "43. Explicit termination: not reached" {
+  run p43_explicit_termination(order: "A-1") as owner
+  tool pack returns "a parcel"
+  tool look returns "in stock"
+  tool ship returns "sent"
+  answer go with approve
+  expect done
+  expect result == "sent"
+}

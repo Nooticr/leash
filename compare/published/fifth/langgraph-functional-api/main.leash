@@ -1,0 +1,199 @@
+// The Functional API's page: an essay a person reviews, what a thread remembers, work done
+// once whatever is resumed, a clock that does not change its mind.
+
+use roles { owner, app }
+use tools { write_file }
+
+// ---------------------------------------------------------------- Pause for human review
+
+type Reviewed { essay: Text, is_approved: Json }
+
+/// Stands for a long piece of work, as the page's `time.sleep(1)` does.
+workflow write_essay(topic: Text) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  wait 1s
+  return "An essay about topic: {topic}"
+}
+
+workflow review(thread_id: Text, topic: Text) -> Reviewed {
+  access { run: [app, owner]  decide: [app, owner] }
+  one per thread_id
+  run write_essay(topic) -> essay
+  ask owner -> is_approved: Json {
+    label: "Please approve/reject the essay"
+    show:  { essay: essay }
+  }
+  return Reviewed { essay: essay, is_approved: is_approved }
+}
+
+// ---------------------------------------------------------------- previous, store, writer, thread id
+
+/// Shared by every thread.
+notes store {
+  runs: Int = 0
+}
+
+type Injected { previous: Json?, some_input: Json, has_store: Bool, has_writer: Bool, thread_id: Text }
+
+/// Each run of a thread sees what the one before it saved; here, the input and not the result,
+/// as `entrypoint.final` would.
+workflow remembering(thread_id: Text, some_input: Json) -> Injected {
+  access { run: [app, owner]  decide: [owner] }
+  one per thread_id
+  notes { last: Json? = none }
+  let before = last
+  note store.runs += 1
+  say "working on thread {thread_id}; {store.runs} run(s) so far, of all threads"
+  note last = some_input
+  return Injected { previous: before, some_input: some_input, has_store: true, has_writer: true, thread_id: thread_id }
+}
+
+// ---------------------------------------------------------------- Handling side effects
+
+workflow side_effect() -> Json {
+  access { run: [app, owner]  decide: [owner] }
+  call write_file(path: "output.txt", text: "Side effect executed") -> _written: Text
+  ask owner -> value: Json { label: "question" }
+  return value
+}
+
+// ---------------------------------------------------------------- Non-deterministic control flow
+
+type Timed { result: Int, value: Json }
+
+/// The seconds a moment is from 1970: `"2027-01-01T23:30:05Z"`.
+fn epoch(m: Text) -> Int {
+  let hms = m.slice(12, 8).split(":").map(p => p.to_int ?? 0)
+  days_between("1970-01-01", m.first_chars(10)) * 86400 + hms.at(1) * 3600 + hms.at(2) * 60 + hms.at(3)
+}
+
+workflow slow_task(x: Int) -> Int {
+  access { run: [app, owner]  decide: [owner] }
+  return x
+}
+
+workflow by_the_clock(t0: Int) -> Timed {
+  access { run: [app, owner]  decide: [owner] }
+  let t1 = now()
+  let delta_t = epoch(t1) - t0
+  got = if delta_t > 1 {
+    run slow_task(1) -> result
+    ask owner -> value: Json { label: "question" }
+    yield Timed { result: result, value: value }
+  } else {
+    run slow_task(2) -> result
+    ask owner -> soon: Json { label: "question" }
+    yield Timed { result: result, value: soon }
+  }
+  return got
+}
+
+/// A number from 0 to 9, drawn once: read again after a pause it is the same.
+workflow dice() -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  let drawn = uuid()
+  let n = drawn.sha256.digits.last_chars(1)
+  say "drew {n}"
+  ask owner -> first: Json { label: "first question" }
+  ask owner -> second: Json { label: "second question" }
+  return "{n}: {first.to_json} then {second.to_json}"
+}
+
+// ---------------------------------------------------------------- Tasks that overlap
+
+api work {
+  url: WORK_URL
+  tool compute(input_value: Int) -> Int once post "/compute" "Long-running or side-effecting work."
+}
+
+workflow overlapping(a: Int, b: Int) -> Int {
+  access { run: [app, owner]  decide: [owner] }
+    calls { on fail transient { retry 3 backoff 1s }  on fail { notify owner "not computed: {failure_reason}"  abort } }
+  parallel {
+    call compute(input_value: a) -> x: Int
+    call compute(input_value: b) -> y: Int
+  }
+  return x + y
+}
+
+// ---------------------------------------------------------------- tests
+
+test "the essay is written, then the run waits for a yes or a no" {
+  run review(thread_id: "1", topic: "cat") as app
+  later 1s
+  expect waiting
+}
+
+test "resumed with true" {
+  run review(thread_id: "1", topic: "cat") as app
+  later 1s
+  later 400d
+  answer is_approved with provide true
+  expect result == Reviewed { essay: "An essay about topic: cat", is_approved: true }
+}
+
+test "resumed with anything else that is JSON: it is given back as it came" {
+  run review(thread_id: "1", topic: "cat") as app
+  later 1s
+  answer is_approved with provide { ok: false, edits: ["shorter", "warmer"], left: 2 }
+  expect result.is_approved == { ok: false, edits: ["shorter", "warmer"], left: 2 }
+}
+
+test "a thread remembers, and another does not" {
+  run remembering(thread_id: "1", some_input: { a: 1 }) as app
+  expect result.previous == none
+  expect said "working on thread 1"
+  run remembering(thread_id: "1", some_input: { b: 2 }) as app
+  expect result.previous?.at("a")?.int == 1
+  run remembering(thread_id: "2", some_input: { c: 3 }) as app
+  expect result.previous == none
+  expect result.thread_id == "2"
+  expect store.runs == 3
+}
+
+test "the file is written once, whatever is resumed" {
+  run side_effect() as app
+  tool write_file returns "written"
+  answer value with provide "go on"
+  expect called write_file 1 time
+  expect result.text == "go on"
+}
+
+test "the branch chosen by the clock holds after a day's pause" {
+  run by_the_clock(t0: 1798761600) as app
+  clock "2027-01-01T00:00:01Z"
+  later 1d
+  answer soon with provide "fine"
+  expect result == Timed { result: 2, value: "fine" }
+}
+
+test "more than a second later, the other branch" {
+  run by_the_clock(t0: 1798761600) as app
+  clock "2027-01-01T00:00:02Z"
+  answer value with provide "fine"
+  expect result == Timed { result: 1, value: "fine" }
+}
+
+test "two questions, each with its own answer" {
+  run dice() as app
+  given drawn = "0190"
+  answer second with provide "b"
+  answer first with provide "a"
+  expect result.ends_with("\"a\" then \"b\"")
+}
+
+test "two tasks at once take the time of the longer" {
+  run overlapping(a: 1, b: 2) as app
+  tool compute when input_value == 1 takes 30s returns 2
+  tool compute when input_value == 2 takes 20s returns 4
+  later 30s
+  expect result == 6
+}
+
+test "a task that fails is tried again, then the owner is told" {
+  run overlapping(a: 1, b: 2) as app
+  tool compute when input_value == 1 fails "503 busy" then returns 2
+  tool compute when input_value == 2 fails "422 not a number"
+  expect failed
+  expect notified owner "not computed"
+}

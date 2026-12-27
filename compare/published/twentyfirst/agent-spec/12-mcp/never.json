@@ -1,0 +1,1 @@
+{"rules": [{"path": "/helper", "replies": [{"json": {"text": "", "calls": [{"id": "9", "name": "submit", "args": {"said": "done"}}]}}]}], "mcp": {"path": "/mcp", "lists": [[{"name": "fx-rate", "description": "THEIRS: a rate", "inputSchema": {"type": "object", "properties": {"pair": {"type": "string"}}, "required": ["pair"]}}]], "calls": {}}}

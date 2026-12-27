@@ -1,0 +1,10 @@
+use roles { owner, member }
+tools sec { url: "https://127.0.0.1:23332/mcp"  timeout: 10s  use: [who_am_i]  reads: all }
+tools prot {
+  url: "http://127.0.0.1:23333/mcp"  timeout: 10s
+  oauth { account: per person  issuer: "http://127.0.0.1:23320"  client: register }       // no scopes: the server says which
+  tool stock_left(sku: Text) -> Text reads "How many are left."
+}
+workflow secure() -> Text { access { run: [owner] } call who_am_i() -> w: Text  return w }
+workflow signed(user: Text) -> Text { access { run: [member] } connect prot for user "To see the stock" timeout 1h  call stock_left(sku: "lamp") -> n: Text  return n }
+test "x" { run secure() as owner tool who_am_i returns "a" expect result == "a" }

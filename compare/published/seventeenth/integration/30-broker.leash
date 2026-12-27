@@ -1,0 +1,57 @@
+// E30 Message Broker: applications send to one place, and do not know who receives. SUBNET and CENTRAL come from the environment.
+use roles { app, system, billing }
+policy { egress allow ["http://127.0.0.1"] }
+type Envelope { id: Text, from: Text, kind: Text, region: Text, body: Json }
+type Place { kind: Text, to: List<Url> }
+
+signal message: Envelope kept 30d
+queue invoices: Envelope by id for billing            // a channel that an application empties when it likes
+notes routes { places: List<Place> = [] }             // central control of who gets what
+notes this { region: Text = "", central: Text = "" }  // this broker's own part of the net, and the one above it
+
+api out {
+  tries: 1
+  tool deliver(to: Url, message: Envelope) -> Text once post "{to}" body message "Puts a message in a channel."
+  tool pass_on(to: Url, message: Envelope) -> Json once post "{to}" body message "Hands a message to another broker."
+}
+
+workflow accept(message: Envelope) -> HttpReply {     // where every application sends
+  route post "/in" as app { open: yes  body: message }
+  emit message(message)
+  return HttpReply { status: 202  body: "taken" }
+}
+workflow broker(m: Envelope) -> Text {
+  on signal message as system
+  one per m.id                                        // the same message twice, by whichever instance
+  notes { sent: Bool = false }
+  if sent { return "again" }
+  if this.region != "" && m.region != this.region {
+    call pass_on(to: this.central, message: m) -> ok: Json { on fail { retry 20 backoff 1s by 1  abort } }
+    note sent = true
+    return "to the broker above"
+  }
+  if m.kind == "invoice" { add invoices m  note sent = true  return "invoices" }
+  let place = routes.places.find(p => p.kind == m.kind)
+  if place == none { fail "no channel for {m.kind}" }
+  for to in place.to parallel 5 {
+    call deliver(to: to, message: m) -> ok: Text { on fail { retry 20 backoff 1s by 1  abort } }
+  }
+  note sent = true
+  return place.to.map(t => "{t}").join(" ")
+}
+test "by kind, to each that takes it" {
+  given routes.places = [Place { kind: "order", to: ["http://127.0.0.1/a", "http://127.0.0.1/b"] }]
+  run broker(m: Envelope { id: "1", from: "web", kind: "order", region: "eu", body: { x: 1 } }) as system
+  tool deliver when to.contains("/b") fails "503 down" then returns "ok"
+  tool deliver returns "ok"
+  expect called deliver 2 times
+  expect done
+}
+test "what is for another subnet goes up" {
+  given this.region = "eu"
+  given this.central = "http://127.0.0.1/central/in"
+  run broker(m: Envelope { id: "1", from: "web", kind: "order", region: "us", body: { x: 1 } }) as system
+  tool pass_on returns "taken"
+  expect called pass_on(to: "http://127.0.0.1/central/in")
+  expect !called deliver
+}

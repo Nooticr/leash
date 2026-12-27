@@ -1,5 +1,6 @@
-//! `db`: tools that are read-only queries on Postgres, MySQL and SQLite,
-//! called by an agent in a live run, for two tenants that share one database.
+//! `db`: tools that are queries on Postgres, MySQL and SQLite, called by an
+//! agent in a live run, for two tenants that share one database. (Those that
+//! change rows are in `tests/db_writes.rs`.)
 //!
 //! SQLite runs everywhere. Postgres and MySQL run when a server is given
 //! (`LEASH_TEST_POSTGRES_URL`, `LEASH_TEST_MYSQL_URL`, each a database the
@@ -328,8 +329,8 @@ db shop {{
             "input `id` is not in its query",
         ),
         (
-            r#"tool a(tags: List<Text>) -> List<Sale> sql "select name from sales where workspace = {tenant} and t = {tags}" "A.""#,
-            "`tags` is bound in a query",
+            r#"tool a(pic: Image) -> List<Sale> sql "select name from sales where workspace = {tenant} and t = {pic}" "A.""#,
+            "`pic` is bound in a query",
         ),
         (
             r#"tool a() sql "select name from sales where workspace = {tenant}" "A.""#,

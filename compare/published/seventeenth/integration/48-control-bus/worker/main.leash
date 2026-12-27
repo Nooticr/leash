@@ -1,0 +1,64 @@
+// A component of the application flow: it hears its settings, says its heartbeat, its figures and its failures on the bus.
+use roles { owner, app }
+use intake { order_ok }
+use control { heartbeat, fault, configure }
+
+queue orders: Order by id at most 2 attempts
+notes settings { rate: Int = 2  paused: Bool = false }
+
+workflow receive(o: Order) -> Text { on signal order_ok as app  add orders o  return o.id }
+
+workflow set(c: Config) -> Text {
+  on signal configure as owner skip c when c.component != "worker"
+  note settings.rate = c.rate
+  note settings.paused = c.paused
+  return "rate {c.rate}, paused {c.paused}"
+}
+
+workflow price(o: Order, rate: Int) -> Int { ensure o.count > 0 else "an order of {o.count}"  return o.count * rate }
+
+workflow handle() -> Int {
+  on ready orders as app
+  wait until !settings.paused timeout 7d -> going
+  if !going { return 0 }
+  done = for o in orders.ready limit 10 {
+    run price(Order { id: o.id, count: o.count }, settings.rate) -> p { on fail { skip } }
+    if p == none {
+      emit fault(Fault { component: "worker", message: o.id, why: work(p).failed ?? "?" })
+      close orders o blocked "told to the control bus"
+    } else { close orders o done "{p}"  yield p }
+  }
+  return done.len
+}
+
+workflow beat() -> Int {
+  schedule every 1m as app
+  let at = now()
+  let f = orders.figures()
+  emit heartbeat(Beat { component: "worker", at: at, handled: f.done, minutes: f.close_minutes })
+  return f.done
+}
+
+test "configured over the bus, from the next message on" {
+  run receive(o: Order { id: "o1", count: 2 }) as app
+  run handle() as app
+  expect orders.first.reason == "4"
+  run set(c: Config { component: "worker", rate: 5, paused: false }) as owner
+  run receive(o: Order { id: "o2", count: 2 }) as app
+  run handle() as app
+  expect orders.at(2)?.reason == "10"
+}
+test "a failure is told on the bus, the flow goes on" {
+  run receive(o: Order { id: "o3", count: 0 }) as app
+  run receive(o: Order { id: "o4", count: 1 }) as app
+  run handle() as app
+  expect emitted fault(component: "worker", message: "o3") 1 times
+  expect result == 1
+}
+test "a heartbeat with its figures" {
+  clock "2026-12-15T10:00:00Z"
+  run receive(o: Order { id: "o1", count: 2 }) as app
+  run handle() as app
+  run beat() as app
+  expect emitted heartbeat(component: "worker", handled: 1) 1 times
+}

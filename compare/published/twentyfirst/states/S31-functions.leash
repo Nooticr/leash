@@ -1,0 +1,73 @@
+// S31 Functions (states-language.txt 2091-2297)
+use roles { owner }
+
+workflow base64(input: Text) -> (Text, Text) { return (input.to_base64, input.to_base64.from_base64 ?? "not base64") }
+workflow decode(input: Text) -> Text? { return input.from_base64 }
+workflow hashes(data: Text) -> List<Text> { return [data.md5, data.sha1, data.sha256, data.sha384, data.sha512] }
+// the algorithm is the second argument of the page
+workflow hash(data: Json, algorithm: Text) -> Text {
+  let t = data.text ?? "{data}"
+  return match algorithm { "MD5" => t.md5, "SHA-1" => t.sha1, "SHA-256" => t.sha256, "SHA-384" => t.sha384, "SHA-512" => t.sha512, _ => "?" }
+}
+workflow merge(json1: Json, json2: Json, deep: Bool) -> Json {
+  return (if deep { json1.jq(r". * $b", b: json2) } else { json1.jq(r". + $b", b: json2) }) ?? {}
+}
+workflow draw(start: Int, end: Int) -> Int { let n = random(start, end)  return n }
+workflow seeded(start: Int, end: Int, seed: Int) -> Int { let n = random(start, end, seed: seed)  return n }
+workflow sum(value1: Int, step: Int) -> Int { return value1 + step }
+workflow split(inputString: Text, splitter: Text) -> List<Text> { return inputString.split(splitter) }
+workflow id() -> Text { let i = uuid()  return i }
+
+test "base64, both ways" {
+  run base64(input: "Data to encode") as owner
+  expect result == ("RGF0YSB0byBlbmNvZGU=", "Data to encode")
+  run decode(input: "RGVjb2RlZCBkYXRh") as owner
+  expect result == "Decoded data"
+  run decode(input: "***") as owner
+  expect result == none
+}
+test "the five hashes of 'input data'" {
+  run hashes(data: "input data") as owner
+  expect result == ["812f45842bc6d66ee14572ce20db8e86", "aaff4a450a104cd177d28d18d74485e8cae074b7", "b4a697a057313163aee33cd8d40c66e9f0f177e00cac2de32475ffff6169c3e3", "d28a7d5cf25a74f11a50a18452b75e04bb3d70c9dd0510d6123aa008c756511b87525bdc835ebb27e1fb9e9374a15562", "6ce4adb348546d4f449c4d25aad9a7c9cb711d9e91982d3f0b29ca2f3f47d4ce2deba23bf2954f0f1d593fc50283731a533d30d425402d4f91316d871303aac4"]
+}
+test "the algorithm is given, and a value is hashed as its JSON" {
+  run hash(data: "input data", algorithm: "SHA-1") as owner
+  expect result == "aaff4a450a104cd177d28d18d74485e8cae074b7"
+  run hash(data: { a: 1 }, algorithm: "MD5") as owner
+  expect result == "bb6cb5c68df4652941caf652a366f2d8"
+}
+test "merged, shallow and deep" {
+  run merge(json1: { a: { a1: 1, a2: 2 }, b: 2 }, json2: { a: { a3: 1, a4: 2 }, c: 3 }, deep: false) as owner
+  expect result == { a: { a3: 1, a4: 2 }, b: 2, c: 3 }
+  run merge(json1: { a: { a1: 1, a2: 2, d: { x: 1 } }, b: 2 }, json2: { a: { a3: 1, a4: 2, d: { y: 2 } }, c: 3 }, deep: true) as owner
+  expect result == { a: { a1: 1, a2: 2, d: { x: 1, y: 2 }, a3: 1, a4: 2 }, b: 2, c: 3 }
+}
+test "a draw stays between its ends; a seed gives the same each time" {
+  run draw(start: 5, end: 5) as owner
+  expect result == 5
+  run seeded(start: 1, end: 999, seed: 17) as owner
+  expect result == 197
+}
+test "sums and splits" {
+  run sum(value1: 111, step: -1) as owner
+  expect result == 110
+  run split(inputString: "1,2,3,4,5", splitter: ",") as owner
+  expect result == ["1", "2", "3", "4", "5"]
+}
+
+// the page's id is "a version 4 universally unique identifier (v4 UUID) generated using random numbers": uuid() gives version 7, which begins with the time
+test "uuid() is version 7" {
+  run id() as owner
+  expect result.matches(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+}
+// one of version 4 has to be made by the program's own code
+fn v4(from: Text) -> Text {
+  let h = from.sha256
+  let hex = ["8", "9", "a", "b"].at(1 + (h.slice(33, 4).find("a") ?? 0) % 4)
+  "{h.slice(1, 8)}-{h.slice(9, 4)}-4{h.slice(13, 3)}-{hex}{h.slice(16, 3)}-{h.slice(19, 12)}"
+}
+workflow id4() -> Text { let i = uuid()  return v4(i) }
+test "a version 4, by code" {
+  run id4() as owner
+  expect result.matches(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+}

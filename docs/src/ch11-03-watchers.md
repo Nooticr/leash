@@ -15,7 +15,7 @@ and none of them calls a model by itself:
 
 ## Starting on the clock: `schedule`
 
-*Listing 11-18: a workflow with four schedules (main.leash)*
+*Listing 11-20: a workflow with four schedules (main.leash)*
 
 ```leash
 use roles { owner }
@@ -32,17 +32,23 @@ workflow digest(topic: Text = "the week") -> Text {
 The forms:
 
 ```leash,fragment
-schedule cron "<min hour day month weekday>" [zone "<IANA zone>"] as <role> [with (<input>: <value>, ...)] [overlap allow]
+schedule cron "<min hour day month weekday>" [zone "<IANA zone>"] as <role> [with (<input>: <value>, ...)] [late <duration>] [overlap allow]
 schedule every <duration> as <role> [with (...)]
+schedule after <duration> as <role> [with (...)]
 schedule at "<YYYY-MM-DDTHH:MM>" [zone "<zone>"] as <role>
+schedule at start as <role> [with (...)] [overlap allow]
 ```
 
 - **`cron`** takes the five usual fields: minute, hour, day of month, month,
   day of week, with lists, ranges, steps and names (`mon`, `jan`).
   `"0 9 * * 1-5"` is nine o'clock on weekdays.
 - **`every`** is counted from the round hour in UTC, not from the moment the
-  server started: `every 6h` is midnight, six, noon and six.
+  server started: `every 6h` is midnight, six, noon and six. It may be seconds: `every 10s`.
+- **`after`** begins a run that long after the last one has ended, however it ended: `after 10m` leaves ten minutes between two, whether a run takes a second
+  or an hour. The first begins as soon as a server runs. One that came due while none did begins as soon as one is back.
 - **`at`** happens once.
+- **`at start`** is each time a server starts with the program: to tell a service the address it is to call,
+  or to fill what the others read. Two servers on one folder each begin one.
 - **`zone`** is an IANA time zone. Unset, it is the program's own `zone`
   (see [the day the run began](std/time.md#the-day-the-run-began-today-and-started)),
   else UTC. An hour the clocks skip does not happen; one they repeat happens
@@ -80,15 +86,24 @@ digest   schedule every 1d as owner with (topic: "yesterday")
 These begin while `leash serve` is running on this program.
 ```
 
-As the last line says, schedules fire while `leash serve` runs, from the
-moment it starts: what fell due while it was down is not made up for. The
+As the last line says, schedules fire while `leash serve` runs. A moment that
+came while it was down is made up for if it is less than a quarter of an hour
+old, so replacing a server loses nothing. For a job that must not be lost to a
+longer stop, say how late it may still begin:
+
+```leash,fragment
+schedule cron "0 2 * * *" as owner late 12h
+```
+
+A server that comes back at ten in the morning begins the run of two o'clock.
+Where several were missed, one run begins, for the last of them. The
 run's id is made from the workflow and the moment, so a server started again
 begins a moment once.
 
 The compiler refuses a schedule that could not start the run, or that never
 comes:
 
-*Listing 11-19: an input nobody gives (main.leash)*
+*Listing 11-21: an input nobody gives (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -102,7 +117,7 @@ workflow digest(topic: Text) -> Text {
 main.leash:3:3: schedule: nobody is there to give `topic` when `digest` starts on its own: write `schedule ... with (topic: value)`, or give every input a default
 ```
 
-*Listing 11-20: the thirty-first of February (main.leash)*
+*Listing 11-22: the thirty-first of February (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -123,7 +138,7 @@ anything is new would cost money for nothing. A `watch` calls a tool on a
 clock, compares what it finds with what it has seen, and emits a signal for
 each new item. No model is asked.
 
-*Listing 11-21: a watcher and its listener (main.leash)*
+*Listing 11-23: a watcher and its listener (main.leash)*
 
 ```leash
 use roles { owner }
@@ -222,7 +237,7 @@ shows.
 
 The clock has bounds:
 
-*Listing 11-22: a watcher too eager (main.leash)*
+*Listing 11-24: a watcher too eager (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -244,7 +259,7 @@ main.leash:8:35: `every` takes from 1m to 1d (`every 10m`)
 A `watch` looks at a list for the whole program. A `follow` looks at one
 thing, inside one run: the refund this run asked for, until it is paid.
 
-*Listing 11-23: following a refund until it is paid (main.leash)*
+*Listing 11-25: following a refund until it is paid (main.leash)*
 
 ```leash
 use roles { owner }
@@ -332,7 +347,7 @@ $ leash run . --journal runs/f.jsonl
 #7    1             follow           follow.looked       
 #8    1.2[0]        say[0]           said                refund of A-17: still pending
 #9    1.3           follow           signal.waiting      
--- waiting: waiting for signal refund_updated (id = A-17) until 2026-12-15 01:46 UTC; `leash emit` or `POST /signals` wakes it, `leash serve` looks at its time, or play it again with `leash run <program> --journal runs/f.jsonl`
+-- waiting for signal refund_updated (id = A-17) until 2026-12-15 01:46 UTC; `leash emit` or `POST /signals` wakes it, `leash serve` looks at its time, or play it again with `leash run <program> --journal runs/f.jsonl`
 ```
 
 ```bash
@@ -382,7 +397,7 @@ run's open follows.
 
 A `follow` that does not say how long it may last is refused:
 
-*Listing 11-24: a follow with no end (main.leash)*
+*Listing 11-26: a follow with no end (main.leash)*
 
 ```leash,fails
 use roles { owner }

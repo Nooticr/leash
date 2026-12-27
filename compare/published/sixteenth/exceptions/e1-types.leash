@@ -1,0 +1,146 @@
+// The five types of exception, each noticed by the program, and answered in it.
+use roles { office, clerk, manager }
+
+type Staff { name: Text, role: Text, reads: List<Text> }
+fn staff() -> List<Staff> = [Staff { name: "ana", role: "clerk", reads: ["French"] }, Staff { name: "bo", role: "clerk", reads: ["French", "Danish"] },
+  Staff { name: "mo", role: "manager", reads: [] }, Staff { name: "oz", role: "office", reads: [] }]
+people: staff()
+
+// 1 Work item failure
+workflow part(id: Text) -> Text {
+  on error { notify manager "{id}: {failure_reason}" }
+  ask clerk -> done: Text { label: "Do it"  show: id }
+  return done
+}
+workflow failing(id: Text) -> Text {
+  run part(id) -> first { on fail { skip } }
+  if first != none { return first }
+  ask manager -> other: Text { label: "A clerk could not"  show: work(first).failed ?? "" }
+  return "{other} by the manager"
+}
+test "failure: a clerk says that it cannot be done, and the program does otherwise" {
+  run failing(id: "1") as office
+  answer done with begin as clerk who ana
+  answer done with reject "the page is torn" as clerk who ana
+  answer other with provide "copied out" as manager who mo
+  expect notified manager "1: "
+  expect notified manager "the page is torn"
+  expect result == "copied out by the manager"
+}
+
+// the same, said in the type of the question: `Text?` may be declined, and the reason is there to read
+workflow declined(id: Text) -> Text {
+  ask clerk -> try: Text? { label: "Do it"  show: id }
+  return try ?? "not done by {work(try).who}: {work(try).reason ?? ""}"
+}
+test "failure: said with a reason, and read" {
+  run declined(id: "1") as office
+  answer try with begin as clerk who ana
+  answer try with reject "the page is torn" as clerk who ana
+  expect result == "not done by ana: the page is torn"
+}
+
+// 2 Deadline, of a person's work and of a call's, and one for beginning it
+api shop { url: "https://shop.example"  tool stock(item: Text) -> Int get "/s/{item}" "How many." }
+workflow late(id: Text) -> Text {
+  call stock(item: id) -> n: Int? { within: 20s  on fail { skip } }
+  ask clerk -> done: Text { label: "Do it"  show: id  timeout 2d then notify manager "{id} is late" }
+  return "{n ?? 0} {done}"
+}
+test "deadline" {
+  run late(id: "1") as office
+  tool stock takes 1m returns 3
+  later 1m
+  later 2d
+  answer done with provide "ok" as clerk who ana
+  expect notified manager "1 is late"
+  expect result == "0 ok"
+}
+
+// 3 Resource unavailable: a service that is not there; nobody who could; one who falls ill with it in hand
+workflow nobody(id: Text) -> Text {
+  call stock(item: id) -> n: Int? { on fail unavailable { skip }  on fail { notify manager "stock: {failure}"  abort } }
+  run only_others(id) -> read { on fail { skip } }
+  return "{n ?? -1}; {read ?? work(read).failed ?? ""}"
+}
+workflow only_others(id: Text) -> Text {
+  ask clerk(staff().filter(s => s.reads.contains("Basque")).map(s => s.name)) -> r: Text { label: "What does it say?"  show: id }
+  return r
+}
+test "unavailable: the service is not there, and nobody can read it" {
+  run nobody(id: "1") as office
+  tool stock fails "connection refused"
+  expect result.starts_with("-1; ")
+  expect result.contains("names nobody to ask")
+}
+
+signal ill: Text
+workflow falls_ill(id: Text) -> Text {
+  let done = race {
+    ask clerk -> first: Text { label: "Do it"  show: id }
+    yield first
+  } or {
+    wait for signal ill where who == "ana" -> who
+    yield ""
+  }
+  if done != "" { return done }
+  ask clerk(not "ana") -> second: Text { label: "Do it, for somebody who is ill"  show: id }
+  return "{second}, by {work(second).who}"
+}
+test "unavailable: ana falls ill with it in hand, says somebody, and it is offered to the others" {
+  run falls_ill(id: "1") as office
+  answer first with begin as clerk who ana
+  signal ill("ana")
+  answer second with provide "x" as clerk who ana refused
+  answer second with provide "ok" as clerk who bo
+  expect result == "ok, by bo"
+}
+
+// 4 External trigger: from another run, or from outside
+signal withdrawn: Text
+workflow order(id: Text) -> Text {
+  parallel pack {
+    ask clerk -> packed: Text { label: "Pack it"  show: id }
+  } and watch while pack {
+    wait for signal withdrawn where o == id -> o
+    stop pack
+    notify clerk "{id} is withdrawn"
+  }
+  return packed ?? "not packed"
+}
+test "trigger" {
+  run order(id: "A") as office
+  answer packed with begin as clerk who ana
+  signal withdrawn("B")
+  signal withdrawn("A")
+  expect notified clerk "A is withdrawn"
+  expect result == "not packed"
+}
+
+// 5 Constraint violation, watched while the work goes on; and one on what is handed in
+notes till { cash: Int = 100 }
+workflow spend(n: Int) -> Int { note till.cash -= n  return till.cash }
+workflow counted(id: Text) -> Text {
+  parallel job {
+    ask clerk -> done: Text { label: "Count the till"  show: id  ensure done.words >= 2 else "two words" }
+  } and watch while job {
+    wait until till.cash < 0
+    stop job
+    notify manager "the till is overdrawn"
+  }
+  return done ?? "stopped"
+}
+test "constraint: broken by another run while a clerk is at it" {
+  run counted(id: "1") as office
+  answer done with begin as clerk who ana
+  expect waiting
+  run spend(n: 150) as office
+  expect notified manager "overdrawn"
+  expect event branch.stopped
+}
+test "constraint: what is handed in is not taken" {
+  run counted(id: "1") as office
+  answer done with provide "one" as clerk who ana
+  answer done with provide "two words" as clerk who ana
+  expect result == "two words"
+}

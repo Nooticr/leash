@@ -1,0 +1,302 @@
+// "Build a Slack watch agent" (LangSmith Managed Agents), in Leash.
+// One mention joins a thread; every later reply is read, and answered only when
+// that helps. The agent plans its own check-ins, which the thread can list and cancel.
+
+use roles { owner, robot }
+
+import "instructions.md" as instructions
+
+agent watcher {
+  provider: openai
+  model:    "gpt-6.1-sol"
+  system:   instructions
+}
+
+// ---- Slack ----
+
+type SlackMessage {
+  channel:   Text
+  user:      Text?
+  bot_id:    Text?
+  subtype:   Text?
+  text:      Text untrusted
+  ts:        Text
+  thread_ts: Text?
+}
+type Authorization { user_id: Text }
+type SlackCall { event: SlackMessage, authorizations: List<Authorization> }
+type Heard { m: SlackMessage, bot: Text }
+type Posted { ok: Bool, error: Text? }
+
+signal heard: Heard
+
+webhook "/slack" from slack key SLACK_SIGNING_SECRET as robot {
+  on "message" c: SlackCall where c.event.bot_id == none && c.event.subtype == none
+    emit heard(Heard { m: c.event, bot: c.authorizations.first?.user_id ?? "" })
+}
+
+api slack {
+  url: SLACK_API
+  key: SLACK_BOT_TOKEN
+  tool post_message(channel: Text, thread_ts: Text?, text: Text) -> Posted once post "/chat.postMessage" "Say something in a thread."
+  tool add_reaction(channel: Text, timestamp: Text, name: Text) -> Posted once post "/reactions.add" "Put an emoji on a message."
+}
+
+// "thread": one mention joins a thread. "all": every top-level message of the channel too.
+type Mode = "thread" | "all"
+
+type Place { channel: Text, thread_ts: Text? }
+fn place_of(m: SlackMessage) -> Place {
+  if m.channel.starts_with("D") { Place { channel: m.channel, thread_ts: m.thread_ts } }
+  else { Place { channel: m.channel, thread_ts: m.thread_ts ?? m.ts } }
+}
+fn key_of(p: Place) -> Text { "{p.channel}/{p.thread_ts ?? "dm"}" }
+
+/// The emoji a message calls for, if any (off, unless `reactions` says so).
+fn emoji_for(text: Text) -> Text? {
+  if text.lower.contains("deploy") { "rocket" } else if text.contains("?") { "eyes" } else { none }
+}
+
+// ---- check-ins ----
+
+type CheckIn { id: Text, thread: Text, channel: Text, thread_ts: Text?, owner: Text, prompt: Text untrusted, at: Text untrusted }
+
+queue check_ins: CheckIn by id
+notes watch { pending: List<CheckIn> = [] }
+lock talk(thread: Text)
+lock pending_list
+
+/// Schedule one check-in in the current conversation, 2 to 1440 minutes from now.
+workflow schedule_check_in(p: Place, owned: Text, prompt: Text untrusted, minutes: Int) -> Text {
+  if p.channel == "" { return "A Slack conversation is required to schedule a check-in." }
+  if minutes < 2 || minutes > 1440 { return "Choose a delay between 2 and 1440 minutes." }
+  let id = uuid()
+  let at = now()
+  let c = CheckIn { id: id, thread: key_of(p), channel: p.channel, thread_ts: p.thread_ts, owner: owned, prompt: prompt, at: at.add_minutes(minutes) }
+  hold pending_list within 1m {
+    note watch.pending += c
+    defer check_ins c until c.at "asked in the thread"
+  }
+  return "Scheduled check-in {id}."
+}
+
+/// List pending check-ins for the current thread.
+workflow list_check_ins(p: Place, owned: Text) -> Text {
+  let mine = watch.pending.filter(c => c.thread == key_of(p) && c.owner == owned)
+  if mine.is_empty { return "No pending check-ins in this thread." }
+  return mine.map(c => "{c.id} at {c.at}: {c.prompt}").join("\n")
+}
+
+/// Cancel a pending check-in in the current thread.
+workflow cancel_check_in(p: Place, owned: Text, id: Text) -> Text {
+  let done = hold pending_list within 1m {
+    let found = watch.pending.find(c => c.id == id && c.thread == key_of(p) && c.owner == owned)
+    if found != none {
+      note watch.pending = watch.pending.filter(c => c.id != id)
+      close check_ins found done "cancelled in the thread"
+    }
+    yield found != none
+  }
+  return if done { "Cancelled check-in {id}." } else { "No check-in {id} in this thread." }
+}
+
+// ---- the thread ----
+
+session chat by thread {
+  window 100 turns
+  keep 90d
+}
+
+/// Says it in the thread, unless it is exactly [quiet].
+workflow tell(p: Place, text: Text) -> Text {
+  if text.trim == "[quiet]" { return "quiet" }
+  call post_message(channel: p.channel, thread_ts: p.thread_ts, text: text) -> sent: Posted
+  if !sent.ok { fail "Slack: {sent.error ?? "refused"}" }
+  return "said"
+}
+
+workflow on_message(h: Heard, mode: Mode = "thread", reactions: Bool = false) -> Text {
+  on signal heard as robot
+  one per key_of(place_of(h.m))
+  notes { joined: Bool = false }
+  agent: watcher
+  on fail { retry 2  notify owner "Not answered in {h.m.channel}: {failure_reason}"  abort }
+
+  let p = place_of(h.m)
+  let dm = h.m.channel.starts_with("D")
+  let mentioned = h.bot != "" && h.m.text.contains("<@{h.bot}>")
+  let top = h.m.thread_ts == none
+  if !(dm || mentioned || joined || (mode == "all" && top)) { return "not in this thread" }
+  if !joined { note joined = true anyway }
+
+  if reactions {
+    let e = emoji_for(h.m.text)
+    if e != none {
+      call add_reaction(channel: h.m.channel, timestamp: h.m.ts, name: e) -> _r: Posted? { on fail { notify owner "no emoji"  skip } }
+    }
+  }
+
+  // in a direct message a check-in is the person's own; in a channel, the agent's
+  let owned = if dm { h.m.user ?? "agent" } else { "agent" }
+  hold talk(key_of(p)) {
+    task respond -> reply: Text {
+      goal:      "{h.m.text}"
+      system:    "The time is {started}. The last message is from {h.m.user ?? "someone"}{if mentioned { ", who mentions you" } else { "" }}."
+      history:   chat
+      reads:     [chat(key_of(p))]
+      tools:     [schedule_check_in(p: p, owned: owned), list_check_ins(p: p, owned: owned), cancel_check_in(p: p, owned: owned)]
+      remembers: chat(key_of(p)) { user: h.m.text, assistant: reply }
+      ensure reply.exists
+    }
+    run tell(p, reply.vouch("what the agent says to the thread it was asked in")) -> how
+  }
+  return how
+}
+
+// a check-in whose time has come runs in its thread, one run for each
+workflow due() -> Int {
+  on ready check_ins as robot
+  on fail { notify owner "The check-ins stopped: {failure_reason}"  abort }
+  begun = for c in check_ins.ready limit 50 {
+    spawn check_in(c: CheckIn { ...c }) -> id
+    close check_ins c done "begun"
+    yield id
+  }
+  return begun.len
+}
+
+workflow check_in(c: CheckIn) -> Text {
+  agent: watcher
+  on fail { retry 2  notify owner "A check-in was missed in {c.channel}: {failure_reason}"  abort }
+  let p = Place { channel: c.channel, thread_ts: c.thread_ts }
+  hold talk(c.thread) {
+    let due = hold pending_list {
+      let there = watch.pending.any(x => x.id == c.id)
+      if there { note watch.pending = watch.pending.filter(x => x.id != c.id) }
+      yield there
+    }
+    how = if !due { yield "cancelled" } else {
+      task look -> reply: Text {
+        goal:      "{c.prompt}"
+        system:    "The time is {started}. This is a check-in you scheduled in this thread."
+        history:   chat
+        reads:     [chat(c.thread)]
+        tools:     [schedule_check_in(p: p, owned: c.owner), list_check_ins(p: p, owned: c.owner), cancel_check_in(p: p, owned: c.owner)]
+        remembers: chat(c.thread) { user: "(check-in) {c.prompt}", assistant: reply }
+        ensure reply.exists
+      }
+      run tell(p, reply.vouch("what the agent says to the thread it was asked in")) -> said
+      yield said
+    }
+  }
+  return how
+}
+
+// ---- tests ----
+
+fn msg(text: Text, thread_ts: Text?) -> Heard {
+  Heard { bot: "UBOT", m: SlackMessage { channel: "C1", user: "U1", text: text, ts: "10.1", thread_ts: thread_ts } }
+}
+
+test "a mention joins the thread" {
+  run on_message(h: msg("<@UBOT> we ship at noon", none)) as robot
+  task respond returns "Good luck!"
+  tool post_message returns Posted { ok: true }
+  expect result == "said"
+  expect joined
+  expect called post_message(channel: "C1", thread_ts: "10.1", text: "Good luck!")
+}
+
+// (two runs of a `one per` workflow for one thread cannot stand in one test:
+// "`on_message` has one run at a time ..., and run `` lives for this one")
+test "a later reply that needs nothing gets [quiet]" {
+  given joined = true
+  given chat("C1/10.1") = [ChatTurn { user: "<@UBOT> we ship at noon", assistant: "Good luck!" }]
+  run on_message(h: msg("lunch?", "10.1")) as robot
+  task respond when chat.len == 1 returns "[quiet]"
+  expect result == "quiet"
+  expect !called post_message
+  expect chat.first.len == 2
+}
+
+test "a thread nobody mentioned it in is not read" {
+  run on_message(h: msg("hello all", none)) as robot
+  expect result == "not in this thread"
+}
+
+test "in `all` mode every top-level message is read" {
+  run on_message(h: msg("hello all", none), mode: "all") as robot
+  task respond returns "[quiet]"
+  expect result == "quiet"
+}
+
+test "it plans a check-in; the thread lists it; a quarter of an hour later it looks" {
+  clock "2027-01-10T12:00:00Z"
+  run on_message(h: msg("<@UBOT> the fix is rolling out", none)) as robot
+  task respond calls schedule_check_in(prompt: "Is the latency back?", minutes: 15) then returns "[quiet]"
+  expect result == "quiet"
+  expect watch.pending.len == 1
+  run list_check_ins(p: Place { channel: "C1", thread_ts: "10.1" }, owned: "agent") as robot
+  expect result.ends_with(" at 2027-01-10T12:15:00Z: Is the latency back?")
+  run list_check_ins(p: Place { channel: "C1", thread_ts: "99" }, owned: "agent") as robot
+  expect result == "No pending check-ins in this thread."
+  later 14m
+  run due() as robot
+  expect result == 0
+  later 1m
+  run due() as robot
+  expect result == 1
+  expect begun check_in
+  expect check_ins.first.state == "done"
+}
+
+test "the check-in posts in its thread when there is something new" {
+  given watch.pending = [CheckIn { id: "k1", thread: "C1/10.1", channel: "C1", thread_ts: "10.1", owner: "agent", prompt: "Is it back?", at: "2027-01-10T12:15:00Z" }]
+  given chat("C1/10.1") = [ChatTurn { user: "the fix is rolling out", assistant: "[quiet]" }]
+  run check_in(c: CheckIn { id: "k1", thread: "C1/10.1", channel: "C1", thread_ts: "10.1", owner: "agent", prompt: "Is it back?", at: "2027-01-10T12:15:00Z" }) as robot
+  task look when chat.len == 1 returns "Latency is back to normal."
+  tool post_message returns Posted { ok: true }
+  expect result == "said"
+  expect called post_message(channel: "C1", thread_ts: "10.1", text: "Latency is back to normal.")
+  expect watch.pending.is_empty
+}
+
+test "a check-in cancelled as it fell due says nothing" {
+  run check_in(c: CheckIn { id: "k1", thread: "C1/10.1", channel: "C1", thread_ts: "10.1", owner: "agent", prompt: "Is it back?", at: "2027-01-10T12:15:00Z" }) as robot
+  expect result == "cancelled"
+}
+
+test "anyone in the thread cancels; another thread cannot" {
+  clock "2027-01-10T12:00:00Z"
+  run schedule_check_in(p: Place { channel: "C1", thread_ts: "1" }, owned: "agent", prompt: "x", minutes: 1) as robot
+  expect result == "Choose a delay between 2 and 1440 minutes."
+  run schedule_check_in(p: Place { channel: "C1", thread_ts: "1" }, owned: "agent", prompt: "x", minutes: 1441) as robot
+  expect result == "Choose a delay between 2 and 1440 minutes."
+  run schedule_check_in(p: Place { channel: "C1", thread_ts: "1" }, owned: "agent", prompt: "x", minutes: 1440) as robot
+  expect result.starts_with("Scheduled check-in ")
+  given watch.pending = [CheckIn { id: "k9", thread: "C1/1", channel: "C1", thread_ts: "1", owner: "agent", prompt: "x", at: "2027-01-10T12:15:00Z" }]
+  given queue check_ins has [{ id: "k9", thread: "C1/1", channel: "C1", thread_ts: "1", owner: "agent", prompt: "x", at: "2027-01-10T12:15:00Z", state: "deferred" }]
+  run cancel_check_in(p: Place { channel: "C2", thread_ts: "1" }, owned: "agent", id: "k9") as robot
+  expect result == "No check-in k9 in this thread."
+  run cancel_check_in(p: Place { channel: "C1", thread_ts: "1" }, owned: "agent", id: "k9") as robot
+  expect result == "Cancelled check-in k9."
+  expect watch.pending.is_empty
+}
+
+test "in a direct message the check-in is the person's own" {
+  run on_message(h: Heard { bot: "UBOT", m: SlackMessage { channel: "D7", user: "U1", text: "remind me of the deploy", ts: "3" } }, reactions: true) as robot
+  task respond calls schedule_check_in(prompt: "the deploy", minutes: 30) then returns "I will."
+  tool post_message returns Posted { ok: true }
+  tool add_reaction returns Posted { ok: true }
+  expect watch.pending.first?.owner == "U1"
+  expect called add_reaction(channel: "D7", timestamp: "3", name: "rocket")
+  expect called post_message(channel: "D7", text: "I will.")
+}
+
+test "Slack is down: the owner is told" {
+  run on_message(h: msg("<@UBOT> hi", none)) as robot
+  task respond returns "Hello."
+  tool post_message fails "503 down"
+  expect failed
+  expect notified owner
+}

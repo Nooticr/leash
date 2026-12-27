@@ -1,0 +1,29 @@
+// WDP6 Folder Data: a case names the folders it works with as it begins; many cases share one,
+// one case may have several.
+use roles { owner }
+type Folder { name: Text, cash: Int, touched_by: List<Text> }
+memory folder: Folder by name { keep 365d }
+
+workflow approve_travel(who: Text, cost: Int, folders: List<Text>) -> Text {
+  let least = for f in folders {
+    run reserve(f, who, cost) -> left
+    yield left
+  }
+  return "{who}: {least}"
+}
+workflow reserve(f: Text, who: Text, cost: Int) -> Int {
+  recall folder(f) -> before
+  remember folder(f) { cash: folder.cash - cost  touched_by: folder.touched_by + [who] }
+  recall folder(f) -> after
+  return after?.cash ?? 0
+}
+
+test "two cases share folder A, one of them also has B" {
+  given folder("A") = Folder { name: "A", cash: 100, touched_by: [] }
+  given folder("B") = Folder { name: "B", cash: 1000, touched_by: [] }
+  run approve_travel(who: "ana", cost: 30, folders: ["A"]) as owner
+  expect result == "ana: [70]"
+  run approve_travel(who: "bo", cost: 50, folders: ["A", "B"]) as owner
+  expect result == "bo: [20,950]"
+  expect folder.len == 2
+}

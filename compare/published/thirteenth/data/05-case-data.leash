@@ -1,0 +1,54 @@
+// WDP5 Case Data.
+//  a) `use context`: given as the case starts, read by name in every workflow of the case,
+//     sub-workflows included, with nothing passed. Read-only, untyped.
+//  b) what the case works out: seen by the components written in place; a workflow that is
+//     `run` must be passed it.
+//  c) by hand: a memory keyed by run_id(), which any component of the case can reach.
+use roles { owner }
+use context { assessment }
+
+type Dossier { case: Text, verdict: Text }
+memory dossier: Dossier by case { keep 30d }
+
+workflow grade() -> Text { return "grade {assessment.score}" }
+workflow bonus() -> Text { run grade() -> g  return "bonus after {g}" }
+workflow perform() -> Text {
+  run bonus() -> b
+  return b
+}
+
+workflow letter(verdict: Text) -> Text { return "Dear colleague: {verdict}" }
+workflow assess(score: Int) -> Text {
+  let verdict = if score > 5 { "good" } else { "poor" }
+  workflow record() -> r: Text { let r = "filed as {verdict}" }
+  run letter(verdict) -> l
+  return "{r}; {l}"
+}
+
+workflow inner() -> Text {
+  let me = run_id()
+  recall dossier(me) -> f
+  return f?.verdict ?? "nothing"
+}
+workflow by_hand() -> Text {
+  let me = run_id()
+  remember dossier(me) { verdict: "good" }
+  run inner() -> v
+  return v
+}
+
+test "context reaches a sub-workflow of a sub-workflow" {
+  run perform() as owner
+  given assessment = { score: 7 }
+  expect result == "bonus after grade 7"
+}
+test "worked-out data: in place it is seen, run elsewhere it is passed" {
+  run assess(score: 7) as owner
+  given assessment = {}
+  expect result == "filed as good; Dear colleague: good"
+}
+test "a case store by hand" {
+  run by_hand() as owner
+  given assessment = {}
+  expect result == "good"
+}

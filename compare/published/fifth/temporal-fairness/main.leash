@@ -1,0 +1,290 @@
+// One pool of places for the work of every tenant, shared by weight.
+// `quota { weight N }` is one number for all tenants, and cannot do it: the pool
+// is a run of this program, which says whose turn is next.
+
+use roles { owner, app }
+
+type Job {
+  id:       Text
+  key:      Text?           // the tenant, or its tier; "" or none is a group like another
+  weight:   Number?             // none: what the settings say of the key, or 1
+  priority: Int?               // 1 goes before 2, and so on; 3 if unsaid
+  payload:  Text
+    then:     List<Text>?     // what this work starts in its turn
+}
+
+type Share { key: Text, weight: Number, cap: Int? }
+type Waiting { job: Job, tag: Number, seq: Int }
+type Playing { ticket: Text, key: Text }
+type Pool {
+  waiting: List<Waiting>
+  playing: List<Playing>
+  shares:  Map<Text, Share>
+  last:    Map<Text, Number>     // where each key stands, for each priority
+  clock:   Map<Text, Number>     // where the pool stands, for each priority
+  seq:     Int
+  started: Map<Text, Int>
+}
+
+fn empty() -> Pool = Pool { waiting: [], playing: [], shares: {}, last: {}, clock: {}, seq: 0, started: {} }
+
+signal submitted: Job
+signal finished: Text
+signal share_set: Share
+
+enum News { Came(j: Job)  Ended(ticket: Text)  Set(s: Share)  Looked }
+
+api service {
+  url: SERVICE_URL
+  timeout: 10m
+  tool perform(key: Text, payload: Text) -> Text once post "/perform" "Does a piece of work for a tenant."
+}
+
+fn key_of(j: Job) -> Text = j.key ?? ""
+fn level(j: Job) -> Int = j.priority ?? 3
+fn lane(j: Job) -> Text = "{level(j)}|{key_of(j)}"
+
+// A job is given its turn as it comes: a weight changed later does not move it.
+fn enter(p: Pool, j: Job) -> Pool {
+  let said = j.weight ?? p.shares.get(key_of(j))?.weight ?? 1.0
+  let weight = if said > 0.0 { said } else { 1.0 }            // a signal may come by another door than `submit`
+  let now_at = p.clock.get("{level(j)}") ?? 0.0
+  let last = p.last.get(lane(j)) ?? 0.0
+  let start = if last > now_at { last } else { now_at }
+  let tag = start + 1.0 / weight
+  Pool { ...p,
+    waiting: p.waiting + [Waiting { job: Job { ...j, weight: weight }, tag: tag, seq: p.seq }],
+    last: p.last.with(lane(j), tag),
+    seq: p.seq + 1
+  }
+}
+
+fn may(p: Pool, key: Text) -> Bool {
+  let cap = p.shares.get(key)?.cap
+  cap == none || p.playing.count(x => x.key == key) < cap
+}
+
+fn next(p: Pool) -> Waiting? {
+  let free = p.waiting.filter(w => may(p, key_of(w.job)))
+  let first = free.map(w => level(w.job)).min
+  free.filter(w => level(w.job) == (first ?? 0)).min_by(w => w.tag)
+}
+
+fn begun(p: Pool, w: Waiting, by: Text) -> Pool {
+  let at = "{level(w.job)}"
+  let was = p.clock.get(at) ?? 0.0
+  let began = w.tag - 1.0 / (w.job.weight ?? 1.0)
+  Pool { ...p,
+    waiting: p.waiting.filter(x => x.seq != w.seq),
+    playing: p.playing + [Playing { ticket: by, key: key_of(w.job) }],
+    clock: p.clock.with(at, if began > was { began } else { was }),
+    started: p.started.with(key_of(w.job), (p.started.get(key_of(w.job)) ?? 0) + 1)
+  }
+}
+
+// The pool. It lives for ever, and begins again when it has a lot to read.
+workflow pool(name: Text = "main", places: Int = 4, state: Pool? = none, most: Int = 300) -> Text {
+  access { run: [owner, app]  watch: [owner, app]  decide: [owner] }
+  one per name
+  shows Pool
+
+  left = repeat until full {
+    let was = previous(left_now) ?? state ?? empty()
+    news = race {
+      wait for signal submitted -> j
+      yield Came(j)
+    } or {
+      wait for signal finished -> f
+      yield Ended(f)
+    } or {
+      wait for signal share_set -> s
+      yield Set(s)
+    } or {
+      wait 1m
+      yield Looked
+    }
+    alive = match news {
+      Looked => {
+        still = for p in was.playing {
+          let it = work_on.status(p.ticket)
+          yield if it.alive { [p] } else { [] }
+        }
+        yield still.flatten
+      }
+      _ => { yield was.playing }
+    }
+    let heard = match news {
+      Came(j)    => enter(was, j)
+      Ended(t) => Pool { ...was, playing: was.playing.filter(p => p.ticket != t) }
+      Set(s)     => Pool { ...was, shares: was.shares.with(s.key, s) }
+      Looked     => Pool { ...was, playing: alive }
+    }
+    filled = repeat until done_filling {
+      let at = previous(at_now) ?? heard
+      let turn = if at.playing.len < places { next(at) } else { none }
+      at_after = if turn != none {
+        let ticket = "{name}-{turn.seq}"
+        spawn work_on(turn.job, ticket) -> id
+        yield begun(at, turn, ticket)
+      } else {
+        yield at
+      }
+      let at_now = at_after
+      let done_filling = turn == none
+      yield at_now
+    }
+    let left_now = filled
+    show left_now
+    let read = events()
+    let full = read > most
+    yield left_now
+  }
+  begin again(state: left)
+}
+
+workflow work_on(job: Job, ticket: Text) -> Text {
+  access { run: [owner, app]  watch: [owner, app]  decide: [owner] }
+  one per ticket
+  call perform(key: key_of(job), payload: job.payload) -> said: Text? {
+    on fail transient { retry 5 backoff 2s up to 1m }
+    on fail { notify owner "{job.id} of {key_of(job)} failed: {failure_reason}"  skip }
+  }
+  // What it starts has the same key and weight.
+  for (i, payload) in (job.then ?? []).enumerate {
+    emit submitted(Job { ...job, id: "{job.id}-{i}", payload: payload, then: [] })
+  }
+  emit finished(ticket)
+  return said ?? "failed"
+}
+
+// The doors.
+workflow submit(job: Job) -> Text {
+  route post "/jobs" as app { key: APP_KEY }
+  access { run: [owner, app]  decide: [owner] }
+  ensure job.weight == none || job.weight > 0.0 else "a weight is above 0"
+  emit submitted(job)
+  return "queued"
+}
+
+workflow set_share(share: Share) -> Text {
+  route put "/shares" as owner { key: OWNER_KEY }
+  access { run: [owner]  decide: [owner] }
+  ensure share.weight > 0.0 else "a weight is above 0"
+  emit share_set(share)
+  return "set"
+}
+
+// Whose turns the next `n` would be if these came now, one place at a time.
+fn all_in(p: Pool, jobs: List<Job>) -> Pool = match jobs.first {
+  none => p
+  j => all_in(enter(p, j), jobs.skip(1))
+}
+
+fn turns(p: Pool, n: Int, so_far: List<Text>) -> List<Text> {
+  let w = if n > 0 { next(p) } else { none }
+  if w == none { so_far } else { turns(Pool { ...begun(p, w, "t"), playing: [] }, n - 1, so_far + [w.job.id]) }
+}
+
+fn some(key: Text, n: Int, weight: Number?) -> List<Job> =
+  range(1, n).map(i => Job { id: "{key}{i}", key: key, weight: weight, payload: "x" })
+
+workflow rehearse(jobs: List<Job>, n: Int = 10) -> List<Text> {
+  access { run: [owner]  decide: [owner] }
+  return turns(all_in(empty(), jobs), n, [])
+}
+
+fn share_of(ids: List<Text>, key: Text) -> Int = ids.count(i => i.starts_with(key))
+
+test "five, three and two of ten" {
+  run rehearse(jobs: some("premium", 100, 5.0) + some("basic", 100, 3.0) + some("free", 100, 2.0), n: 100) as owner
+  expect share_of(result, "premium") == 50
+  expect share_of(result, "basic") == 30
+  expect share_of(result, "free") == 20
+}
+
+test "a burst does not keep the others behind it, and each key is first in, first out" {
+  run rehearse(jobs: some("big", 50, none) + some("mid", 2, none) + some("small", 1, none), n: 8) as owner
+  expect result == ["big1", "mid1", "small1", "big2", "mid2", "big3", "big4", "big5"]
+}
+
+test "urgent work first, and shared by key within a level" {
+  run rehearse(jobs: some("a", 3, none) + [
+      Job { id: "u1", key: "a", priority: 1, payload: "x" }, Job { id: "u2", key: "a", priority: 1, payload: "x" },
+      Job { id: "v1", key: "b", priority: 1, payload: "x" }
+    ], n: 6) as owner
+  expect result == ["u1", "v1", "u2", "a1", "a2", "a3"]
+}
+
+test "work without a key is one group" {
+  run rehearse(jobs: [Job { id: "n1", payload: "x" }, Job { id: "n2", payload: "x" }, Job { id: "n3", key: "", payload: "x" }] + some("k", 2, none), n: 5) as owner
+  expect result == ["n1", "k1", "n2", "k2", "n3"]
+}
+
+test "the pool starts what it has places for, and the next when one ends" {
+  run pool(places: 2) as owner
+  signal submitted(Job { id: "a1", key: "a", payload: "x" })
+  signal submitted(Job { id: "a2", key: "a", payload: "x" })
+  signal submitted(Job { id: "a3", key: "a", payload: "x" })
+  signal submitted(Job { id: "b1", key: "b", payload: "x" })
+  signal finished("main-0")
+  expect begun work_on 3 times
+  expect begun work_on(ticket: "main-3")            // b1, before a3
+}
+
+test "a new weight does not move what waits, and holds for what comes after" {
+  run pool(places: 1) as owner
+  signal submitted(Job { id: "a1", key: "a", payload: "x" })
+  signal submitted(Job { id: "a2", key: "a", payload: "x" })
+  signal submitted(Job { id: "b1", key: "b", payload: "x" })
+  signal submitted(Job { id: "b2", key: "b", payload: "x" })
+  signal share_set(Share { key: "b", weight: 100.0 })
+  signal finished("main-0")
+  signal finished("main-2")
+  expect begun work_on(ticket: "main-1")            // a2 still goes before b2
+  expect !begun work_on(ticket: "main-3")
+}
+
+test "a key at its own cap is passed over" {
+  run pool(places: 3) as owner
+  signal share_set(Share { key: "a", weight: 1.0, cap: 1 })
+  signal submitted(Job { id: "a1", key: "a", payload: "x" })
+  signal submitted(Job { id: "a2", key: "a", payload: "x" })
+  signal submitted(Job { id: "b1", key: "b", payload: "x" })
+  expect begun work_on 2 times
+  expect !begun work_on(ticket: "main-1")
+}
+
+test "what a piece of work starts has its key and weight, and a failure gives the place back" {
+  run work_on(job: Job { id: "a1", key: "a", weight: 5.0, payload: "x", then: ["y", "z"] }, ticket: "main-0") as app
+  tool perform fails "422 not like this"
+  expect emitted submitted(id: "a1-1", key: "a", weight: 5.0, payload: "y")
+  expect emitted submitted 2 times
+  expect emitted finished
+  expect notified owner "a1 of a failed"
+  expect done
+}
+
+test "a place whose run is gone is given back within a minute" {
+  given work_on("main-0") done after 10s returns "x"        // and nothing said it
+  run pool(places: 1) as owner
+  signal submitted(Job { id: "a1", key: "a", payload: "x" })
+  signal submitted(Job { id: "a2", key: "a", payload: "x" })
+  later 2m
+  expect begun work_on(ticket: "main-1")
+}
+
+test "a weight of nothing is refused" {
+  run submit(job: Job { id: "a1", key: "a", weight: 0.0, payload: "x" }) as app
+  expect failed "above 0"
+  run set_share(share: Share { key: "a", weight: -1.0 }) as owner
+  expect failed "above 0"
+}
+
+test "a weight of nothing that comes as a signal does not stop the pool" {
+  run pool(places: 1) as owner
+  signal submitted(Job { id: "a1", key: "a", weight: 0.0, payload: "x" })
+  signal submitted(Job { id: "a2", key: "a", weight: -2.0, payload: "x" })
+  signal finished("main-0")
+  expect begun work_on 2 times
+  expect waiting
+}

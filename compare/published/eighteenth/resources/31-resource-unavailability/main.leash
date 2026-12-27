@@ -1,0 +1,90 @@
+// Exception type Resource Unavailability: nobody fits when the work is handed out, whoever has it cannot go on, the data are not there.
+use roles { clerk, surveyor, manager }
+
+type Staff { name: Text, role: Text, can: List<Text>, under: Text? }
+import "staff.json" as staff: List<Staff>
+people: staff
+
+type House { id: Text, plan: Text }
+
+api land_registry {
+  url: "http://127.0.0.1:22411"
+  tool house(id: Text) -> House get "/houses/{id}" "The plans of a house."
+}
+
+// (1) At distribution time: who inspected before may not inspect again, and it needs somebody who can do cellars.
+workflow survey(id: Text, needs: Text, before: List<Text> = []) -> Text {
+  access { run: [clerk]  decide: [manager] }
+  found = try {
+    ask surveyor(staff.filter(p => p.can.contains(needs)).map(p => p.name), not before) -> f: Text {
+      label: "Inspect the house"
+      show:  id
+    }
+    yield "{f}, by {work(f).who}"
+  } on fail { skip }
+  if found.exists { return found }
+  ask manager -> outside: Text { label: "Nobody of ours can: whom do we send?"  show: "{id}: {needs}" }
+  return "sent {outside}"
+}
+
+// (2) After allocation: the surveyor falls silent, or is reported ill.
+workflow inspect(id: Text) -> Text {
+  access { run: [clerk]  decide: [manager] }
+  ask surveyor("ana") -> found: Text {
+    label: "Inspect the house"
+    show:  id
+    release after 1d
+    pass to manager("mia") after 3d
+    timeout 7d then abort
+  }
+  return "{found}, by {work(found).who}"
+}
+
+// (0) At initiation: the data the work item needs are not to be had.
+workflow prepare(id: Text) -> Text {
+  access { run: [clerk]  decide: [manager] }
+  call house(id: id) -> h: House? {
+    on fail unavailable { retry 2 wait 5m  notify manager "{source} is not there: {failure_reason}"  skip }
+  }
+  if h.exists { return h.plan }
+  ask manager -> plan: Text { label: "The registry is down: what do the plans say?"  show: id }
+  return plan
+}
+
+test "(1) nobody meets the criteria: the case hears of it and goes another way" {
+  run survey(id: "H-1", needs: "cellar", before: ["bo"]) as clerk
+  answer outside with provide "Marsh & Sons" as manager who mia
+  expect result == "sent Marsh & Sons"
+}
+
+test "(1) somebody meets them: no exception" {
+  run survey(id: "H-1", needs: "roof", before: ["bo"]) as clerk
+  answer f with provide "dry" as surveyor who ana
+  expect result == "dry, by ana"
+}
+
+test "(2) taken and let lie: it is anybody's of the role again, and then the manager's" {
+  run inspect(id: "H-1") as clerk
+  answer found with begin as surveyor who ana
+  answer found with provide "x" as surveyor who bo refused "ana"
+  later 1d
+  answer found with provide "damp" as surveyor who bo
+  expect result == "damp, by bo"
+}
+
+test "(2) reported ill with the work in hand: it goes to whoever stands in, draft and all" {
+  run inspect(id: "H-1") as clerk
+  answer found with begin as surveyor who ana
+  answer found with draft "damp, I think" as surveyor who ana
+  away ana for 7d cover bo
+  answer found with provide "damp" as surveyor who bo
+  expect result == "damp, by bo"
+}
+
+test "(0) the registry is down for good: tried again, then a person gives the data" {
+  run prepare(id: "H-1") as clerk
+  tool house fails "connection refused"
+  answer plan with provide "two floors" as manager who mia
+  expect notified manager "is not there"
+  expect result == "two floors"
+}

@@ -96,7 +96,7 @@ main { return "{with_vat(100)}" }
 ```
 
 ```text
-main.leash:2:3: `return` is a step, and an `fn` works a value out without one: steps go in a workflow (`name = if ... { ... yield ... }`, `match ... { ... => { ... } }`)
+main.leash:2:3: `return` is not written here: an `fn` gives the value it ends with, so write that value alone
        2 |   return cents + cents / 5
          |   ^^^^^^
 not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
@@ -291,6 +291,7 @@ leash run sums n=300000 --quiet yes
 ```text
 1 + ... + 300000 = 45000150000
 -- failed: this `say` holds a value that cannot be worked out: `sum_to` went 250000 calls deep without giving a value, the policy's `limit depth` (the default is 250000; `limit depth unlimited` lifts it): a call that comes last in an `fn` costs no depth, one that something is done with afterwards stays open until it gives its value
+   at main.leash:7, in main/say
 ```
 
 In `sum_to`, the call `sum_to(n - 1)` is not the last thing done: its value

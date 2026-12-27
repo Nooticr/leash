@@ -1,0 +1,27 @@
+// O25 again: a workflow that is deployed elsewhere, with its own tools, run from here.
+use roles { owner }
+type Registered { id: Text, pet: Text, version: Text }
+
+agent customers(name: Text, pet: Int) { provider: remote  url: "http://127.0.0.1:22214/v0-3/register"  key: DOOR_KEY  timeout: 30s }
+
+api door {
+  url: "http://127.0.0.1:22214"  key: DOOR_KEY
+  tool register_now(name: Text, pet: Int) -> Registered once post "/v0-3/register-now" "Registers a customer."
+  tool begin_register(inputs: Json) -> Json once post "/v0-3/register" "Begins it, and does not wait."
+}
+
+workflow by_remote(who: Text = "Ana") -> Registered {
+  access { run: [owner] }
+  task reg -> r: Registered { by: customers(who, 7)  goal: "Register {who}"  ensure r.id != "" on fail { retry 0 notify owner "not registered" abort } }
+  return r
+}
+workflow by_route(who: Text = "Ana") -> Registered {
+  access { run: [owner] }
+  call register_now(name: who, pet: 7) -> r: Registered
+  return r
+}
+workflow not_waited(who: Text = "Ana") -> Text {
+  access { run: [owner] }
+  call begin_register(inputs: { name: who, pet: 7 }) -> r: Json
+  return "{r.at("state")?.text}"
+}

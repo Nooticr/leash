@@ -283,8 +283,16 @@ fn declared(f: &ast::File, word: &str) -> Option<(String, usize)> {
                             .collect::<Vec<_>>()
                             .join(" | ")
                     )
+                } else if let Some(is) = &t.held.is {
+                    let held = t.guards.iter().map(|g| format!("require {}", g.src));
+                    let held = held.collect::<Vec<_>>().join("  ");
+                    format!("type {} = {} {{ {held} }}", t.name, type_name(is))
                 } else {
-                    format!("type {} {{ {} }}", t.name, parts(&t.fields))
+                    let typed = |(n, ty): &(String, ast::Type)| {
+                        format!("{n}: {}", crate::usual::typed(ty, n, &t.held))
+                    };
+                    let fields: Vec<String> = t.fields.iter().map(typed).collect();
+                    format!("type {} {{ {} }}", t.name, fields.join(", "))
                 };
                 return Some((text, t.line));
             }
@@ -363,6 +371,8 @@ impl Server {
                 .entry(uri_of(Path::new(&d.file)))
                 .or_default()
                 .push(json!({
+                    // An editor strikes these through.
+                    "tags": if d.code == "deprecated" { json!([2]) } else { json!([]) },
                     "range": {
                         "start": {"line": row, "character": from},
                         "end": {"line": row, "character": to.max(from + 1)},

@@ -1,0 +1,36 @@
+// Resource patterns 23, 26, 42: a courier picks from what is on offer, begins at once, and may have several under way.
+use roles { office, courier }
+
+workflow delivery(parcel: Text) -> Text {
+  access { run: [office] }
+  ask courier -> signed: Text { label: "Deliver this parcel"  show: parcel }
+  return "{parcel}: {signed}, by {work(signed).who}"
+}
+
+workflow day(parcels: List<Text>) -> Text {
+  access { run: [office] }
+  done = for p in parcels parallel 10 {
+    ask courier -> signed: Text { label: "Deliver this parcel"  show: p }
+    yield "{p} by {work(signed).who}"
+  }
+  return done.join(", ")
+}
+
+test "23 begun by one, and off everybody else's list" {
+  run delivery(parcel: "P1") as office
+  answer signed with begin as courier who ana
+  answer signed with begin as courier who bo refused "ana has this question in hand"
+  answer signed with provide "x" as courier who bo refused "ana has this question in hand"
+  answer signed with provide "ok" as courier who ana
+  expect result == "P1: ok, by ana"
+}
+
+test "26 and 42: the third first, and two at once" {
+  run day(parcels: ["P1", "P2", "P3"]) as office
+  answer signed when p == "P3" with begin as courier who ana
+  answer signed when p == "P1" with begin as courier who ana
+  answer signed when p == "P1" with provide "ok" as courier who ana
+  answer signed when p == "P2" with provide "ok" as courier who bo
+  answer signed when p == "P3" with provide "ok" as courier who ana
+  expect result == "P1 by ana, P2 by bo, P3 by ana"
+}

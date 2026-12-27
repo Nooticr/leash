@@ -1,0 +1,1 @@
+public fn vat(cents: Int) -> Int { cents * 20 / 100 }

@@ -1,0 +1,104 @@
+// P5: an agent that stops before what matters, for a person to review, approve or change it; and the same work with nobody.
+use roles { owner, clerk }
+
+agent careful { provider: http  url: "http://127.0.0.1:30100/careful"  system: "You settle complaints. Ask the owner when you are not sure." }
+agent alone   { provider: http  url: "http://127.0.0.1:30100/alone"    system: "You settle complaints. Nobody answers you." }
+
+api shop {
+  url: "http://127.0.0.1:30100/shop"
+  tool look(order: Text) -> Text reads get "/orders/{order}" "What an order is."
+  tool refund(order: Text, cents: Int) -> Text once post "/refunds" "Refund an order, in cents."
+}
+
+policy for careful { approve tool_call shop.refund by owner timeout 1d }
+
+/// Asks the owner something, and gives the answer.
+workflow ask_owner(question: Text) -> Text {
+  access { run: [clerk, owner]  decide: [owner] }
+  ask owner -> said: Text { label: "The agent asks"  show: question }
+  return said
+}
+
+type Refund { order: Text, cents: Int  require cents <= 100000 else "at most 1000.00" }
+
+/// Refunds an order, in cents. The owner reads the refund first, and may change it.
+workflow checked_refund(order: Text, cents: Int) -> Text {
+  access { run: [clerk, owner]  decide: [owner] }
+  ask owner -> final: Refund { label: "Make this refund?"  show: { order: order, cents: cents } }
+  call refund(order: final.order, cents: final.cents) -> receipt: Text
+  return "{receipt}: {final.cents} cents, as the owner said"
+}
+
+workflow settle(order: Text, who: Agent = careful) -> Text {
+  access { run: [clerk, owner]  decide: [owner] }
+  agent: who
+  on fail { retry 0  notify owner "{order} is not settled"  abort }
+  task work -> said: Text {
+    goal:  "Settle the complaint about {order}, then say what was done."
+    tools: [look, refund, ask_owner, checked_refund]
+    ensure said.contains(order)
+  }
+  return said
+}
+
+/// The outcome itself, read and put right by the owner.
+workflow reviewed(order: Text) -> Text {
+  access { run: [clerk, owner]  decide: [owner] }
+  agent: careful
+  on fail { retry 0  notify owner "{order} is not settled"  abort }
+  task draft -> letter: Text { goal: "A letter about {order}"  ensure letter.contains(order) }
+  ask owner -> final: Text { label: "Good like this?"  show: letter  ensure final.contains(order) else "it names the order" }
+  return final
+}
+
+test "approved" {
+  run settle(order: "A-1") as clerk
+  task work calls look(order: "A-1") then calls refund(order: "A-1", cents: 900) then returns "A-1 refunded"
+  tool look returns "a lamp"
+  tool refund returns "ok"
+  expect waiting
+  answer work with approve as owner
+  expect result == "A-1 refunded"
+  expect called refund(cents: 900) 1 times
+}
+test "refused: nothing goes out" {
+  run settle(order: "A-1") as clerk
+  task work calls refund(order: "A-1", cents: 900) then returns "A-1 refunded"
+  answer work with reject "too much" as owner
+  expect failed "too much"
+  expect !called refund
+}
+test "nobody answers: it is a no" {
+  run settle(order: "A-1") as clerk
+  task work calls refund(order: "A-1", cents: 900) then returns "A-1 refunded"
+  later 25h
+  expect failed
+  expect !called refund
+}
+test "changed as it is approved" {
+  run settle(order: "A-1") as clerk
+  task work calls checked_refund(order: "A-1", cents: 900) then returns "A-1 refunded"
+  tool refund returns "ok"
+  answer final with provide { order: "A-1", cents: 500 } as owner
+  expect called refund(cents: 500) 1 times
+}
+test "the agent asks" {
+  run settle(order: "A-1") as clerk
+  task work calls ask_owner(question: "How much?") then returns "A-1: 5 euros"
+  answer said with provide "5 euros" as owner
+  expect done
+}
+test "the outcome is put right by a person" {
+  run reviewed(order: "A-1") as clerk
+  task draft returns "Dear, A-1 is late"
+  answer final with provide "It is late" as owner
+  answer final with provide "Dear Ana, A-1 is late" as owner
+  expect result == "Dear Ana, A-1 is late"
+}
+test "with nobody in the loop" {
+  run settle(order: "A-1", who: alone) as clerk
+  task work calls refund(order: "A-1", cents: 900) then returns "A-1 refunded"
+  tool refund returns "ok"
+  expect done
+  expect !event ask.waiting
+}

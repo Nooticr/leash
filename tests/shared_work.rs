@@ -396,10 +396,8 @@ fn the_compiler_holds_shared_notes_to_what_they_declare() {
         &format!("{head}workflow w() -> Text {{ return rep.m }}"),
         "",
     );
-    refused(
-        &format!("{head}workflow w() -> Text {{ return \"{{rep.n}}\" }}\nworkflow v() -> Text {{ run w() -> r\n return r }}"),
-        "reads the shared notes `rep`",
-    );
+    // Begun by another workflow, it reads them all the same.
+    assert!(Program::parse(&format!("{head}workflow w() -> Text {{ return \"{{rep.n}}\" }}\nworkflow v() -> Text {{ run w() -> r\n return r }}")).is_ok());
     refused(
         &format!("{head}notes rep {{ x: Int = 0 }}\nworkflow w() -> Text {{ return \"x\" }}"),
         "declared twice",

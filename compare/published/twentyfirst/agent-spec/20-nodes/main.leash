@@ -1,0 +1,82 @@
+// LLMNode, ApiNode and ToolNode as three steps.
+use roles { owner }
+
+agent llm {
+  provider: openai  url: "http://127.0.0.1:30201/v1"  model: "stand-in"  key: LLM_KEY
+  max_tokens: 200  temperature: 0.2  max_turns: 1
+}
+
+type Person { name: Text, age: Int }
+type Sort = "id" | "name"
+
+policy {
+  egress allow ["http://127.0.0.1:30201/api/", "http://127.0.0.1:30201/v1/", "http://127.0.0.1:30201/orders/", "http://127.0.0.1:30201/mcp"]
+}
+
+api rest {
+  url: "http://127.0.0.1:30201"
+  headers { "X-Team": "growth"  "X-Secret": API_SECRET }
+  timeout: 5s
+  tries: 1
+  /// every part of the reply
+  tool order(id: Text, sort: Sort as query "sort_by" = "id", trace: Text as header "X-Trace") -> HttpReply reads get "/orders/{id}" "Reads an order."
+  tool flaky(id: Text) -> Json reads get "/api/flaky/{id}" "Breaks, then works."
+  tool denied(id: Text) -> Json reads get "/api/denied/{id}" "401."
+  tool form(name: Text, tags: List<Text>) -> Json post "/api/form" as form "Sends a form."
+  tool raw(body: Text) -> Json post "/api/raw" body body as "text/plain" "Sends a text."
+  tool below(rest: Text) -> HttpReply reads get "/{+rest}" "Any path of the host."
+}
+
+failures patient {
+  on fail transient when failure_status == "503" && failure_code == "Busy" { retry 3 backoff 100ms by 2 up to 300ms jitter full }
+  on fail quota { retry 3 backoff 100ms by 3 up to 300ms jitter equal }
+  on fail { notify owner "{failed_tool}: {failure_status} {failure_reason}"  abort }
+}
+
+/// LlmNode: one text from a prompt
+workflow llm_text(topic: Text) -> Text {
+  agent: llm
+  task joke -> said: Text { prompt: "Write one short joke about {topic}."  ensure said.exists  on fail { notify owner "no joke"  abort } }
+  return said
+}
+/// LlmNode: a structured output
+workflow llm_typed(page: Text) -> Person {
+  agent: llm
+  task read -> who: Person { prompt: "Who is this? {page}"  ensure who.name.exists  on fail { retry 1  notify owner "nobody"  abort } }
+  return who
+}
+/// ApiNode: all parts of the reply
+workflow api_node(id: Text) -> HttpReply {
+  call order(id: id, sort: "name", trace: "t-1") -> r: HttpReply
+  return r
+}
+workflow api_retry(id: Text) -> Text { call flaky(id: id) -> r: Json { on fail as patient }  return "{r} after {work(r).attempts}" }
+workflow api_denied(id: Text) -> Json { call denied(id: id) -> r: Json { on fail as patient }  return r }
+workflow api_bodies() -> Json {
+  call form(name: "Ana", tags: ["a", "b"]) -> f: Json
+  call raw(body: "just words") -> t: Json
+  return { form: f, raw: t }
+}
+workflow api_outside(rest: Text) -> HttpReply { call below(rest: rest) -> r: HttpReply  return r }
+
+test "a text" { run llm_text(topic: "crabs") as owner  task joke returns "Ha."  expect told joke "Write one short joke about crabs."  expect result == "Ha." }
+test "a structured value" { run llm_typed(page: "Ana, 30") as owner  task read returns Person { name: "Ana", age: 30 }  expect result.age == 30 }
+test "asked again for the statuses it names, and no others" {
+  run api_retry(id: "a") as owner
+  tool flaky fails r"""503 {"code": "Busy"}""" then fails r"""429 {"code": "Slow"}""" then returns { ok: true }
+  later 2s
+  expect result.contains("after 3")
+}
+test "a 401 is not asked again" {
+  run api_denied(id: "a") as owner
+  tool denied fails "401 who are you"
+  expect failed "401"
+  expect called denied 1 time
+  expect notified owner "401"
+}
+test "a 503 with another word is not asked again" {
+  run api_retry(id: "a") as owner
+  tool flaky fails r"""503 {"code": "Down"}"""
+  expect failed "503"
+  expect called flaky 1 time
+}

@@ -1,0 +1,43 @@
+use roles { owner }
+type Pet { id: Int, name: Text }
+policy { egress allow ["127.0.0.1"] }
+api pets {
+  url: "http://127.0.0.1:22601"
+  key: PETS_KEY
+  headers { "X-App": "r4" }
+  tool pet(id: Int) -> Pet get "/pet/{id}" "Content."
+  tool pet_reply(id: Int) -> HttpReply get "/pet/{id}" "The whole response."
+  tool pet_text(id: Int) -> Text get "/pet/{id}" "As it was written."
+  tool echo(id: Text, body: Json, more: Map<Text, Text> as query, extra: Map<Text, Text> as headers, dry: Bool as query "dry_run", etag: Text as header "If-Match") -> Json
+      put "/echo/{id}" body body "Echo."
+  tool find(q: Text, tag: List<Text>) -> Json method "PROPFIND" "/echo/x" "Any method."
+  tool moved() -> Text get "/moved" "3xx is an error"
+  tool moved_ok() -> Json get "/moved" "3xx is an answer"
+    fails 302 as ok
+  tool moved_reply() -> HttpReply get "/moved" "3xx whole"
+  tool png() -> Image get "/png" "raw bytes"
+  tool png_reply() -> HttpReply get "/png" "raw bytes"
+  tool raw() -> Text get "/text" "raw"
+  tool peek(id: Int) -> HttpReply head "/pet/{id}" "HEAD"
+  tool flaky() -> Json get "/flaky" "503 twice"
+}
+api any { tool fetch(to: Url) -> Json get "{to}" "Wherever." 
+          tool send(to: Url, body: Json) -> Json post "{to}" body body "Wherever." }
+main() -> Json {
+  call pet(id: 7) -> p: Pet
+  call pet_reply(id: 7) -> r: HttpReply
+  call pet_text(id: 7) -> t: Text
+  call echo(id: "a/b c", body: [1, { x: p.name }], more: Map { "page": "2", "s t": "é" }, extra: Map { "x-req": "r-{p.id}" }, dry: true, etag: "\"e1\"") -> e: Json
+  call find(q: "x", tag: ["a", "b"]) -> f: Json
+  call png() -> pic: Image
+  call raw() -> raw: Text
+  call peek(id: 7) -> h: HttpReply
+  call pet_reply(id: 8) -> nf: HttpReply
+  call moved_reply() -> mr: HttpReply
+  call moved_ok() -> mo: Json
+  call flaky() -> fl: Json
+  let where: Url = "http://127.0.0.1:22601/moved"
+  call fetch(to: where) -> followed: Json
+  call pet(id: 9) -> gone: Pet? { on fail capability { skip } }
+  return { p: p, status: r.status, rate: r.headers?.get("x-rate") ?? "-", rbody: r.body, t: t, e: e, f: f, pic: "{pic}", raw: raw, head: h.status, headbody: h.body, nf: nf.status, nfb: nf.body, mr: mr.status, loc: mr.location ?? "-", mo: mo, fl: fl, followed: followed, gone: gone == none, code: work(gone).failure?.code ?? "-" }
+}

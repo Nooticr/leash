@@ -1,0 +1,3 @@
+use roles { owner }
+api k_cc_json   { url: "http://127.0.0.1:22400"  oauth { token: "http://127.0.0.1:22400/oauth/token" client: CID secret: CSEC secret_in: form body: json scopes: ["z"] }  tool cc_json() -> Text get "/whoami" "Who." }
+main() -> Text { access { run: [owner] } call cc_json() -> r: Text return r }

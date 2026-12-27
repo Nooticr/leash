@@ -66,7 +66,7 @@ impl Host for Script {
         let mut said = format!("attempt {} {}\n", req.attempt, req.system);
         for m in req.messages {
             match m {
-                Msg::User(t) => said.push_str(t),
+                Msg::User(t) | Msg::Earlier { text: t, .. } => said.push_str(t),
                 Msg::Assistant { calls, .. } => {
                     for c in calls {
                         said.push_str(&format!("\n[call {} {}]", c.name, c.args));
@@ -419,7 +419,12 @@ test "t" {{
         );
         let p = Program::parse(&s).unwrap_or_else(|e| panic!("{}", e.join("\n")));
         let failures = p.test()[0].failures.clone();
-        assert!(failures.len() <= 1, "{failures:?}");
+        // Taken as it was, the second answer is left, which the test says too.
+        let left = |f: &String| f.contains("was never asked for");
+        assert!(
+            failures.is_empty() || failures.len() == 2 && left(&failures[0]),
+            "{failures:?}"
+        );
         failures.is_empty()
     };
     // Eleven words where ten are asked for, in an item of a list.
@@ -427,4 +432,35 @@ test "t" {{
     assert!(asked("lines.all(l => l.text.words <= 9)"));
     // A count is no length: eleven is not ten.
     assert!(asked("lines.all(l => l.n <= 10)"));
+}
+
+/// What the result must be is said before what it should be: under that
+/// heading, a rule that refuses reads as a wish.
+#[test]
+fn what_must_be_is_never_said_as_what_should_be() {
+    let src = format!(
+        r#"{HEAD}
+type Kind = "weekly" | "daily"
+type Note {{ kind: Kind  text: Text }}
+workflow main() -> Text {{
+  agent: a
+  task t -> note: Note {{
+    goal: "Sum up this week for the team."
+    ensure note.text.words >= 5 else "a sentence"
+    should note.text.words <= 400 else "at most 400 words"
+  }}
+  return note.text
+}}
+"#
+    );
+    let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}\n{src}", e.join("\n")));
+    let host = script(vec![None]);
+    play(&p, &journal("order"), &host);
+    let seen = host.seen.lock().unwrap();
+    let said = &seen[0];
+    let at = |text: &str| said.find(text).unwrap_or_else(|| panic!("{text}\n{said}"));
+    let must = at("`note` is accepted only if every one of these holds:\n- ");
+    let one_of = at("- `note.kind` is one of these, written exactly: weekly, daily");
+    let wish = at("And `note` should be so:\n- note.text.words <= 400");
+    assert!(must < one_of && one_of < wish, "{said}");
 }

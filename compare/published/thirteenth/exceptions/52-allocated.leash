@@ -1,0 +1,71 @@
+// Work given to one worker and not begun: in Leash, an item handed to the queue of an agent, not taken yet.
+// ACA, ARA, ARO, AFF, AFC: said by the owner's own workflow, item by item.
+use roles { boss }
+
+type Job { id: Text, what: Text }
+type Absent { worker: Text, then_: Text }
+signal absent: Absent
+
+agent planner { provider: http  url: "http://agent.invalid" }
+agent ann { provider: http  url: "http://agent.invalid" }
+agent bob { provider: http  url: "http://agent.invalid" }
+
+queue for_ann: Job by id owned by ann
+queue for_bob: Job by id owned by bob
+queue anyone: Job by id
+
+workflow give(j: Job) -> Text {
+  agent: planner
+  hand j to for_ann within 4h done within 3d else notify boss "{j.id} not begun"
+  return "given"
+}
+
+// The exception: Ann is not there. What becomes of the work she was given and has not begun?
+workflow ann_is_away(a: Absent) -> Int {
+  on signal absent as boss
+  agent: ann
+  let moved = for j in for_ann.ready {
+    match a.then_ {
+      "to bob" => { hand for_ann j to for_bob within 1d done within 3d else notify boss "{j.id} not begun" }
+      "to anyone" => { hand for_ann j to anyone within 1d done within 3d else notify boss "{j.id} not begun" }
+      "failed" => { close for_ann j blocked "Ann is away" }
+      "done" => { close for_ann j done "not needed" }
+      _ => { say "it stays" }
+    }
+    yield 1
+  }
+  return moved.len
+}
+
+test "ACA: not begun in time: it stays Ann's, urgent now" {
+  run give(j: Job { id: "7", what: "wire" }) as boss
+  later 5h
+  expect for_ann.first.state == "ready"
+  expect for_ann.first.escalated
+  expect for_ann.first.priority == "urgent"
+}
+
+test "ARA: to Bob" {
+  given queue for_ann has [{ id: "7", what: "wire" }]
+  run ann_is_away(a: Absent { worker: "ann", then_: "to bob" }) as boss
+  expect for_bob.first.state == "ready"
+  expect for_ann.first.state == "done"
+}
+
+test "ARO: to anyone" {
+  given queue for_ann has [{ id: "7", what: "wire" }]
+  run ann_is_away(a: Absent { worker: "ann", then_: "to anyone" }) as boss
+  expect anyone.first.state == "ready"
+}
+
+test "AFF: failed" {
+  given queue for_ann has [{ id: "7", what: "wire" }]
+  run ann_is_away(a: Absent { worker: "ann", then_: "failed" }) as boss
+  expect for_ann.first.state == "blocked"
+}
+
+test "AFC: done" {
+  given queue for_ann has [{ id: "7", what: "wire" }]
+  run ann_is_away(a: Absent { worker: "ann", then_: "done" }) as boss
+  expect for_ann.first.state == "done"
+}

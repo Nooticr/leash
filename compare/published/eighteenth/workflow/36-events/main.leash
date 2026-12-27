@@ -1,0 +1,50 @@
+// O36 Events as CloudEvents has them, heard (webhook) and sent (events, emit), for real over HTTP. O20 too: a run under way that waits for one.
+use roles { owner, robot }
+
+type Order { id: Text, city: Text }
+signal order_placed: Order
+signal parcel_sent: Order
+signal anything: Json
+signal words: Text
+
+webhook "/events" from cloudevents key EVENTS_KEY as robot {
+  on "com.example.order.placed" o: Order emit order_placed(o)
+  on "com.example.words" t: Text emit words(t)
+  on any x: Json emit anything(x)
+}
+
+events bus {
+  url:    "http://127.0.0.1:22200/bus"
+  key:    BUS_KEY
+  source: "https://parcels.example"
+  send parcel_sent as "com.example.parcel.sent"
+}
+events bus_headers {
+  url:    "http://127.0.0.1:22200/bus-headers"
+  source: "https://parcels.example"
+  form:   headers
+  send parcel_sent as "com.example.parcel.sent"
+}
+
+workflow ship(o: Order) -> Text {
+  on signal order_placed as robot
+  let r = received(o)
+  if r == none { return "by hand" }
+  emit parcel_sent(o) { id: "p-{o.id}"  subject: "orders/{o.id}"  source: "https://other.example"  time: "2026-12-01T10:00:00Z"  attributes: Map { "region": "eu", "dataschema": "https://parcels.example/schema.json", "datacontenttype": "application/vnd.parcel+json" } }
+  return r.to_json
+}
+workflow see(x: Json) -> Text { on signal anything as robot  let r = received(x)  if r == none { return "-" }  return "{x.kind} {x.to_json} || {r.to_json}" }
+workflow hear(t: Text) -> Text { on signal words as robot  let r = received(t)  if r == none { return "-" }  return "{t} || {r.to_json}" }
+
+// a run under way that waits for the one of its own, by its source, subject, an attribute and its data
+workflow wait_for(city: Text) -> Text {
+  access { run: [owner, robot] }
+  wait for signal order_placed where o.city == city && (received(o).source ?? "") == "https://shop.example" && (received(o).attributes.get("region") ?? "") == "eu" timeout 1h -> o
+  if o == none { return "none" }
+  return "{o.id} {received(o).subject ?? "-"}"
+}
+
+test "sent with what it says of itself" {
+  run ship from signal order_placed(Order { id: "A7", city: "Lyon" }) { source: "https://shop.example" }
+  expect emitted parcel_sent(id: "A7")
+}

@@ -1,0 +1,6 @@
+[
+  {"name": "ada", "role": "engineer", "degrees": ["aeronautics"], "accredited": ["Airbus"], "years": {"Airbus": 14, "Boeing": 2}},
+  {"name": "ben", "role": "engineer", "degrees": ["aeronautics"], "accredited": ["Airbus"], "years": {"Airbus": 11}},
+  {"name": "cas", "role": "engineer", "degrees": ["aeronautics"], "accredited": ["Airbus"], "years": {"Airbus": 4}},
+  {"name": "dov", "role": "engineer", "degrees": ["physics"], "accredited": ["Boeing"], "years": {"Boeing": 20}}
+]

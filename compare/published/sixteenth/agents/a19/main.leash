@@ -1,0 +1,103 @@
+// A19: a question scattered to workers by messages, gathered by its case number, joined; and ten reports read at once.
+use roles { app, worker, owner }
+
+agent reader { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY  on fail { retry 1  notify owner "A part was not read"  abort } }
+agent editor from reader { model: "claude-opus-5-6" }
+
+type Wanted { case: Text, shop: Text, item: Text, asked_by: Text }
+type Quote { case: Text, shop: Text, cents: Int, days: Int }
+signal wanted: Wanted                       // to every worker; some are workflows here, some are services outside
+signal quoted: Quote
+
+type Kept { id: Text, case: Text, shop: Text, cents: Int, days: Int }
+memory quotes: Kept by id { keep 30d }      // the common store
+
+api shop_a { url: SHOP_A  tool price_a(item: Text) -> Int get "/price/{item}" "A price." }
+api shop_b { url: SHOP_B  tool price_b(item: Text) -> Int get "/cost/{item}" "A price." }
+
+workflow worker_a(w: Wanted) -> Text { on signal wanted as worker skip x when x.shop != "a"
+  call price_a(item: w.item) -> c: Int
+  emit quoted(Quote { case: w.case, shop: "a", cents: c, days: 5 })
+  return "ok" }
+workflow worker_b(w: Wanted) -> Text { on signal wanted as worker skip x when x.shop != "b"
+  call price_b(item: w.item) -> c: Int
+  emit quoted(Quote { case: w.case, shop: "b", cents: c, days: 1 })
+  return "ok" }
+
+type Best { shop: Text, cents: Int, days: Int, silent: List<Text>, of: Int }
+
+workflow compare(item: Text, shops: List<Text> = ["a", "b", "outside"], per_day: Int = 100, patience: Int = 20, given_case: Text? = none) -> Best {
+  route post "/compare" as app { key: APP_KEY  wait: 40s }
+  access { run: [app, owner] }
+  let fresh = uuid()
+  let case = given_case ?? fresh                                  // the correlation id
+  for s in shops { emit wanted(Wanted { case: case, shop: s, item: item, asked_by: "compare" }) }
+  got = for s in shops parallel 50 isolated as lost {
+    wait for signal quoted where q.case == case && q.shop == s timeout patience * 1s -> q
+    if q == none { fail "no answer" }
+    remember quotes("{case}/{s}") { case: case, shop: s, cents: q.cents, days: q.days }
+    yield q
+  }
+  if got.is_empty { fail "nobody answered" }
+  let best = got.min_by(q => q.cents + q.days * per_day)            // weighed: a day costs so much
+  return Best { shop: best?.shop ?? "", cents: best?.cents ?? 0, days: best?.days ?? 0, silent: lost.map((i, _w) => shops.at(i)), of: got.len }
+}
+
+type Report { id: Text, text: Text }
+type Summary { report: Text, themes: List<Text>, text: Text }
+type Clash { between: List<Text>, about: Text }
+type Briefing { text: Text, themes: List<Text>, clashes: List<Clash> }
+
+workflow brief(reports: List<Report>) -> Briefing {
+  agent: reader
+  summaries = for r in reports parallel 10 isolated as unread trip 50% {
+    task shorten -> s: Summary {
+      goal: "Sum this report up, and name its themes.\n{r.text}"
+      ensure s.report == r.id  else "the id of the report it is of"
+      ensure s.text.words >= 3 && s.text.words <= 80
+      ensure s.themes.len >= 1
+    }
+    yield s
+  }
+  let ids = summaries.map(s => s.report)
+  task join -> b: Briefing {
+    by:    editor
+    goal:  "One briefing out of these summaries: common themes, and where they contradict one another. {unread.len} could not be read."
+    reads: [summaries]
+    ensure b.text.words >= 5 && b.text.words <= 300
+    ensure b.clashes.all(c => c.between.len >= 2 && c.between.all(id => ids.contains(id)))  else "a clash names two reports that are here"
+  }
+  return b
+}
+
+test "scattered, gathered by case, one silent, the best by weight" {
+  run compare(item: "lamp", given_case: "k-1") as app
+  signal quoted(Quote { case: "k-1", shop: "b", cents: 950, days: 1 })
+  signal quoted(Quote { case: "k-9", shop: "a", cents: 1, days: 1 })      // another question's answer
+  signal quoted(Quote { case: "k-1", shop: "a", cents: 700, days: 5 })
+  later 21s
+  expect emitted wanted 3 times
+  expect result.shop == "b"
+  expect result.silent == ["outside"]
+  expect quotes.len == 2
+}
+
+test "nobody answers" {
+  run compare(item: "lamp", given_case: "k-1") as app
+  later 21s
+  expect failed "nobody answered"
+}
+
+test "ten reports, one unreadable, a clash that names nobody is refused" {
+  run brief(reports: range(1, 10).map(n => Report { id: "R{n}", text: "report {n}" })) as app
+  task shorten when r.id == "R4" fails "529 overloaded"
+  task shorten when r.id == "R2" takes 60s returns { report: "R2", themes: ["growth"], text: "It grows every year." }
+  task shorten when r.id == "R1" takes 60s returns { report: "R1", themes: ["growth"], text: "It shrinks every year." }
+  task shorten returns { report: r.id, themes: ["other"], text: "Nothing of note here." }
+  later 61s
+  task join returns { text: "R1 and R2 disagree on growth.", themes: ["growth"], clashes: [{ between: ["R1", "R4"], about: "growth" }] }
+    then returns { text: "R1 and R2 disagree on growth.", themes: ["growth"], clashes: [{ between: ["R1", "R2"], about: "growth" }] }
+  expect told join "1 could not be read"
+  expect told join "a clash names two reports that are here"
+  expect result.clashes.first.between == ["R1", "R2"]
+}

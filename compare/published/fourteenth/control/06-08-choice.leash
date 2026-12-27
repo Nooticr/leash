@@ -1,0 +1,97 @@
+use roles { owner, clerk, police, fire, medic }
+
+signal call_in: Text
+
+// 6 Multi-choice and 7 Structured synchronizing merge: one construct says which branches, and joins those that were played.
+workflow emergency(crime: Bool, burning: Bool, hurt: Bool) -> Text {
+  parallel p if crime {
+    ask police -> pol: Text { label: "Despatch police" }
+  } and f if burning {
+    ask fire -> eng: Text { label: "Despatch fire engine" }
+  } and a if hurt {
+    ask medic -> amb: Text { label: "Despatch ambulance" }
+  }
+  notify owner "transfer the patient"
+  return "police {pol ?? "-"}, fire {eng ?? "-"}, ambulance {amb ?? "-"}"
+}
+
+test "6 two of three are despatched, at once" {
+  run emergency(crime: true, burning: false, hurt: true) as owner
+  expect event ask.waiting 2 times
+  expect event branch.skipped 1 times
+  expect waiting
+}
+test "7 the merge waits for the active two" {
+  run emergency(crime: true, burning: false, hurt: true) as owner
+  answer amb with provide "there"
+  expect waiting
+  expect !notified owner "transfer"
+}
+test "7 and for no more than those" {
+  run emergency(crime: true, burning: false, hurt: true) as owner
+  answer amb with provide "there"
+  answer pol with provide "there"
+  expect notified owner "transfer the patient" 1 times
+  expect result == "police there, fire -, ambulance there"
+}
+test "7 none chosen: it does not stall" {
+  run emergency(crime: false, burning: false, hurt: false) as owner
+  expect result == "police -, fire -, ambulance -"
+}
+
+// 8 Multi-merge: after each of three different tasks, the one quality_review.
+workflow quality_review(of: Text) -> Text {
+  ask owner -> seen: Text { label: "Quality review" show: of }
+  return "{of}: {seen}"
+}
+workflow build() -> Text {
+  parallel {
+    ask clerk -> laid: Text { label: "Lay the foundations" }
+    run quality_review(of: "foundations")-> q1
+  } and {
+    ask clerk -> ordered: Text { label: "Order the materials" }
+    run quality_review(of: "materials") -> q2
+  } and {
+    ask clerk -> booked: Text { label: "Book the labourer" }
+    run quality_review(of: "labourer") -> q3
+  }
+  return "{q1}; {q2}; {q3}"
+}
+test "8 each branch flows into a review of its own, two of them at once" {
+  run build() as owner
+  answer laid with provide "x"
+  answer booked with provide "x"
+  expect waiting
+  expect event ask.waiting 5 times
+}
+
+// 8 again, written so that the merged branch stands once: a loop of the names of the tasks.
+workflow build_once() -> Text {
+  reviews = for what in ["Lay the foundations", "Order the materials", "Book the labourer"] parallel 3 {
+    match what {
+      "Lay the foundations" => { ask clerk -> laid: Text { label: "Lay the foundations" } }
+      "Order the materials" => { ask clerk -> ordered: Text { label: "Order the materials" } }
+      _ => { ask clerk -> booked: Text { label: "Book the labourer" } }
+    }
+    ask owner -> seen: Text { label: "Quality review" show: what }
+    yield "{what}: {seen}"
+  }
+  return reviews.join("; ")
+}
+test "8 each branch passes to the one review step; two threads are in it at the same time" {
+  run build_once() as owner
+  answer laid with provide "x"
+  answer booked with provide "x"
+  expect waiting
+  expect event ask.waiting 5 times
+}
+test "8 three threads in, three out" {
+  run build_once() as owner
+  answer booked with provide "x"
+  answer laid with provide "x"
+  answer seen when what == "Book the labourer" with provide "ok"
+  answer ordered with provide "x"
+  answer seen when what == "Lay the foundations" with provide "ok"
+  answer seen when what == "Order the materials" with provide "no"
+  expect result == "Lay the foundations: ok; Order the materials: no; Book the labourer: ok"
+}

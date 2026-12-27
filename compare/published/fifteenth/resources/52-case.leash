@@ -1,0 +1,80 @@
+// What becomes of the case: it goes on; it is taken away, whole or in part; all cases are.
+use roles { office, clerk, manager }
+type Word { id: Text, why: Text }
+signal lost: Word
+signal recall: Word
+
+// CWC: one item fails, the others of the case go on.
+workflow goes_on(rooms: List<Text>) -> Text {
+  ready = for r in rooms parallel 5 isolated as bad {
+    ask clerk -> ok: Text { label: "Ready the room"  show: r  timeout 1d then abort }
+    yield r
+  }
+  return "{ready.join(" ")}; not {bad.len}"
+}
+test "CWC the others are not touched" {
+  run goes_on(rooms: ["1", "2", "3"]) as office
+  answer ok when r == "1" with provide "ok" as clerk who ana
+  answer ok when r == "3" with begin as clerk who bo
+  answer ok when r == "3" with provide "ok" as clerk who bo
+  later 25h
+  expect result == "1 3; not 1"
+}
+
+// RCC: some of what is left, or all of it.
+workflow some(id: Text) -> Text {
+  parallel price { ask clerk -> cents: Text { label: "Price"  show: id } }
+  and crew { ask manager -> who: Text { label: "Crew"  show: id } }
+  and papers { ask office -> doc: Text { label: "Papers"  show: id } }
+  and ear while price, crew { wait for signal lost where w.id == id -> w  stop price, crew }
+  return "{cents ?? "-"} {who ?? "-"} {doc}"
+}
+test "RCC selected items are removed" {
+  run some(id: "a") as office
+  answer cents with begin as clerk who ana
+  signal lost(Word { id: "a", why: "" })
+  expect event branch.stopped 2 times
+  answer doc with provide "signed" as office who olga
+  expect result == "- - signed"
+}
+workflow all_of_it(id: Text) -> Text {
+  access { run: [office] }
+  parallel { ask clerk -> a: Text { label: "Price"  show: id } }
+  and { ask manager -> b: Text { label: "Transport"  show: id  timeout 1d then abort } }
+  return "{a} {b}"
+}
+test "RCC the whole case: the deadline of one takes the other away" {
+  run all_of_it(id: "a") as office
+  answer a with begin as clerk who ana
+  later 25h
+  expect failed
+}
+
+// RAC: every case of this kind.
+workflow order(id: Text) -> Text {
+  access { run: [office]  cancel: [office] }
+  on cancel { notify manager "{id} called off: {failure_reason}" }
+  ask clerk -> x: Text { label: "Pack"  show: id }
+  return x
+}
+workflow stop_all(w: Word) -> Text {
+  access { run: [office] }
+  on signal recall as office
+  cancel every order "{w.why}" -> n
+  return "{n}"
+}
+// From inside one of them, on what its own clerk says.
+workflow batch(id: Text) -> Text {
+  access { run: [office]  cancel: [office] }
+  ask clerk -> x: Text { label: "Open the box"  show: id }
+  if x == "poison" { cancel every batch "poison in {id}" -> n  notify manager "{n} stopped" }
+  return x
+}
+test "RAC all of them" {
+  given order("a") running
+  given order("b") waiting
+  run stop_all(w: Word { id: "", why: "recalled" }) as office
+  expect cancelled order("a") "recalled"
+  expect cancelled order("b") "recalled"
+  expect result == "2"
+}

@@ -1,0 +1,49 @@
+// E06 Guaranteed Delivery, E45 Durable Subscriber.
+use roles { owner, trader }
+
+type Quote { id: Text, stock: Text, cents: Int }
+signal quote: Quote
+
+api books {
+  url: "http://127.0.0.1:21620"
+  key: BOOKS_KEY
+  tries: 1
+  tool keep(id: Text, cents: Int) -> Text once by id post "/fail/2/books" "Writes a quote down."
+}
+
+// sends: written on the journal before it leaves, tried until it is taken
+workflow send(q: Quote) -> Text {
+  access { run: [owner, trader] }
+  calls { on fail transient { retry unlimited backoff 1s up to 5s }  on fail unavailable { retry unlimited backoff 1s up to 5s }  on fail { notify owner "not kept: {failure_reason}" abort } }
+  call keep(id: q.id, cents: q.cents) -> r: Text
+  return r
+}
+
+// a subscriber that is one long run: what it does not take at once is kept for it
+workflow desk(stock: Text, n: Int) -> List<Int> {
+  access { run: [owner, trader] }
+  got = for i in range(1, n) {
+    wait for signal quote where q.stock == stock timeout 7d -> q
+    wait 1s
+    yield q?.cents ?? 0
+  }
+  return got
+}
+
+// a subscriber begun by each message
+workflow tell(q: Quote) -> Text { on signal quote as trader  wait 1s  say "{q.id}: {q.cents}"  return q.id }
+
+test "the receiver is down twice, and gets it" {
+  run send(q: { id: "q1", stock: "X", cents: 5 }) as owner
+  tool keep fails "503 busy" then fails "503 busy" then returns "kept"
+  later 1m
+  expect result == "kept"
+}
+test "messages said while it was busy are not lost" {
+  run desk(stock: "X", n: 3) as owner
+  signal quote({ id: "a", stock: "X", cents: 1 })
+  signal quote({ id: "b", stock: "X", cents: 2 })
+  signal quote({ id: "c", stock: "X", cents: 3 })
+  later 5s
+  expect result == [1, 2, 3]
+}

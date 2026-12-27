@@ -18,6 +18,10 @@
 /// <reference types="tree-sitter-cli/dsl" />
 // @ts-check
 
+// `tags*`, `id:2`: a name in the open part of an address.
+const FORM_NAME = /[\p{L}_][\p{L}\p{N}_]*/;
+const FORM_END = /\*|:[0-9]+/;
+
 const PREC = {
   lambda: -1,
   or: 1,
@@ -55,6 +59,10 @@ module.exports = grammar({
     [$.agent_declaration, $._primary],
     [$.visibility, $._clause_item],
     [$.tool_declaration, $._primary],
+    [$.type_declaration, $._primary],
+    [$.enum_declaration, $._primary],
+    [$.trait_declaration, $._primary],
+    [$.impl_declaration, $._primary],
     [$.named_argument],
     [$.struct_expression, $._name],
     [$._primary, $._name],
@@ -66,12 +74,17 @@ module.exports = grammar({
     [$.tool_declaration, $.arrow_binding],
     [$._pattern, $.variant_pattern],
     [$._type, $.generic_type],
+    [$._primary, $._list_of],
+    [$._list_of, $._name],
+    [$._primary, $._list_of, $._type_name],
     [$._primary, $.struct_expression, $._type],
     [$._primary, $.struct_expression, $._type_name],
     [$.arrow_binding, $.optional_type],
     [$.arrow_binding, $._type_name],
     [$._primary, $._type_name],
-    [$._clause_item, $.match_expression],
+    [$._clause_item, $._primary, $.match_expression],
+    [$.parameter, $._primary, $.match_expression],
+    [$._primary, $.match_expression],
     [$._clause_item, $._primary, $.task_expression],
     [$._clause_item, $._primary],
     [$._clause_item, $.for_expression],
@@ -134,7 +147,7 @@ module.exports = grammar({
     workflow_declaration: $ => prec.dynamic(10, seq(
       optional($.visibility),
       'workflow',
-      field('name', $._name),
+      field('name', choice($._name, alias(choice('public', 'private'), $.identifier))),
       optional(field('parameters', $.parameters)),
       optional(field('result', $.arrow_binding)),
       field('body', $.block),
@@ -153,40 +166,68 @@ module.exports = grammar({
       )),
     )),
 
-    type_declaration: $ => seq(
+    type_declaration: $ => prec.dynamic(10, prec.right(seq(
       optional($.visibility),
       'type',
       field('name', $._type_name),
       optional(field('type_parameters', $.type_parameters)),
       choice(
         field('body', $.field_declaration_list),
-        seq('=', field('value', $.union_type)),
+        // `type Percent = Int { require it <= 100 else "..." }`
+        seq('=', field('value', $.union_type), optional(field('body', $.requirement_list))),
+        seq(
+          alias('from', $.identifier),
+          field('from', choice($.string, $.raw_string)),
+          optional(seq('with', alias('defaults', $.identifier))),
+        ),
       ),
-    ),
+    ))),
 
     union_type: $ => prec.left(seq($._type, repeat(seq('|', $._type)))),
 
     field_declaration_list: $ => seq(
       '{',
-      repeat(choice(',', $.field_declaration)),
+      repeat(choice(',', $.field_declaration, $.requirement, $.closing)),
       '}',
+    ),
+
+    requirement_list: $ => seq('{', repeat(choice(',', $.requirement)), '}'),
+
+    // `require no other field`
+    closing: $ => prec.right(seq(
+      'require',
+      field('word', $.identifier),
+      field('word', $.identifier),
+      field('word', $.identifier),
+      optional(seq('else', field('reason', $.string))),
+    )),
+
+    // `require age >= 0 else "an age is 0 or more"`
+    requirement: $ => seq(
+      'require',
+      field('condition', $._expression),
+      'else',
+      field('reason', $.string),
     ),
 
     // `body: Text untrusted pii(email)`
     field_declaration: $ => seq(
-      field('name', $.field_name),
+      // `"first-name": Text`
+      field('name', choice($.field_name, alias('require', $.field_name), $.string)),
       ':',
       field('type', $._type),
       repeat(field('mark', $._mark)),
+      // `gift: Bool = false`
+      optional(seq('=', field('default', $._expression))),
     ),
 
-    enum_declaration: $ => seq(
+    enum_declaration: $ => prec.dynamic(10, seq(
       optional($.visibility),
       'enum',
       field('name', $._type_name),
       optional(field('type_parameters', $.type_parameters)),
       field('body', $.enum_variant_list),
-    ),
+    )),
 
     enum_variant_list: $ => seq(
       '{',
@@ -199,22 +240,22 @@ module.exports = grammar({
       optional(field('parameters', $.parameters)),
     ),
 
-    trait_declaration: $ => seq(
+    trait_declaration: $ => prec.dynamic(10, seq(
       optional($.visibility),
       'trait',
       field('name', $._type_name),
       optional(field('type_parameters', $.type_parameters)),
       field('body', $.block),
-    ),
+    )),
 
-    impl_declaration: $ => seq(
+    impl_declaration: $ => prec.dynamic(10, seq(
       optional($.visibility),
       'impl',
       optional(field('type_parameters', $.type_parameters)),
       field('trait', $._type),
       optional(seq('for', field('type', $._type))),
       field('body', $.block),
-    ),
+    )),
 
     // `tool find_contact(email: Text) -> Contact get "/contacts/{email}" "..."`
     tool_declaration: $ => prec.right(seq(
@@ -249,6 +290,9 @@ module.exports = grammar({
         field('name', choice($.identifier, alias(choice(...SOFT_KEYWORDS), $.identifier))),
         optional(seq(':', field('type', $._type))),
         repeat(field('mark', $._mark)),
+        // `size: Int as "page[size]" = 20`, `etag: Text as header "If-Match"`,
+        // `lang: Text as cookie "lang"`
+        optional(seq('as', optional(choice('query', 'header', 'cookie')), field('sent', $.string))),
         optional(seq('=', field('default', $._expression))),
       ),
     ),
@@ -281,12 +325,12 @@ module.exports = grammar({
     field_name: $ => choice(
       $.identifier,
       $.type_identifier,
-      alias(choice(...SOFT_KEYWORDS, 'let', 'for', 'in', 'if', 'else'), $.identifier),
+      alias(choice(...SOFT_KEYWORDS, 'let', 'for', 'in', 'if', 'else', 'public', 'private'), $.identifier),
     ),
 
     assignment: $ => prec.dynamic(1, seq(
       field('left', $._expression),
-      field('operator', choice('=', '+=')),
+      field('operator', choice('=', '+=', '-=')),
       field('right', $._expression),
     )),
 
@@ -309,7 +353,9 @@ module.exports = grammar({
       $.arrow_binding,
       $.type_annotation,
       alias(choice('in', 'for', 'else', 'let', 'public', 'private', ...SOFT_KEYWORDS), $.identifier),
-      '=', '+=', '|', '=>', '!', '?', '*',
+      // `around if, match { ... }`: the word alone, for the kind of a step.
+      prec(-1, prec.dynamic(-1, alias('if', $.identifier))),
+      '=', '+=', '-=', '|', '=>', '!', '?', '*',
     ),
 
     type_annotation: $ => prec.right(seq(':', choice($._type, $._expression))),
@@ -344,6 +390,7 @@ module.exports = grammar({
       $.self,
       $.integer,
       $.decimal,
+      $.amount,
       $.duration,
       $.percentage,
       $.boolean,
@@ -362,8 +409,9 @@ module.exports = grammar({
       $.match_expression,
       $.for_expression,
       $.task_expression,
-      // `task.done`, `tool.called`; `workflow main` in an `eval live`.
-      alias(choice('task', 'tool', 'workflow', 'agent'), $.identifier),
+      // `task.done`, `tool.called`; `workflow main` in an `eval live`; an input
+      // that is named `type`.
+      alias(choice('task', 'tool', 'workflow', 'agent', 'type', 'enum', 'trait', 'impl', 'match'), $.identifier),
     ),
 
     unary_expression: $ => prec(PREC.unary, seq(
@@ -395,7 +443,7 @@ module.exports = grammar({
     },
 
     field_expression: $ => prec(PREC.postfix, seq(
-      field('value', $._primary),
+      field('value', choice($._primary, alias($._list_of, $.generic_type))),
       choice('.', '?.'),
       field('field', choice(
         alias($.identifier, $.field_identifier),
@@ -403,11 +451,17 @@ module.exports = grammar({
         alias($.integer, $.field_identifier),
         alias($.decimal, $.field_identifier),
         alias('*', $.field_identifier),
+        // `person."first-name"`
+        $.string,
       )),
     )),
 
+    // `List<Rate>.from_json(text)`
+    _list_of: $ => seq(field('name', $.type_identifier), '<', $._type, '>'),
+
     call_expression: $ => prec(PREC.postfix, seq(
-      field('function', $._primary),
+      // A stage may be named so: `public(input: Json) { ... }`.
+      field('function', choice($._primary, alias(choice('public', 'private'), $.identifier))),
       field('arguments', $.arguments),
     )),
 
@@ -448,9 +502,12 @@ module.exports = grammar({
 
     list: $ => seq(
       '[',
-      repeat(seq(choice($._expression, $.spread), optional(','))),
+      repeat(seq(choice($._expression, $.spread, $.link), optional(','))),
       ']',
     ),
+
+    // `triage -> [billing, tech]`: who may hand a task to whom.
+    link: $ => seq(field('from', $._name), '->', field('to', $._primary)),
 
     if_expression: $ => prec.right(seq(
       'if',
@@ -464,13 +521,39 @@ module.exports = grammar({
       field('pattern', choice($.identifier, $.tuple_pattern)),
       'in',
       field('value', $._expression),
+      optional($.for_more),
       repeat($._for_modifier),
       field('body', $.block),
     ),
 
+    // `for c in claims and each signal claim where c.case == id parallel 5 { ... }`
+    for_more: $ => prec.right(seq(
+      'and',
+      'each',
+      'signal',
+      field('signal', $._name),
+      optional(seq('where', field('condition', $._expression))),
+      optional(seq('until', field('until', choice('once', $._expression)))),
+    )),
+
     // `for f in fixes.ready limit 20 isolated as failed { ... }`,
-    // `for x in xs parallel 3 { ... }`
-    _for_modifier: $ => choice($.identifier, $.integer, $.duration),
+    // `for x in xs parallel 3 { ... }`,
+    // `for j in jobs.ready limit most - 1 where j.size > 2 { ... }`,
+    // `for x in xs parallel (n / 2) isolated as lost trip most in all or 10% of all { ... }`
+    _for_modifier: $ => choice(
+      $.identifier,
+      $.integer,
+      $.decimal,
+      $.duration,
+      $.percentage,
+      $.parenthesized_expression,
+      // `limits.share%`
+      seq('.', alias($.identifier, $.field_identifier)),
+      '%',
+      'in',
+      seq('where', field('condition', $._expression)),
+      seq('limit', field('limit', $._expression)),
+    ),
 
     match_expression: $ => seq(
       'match',
@@ -590,13 +673,17 @@ module.exports = grammar({
 
     integer: _ => /\d+/,
 
-    decimal: _ => /\d+\.\d+/,
+    // `0.87`, `6.02e23`, `1e-9`.
+    decimal: _ => /\d+(\.\d+([eE][+-]?\d+)?|[eE][+-]?\d+)/,
+
+    // `18.50 EUR`, `1500 JPY`: an amount and its currency
+    amount: _ => /\d+(\.\d+)? +[A-Z][A-Z][A-Z]/,
 
     // `90%`, in an eval's `at least 90%` or a `sample 10%`
     percentage: _ => /\d+%/,
 
     // `30m`, `48h`, `90d`, `2s`
-    duration: _ => /\d+[a-zA-Z]+/,
+    duration: _ => /\d+[a-zA-Z]+(\d+[a-zA-Z]+)*/,
 
     string: $ => seq(
       '"',
@@ -625,9 +712,23 @@ module.exports = grammar({
       '"""',
     ),
 
-    escape_sequence: _ => token.immediate(/\\./),
+    escape_sequence: _ => token.immediate(/\\(u\{[0-9a-fA-F]+\}|.)/),
 
-    interpolation: $ => seq('{', $._expression, '}'),
+    interpolation: $ => choice(
+      seq('{', $._expression, '}'),
+      seq('{', $.address_form),
+    ),
+
+    // What an address leaves open, up to its `}`: `{+path}`, `{?q,tags*}`,
+    // `{/folders*}`, `{id:2}`.
+    address_form: _ => token.immediate(seq(
+      choice(
+        seq(/[+#.\/;?&]/, FORM_NAME, optional(FORM_END), repeat(seq(',', FORM_NAME, optional(FORM_END)))),
+        seq(FORM_NAME, FORM_END, repeat(seq(',', FORM_NAME, optional(FORM_END)))),
+        seq(FORM_NAME, repeat1(seq(',', FORM_NAME, optional(FORM_END)))),
+      ),
+      '}',
+    )),
 
     // `///` comments document what follows; `//` comments say anything.
     comment: _ => token(seq('//', /[^\n]*/)),

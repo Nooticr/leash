@@ -1,0 +1,196 @@
+// A6, speech and voice agents: a helpdesk on the phone. A gateway holds the line: it says what comes in (a recording of each utterance, the keys pressed,
+// the end of the call) and plays what it is given.
+use roles { gateway, desk }
+
+agent ear      { provider: openai  url: "http://127.0.0.1:22410/v1"  key: MADE_UP_KEY  does: speech_to_text  model: "stt" }
+agent voice_en { provider: openai  url: "http://127.0.0.1:22410/v1"  key: MADE_UP_KEY  does: text_to_speech  model: "tts"  voice: "amy" }
+agent voice_fr { provider: openai  url: "http://127.0.0.1:22410/v1"  key: MADE_UP_KEY  does: text_to_speech  model: "tts"  voice: "lea" }
+agent helper   { provider: openai  url: "http://127.0.0.1:22410/v1"  key: MADE_UP_KEY  model: "helper"  system: "You answer on the phone: short sentences, no lists." }
+
+type Lang    = "en" | "fr"
+type Started { call_id: Text, caller: Text, shown_as: Text? untrusted, language: Lang }     // the gateway signs the number; the name shown is a stranger's
+type Heard   { call_id: Text, utterance: Int, language: Text? untrusted }
+type Keys    { call_id: Text, digits: Text untrusted }
+type Ended   { call_id: Text }
+enum Turn    { Spoke(h: Heard), Pressed(k: Keys), Over(why: Text), Quiet }
+
+signal call_started: Started
+signal heard: Heard
+signal pressed: Keys
+signal ended: Ended
+
+webhook "/phone" from header "X-Phone-Signature" key PHONE_KEY as gateway {
+  id: "X-Phone-Delivery"  event: "X-Phone-Event"
+  on "started" s: Started emit call_started(s)
+  on "speech"  h: Heard   emit heard(h)
+  on "dtmf"    k: Keys    emit pressed(k)
+  on "ended"   e: Ended   emit ended(e)
+}
+
+api phone {
+  url: "http://127.0.0.1:22411"
+  tool recording(call_id: Text, utterance: Int) -> Audio reads get "/rec/{call_id}/{utterance}" "What the caller just said."
+  tool play(call_id: Text, sound: Audio) -> Text reads post "/calls/{call_id}/play" "Plays a sound to the caller."
+  tool stop(call_id: Text) -> Text reads post "/calls/{call_id}/stop" "Falls silent."
+  tool transfer(call_id: Text, to: Text) -> Text once post "/calls/{call_id}/transfer" "Puts the caller through."
+}
+
+// What was said before, in this call and in earlier ones: by caller.
+session talk by caller { window 20 turns  keep 90d }
+
+workflow aloud(call_id: Text, words: Text, language: Lang) -> Text {
+  let v = match language { "en" => voice_en, "fr" => voice_fr }
+  task speak -> sound: Audio { by: v  goal: "{words}"  ensure sound.exists  on fail { retry 1  notify desk "no voice"  abort } }
+  call play(call_id: call_id, sound: sound) -> played: Text
+  return words
+}
+
+workflow reply(c: Started, said: Text untrusted) -> Text {
+  task answer -> words: Text {
+    by:        helper
+    goal:      "The caller {c.caller} ({c.shown_as ?? "no name"}) says: {said}\nBefore: {talk}\nAnswer in {c.language}."
+    reads:     [talk(c.caller)]
+    remembers: talk(c.caller) { user: said, assistant: words }
+    ensure words.words <= 60
+    on fail { retry 1  notify desk "no answer for {c.call_id}"  abort }
+  }
+  spoken = for s in words.sentences as it comes {
+    run aloud(call_id: c.call_id, words: s, language: c.language) -> _
+    yield s
+  }
+  return words
+}
+
+workflow answer_call(c: Started) -> Text {
+  on signal call_started as gateway
+  one per c.call_id
+  access { run: [gateway]  decide: [desk] }
+  on fail { notify desk "call {c.call_id} was lost"  abort }
+
+  run aloud(call_id: c.call_id, words: if c.language == "fr" { "Bonjour. Parlez, ou tapez 1 pour la facturation." } else { "Hello. Speak, or press 1 for billing." }, language: c.language) -> _
+  state = repeat until over || round == 50 {
+    // What cut the last answer short is the next turn; else the line is listened to.
+    let cut = previous(next) ?? Quiet
+    turn = match cut {
+      Quiet => { run listen(call_id: c.call_id) -> t  yield t }
+      _     => { yield cut }
+    }
+    next = match turn {
+      Pressed(k) => {
+        if k.digits == "1" { call transfer(call_id: c.call_id, to: "billing") -> t: Text  yield Over("billing") }
+        else if k.digits == "9" { run aloud(call_id: c.call_id, words: "Please speak.", language: c.language) -> _  yield Quiet }
+        else { run aloud(call_id: c.call_id, words: "That is no choice.", language: c.language) -> _  yield Quiet }
+      }
+      Spoke(h) => {
+        call recording(call_id: c.call_id, utterance: h.utterance) -> sound: Audio
+        task hear -> said: Text? { by: ear  reads: [sound]  ensure (said?.words ?? 0) <= 300  on fail { retry 1  notify desk "not heard"  abort } }
+        after = race {
+          run reply(c: c, said: said ?? "(silence)") -> r
+          yield Quiet
+        } or {
+          wait for signal heard where n.call_id == c.call_id -> n
+          yield Spoke(n)
+        } or {
+          wait for signal ended where e.call_id == c.call_id -> e
+          yield Over("hung up")
+        }
+        // She cut in: the line falls silent once the answer is no longer being made, and what she had asked is not forgotten.
+        if after != Quiet {
+          call stop(call_id: c.call_id) -> _: Text
+          remember talk(c.caller) { user: said ?? "(silence)", assistant: "(cut short)" }
+        }
+        yield after
+      }
+      Over(why) => { yield Over(why) }
+      Quiet => { yield Over("silent") }
+    }
+    let over = match next { Over(why) => true, _ => false }
+    yield match next { Over(why) => why, _ => "going on" }
+  }
+  return state
+}
+
+workflow listen(call_id: Text) -> Turn {
+  turn = race {
+    wait for signal heard where h.call_id == call_id timeout 2m -> h
+    yield if h == none { Quiet } else { Spoke(h) }
+  } or {
+    wait for signal pressed where k.call_id == call_id -> k
+    yield Pressed(k)
+  } or {
+    wait for signal ended where e.call_id == call_id -> e
+    yield Over("hung up")
+  }
+  return turn
+}
+
+fn ana(id: Text) -> Started = Started { call_id: id, caller: "+33 1", language: "en" }
+
+test "spoken question, spoken answer, sentence by sentence; then the next one, with what was said before; then she hangs up" {
+  run answer_call from webhook "/phone" "started" { call_id: "c1", caller: "+33 1", language: "en" }
+  task speak returns "out/a.wav"
+  tool play returns "ok"
+  tool recording when utterance == 1 returns "in/1.wav"
+  tool recording when utterance == 2 returns "in/2.wav"
+  task hear when sound == "in/1.wav" returns "Where is my parcel?"
+  task hear when sound == "in/2.wav" returns "And when does it come?"
+  task answer when talk.len == 0 returns "It left on Monday. It is in Lyon."
+  task answer when talk.len == 1 && talk.first?.user == "Where is my parcel?" returns "Tomorrow."
+  webhook "/phone" "speech" { call_id: "c1", utterance: 1 }
+  webhook "/phone" "speech" { call_id: "c1", utterance: 2 }
+  webhook "/phone" "ended" { call_id: "c1" }
+  expect called play 4 times
+  expect told speak "It is in Lyon."
+  expect asked voice_en in speak
+  expect !asked voice_fr
+  expect result == "hung up"
+}
+
+test "French is answered by the French voice" {
+  run answer_call(c: Started { call_id: "c1", caller: "+33 1", language: "fr" }) as gateway
+  task speak returns "out/a.wav"
+  tool play returns "ok"
+  signal ended(Ended { call_id: "c1" })
+  expect asked voice_fr in speak
+  expect !asked voice_en
+  expect result == "hung up"
+}
+
+test "keys: one that is no choice, then 1 for billing" {
+  run answer_call(c: ana("c1")) as gateway
+  task speak returns "out/a.wav"
+  tool play returns "ok"
+  tool transfer returns "ok"
+  signal pressed(Keys { call_id: "c1", digits: "7" })
+  signal pressed(Keys { call_id: "c1", digits: "1" })
+  expect called transfer(to: "billing")
+  expect result == "billing"
+}
+
+test "she speaks while it answers: it falls silent, and what she said is the next turn" {
+  run answer_call(c: ana("c1")) as gateway
+  task speak returns "out/a.wav"
+  tool play returns "ok"
+  tool stop returns "ok"
+  tool recording when utterance == 1 returns "in/1.wav"
+  tool recording when utterance == 2 returns "in/2.wav"
+  task hear when sound == "in/1.wav" returns "Where is my parcel?"
+  task hear when sound == "in/2.wav" returns "No, the other one."
+  task answer when said == "Where is my parcel?" takes 20s returns "It left on Monday."
+  task answer when said == "No, the other one." && talk.first?.assistant == "(cut short)" returns "That one is in Lyon."
+  signal heard(Heard { call_id: "c1", utterance: 1 })
+  signal heard(Heard { call_id: "c1", utterance: 2 })
+  signal ended(Ended { call_id: "c1" })
+  expect called stop
+  expect !told speak "It left on Monday."
+  expect told speak "That one is in Lyon."
+  expect result == "hung up"
+}
+
+test "nobody speaks for two minutes: the call is over" {
+  run answer_call(c: ana("c1")) as gateway
+  task speak returns "out/a.wav"
+  tool play returns "ok"
+  later 3m
+  expect result == "silent"
+}

@@ -1,0 +1,42 @@
+// Pattern 1, Direct Distribution: "The Fix Bentley task must only be undertaken by Fred."
+use roles { mechanic, office }
+
+agent fred  { provider: http  url: "http://agent.invalid"  on fail { notify office "Fred's model failed"  abort } }
+agent other { provider: http  url: "http://agent.invalid"  on fail { notify office "The other failed"  abort } }
+
+// A person, named when the program is written.
+workflow bentley(plate: Text) -> Text {
+  access { run: [office] }
+  ask mechanic("fred") -> fixed: Text { label: "Fix the Bentley, and say what was wrong"  show: plate }
+  return "{plate}: {fixed}, by {work(fixed).who}"
+}
+
+// An agent, named when the program is written.
+workflow bentley_by_agent(plate: Text) -> Text {
+  access { run: [office] }
+  task fix_bentley -> fixed: Text { by: fred  goal: "Say what is wrong with the Bentley {plate}"  ensure fixed.words <= 20 }
+  return "{fixed}"
+}
+
+test "only Fred may do it, whatever the case of his name" {
+  run bentley(plate: "B-1") as office who mo
+  answer fixed with provide "brakes" as mechanic who bill refused "fred"
+  answer fixed with provide "brakes" as mechanic refused
+  answer fixed with claim as mechanic who bill refused "fred"
+  answer fixed with provide "brakes" as mechanic who Fred
+  expect result == "B-1: brakes, by Fred"
+}
+
+test "nobody but Fred: it waits" {
+  run bentley(plate: "B-1") as office who mo
+  answer fixed with provide "brakes" as mechanic who bill refused
+  later 30d
+  expect waiting
+}
+
+test "the agent named does it, and no other" {
+  run bentley_by_agent(plate: "B-1") as office
+  task fix_bentley returns "The brakes are worn."
+  expect asked fred 1 times
+  expect !asked other
+}

@@ -1,0 +1,40 @@
+// Resource pattern 34: the inspector does the interview over; what came after is done over, what came before stays.
+use roles { office, inspector }
+
+notes log { lines: List<Text> = [] }
+
+workflow case_file(id: Text) -> Text {
+  access { run: [office, inspector]  fork: [inspector]  cancel: [inspector, office] }
+  one per id
+  ask inspector -> scene: Text { label: "The scene"  show: id }
+  note log.lines += ["scene {scene}"]
+  ask inspector -> witness: Text { label: "Interview the key witness"  show: scene }
+  note log.lines += ["witness {witness}"]
+  undo { note log.lines += ["forget {witness}"] }
+  ask inspector -> report: Text { label: "Write the report"  show: witness }
+  ask inspector -> charge: Text { label: "Charge the suspect"  show: report }
+  return "{scene}/{witness}/{report}/{charge}"
+}
+
+// Beside each other: two interviews and a search, each followed by its paper.
+workflow beside(id: Text) -> Text {
+  access { run: [office, inspector]  fork: [inspector]  cancel: [inspector, office] }
+  parallel a { ask inspector -> wit_a: Text { label: "Witness A"  show: id }  ask inspector -> paper_a: Text { label: "Paper A"  show: wit_a } }
+  and b { ask inspector -> wit_b: Text { label: "Witness B"  show: id }  ask inspector -> paper_b: Text { label: "Paper B"  show: wit_b } }
+  ask inspector -> close: Text { label: "Close"  show: "{paper_a} {paper_b}" }
+  return "{paper_a}+{paper_b}+{close}"
+}
+
+test "34 the interview over again, and what follows; the scene stays" {
+  run case_file(id: "C1") as office
+  answer scene with provide "S" as inspector who ida
+  answer witness with provide "W1" as inspector who ida
+  answer report with provide "R1" as inspector who ida
+  expect waiting
+
+  fork before witness
+  answer witness with provide "W2" as inspector who ida
+  answer report with provide "R2" as inspector who ida
+  answer charge with provide "C" as inspector who ida
+  expect result == "S/W2/R2/C"
+}

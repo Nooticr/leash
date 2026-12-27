@@ -10,7 +10,8 @@
 //! JavaScript, the file `$HOME/inputs.json` for a shell script.
 //!
 //! Each piece of code runs in the sandbox: a folder of its own that is
-//! removed afterwards, no network (a user and network namespace of its own),
+//! removed afterwards, no network (a user and network namespace of its own,
+//! with one way out if the program names hosts: `way_out.rs`),
 //! none of the engine's environment, a time limit, and limits on memory,
 //! processor time, file size, open files and processes. Where the kernel
 //! has Landlock, it also reads nothing of the machine but its system
@@ -24,6 +25,7 @@
 //! Landlock, and is refused without it.
 
 use crate::ast::{ApiTool, Sandbox, Type};
+use crate::way_out::Way;
 use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -63,19 +65,19 @@ pub fn entries() -> Vec<Entry> {
     vec![
         (
             "run_python",
-            "Run Python code you write and read what it prints. Use it to work out anything exact: a date from a date and a number of days, a sum, a difference, a percentage, a count. The values you can read are in the dictionary `inputs`, as they are given to you. Print the results you need with print(). The code has the standard library and no network; it runs in a folder of its own (or in the folder of files the program gives it), with a time limit. If it fails you are shown the error: mend the code and run it again.",
+            "Run Python code you write and read what it prints. Use it to work out anything exact: a date from a date and a number of days, a sum, a difference, a percentage, a count. The values you can read are in the dictionary `inputs`, as they are given to you. Print the results you need with print(). The code has the standard library and no network. It runs in a folder of its own (or in the folder of files the program gives it), with a time limit. If it fails you are shown the error: mend the code and run it again.",
             vec![("code", Type::Text)],
             Type::Text,
         ),
         (
             "run_shell",
-            "Run a bash script you write and read what it prints (its error output follows, if it wrote any). Use it for the programs of the machine: sort, awk, sed, jq, find, wc, date and the like. The values you can read are in the JSON file $HOME/inputs.json. The script has no network; it runs in a folder of its own (or in the folder of files the program gives it), with a time limit. If it fails you are shown how it ended and what it wrote: mend it and run it again.",
+            "Run a bash script you write and read what it prints (its error output follows, if it wrote any). Use it for the programs of the machine: sort, awk, sed, jq, find, wc, date and the like. The values you can read are in the JSON file $HOME/inputs.json. The script has no network. It runs in a folder of its own (or in the folder of files the program gives it), with a time limit. If it fails you are shown how it ended and what it wrote: mend it and run it again.",
             vec![("script", Type::Text)],
             Type::Text,
         ),
         (
             "run_js",
-            "Run JavaScript you write, with Node.js, and read what it prints. The values you can read are in the object `inputs`, as they are given to you. Print the results you need with console.log(). The code has Node's own modules and no network; it runs in a folder of its own (or in the folder of files the program gives it), with a time limit. If it fails you are shown the error: mend the code and run it again.",
+            "Run JavaScript you write, with Node.js, and read what it prints. The values you can read are in the object `inputs`, as they are given to you. Print the results you need with console.log(). The code has Node's own modules and no network. It runs in a folder of its own (or in the folder of files the program gives it), with a time limit. If it fails you are shown the error: mend the code and run it again.",
             vec![("code", Type::Text)],
             Type::Text,
         ),
@@ -89,18 +91,43 @@ pub fn refine(c: &mut ApiTool) {
 }
 
 /// Before a program is checked: code that works on the program's own files
-/// (`sandbox { root }`) changes them, so the code tools act there, and the
-/// taint rules and the policy treat them as such.
+/// (`sandbox { root }`) changes them, and code that speaks to a host may
+/// change what is there, so the code tools act then, and the taint rules and
+/// the policy treat them as such.
 pub fn settle(file: &mut crate::ast::File) -> Vec<String> {
-    let on_files = file.sandbox.as_ref().is_some_and(|s| s.root.is_some());
+    let on_files =
+        (file.sandbox.as_ref()).is_some_and(|s| s.root.is_some() || !s.network.is_empty());
     for e in file.tools.iter_mut().filter(|e| e.builtin) {
         for c in &mut e.contracts {
-            if on_files && NAMES.contains(&c.name.as_str()) {
+            if !NAMES.contains(&c.name.as_str()) {
+                continue;
+            }
+            if on_files {
                 c.acts = true;
+            }
+            if let Some(s) = file.sandbox.as_ref().filter(|s| !s.network.is_empty()) {
+                c.untrusted |= s.untrusted;
+                c.describe = told_of_network(&c.describe, &s.network);
             }
         }
     }
     crate::process::settle(file)
+}
+
+/// What the agent is told of a code tool whose code may speak to these hosts.
+fn told_of_network(said: &str, hosts: &[String]) -> String {
+    let hosts = hosts.join(", ");
+    let has = format!("no network but these hosts: {hosts} (curl, git, pip and npm find the way by themselves; any other host is refused)");
+    said.replacen("no network", &has, 1)
+}
+
+/// Whether the program has a tool that runs code.
+pub fn offered(f: &crate::ast::File) -> bool {
+    let is = |c: &ApiTool| NAMES.contains(&c.name.as_str());
+    f.tools
+        .iter()
+        .filter(|e| e.builtin)
+        .any(|e| e.contracts.iter().any(is))
 }
 
 /// The answer of one of the code tools, or None for a tool that is not one.
@@ -121,51 +148,103 @@ pub fn call(
     };
     let code = args[lang.input()].as_str().unwrap_or("");
     Some((|| {
-        let limit = sandbox
-            .and_then(|s| s.timeout.as_deref())
-            .and_then(crate::expr::duration_ms)
-            .map(|ms| Duration::from_millis(ms as u64).min(MOST_TIME))
-            .unwrap_or(LIMIT);
+        let mut limits = Limits::default();
+        if let Some(s) = sandbox {
+            if let Some(ms) = s.timeout.as_deref().and_then(crate::expr::duration_ms) {
+                limits.time = Duration::from_millis(ms as u64).min(MOST_TIME);
+            }
+            limits.memory = s.memory.unwrap_or(limits.memory);
+            limits.file = s.file.unwrap_or(limits.file);
+        }
+        let own = args["folder"].as_str();
         let folder = match sandbox.and_then(|s| s.root.as_deref()) {
+            None if own.is_some() => {
+                return Err(format!(
+                    "`{name}` is given a `folder`, and the program says no folder its code may work on: `sandbox {{ root: \"work\" }}`"
+                ))
+            }
             None => None,
             Some(_) if !writes => {
                 return Err(format!(
                     "a test runs no code on the program's files: say what `{name}` answers (`tool {name} returns \"...\"`)"
                 ))
             }
-            Some(r) => Some(folder_of(root, r)?),
+            // One of the folders inside it, for this run or this agent alone.
+            Some(r) => match own {
+                Some(f) if !Path::new(f).starts_with(r) => {
+                    return Err(format!(
+                        "`folder: \"{f}\"` is not inside `{r}`, the folder the program's code works on (`sandbox {{ root }}`)"
+                    ))
+                }
+                own => Some(folder_of(root, own.unwrap_or(r), "sandbox", true)?),
+            },
         };
-        run(lang, code, reads, folder.as_deref(), limit).map(Value::String)
+        let way = sandbox
+            .filter(|s| !s.network.is_empty())
+            .map(|s| Way::new(&s.network, s.egress.clone(), !writes));
+        let start = Start {
+            limits,
+            given: args,
+            way: way.as_ref(),
+        };
+        let out = run_by(lang, code, reads, folder.as_deref(), start);
+        if let Some(way) = way {
+            REACHED.with(|r| *r.borrow_mut() = way.reached());
+        }
+        out
     })())
+}
+
+thread_local! {
+    static REACHED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+/// The hosts the last piece of code this thread ran has spoken to, once: for
+/// the record of its run.
+pub fn reached() -> Vec<String> {
+    REACHED.with(|r| std::mem::take(&mut *r.borrow_mut()))
 }
 
 /// The folder `sandbox { root }` names, made if it is not there: inside the
 /// program's directory, reached through no link, and holding none of the
 /// files an agent never writes.
-fn folder_of(root: Option<&Path>, given: &str) -> Result<PathBuf, String> {
+///
+/// `what` says so, and `makes` is whether one that is not there is made.
+pub(crate) fn folder_of(
+    root: Option<&Path>,
+    given: &str,
+    what: &str,
+    makes: bool,
+) -> Result<PathBuf, String> {
     let base = root.ok_or(
         "the code would run on the program's files, and there is no program's directory here",
     )?;
     if crate::machine::arguments_in(&serde_json::json!({ "args": [given] }), Some(base)).is_err() {
         return Err(format!(
-            "`sandbox`: its `root` \"{given}\" goes through a link or out of the program's directory"
+            "`{what}`: \"{given}\" goes through a link or out of the program's directory"
         ));
     }
     let dir = base.join(given);
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("`sandbox`: cannot make \"{given}\": {e}"))?;
+    if makes {
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("`{what}`: cannot make \"{given}\": {e}"))?;
+    } else if !dir.is_dir() {
+        return Err(format!(
+            "`{what}`: there is no folder \"{given}\" in the program's directory"
+        ));
+    }
     let (dir_c, base_c) = (
         dir.canonicalize().map_err(|e| e.to_string())?,
         base.canonicalize().map_err(|e| e.to_string())?,
     );
     if dir_c == base_c || !dir_c.starts_with(&base_c) {
         return Err(format!(
-            "`sandbox`: \"{given}\" is not a folder inside the program's directory"
+            "`{what}`: \"{given}\" is not a folder inside the program's directory"
         ));
     }
     if let Some(kept) = holds_kept(&dir_c) {
         return Err(format!(
-            "`sandbox`: \"{given}\" holds `{kept}`, which no code of a model reaches: the program, its lock, its keys, its journals and `.git` stay outside the folder the code works on"
+            "`{what}`: \"{given}\" holds `{kept}`, which no code of a model reaches: the program, its lock, its keys, its journals and `.git` stay outside the folder the code works on"
         ));
     }
     Ok(dir_c)
@@ -173,9 +252,11 @@ fn folder_of(root: Option<&Path>, given: &str) -> Result<PathBuf, String> {
 
 /// The first file under `dir` an agent never writes, if any. Looked for
 /// without following links, among the first entries only: a folder too
-/// large to look through is refused as if it held one.
+/// large to look through is refused as if it held one. Its own `.git` is let
+/// be: the code reads it and cannot write it (`confine`). A file of lines of
+/// JSON is one of the project's, unless it is a journal.
 fn holds_kept(dir: &Path) -> Option<String> {
-    let mut left = 50_000usize;
+    let mut left = 400_000usize;
     let mut todo = vec![dir.to_path_buf()];
     while let Some(d) = todo.pop() {
         let Ok(entries) = std::fs::read_dir(&d) else {
@@ -183,12 +264,16 @@ fn holds_kept(dir: &Path) -> Option<String> {
         };
         for e in entries.flatten() {
             if left == 0 {
-                return Some("more than 50000 entries".into());
+                return Some("more than 400000 entries".into());
             }
             left -= 1;
             let p = e.path();
             let rel = p.strip_prefix(dir).unwrap_or(&p);
-            if crate::files::kept(rel) {
+            if rel == Path::new(".git") && e.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            let lines = p.extension().is_some_and(|x| x == "jsonl");
+            if crate::files::kept(rel) && (!lines || is_journal(&p)) {
                 return Some(rel.display().to_string());
             }
             if e.file_type().is_ok_and(|t| t.is_dir()) {
@@ -197,6 +282,67 @@ fn holds_kept(dir: &Path) -> Option<String> {
         }
     }
     None
+}
+
+/// Whether a file is the journal of a run, by its first line.
+fn is_journal(p: &Path) -> bool {
+    let mut start = vec![];
+    let read = std::fs::File::open(p).and_then(|f| f.take(4096).read_to_end(&mut start));
+    let start = String::from_utf8_lossy(&start);
+    let has = |key: &str| start.contains(&format!("\"{key}\":"));
+    // One that cannot be read is taken for one.
+    read.is_err() || ["ts", "plan", "addr", "kind"].iter().all(|k| has(k))
+}
+
+/// The `.git`s under `dir`, but for the one it had: a repository the code
+/// made, whose hooks and settings would run commands, outside the sandbox,
+/// for whoever next uses git there. Each is taken away, and named.
+fn unmake_repositories(dir: &Path, had: bool) -> Vec<String> {
+    let (mut gone, mut todo) = (vec![], vec![dir.to_path_buf()]);
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            let folder = e.file_type().is_ok_and(|t| t.is_dir());
+            let rel = p.strip_prefix(dir).unwrap_or(&p);
+            let git = crate::files::kept(Path::new("a").join(e.file_name()).as_path())
+                && e.file_name()
+                    .to_string_lossy()
+                    .trim_end_matches(['.', ' '])
+                    .eq_ignore_ascii_case(".git");
+            if !git {
+                if folder {
+                    todo.push(p);
+                }
+            } else if !(had && rel == Path::new(".git")) {
+                let _ = match folder {
+                    true => std::fs::remove_dir_all(&p),
+                    false => std::fs::remove_file(&p),
+                };
+                gone.push(rel.display().to_string());
+            }
+        }
+    }
+    gone
+}
+
+/// What a piece of code may take.
+#[derive(Clone, Copy)]
+pub struct Limits {
+    pub time: Duration,
+    /// Of memory, in bytes.
+    pub memory: u64,
+    /// Of one file it writes, in bytes.
+    pub file: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            time: LIMIT,
+            memory: 2 << 30,
+            file: 16 << 20,
+        }
+    }
 }
 
 /// The languages the sandbox runs.
@@ -237,6 +383,9 @@ _here = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(_here, "inputs.json"), encoding="utf-8") as f:
     inputs = json.load(f)
 src = open(os.path.join(_here, "code.py"), encoding="utf-8").read()
+import glob
+sys.path.extend(os.path.abspath(p) for p in glob.glob(".venv/lib/python3*/site-packages"))
+del glob
 g = {"__name__": "__main__", "inputs": inputs}
 del _here
 exec(compile(src, "code.py", "exec"), g)
@@ -253,17 +402,17 @@ require(path.join(__dirname, "code.js"));
 /// badly is an error that holds the end of what it wrote on its error
 /// output (a traceback), for the model to read and mend.
 pub fn run_python(code: &str, inputs: &Value) -> Result<String, String> {
-    run(Lang::Python, code, inputs, None, LIMIT)
+    run(Lang::Python, code, inputs, None, Limits::default())
 }
 
 /// Runs a bash script in the sandbox.
 pub fn run_shell(script: &str, inputs: &Value) -> Result<String, String> {
-    run(Lang::Shell, script, inputs, None, LIMIT)
+    run(Lang::Shell, script, inputs, None, Limits::default())
 }
 
 /// Runs JavaScript with Node.js in the sandbox.
 pub fn run_js(code: &str, inputs: &Value) -> Result<String, String> {
-    run(Lang::Js, code, inputs, None, LIMIT)
+    run(Lang::Js, code, inputs, None, Limits::default())
 }
 
 /// Runs a piece of code in the sandbox: in a folder of its own, or in
@@ -273,8 +422,35 @@ pub fn run(
     code: &str,
     inputs: &Value,
     folder: Option<&Path>,
-    limit: Duration,
+    limits: Limits,
 ) -> Result<String, String> {
+    let start = Start {
+        limits,
+        given: &Value::Null,
+        way: None,
+    };
+    let said = run_by(lang, code, inputs, folder, start)?;
+    Ok(said.as_str().unwrap_or("").to_string())
+}
+
+/// How a piece of code is started: what it may take, what the program gives
+/// it (`args`, `stdin`, `env`), and a way out to the hosts it names.
+#[derive(Clone, Copy)]
+struct Start<'a> {
+    limits: Limits,
+    given: &'a Value,
+    way: Option<&'a Way>,
+}
+
+/// Runs it as `start` says, and answers what it printed, or all that came
+/// back where the call is read as a `ProcessReply`.
+fn run_by(
+    lang: Lang,
+    code: &str,
+    inputs: &Value,
+    folder: Option<&Path>,
+    start: Start,
+) -> Result<Value, String> {
     if code.trim().is_empty() {
         return Err(format!(
             "nothing was given: write {} to run in `{}`",
@@ -285,11 +461,117 @@ pub fn run(
     // Refused before anything is written, the same on every machine that
     // cannot hold the code.
     available()?;
-    let own = std::env::temp_dir().join(format!("leash-code-{}-{}", std::process::id(), stamp()));
+    clear_away();
+    let own = std::env::temp_dir().join(format!("{OWN}{}-{}", std::process::id(), stamp()));
     std::fs::create_dir_all(&own).map_err(|e| format!("cannot make a folder to run in: {e}"))?;
-    let out = run_in(lang, &own, folder, code, inputs, limit);
+    let had = folder.is_some_and(|f| f.join(".git").is_dir());
+    let out = run_in(lang, &own, folder, code, inputs, start);
+    let out = out.map_err(|why| why + &start.way.map(Way::note).unwrap_or_default());
     let _ = std::fs::remove_dir_all(&own);
-    out
+    let gone = folder.map_or(vec![], |f| unmake_repositories(f, had));
+    if gone.is_empty() {
+        return out;
+    }
+    let note = format!(
+        "\n(taken away: {}. No git repository is made here: the program keeps its own.)",
+        gone.iter()
+            .map(|g| format!("`{g}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    match out {
+        Ok(Value::String(said)) => Ok(Value::String(said + &note)),
+        Ok(mut all) => {
+            let errors = all["errors"].as_str().unwrap_or("").to_string();
+            all["errors"] = Value::String(errors + &note);
+            Ok(all)
+        }
+        Err(why) => Err(why + &note),
+    }
+}
+
+/// How the folder of a piece of code is called.
+const OWN: &str = "leash-code-";
+
+/// How the mark of a piece of code begins; the engine that runs it follows.
+const MARK: &str = "code-";
+
+/// This engine, as the mark of its code names it: its number, and when it
+/// began, for a number is given again.
+fn engine() -> String {
+    let me = std::process::id();
+    format!("{me}.{}", began(me).unwrap_or(0))
+}
+
+/// When a process began, as the kernel counts it: none when there is no such
+/// process.
+fn began(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name of the program stands in brackets, and may hold anything.
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// The code of an engine that is gone, stopped: the run it was for is taken
+/// up by another, which runs it again. Once in a process, before it runs
+/// anything.
+#[cfg(target_os = "linux")]
+pub fn stop_left_running() {
+    let Ok(all) = std::fs::read_dir("/proc") else {
+        return;
+    };
+    // Numbers mean something among those that share them.
+    let ours = std::fs::read_link("/proc/self/ns/pid").ok();
+    for e in all.flatten() {
+        let Some(pid) = (e.file_name().to_str()).and_then(|n| n.parse::<i32>().ok()) else {
+            continue;
+        };
+        let Ok(env) = std::fs::read(e.path().join("environ")) else {
+            continue;
+        };
+        let mark = format!("LEASH_CALL={MARK}");
+        let mut vars = env.split(|b| *b == 0);
+        let of = vars.find_map(|v| v.strip_prefix(mark.as_bytes()));
+        let of = of.and_then(|v| std::str::from_utf8(v).ok()?.split('-').next());
+        let Some((engine, start)) = of.and_then(|v| v.split_once('.')) else {
+            continue;
+        };
+        let (Ok(engine), Ok(start)) = (engine.parse(), start.parse()) else {
+            continue;
+        };
+        let here = std::fs::read_link(e.path().join("ns/pid")).ok();
+        if here == ours && began(engine) != Some(start) {
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+            }
+        }
+    }
+}
+#[cfg(not(target_os = "linux"))]
+pub fn stop_left_running() {}
+
+/// The folders an engine left that was killed while its code ran: once in a
+/// process, those no code can still be in.
+fn clear_away() {
+    static DONE: std::sync::Once = std::sync::Once::new();
+    DONE.call_once(|| {
+        stop_left_running();
+        let Ok(all) = std::fs::read_dir(std::env::temp_dir()) else {
+            return;
+        };
+        for e in all.flatten() {
+            let ours = e.file_name().to_string_lossy().starts_with(OWN);
+            // `metadata` of an entry follows no link.
+            let old = |m: std::fs::Metadata| {
+                m.is_dir()
+                    && m.modified()
+                        .is_ok_and(|t| t.elapsed().is_ok_and(|d| d > 6 * MOST_TIME))
+            };
+            if ours && e.metadata().is_ok_and(old) {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    });
 }
 
 fn stamp() -> u128 {
@@ -330,8 +612,11 @@ fn run_in(
     folder: Option<&Path>,
     code: &str,
     inputs: &Value,
-    limit: Duration,
-) -> Result<String, String> {
+    start: Start,
+) -> Result<Value, String> {
+    let Start { limits, given, way } = start;
+    let all = crate::reply::wanted();
+    let limit = limits.time;
     let inputs = if inputs.is_object() {
         inputs.clone()
     } else {
@@ -367,7 +652,14 @@ fn run_in(
             cmd.arg(own.join("run.js"));
         }
     }
-    let mark = format!("code-{}-{}", std::process::id(), stamp());
+    let with = given[crate::reply::ARGS].as_array().into_iter().flatten();
+    for a in with.filter_map(Value::as_str) {
+        if a.contains('\0') {
+            return Err("`args`: one of them holds a zero byte".into());
+        }
+        cmd.arg(a);
+    }
+    let mark = format!("{MARK}{}-{}", engine(), stamp());
     cmd.current_dir(folder.unwrap_or(own))
         .env_clear()
         .env("PATH", "/usr/local/bin:/usr/bin:/bin")
@@ -376,10 +668,20 @@ fn run_in(
         .env("LANG", "C.UTF-8")
         .env("PYTHONIOENCODING", "utf-8")
         .env("PYTHONDONTWRITEBYTECODE", "1")
+        // What git reads of the repository it reads without writing to it.
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_PAGER", "cat")
+        .envs(crate::reply::variables(given)?)
         .env("LEASH_CALL", &mark)
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::reply::opens(&mut cmd, given);
+    // Packages installed in the folder it starts in are found, as Python's
+    // are (`PRELUDE_PY`).
+    if let Some(folder) = folder {
+        cmd.env("NODE_PATH", folder.join("node_modules"));
+    }
     // Node may live outside the usual folders: its own folder is on the
     // path, so that `npx` and the like find it.
     if let Some(dir) = program
@@ -393,20 +695,36 @@ fn run_in(
     }
     let mut writable = vec![own.to_path_buf()];
     writable.extend(folder.map(Path::to_path_buf));
-    let _rules = confine(&mut cmd, &writable, &program, folder.is_some(), limit)?;
+    if let Some(way) = way {
+        cmd.envs(way.variables());
+    }
+    let held = confine(&mut cmd, &writable, &program, folder, limits, way)?;
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("{} could not be started: {e}", lang.what()))?;
+    crate::reply::feed(&mut child, given);
+    // The way out is open while the code runs, and shut when this ends.
+    let _open = match way {
+        Some(way) => Some(held.open(way).inspect_err(|_| kill_group(&mut child))?),
+        None => None,
+    };
     let space = namespace_of(child.id());
     let mut so = child.stdout.take().unwrap();
     let mut se = child.stderr.take().unwrap();
-    let ro = std::thread::spawn(move || read_most(&mut so));
-    let re = std::thread::spawn(move || read_most(&mut se));
+    let whole = crate::amount::whole();
+    let ro = std::thread::spawn(move || read_most(&mut so, whole));
+    let re = std::thread::spawn(move || read_most(&mut se, all && whole));
     let began = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
             Ok(None) if began.elapsed() >= limit => break None,
+            // What only reads is waited for no more once its race is over.
+            Ok(None) if crate::quiet::ended().is_some() => {
+                let why = crate::quiet::ended().unwrap_or_default();
+                stop_all(&mut child, &mark, space.as_deref());
+                return Err(why);
+            }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(e) => {
                 stop_all(&mut child, &mark, space.as_deref());
@@ -417,8 +735,8 @@ fn run_in(
     // What it left running goes with it, so that nothing it began outlives
     // the call and its output pipes close.
     stop_all(&mut child, &mark, space.as_deref());
-    let out = ro.join().unwrap_or_default();
-    let err = re.join().unwrap_or_default();
+    let (out, more) = ro.join().unwrap_or_default();
+    let (err, more_err) = re.join().unwrap_or_default();
     let Some(status) = status else {
         return Err(format!(
             "{} ran past its {} seconds and was stopped",
@@ -426,7 +744,11 @@ fn run_in(
             limit.as_secs()
         ));
     };
-    if !status.success() {
+    let too_much = whole && (more || all && more_err);
+    if all && !too_much {
+        return Ok(crate::reply::made(crate::reply::code(&status), &out, &err));
+    }
+    if !all && !status.success() {
         let why = match status.code() {
             Some(c) => format!("{} ended with {c}", lang.what()),
             None => format!(
@@ -445,6 +767,12 @@ fn run_in(
         }
         return Err(said);
     }
+    if too_much {
+        return Err(crate::amount::too_much(
+            &format!("{} printed", lang.what()),
+            "print less, or write a file",
+        ));
+    }
     let mut answer = out;
     if lang == Lang::Shell && !err.trim().is_empty() {
         answer.push_str(&format!("\n(its error output)\n{}", tail_of(&err, 4000)));
@@ -452,7 +780,7 @@ fn run_in(
     if answer.trim().is_empty() {
         return Ok("(it printed nothing: print what you want to see)".into());
     }
-    Ok(answer)
+    Ok(Value::String(answer))
 }
 
 /// Everything the code began, stopped: its group, whatever still carries
@@ -512,25 +840,26 @@ fn stop_namespace(space: &str) {
     }
 }
 
-fn read_most(r: &mut impl Read) -> String {
-    let mut buf = Vec::new();
+/// What it printed, and whether there was more than is read.
+fn read_most(r: &mut impl Read, whole: bool) -> (String, bool) {
+    let most = if whole { crate::amount::STEP } else { MOST };
+    let (mut buf, mut more) = (Vec::new(), false);
     let mut chunk = [0u8; 8192];
     loop {
         match r.read(&mut chunk) {
             Ok(0) | Err(_) => break,
             Ok(n) => {
-                if buf.len() < MOST {
-                    let room = MOST - buf.len();
-                    buf.extend_from_slice(&chunk[..n.min(room)]);
-                }
+                let room = most - buf.len();
+                buf.extend_from_slice(&chunk[..n.min(room)]);
+                more |= n > room;
             }
         }
     }
     let mut s = String::from_utf8_lossy(&buf).into_owned();
-    if buf.len() >= MOST {
+    if more && !whole {
         s.push_str("\n(cut: it printed more than 64 KB)");
     }
-    s
+    (s, more)
 }
 
 fn tail_of(s: &str, most: usize) -> String {
@@ -559,17 +888,46 @@ pub fn which(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// What must stay open until the code has started.
+#[cfg(target_os = "linux")]
+struct Held {
+    _rules: Option<std::os::fd::OwnedFd>,
+    /// The two ends its door is handed through: the engine's, and its own.
+    ends: Option<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)>,
+}
+
+/// The way out, open until it is dropped.
+struct Open(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Held {
+    fn open(self, way: &Way) -> Result<Open, String> {
+        let no = |e| format!("the code's way to the network could not be opened: {e}");
+        let (ours, _its) = self.ends.ok_or_else(|| no("it was not asked for".into()))?;
+        let door = crate::way_out::door(ours).map_err(no)?;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        way.serve(door, stop.clone());
+        Ok(Open(stop))
+    }
+}
+
 /// Puts the code in its sandbox: its own group, its own user and network
-/// namespaces, limits, and, where the kernel has it, Landlock. Answers what
-/// must stay open until the code has started.
+/// namespaces, limits, and, where the kernel has it, Landlock.
 #[cfg(target_os = "linux")]
 fn confine(
     cmd: &mut Command,
     writable: &[PathBuf],
     program: &Path,
-    must_hold_files: bool,
-    limit: Duration,
-) -> Result<Option<std::os::fd::OwnedFd>, String> {
+    folder: Option<&Path>,
+    limits: Limits,
+    way: Option<&Way>,
+) -> Result<Held, String> {
     use std::os::fd::AsRawFd;
     use std::os::unix::process::CommandExt;
     // Checked here, before anything is started: a machine that forbids
@@ -577,12 +935,27 @@ fn confine(
     if !namespaces_work() {
         return Err(NO_NAMESPACES.into());
     }
-    let rules = landlock::rules(writable, program)?;
-    if must_hold_files && rules.is_none() {
+    let reads = way.map(Way::reads).unwrap_or_default();
+    let rules = landlock::rules(writable, &reads, program)?;
+    let ends = way.map(|_| crate::way_out::pair()).transpose()?;
+    let to = ends.as_ref().map_or(-1, |(_, its)| its.as_raw_fd());
+    if folder.is_some() && rules.is_none() {
         return Err("this machine's kernel cannot keep the code to the folder it is given (no Landlock, Linux 5.13 or later): the code was not run on the program's files".into());
     }
     let fd = rules.as_ref().map(|r| r.as_raw_fd()).unwrap_or(-1);
-    let cpu = limit.as_secs().clamp(10, MOST_TIME.as_secs());
+    // The project's history is there to be read. Landlock lets a folder be
+    // written whole or not at all, so the kernel shows this one read-only.
+    let still = match folder.map(|f| f.join(".git")).filter(|g| g.is_dir()) {
+        Some(git) if !Still::works() => {
+            return Err(format!(
+            "this machine does not let the engine show the code {} read-only: the code was not run",
+            git.display()
+        ))
+        }
+        Some(git) => Some(Still::of(&git)?),
+        None => None,
+    };
+    let cpu = limits.time.as_secs().clamp(10, MOST_TIME.as_secs());
     // Processes are counted for the user across the machine: as many again
     // as it has now, and a few hundred more, stops a fork bomb and nothing else.
     let procs = processes_of_user() + 256;
@@ -592,8 +965,19 @@ fn confine(
             if libc::setpgid(0, 0) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            if libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET) != 0 {
+            let mounts = still.as_ref().map_or(0, |_| libc::CLONE_NEWNS);
+            if libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET | mounts) != 0 {
                 return Err(std::io::Error::last_os_error());
+            }
+            // It goes with the engine that runs it, were that one killed.
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0);
+            if let Some(still) = &still {
+                still.hold()?;
+            }
+            // Its loopback is its own: a server it starts is reached by it alone.
+            crate::way_out::loopback_up();
+            if to >= 0 {
+                crate::way_out::hand_over(to)?;
             }
             let limit = |what, n: u64| {
                 let r = libc::rlimit {
@@ -603,8 +987,8 @@ fn confine(
                 libc::setrlimit(what, &r);
             };
             limit(libc::RLIMIT_CPU, cpu);
-            limit(libc::RLIMIT_AS, 2 << 30);
-            limit(libc::RLIMIT_FSIZE, 16 << 20);
+            limit(libc::RLIMIT_AS, limits.memory);
+            limit(libc::RLIMIT_FSIZE, limits.file);
             limit(libc::RLIMIT_NOFILE, 256);
             limit(libc::RLIMIT_CORE, 0);
             limit(libc::RLIMIT_NPROC, procs);
@@ -619,7 +1003,97 @@ fn confine(
             Ok(())
         });
     }
-    Ok(rules)
+    Ok(Held {
+        _rules: rules,
+        ends,
+    })
+}
+
+/// A folder the code is shown read-only: mounted on itself, in a mount
+/// namespace of the code's own. Made ready before the fork, so that the child
+/// only asks the kernel.
+#[cfg(target_os = "linux")]
+struct Still {
+    path: std::ffi::CString,
+    /// What the file system it is on holds already: a mount made from it may
+    /// not hold less.
+    flags: libc::c_ulong,
+}
+
+#[cfg(target_os = "linux")]
+impl Still {
+    fn of(dir: &Path) -> Result<Still, String> {
+        let path = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes())
+            .map_err(|e| e.to_string())?;
+        let mut fs: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(path.as_ptr(), &mut fs) } != 0 {
+            return Err(format!(
+                "{}: {}",
+                dir.display(),
+                std::io::Error::last_os_error()
+            ));
+        }
+        let mut flags = libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY;
+        for (has, keeps) in [
+            (libc::ST_NOSUID, libc::MS_NOSUID),
+            (libc::ST_NODEV, libc::MS_NODEV),
+            (libc::ST_NOEXEC, libc::MS_NOEXEC),
+            (libc::ST_NOATIME, libc::MS_NOATIME),
+            (libc::ST_NODIRATIME, libc::MS_NODIRATIME),
+            (libc::ST_RELATIME, libc::MS_RELATIME),
+        ] {
+            if fs.f_flag & has != 0 {
+                flags |= keeps;
+            }
+        }
+        Ok(Still { path, flags })
+    }
+
+    /// In the child, after it has namespaces of its own.
+    fn hold(&self) -> std::io::Result<()> {
+        let at = self.path.as_ptr();
+        let none = std::ptr::null();
+        unsafe {
+            if libc::mount(at, at, none, libc::MS_BIND, none.cast()) != 0
+                || libc::mount(none, at, none, self.flags, none.cast()) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether this machine lets it, asked once of a folder made for it: one
+    /// with a mount somewhere inside cannot be shown so (`/tmp`, where a
+    /// container's files are kept there).
+    fn works() -> bool {
+        use std::os::unix::process::CommandExt;
+        use std::sync::OnceLock;
+        static OK: OnceLock<bool> = OnceLock::new();
+        *OK.get_or_init(|| {
+            let own = std::env::temp_dir().join(format!("leash-still-{}", std::process::id()));
+            let _ = std::fs::create_dir(&own);
+            let Ok(still) = Still::of(&own) else {
+                return false;
+            };
+            let mut c = Command::new("/bin/true");
+            c.stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            unsafe {
+                c.pre_exec(move || {
+                    let own = libc::CLONE_NEWUSER | libc::CLONE_NEWNET | libc::CLONE_NEWNS;
+                    if libc::unshare(own) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    still.hold()
+                });
+            }
+            let works = matches!(c.status(), Ok(s) if s.success());
+            let _ = std::fs::remove_dir(&own);
+            works
+        })
+    }
 }
 
 /// How many processes this user runs now.
@@ -671,10 +1145,21 @@ fn confine(
     _cmd: &mut Command,
     _writable: &[PathBuf],
     _program: &Path,
-    _must_hold_files: bool,
-    _limit: Duration,
-) -> Result<Option<()>, String> {
+    _folder: Option<&Path>,
+    _limits: Limits,
+    _way: Option<&Way>,
+) -> Result<Held, String> {
     Err(NOT_LINUX.into())
+}
+
+#[cfg(not(target_os = "linux"))]
+struct Held;
+
+#[cfg(not(target_os = "linux"))]
+impl Held {
+    fn open(self, _way: &Way) -> Result<Open, String> {
+        Err(NOT_LINUX.into())
+    }
 }
 
 #[cfg(unix)]
@@ -751,7 +1236,7 @@ mod landlock {
         "/sys/devices/system/cpu",
     ];
     /// What of `/etc` a program reads to start and to tell the time.
-    const ETC: [&str; 14] = [
+    const ETC: [&str; 17] = [
         "/etc/ld.so.cache",
         "/etc/ld.so.conf",
         "/etc/ld.so.conf.d",
@@ -764,6 +1249,9 @@ mod landlock {
         "/etc/locale.alias",
         "/etc/mime.types",
         "/etc/os-release",
+        "/etc/debian_version",
+        "/etc/lsb-release",
+        "/etc/redhat-release",
         "/etc/alternatives",
         "/etc/ssl/openssl.cnf",
     ];
@@ -776,7 +1264,11 @@ mod landlock {
     ];
 
     /// The rules, made: None where the kernel has no Landlock.
-    pub fn rules(writable: &[PathBuf], program: &Path) -> Result<Option<OwnedFd>, String> {
+    pub fn rules(
+        writable: &[PathBuf],
+        reads: &[PathBuf],
+        program: &Path,
+    ) -> Result<Option<OwnedFd>, String> {
         let abi = abi();
         if abi < 1 {
             return Ok(None);
@@ -868,6 +1360,9 @@ mod landlock {
         for p in SYSTEM.iter().chain(&ETC) {
             add(Path::new(p), read, false)?;
         }
+        for p in reads {
+            add(p, read, false)?;
+        }
         for p in DEVICES {
             add(
                 Path::new(p),
@@ -948,7 +1443,7 @@ mod tests {
             return;
         }
         let out = run_python(
-            "import os, socket\nprint(sorted(k for k in os.environ if k not in ('PATH','HOME','TMPDIR','LANG','PYTHONIOENCODING','PYTHONDONTWRITEBYTECODE','LEASH_CALL','LC_CTYPE')))\ntry:\n    socket.create_connection(('1.1.1.1', 80), timeout=2)\n    print('reached')\nexcept OSError as e:\n    print('no network')",
+            "import os, socket\nprint(sorted(k for k in os.environ if k not in ('PATH','HOME','TMPDIR','LANG','PYTHONIOENCODING','PYTHONDONTWRITEBYTECODE','LEASH_CALL','LC_CTYPE') and not k.startswith('GIT_')))\ntry:\n    socket.create_connection(('1.1.1.1', 80), timeout=2)\n    print('reached')\nexcept OSError as e:\n    print('no network')",
             &json!({}),
         )
         .unwrap();

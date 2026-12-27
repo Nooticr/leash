@@ -1,0 +1,44 @@
+use roles { ward, surgeon }
+
+type Staff { name: Text, role: Text }
+import "theatre.json" as staff: List<Staff>
+people: staff
+
+// Pattern 17: Heart Bypass Procedure goes to the surgeon with the fewest operations
+workflow bypass(patient: Text) -> Text {
+  access { run: [ward] }
+  let who = least_busy(staff.filter(p => p.role == "surgeon"))
+  ask surgeon(who.name) -> done: Text { label: "Heart bypass"  show: patient }
+  return work(done).who
+}
+
+// work of another kind that lies with one of them
+workflow papers(for_whom: Text) -> Text {
+  access { run: [ward] }
+  ask surgeon(for_whom) -> signed: Text { label: "Sign the papers" }
+  return work(signed).who
+}
+
+test "past those who have something" {
+  run papers(for_whom: "sue") as ward who wes
+  expect waiting
+  run papers(for_whom: "sue") as ward who wes
+  expect waiting
+  run papers(for_whom: "tom") as ward who wes
+  expect waiting
+  run bypass(patient: "p1") as ward who wes
+  answer done with provide "x" as surgeon who uma
+  expect result == "uma"
+}
+
+test "between two with as many, whoever was given something longest ago" {
+  run bypass(patient: "p1") as ward who wes
+  answer done with provide "x" as surgeon who sue
+  run bypass(patient: "p2") as ward who wes
+  answer done with provide "x" as surgeon who tom
+  run bypass(patient: "p3") as ward who wes
+  answer done with provide "x" as surgeon who uma
+  run bypass(patient: "p4") as ward who wes
+  answer done with provide "x" as surgeon who sue
+  expect result == "sue"
+}

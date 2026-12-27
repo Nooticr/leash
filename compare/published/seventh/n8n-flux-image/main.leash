@@ -1,0 +1,110 @@
+// A form that draws: a prompt and a style go to a Flux model, the picture to a bucket, a page back.
+
+use roles { visitor, owner }
+
+import "form.html" as form
+import "result.css" as look
+import "result.html" as result_page(bucket: Text, id: Int, style: Text, css: Text, recent: Text)
+
+import "styles/hyper.txt"       as hyper()
+import "styles/fauvism.txt"     as fauvism()
+import "styles/glitchscape.txt" as glitchscape()
+import "styles/dystopia.txt"    as dystopia()
+import "styles/pop.txt"         as pop()
+
+// Another model: change the address of `draw`.
+api huggingface {
+  url:   "https://api-inference.huggingface.co/models"
+  key:   HF_TOKEN
+  tries: 1
+  tool draw(inputs: Text) -> Image post "/black-forest-labs/FLUX.1-schnell" "Draws a picture from words"
+}
+
+// The bucket `flux-generator`, by Cloudflare's own API: R2's S3 address wants signed requests.
+api r2 {
+  url:   "https://api.cloudflare.com/client/v4/accounts/0123456789abcdef/r2/buckets/flux-generator"
+  key:   CLOUDFLARE_TOKEN
+  tries: 1
+  tool upload(name: Text, picture: Image) -> Json put "/objects/{name}" body picture "Puts a picture in the bucket"
+}
+
+fn bucket() -> Text = "https://pub-d2d94462851644a78ea607e05f8a2d25.r2.dev"
+fn sorry() -> Text = "Flux API failed. It does this ~10% of the time. Refresh and try again."
+
+fn style_prompt(style: Text) -> Text = match style {
+  "Hyper-Surreal Escape"    => hyper()
+  "Neon Fauvism"            => fauvism()
+  "Post-Analog Glitchscape" => glitchscape()
+  "AI Dystopia"             => dystopia()
+  "Vivid Pop Explosion"     => pop()
+  _                         => "Include: "
+}
+
+fn recent(id: Int) -> Text =
+  range(1, 4).map(n => "<div class=\"recent-render\"><img src=\"{bucket()}/fg-{id - n}.jpg\" alt=\"Recent Render {n}\"></div>").join("\n")
+
+notes renders { count: Int = 0 }
+lock numbering
+
+workflow show_form() -> Text {
+  route get "/form/flux4free" as visitor { open: yes  reply: html }
+  access { run: [visitor, owner] decide: [owner] }
+  return form
+}
+
+/// Draws one picture and answers with the page that shows it.
+workflow generate(prompt: Text, style: Text = "") -> HttpReply {
+  route post "/form/flux4free" as visitor { open: yes  reply: html  wait: 5m }
+  access { run: [visitor, owner] decide: [owner] }
+  ensure prompt.trim != "" else "Prompt to flux is required"
+  hold numbering { note renders.count += 1 }
+  let id = renders.count
+  call draw(inputs: "Depict {prompt}\n\nStyle: {style_prompt(style)}") -> picture: Image? { on fail { skip } }
+  if picture == none { return HttpReply { status: 200  body: sorry() } }
+  call upload(name: "fg-{id}.jpg", picture: picture) -> stored: Json? { on fail { skip } }
+  if !(stored?.at("success")?.bool ?? false) { return HttpReply { status: 200  body: sorry() } }
+  return HttpReply { status: 200  body: result_page(bucket(), id, style.escape_html, look, recent(id)) }
+}
+
+test "a picture is drawn in the style asked for, stored and shown with the four before it" {
+  run generate(prompt: "a fox", style: "AI Dystopia") as visitor
+  given renders.count = 41
+  tool draw returns "fox.png"
+  tool upload returns { success: true }
+  expect result.status == 200
+  expect called draw(inputs: "Depict a fox\n\nStyle: {dystopia()}")
+  expect called upload(name: "fg-42.jpg")
+  expect result.body.contains("r2.dev/fg-42.jpg\" alt=\"Generated Image\"")
+  expect result.body.contains("fg-41.jpg") && result.body.contains("fg-38.jpg") && !result.body.contains("fg-37.jpg")
+  expect result.body.contains("Style: AI Dystopia")
+}
+
+test "the model fails: said to the person, not tried again, nothing stored" {
+  run generate(prompt: "a fox", style: "Neon Fauvism") as visitor
+  tool draw fails "503 loading"
+  expect result.body == "Flux API failed. It does this ~10% of the time. Refresh and try again."
+  expect called draw 1 times
+  expect !called upload
+}
+
+test "the bucket refuses: the same words" {
+  run generate(prompt: "a fox") as visitor
+  tool draw returns "fox.png"
+  tool upload fails "403 no"
+  expect result.body.contains("Flux API failed")
+}
+
+test "no style, or one nobody knows" {
+  run generate(prompt: "a fox", style: "Cubism <b>") as visitor
+  tool draw returns "fox.png"
+  tool upload returns { success: true }
+  expect called draw(inputs: "Depict a fox\n\nStyle: Include: ")
+  expect !result.body.contains("<b>")
+}
+
+test "the bucket answers 200 and says no" {
+  run generate(prompt: "a fox") as visitor
+  tool draw returns "fox.png"
+  tool upload returns { success: false }
+  expect result.body.contains("Flux API failed")
+}

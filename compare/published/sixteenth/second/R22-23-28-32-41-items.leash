@@ -1,0 +1,117 @@
+// Resource 22, 23 starting an item; 28 Escalation; 32 Suspension; 41 who sees what is allocated
+use roles { owner, driver, accountant, cfo, manager, secretary, worker, foreman }
+
+// R22, R23
+workflow delivery(to: Text, driver_name: Text = "driver") -> Text {
+  ask driver(driver_name) -> done: Text { label: "Deliver"  show: to }
+  return "{to}: {done} by {work(done).who}"
+}
+test "R22 allocated to Dan, begun when he likes" {
+  run delivery(to: "north", driver_name: "dan") as owner
+  later 5h
+  answer done with begin as driver who eve refused "dan"
+  answer done with begin as driver who dan
+  later 1h
+  answer done with provide "ok" as driver who dan
+  expect result == "north: ok by dan"
+}
+test "R22 claimed first, begun later" {
+  run delivery(to: "north") as owner
+  answer done with claim as driver who dan
+  later 5h
+  answer done with begin as driver who dan
+  answer done with provide "ok" as driver who dan
+  expect result == "north: ok by dan"
+}
+test "R23 from the offer straight to work: nobody else has it then" {
+  run delivery(to: "north") as owner
+  answer done with begin as driver who eve
+  answer done with begin as driver who dan refused "eve"
+  answer done with provide "ok" as driver who dan refused "eve"
+  answer done with provide "ok" as driver who eve
+  expect result == "north: ok by eve"
+}
+
+// R28
+workflow review_earnings(q: Text) -> Text {
+  access { run: [owner]  pass: [manager]  offered: [manager]  taken: [manager] }
+  ask accountant, cfo("nobody yet") -> review: Text {
+    label: "Review the earnings"
+    show: q
+    pass to cfo after 3d
+  }
+  return "{review} by {work(review).who}"
+}
+test "R28 begun, and past its deadline it goes to the CFOs alone" {
+  run review_earnings(q: "Q4") as owner
+  answer review with begin as accountant who fin
+  later 3d
+  answer review with provide "late" as accountant who fin refused "cfo"
+  answer review with provide "good" as cfo who cora
+  expect result == "good by cora"
+}
+test "R28 by hand, offered" {
+  run review_earnings(q: "Q4") as owner
+  answer review with pass "ann" as manager who mo
+  answer review with provide "x" as accountant who fin refused "ann"
+  answer review with provide "good" as accountant who ann
+  expect result == "good by ann"
+}
+test "R28 by hand, allocated and begun" {
+  run review_earnings(q: "Q4") as owner
+  answer review with claim as accountant who fin
+  answer review with pass "ann" as manager who mo
+  answer review with begin as accountant who ann
+  answer review with pass "bea" as manager who mo
+  answer review with provide "x" as accountant who ann refused "bea"
+  answer review with provide "good" as accountant who bea
+  expect result == "good by bea"
+}
+
+// R32
+workflow board_meeting(what: Text) -> Text {
+  access { run: [owner]  suspend: [secretary] }
+  ask secretary -> minutes: Text { label: "Board meeting"  show: what  timeout 4d then abort }
+  return "{minutes} by {work(minutes).who}"
+}
+workflow letter(what: Text) -> Text {
+  ask secretary -> sent: Text { label: "A letter"  show: what }
+  return "{sent} by {work(sent).who}"
+}
+test "R32 begun, laid aside while the board is made up again, still theirs" {
+  run board_meeting(what: "budget") as owner
+  answer minutes with begin as secretary who sue
+  answer minutes with draft "half" as secretary who sue
+  answer minutes with suspend as secretary who sue
+  later 30d
+  answer minutes with claim as secretary who sid refused "sue"
+  answer minutes with resume as secretary who sue
+  answer minutes with provide "all" as secretary who sue
+  expect result == "all by sue"
+}
+test "R32 one with no clock" {
+  run letter(what: "a") as owner
+  answer sent with begin as secretary who sue
+  answer sent with suspend as secretary who sue
+  later 300d
+  answer sent with resume as secretary who sue
+  answer sent with provide "y" as secretary who sue
+  expect result == "y by sue"
+}
+
+// R41
+workflow site(job: Text) -> Text {
+  access { run: [owner]  taken: [worker, foreman] }
+  ask worker -> built: Text { label: "Today"  show: job }
+  return built
+}
+workflow secret(job: Text) -> Text {
+  access { run: [owner] }
+  ask worker -> built: Text { label: "Quiet"  show: job }
+  return built
+}
+test "R41 claimed" {
+  run site(job: "wall") as owner
+  answer built with claim as worker who wes
+  expect waiting
+}

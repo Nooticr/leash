@@ -1,0 +1,125 @@
+// 38, Event-Based Task Trigger: "Initiate the Emergency Shutdown task immediately after the Power Alarm event
+// occurs and pass the alarm code data element." The three variants: it starts a case; it resumes a case that has
+// come to it; it starts a task with no way in, whatever the case is at.
+// 39, Data-Based Task Trigger: "Trigger the Re-balance Portfolio task when the loan margin is less than 85%."
+use roles { owner, operator }
+
+type Alarm { plant: Text, code: Int }
+signal power_alarm: Alarm
+
+notes works per run { log: List<Text> = [] }
+
+workflow emergency_shutdown(alarm: Alarm) -> Text {
+  ask operator -> hands: Text { label: "Shut it down"  show: alarm }
+  note works.log += "code {alarm.code} by {hands}"
+  return hands
+}
+
+// 1: a case of its own
+workflow on_alarm(alarm: Alarm) -> Text {
+  on signal power_alarm as owner skip s when s.plant == "test"
+  run emergency_shutdown(alarm) -> hands
+  return "{alarm.plant} is down, code {alarm.code}, by {hands}"
+}
+
+workflow sensor(plant: Text, code: Int) -> Int { emit power_alarm(Alarm { plant: plant, code: code })  return code }
+
+// 2: the case has come to the step, and waits for the event
+workflow guard(name: Text) -> Text {
+  wait for signal power_alarm where a.plant == name timeout 30d -> a
+  if a.exists {
+    run emergency_shutdown(a) -> hands
+    return "{name}: {a.code}, {hands}"
+  }
+  return "{name}: a quiet month"
+}
+
+// 3: nothing leads to the shutdown; it is begun, at once, whatever this very case is at, and each time
+workflow operate(name: Text) -> Text {
+  parallel running {
+    ask operator -> shift: Text { label: "End of the shift?"  show: name }
+  } and shutdown while running {
+    repeat until false {
+      wait for signal power_alarm where a.plant == name -> a
+      run emergency_shutdown(a) -> _hands
+    }
+  }
+  return "{name}, {shift}: {works.log}"
+}
+
+// 39
+notes folio per run { loan: Int = 80, worth: Int = 100, times: Int = 0, closed: Bool = false }
+
+workflow rebalance() -> Int {
+  ask operator -> sold: Int { label: "Sell how much?"  show: folio }
+  note folio.loan -= sold
+  note folio.times += 1
+  return sold
+}
+workflow hold_portfolio(prices: Int = 2) -> Text {
+  parallel {
+    for i in range(1, prices) {
+      ask owner -> worth: Int { label: "Worth now?"  show: i }
+      note folio.worth = worth
+    }
+    note folio.closed = true
+  } and {
+    wait until folio.worth * 100 < folio.loan * 120 || folio.closed timeout 365d
+    if folio.worth * 100 < folio.loan * 120 { run rebalance() -> _sold }
+  }
+  return "loan {folio.loan}, {folio.times} time(s)"
+}
+// the same of data that all cases share: a run begins as the condition comes to hold
+notes market { index: Int = 100 }
+workflow crash_desk() -> Text {
+  when market.index < 85 as owner
+  return "at {market.index}"
+}
+workflow quote(index: Int) -> Int { note market.index = index  return index }
+
+test "38: the event begins a case and gives it the code" {
+  run sensor(plant: "P1", code: 42) as owner
+  expect begun on_alarm(alarm: Alarm { plant: "P1", code: 42 })
+}
+test "38: and that case is given it" {
+  run on_alarm(alarm: Alarm { plant: "P1", code: 42 }) as owner
+  answer hands with provide "Ida" as operator
+  expect result == "P1 is down, code 42, by Ida"
+}
+test "38: the event resumes the case that waits for it, of its own plant" {
+  run guard(name: "P2") as owner
+  signal power_alarm({ plant: "P1", code: 41 })
+  signal power_alarm({ plant: "P2", code: 42 })
+  answer hands with provide "Ida" as operator
+  expect result == "P2: 42, Ida"
+}
+test "38: the event starts the task beside what the case is at" {
+  run operate(name: "P2") as owner
+  signal power_alarm({ plant: "P2", code: 7 })
+  signal power_alarm({ plant: "P2", code: 8 })
+  answer hands with provide "Ida" as operator
+  answer hands with provide "Bo" as operator
+  answer shift with provide "quiet" as operator
+  expect result == "P2, quiet: [\"code 7 by Ida\",\"code 8 by Bo\"]"
+}
+test "39: rebalanced when the margin falls, and not before" {
+  run hold_portfolio(prices: 3) as owner
+  answer worth with provide 97 as owner
+  answer worth with provide 90 as owner
+  answer worth with provide 91 as owner
+  answer sold with provide 30 as operator
+  expect result == "loan 50, 1 time(s)"
+}
+test "39: and not when it does not" {
+  run hold_portfolio(prices: 1) as owner
+  answer worth with provide 97 as owner
+  expect result == "loan 80, 0 time(s)"
+}
+test "39: of shared data" {
+  run quote(index: 84) as owner
+  expect begun crash_desk
+}
+test "39: not above" {
+  run quote(index: 86) as owner
+  expect !begun crash_desk
+}

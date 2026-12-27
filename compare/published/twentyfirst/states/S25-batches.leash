@@ -1,0 +1,60 @@
+// S25 Batching items (states-language.txt 1716-1726)
+use roles { owner }
+
+tools lambda {
+  tool process(items: List<Json>, batch_input: Json? = none) -> Json reads "Takes a batch."
+}
+
+// ItemSelector first, then the batches: at most so many, at most so large, both worked out; what goes with each; one result for each batch, in order
+main(items: List<Json>, most: Int, bytes: Int, with: Json? = none) -> List<Json> {
+  let selected = items.map(i => { parcel: i })
+  done = for batch in selected.chunks_by_bytes(bytes).flat_map(b => b.chunks(most)) parallel 4 {
+    call process(items: batch, batch_input: with) -> seen: Json
+    yield seen
+  }
+  return done
+}
+// one of the two alone
+workflow by_count(items: List<Json>, most: Int) -> List<Int> { return items.chunks(most).map(b => b.len) }
+workflow by_size(items: List<Json>, bytes: Int) -> List<Int> { return items.chunks_by_bytes(bytes).map(b => b.len) }
+
+test "at most three, whatever their size, with what goes with each" {
+  tool process when items.len == 3 returns "three"
+  tool process when items.len == 1 returns "one"
+  run main(items: [1, 2, 3, 4, 5, 6, 7], most: 3, bytes: 100000, with: { fact: "same for all" }) as owner
+  expect result == ["three", "three", "one"]
+  expect called process(items: [{ parcel: 1 }, { parcel: 2 }, { parcel: 3 }], batch_input: { fact: "same for all" }) 1 times
+  expect called process 3 times
+}
+test "both limits hold: 14 bytes for one, 27 for two" {
+  tool process returns "ok"
+  run main(items: [1, 2, 3, 4, 5], most: 100, bytes: 27) as owner
+  expect called process(items: [{ parcel: 1 }, { parcel: 2 }]) 1 times
+  expect called process(items: [{ parcel: 5 }]) 1 times
+  expect called process 3 times
+  run main(items: [1, 2, 3, 4, 5], most: 1, bytes: 27) as owner
+  expect called process 5 times
+}
+test "one byte less and two do not fit" {
+  tool process returns "ok"
+  run main(items: [1, 2], most: 100, bytes: 26) as owner
+  expect called process 2 times
+}
+test "either alone" {
+  run by_count(items: [1, 2, 3, 4, 5], most: 2) as owner
+  expect result == [2, 2, 1]
+  run by_size(items: ["aaaa", "bbbb", "c"], bytes: 15) as owner
+  expect result == [2, 1]
+  run by_count(items: [], most: 2) as owner
+  expect result == []
+}
+test "a limit that is no positive number" {
+  run by_count(items: [1], most: 0) as owner
+  expect failed
+  run by_size(items: [1], bytes: -1) as owner
+  expect failed
+}
+test "one larger than the limit stands alone, over it" {
+  run by_size(items: ["aaaaaaaaaaaaaaaaaaaaaaaaaaa", "b"], bytes: 5) as owner
+  expect result == [1, 1]
+}

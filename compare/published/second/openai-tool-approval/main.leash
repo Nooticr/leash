@@ -1,0 +1,149 @@
+// Tool approval, after the OpenAI Agents SDK's human-in-the-loop page: some calls wait for a person,
+// from their arguments; a no is told to the agent, which goes on; a yes or a no may be for good.
+
+use roles { owner, visitor }
+
+agent weather {
+  provider: http
+  url:      MODEL_URL
+  system:   "Answer weather questions with the provided tools."
+}
+
+agent support {
+  provider: http
+  url:      MODEL_URL
+  system:   "Handle tickets."
+}
+
+api meteo {
+  url: TOOLS_URL
+  tool get_temperature(city: Text) -> Text  reads get "/temperature" "The temperature of a city."
+}
+
+api desk {
+  url: TOOLS_URL
+  tool cancel_order(order_id: Int) -> Text              once post "/orders/{order_id}/cancel" "Cancels an order."
+  tool send_email(subject: Text, body: Text) -> Text    once post "/mail"                     "Sends an email."
+}
+
+policy {
+  rule oakland for meteo.get_temperature {
+    ask owner when city.contains("Oakland"), refused skip "Answer without it, and say so"
+    auto otherwise
+    owner may change it up to auto
+  }
+  approve tool_call desk.cancel_order by owner, refused skip "The reviewer denied the cancellation"
+  rule refund_mail for desk.send_email {
+    ask owner when subject.lower.contains("refund"), refused skip "The reviewer denied the email"
+    auto otherwise
+    owner may change it up to auto
+  }
+}
+
+/// Answers a question about the weather of a city.
+workflow ask_weather(question: Text) -> Text {
+  agent: weather
+  access { run: [visitor, owner]  decide: [owner] }
+  on fail { retry 1  notify owner "No answer to: {question}"  abort }
+  said: Text = task answer {
+    goal:  "{question}"
+    tools: [get_temperature]
+    ensure said.words >= 3 else "a sentence"
+  }
+  return said
+}
+
+// Several calls of one turn wait at once, each for a decision of its own.
+workflow ticket(text: Text) -> Text {
+  agent: support
+  access { run: [visitor, owner]  decide: [owner] }
+  on fail { retry 1  notify owner "A ticket is not handled"  abort }
+  said: Text = task handle {
+    goal:  "Handle this ticket: {text}"
+    tools: [cancel_order, send_email]
+    ensure said.words >= 2 else "say what was done"
+  }
+  return said
+}
+
+// The agent used as a tool by another agent: what it asks is asked on the outer run.
+workflow front(question: Text) -> Text {
+  agent: support
+  access { run: [visitor, owner]  decide: [owner] }
+  on fail { retry 1  notify owner "No answer to: {question}"  abort }
+  said: Text = task reply {
+    goal:  "Answer: {question}"
+    tools: [ask_weather]
+    ensure said.words >= 2 else "a sentence"
+  }
+  return said
+}
+
+test "another city is asked for at once" {
+  run ask_weather(question: "What is the temperature in Lyon?") as visitor
+  task answer calls get_temperature(city: "Lyon") returns "It is 20 degrees in Lyon."
+  tool get_temperature returns "The temperature in Lyon is 20° Celsius"
+  expect done
+  expect called get_temperature(city: "Lyon")
+  expect rule oakland auto
+}
+
+test "Oakland waits for a person" {
+  run ask_weather(question: "What is the temperature in Oakland?") as visitor
+  task answer calls get_temperature(city: "Oakland") returns "It is 20 degrees in Oakland."
+  tool get_temperature returns "The temperature in Oakland is 20° Celsius"
+  expect waiting
+  expect !called get_temperature
+}
+
+test "a yes lets that call through" {
+  run ask_weather(question: "What is the temperature in Oakland?") as visitor
+  task answer calls get_temperature(city: "Oakland") returns "It is 20 degrees in Oakland."
+  tool get_temperature returns "The temperature in Oakland is 20° Celsius"
+  answer answer with approve as owner
+  expect done
+  expect called get_temperature(city: "Oakland") 1 times
+}
+
+test "a no is told to the agent, which goes on" {
+  run ask_weather(question: "What is the temperature in Oakland?") as visitor
+  task answer calls get_temperature(city: "Oakland") returns "I may not look at the weather in Oakland."
+  answer answer with reject "not that city"
+  expect done
+  expect !called get_temperature
+  expect result == "I may not look at the weather in Oakland."
+}
+
+test "yes, and from now on" {
+  run ask_weather(question: "Oakland, then Oakland again") as visitor
+  task answer calls get_temperature(city: "Oakland") calls get_temperature(city: "West Oakland") returns "20 in both of them."
+  tool get_temperature returns "20"
+  answer answer with approve always
+  expect done
+  expect called get_temperature 2 times
+}
+
+test "a cancellation always waits, a plain mail never" {
+  run ticket(text: "Cancel order 7") as visitor
+  task handle calls send_email(subject: "Your order", body: "We look at it") calls cancel_order(order_id: 7) returns "Order 7 is cancelled."
+  tool send_email returns "sent"
+  tool cancel_order returns "Cancelled order 7"
+  expect waiting
+  expect called send_email
+  expect !called cancel_order
+}
+
+test "a mail about a refund waits" {
+  run ticket(text: "Where is my money?") as visitor
+  task handle calls send_email(subject: "Your REFUND", body: "On its way") returns "They were told."
+  expect waiting
+  expect !called send_email
+}
+
+test "a mail about a refund is refused: told, and the ticket goes on" {
+  run ticket(text: "Where is my money?") as visitor
+  task handle calls send_email(subject: "Your REFUND", body: "On its way") returns "They were not written to."
+  answer handle with reject "too early"
+  expect done
+  expect !called send_email
+}

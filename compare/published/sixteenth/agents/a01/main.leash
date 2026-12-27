@@ -1,0 +1,128 @@
+// A1: a basic reasoning agent (stateless), and the agent RAG of the same page.
+use roles { app, owner }
+
+import "prompts/explain.md" as explain(job: Text, question: Text)
+
+agent thinker {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+  on fail { retry 2  notify owner "A question was not answered"  abort }
+}
+agent critic from thinker { model: "claude-sonnet-5-5" }
+agent embedder { provider: local  model: hub::embedding::nomic_embed_v1_5 }
+
+// ---- the basic agent: one call, no memory, no tools
+
+type Option { name: Text, why: Text }
+type Reasoned {
+  steps:   List<Text>    /// the reasoning, a step a line
+  options: List<Option>  /// ranked, the best first
+  answer:  Text          /// the final answer
+}
+type Query { job: Text, question: Text }
+type Out { answer: Text, best: Text, reasoning: List<Text> }
+
+/// One question of a user, a system or another agent: stateless.
+workflow reason(q: Query) -> Out {
+  agent: thinker
+  expose "/reason" as app { key: APP_KEY  wait: 30s  page: yes  describe: "Reasons about one question." }
+  access { run: [app, owner]  decide: [owner] }
+  let clean = Query { ...q, question: q.question.trim }      // preprocessing
+  task think -> r: Reasoned {
+    system: "Answer from what you know. Say so when you do not know."
+    goal:   explain(clean.job, clean.question)                 // the template, kept as a file
+    tools:  []
+    ensure r.steps.len >= 1             else "show at least one step"
+    ensure r.options.len >= 2           else "rank at least two options"
+    ensure r.answer.words >= 3 && r.answer.words <= 60
+  }
+  return Out { answer: r.answer, best: r.options.first?.name ?? "none", reasoning: r.steps }   // postprocessing
+}
+
+// ---- classification, labelling, scoring
+type Label = "complaint" | "praise" | "question"
+type Scored { label: Label, urgency: Int }
+workflow classify(text: Text untrusted) -> Scored {
+  agent: thinker
+  task label_it -> s: Scored {
+    goal: "Label this message and give its urgency from 0 to 10: {text}"
+    ensure s.urgency >= 0 && s.urgency <= 10
+  }
+  return s
+}
+
+// ---- agent RAG
+
+knowledge handbook { from: "kb/**/*.md"  index: meaning by embedder }
+
+type Topic = "leave" | "laptops" | "other"
+type Intent { topic: Topic, concepts: List<Text> }
+type Passage { id: Text, text: Text, topic: Topic }
+type Answer { text: Text, sources: List<Text> }
+type Asked { id: Text, question: Text untrusted, answer: Text untrusted, grounded: Bool, sources: List<Text> untrusted }
+
+memory asked: Asked by id { keep 90d  recall by embedder of question }
+
+api store {                                   // a vector database behind HTTP, with a filter on metadata
+  url: "https://vectors.example"  key: VECTOR_KEY
+  tool search(query: Text, topic: Topic, team: Text, top: Int = 4) -> List<Passage> untrusted reads post "/search" "Nearest passages, filtered by topic and team."
+}
+
+workflow ask(question: Text untrusted, team: Text = "all") -> Answer {
+  agent: thinker
+  task understand -> i: Intent {
+    goal: "What is this question about, and which concepts does it name? {question}"
+    ensure i.concepts.len >= 1
+  }
+  call search(query: i.concepts.join(" "), topic: i.topic, team: team) -> found: List<Passage>
+  let ids = found.map(p => p.id)
+  task answer -> a: Answer {
+    goal:   "Answer {question} from these passages alone:\n{found.map(p => "[{p.id}] {p.text}").join("\n")}"
+    knows:  [handbook top 2 about question]
+    reads:  [asked similar(question) top 2]
+    ensure a.sources.len >= 1                                                  else "cite a passage"
+    ensure a.sources.all(s => ids.contains(s) || handbook.contains(s))         else "cite only passages you were given"
+    ensure a.text.words >= 3 && a.text.words <= 80
+    ensure judge by critic "every claim of the answer is in the passages it cites" with found.map(p => p.text)
+  }
+  let id = uuid()
+  remember asked(id) { question: question, answer: a.text, grounded: true, sources: a.sources }   // logged for later questions
+  return a
+}
+
+test "a question is reasoned about, the options ranked" {
+  run reason(q: { job: "nurse", question: "  Bus or bike to work?  " }) as app
+  task think returns { steps: ["Both cost little."], options: [{ name: "bike", why: "no waiting" }], answer: "Take the bike." }
+    then returns { steps: ["Both cost little."], options: [{ name: "bike", why: "no waiting" }, { name: "bus", why: "dry" }], answer: "Take the bike." }
+  expect result.best == "bike"
+  expect told think "Question: Bus or bike to work?"
+  expect event ensure.failed in think
+}
+
+test "a message is labelled and scored" {
+  run classify(text: "My lamp is broken!") as owner
+  task label_it returns { label: "complaint", urgency: 11 } then returns { label: "complaint", urgency: 8 }
+  expect result == Scored { label: "complaint", urgency: 8 }
+}
+
+test "the answer rests on what was found, and is kept for the next question" {
+  run ask(question: "From which day of sick leave is a doctor's note needed?", team: "sales") as owner
+  task understand returns { topic: "leave", concepts: ["sick leave", "doctor's note"] }
+  tool search returns [{ id: "hr-7", text: "Sales: a note from day three.", topic: "leave" }]
+  task answer returns { text: "From the third day on.", sources: ["made-up"] }
+    then returns { text: "From the third day on.", sources: ["hr-7", "hr/leave.md#sick-leave"] }
+  judge answer by critic returns true
+  expect called search(query: "sick leave doctor's note", topic: "leave", team: "sales")
+  expect told answer "Sales: a note from day three."
+  expect told answer "A doctor's note is needed from the third day on"
+  expect event ensure.failed in answer
+  expect asked.first.answer == "From the third day on."
+
+  run ask(question: "Is a doctor's note needed for sick leave?") as owner
+  task understand returns { topic: "leave", concepts: ["sick leave"] }
+  tool search returns [{ id: "hr-7", text: "Sales: a note from day three.", topic: "leave" }]
+  task answer when asked.first?.answer == "From the third day on." returns { text: "Yes, from the third day.", sources: ["hr-7"] }
+  judge answer by critic returns true
+  expect result.text == "Yes, from the third day."
+}

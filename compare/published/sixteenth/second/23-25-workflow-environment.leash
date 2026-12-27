@@ -1,0 +1,48 @@
+// Data 23 and 25: what the whole process keeps is pushed out as it changes, and set from outside.
+use roles { owner, clerk, registry }
+type Permit { id: Text, area: Text }
+
+api warehouse {
+  url: "http://127.0.0.1:21601"
+  tool save(day: Text, filed: Int, refused: Int) -> Text acts post "/warehouse" "Keeps the working data of the tax returns."
+}
+// Global data of the process
+notes returns { filed: Int = 0  refused: Int = 0 }
+notes leases { permits: List<Permit> = [] }
+
+workflow process_tax_return(ok: Bool) -> Int {
+  if ok { note returns.filed += 1 } else { note returns.refused += 1 }
+  return returns.filed
+}
+// D23: begun by the engine at each change, no case pushes and nobody polls
+workflow push_filed(filed: Int) -> Text {
+  on change returns.filed as owner
+  call save(day: today, filed: filed, refused: returns.refused) -> kept: Text { on fail { retry 3 backoff 5s  notify owner "the warehouse is behind" abort } }
+  return kept
+}
+// D25: the registry sets `leases.permits` from outside: PUT /notes/leases/permits
+workflow develop_mining_lease(area: Text) -> Text {
+  return "{leases.permits.filter(p => p.area == area).len} permit(s) in {area}"
+}
+// D25, a door of the program for the same
+workflow permits(all: List<Permit>) -> Int {
+  expose "/permits" as registry { key: PERMITS_KEY }
+  access { run: [registry, owner] }
+  note leases.permits = all
+  return all.len
+}
+
+test "each change of the figures is pushed" {
+  run process_tax_return(ok: true) as owner
+  expect begun push_filed(filed: 1)
+  run process_tax_return(ok: false) as owner
+  expect !begun push_filed
+  run push_filed(filed: 7) as owner
+  tool save returns "ok"
+  expect called save(filed: 7, refused: 1)
+}
+test "what was passed in is there for every case" {
+  run permits(all: [{ id: "P1", area: "north" }, { id: "P2", area: "south" }]) as registry
+  run develop_mining_lease(area: "north") as owner
+  expect result == "1 permit(s) in north"
+}

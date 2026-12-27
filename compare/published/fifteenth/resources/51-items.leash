@@ -1,0 +1,188 @@
+// The fifteen ways to handle the work item. A deadline unless a word from outside is named.
+use roles { office, clerk, manager }
+agent junior { provider: http  url: "http://agent.invalid" }
+agent senior { provider: http  url: "http://agent.invalid" }
+type Word { id: Text, why: Text }
+signal hurry: Word
+
+// OCO, ACA, SCE: it stays where it is, and somebody is told.
+workflow stays(id: Text) -> Text {
+  ask clerk -> x: Text { label: "Transport"  show: id  timeout 1d then notify office "{id} is late" }
+  return "{x} by {work(x).who}"
+}
+test "OCO offered, and still on offer" {
+  run stays(id: "a") as office
+  later 25h
+  expect notified office "late"
+  answer x with provide "ok" as clerk who bo
+  expect result == "ok by bo"
+}
+test "ACA allocated, and still hers" {
+  run stays(id: "a") as office
+  answer x with claim as clerk who ana
+  later 25h
+  expect notified office "late"
+  answer x with provide "no" as clerk who bo refused "ana"
+  answer x with provide "ok" as clerk who ana
+  expect result == "ok by ana"
+}
+test "SCE begun, and still hers" {
+  run stays(id: "a") as office
+  answer x with begin as clerk who ana
+  later 25h
+  answer x with provide "no" as clerk who bo refused "ana"
+  answer x with provide "ok" as clerk who ana
+  expect result == "ok by ana"
+}
+// The same for a word from outside: a branch hears it, and the question stands.
+workflow stays_too(id: Text) -> Text {
+  parallel work { ask clerk -> x: Text { label: "Transport"  show: id } }
+  and ear while work { wait for signal hurry where w.id == id -> w  notify office "asked: {w.why}" }
+  return x
+}
+test "OCO, ACA, SCE on a word from outside" {
+  run stays_too(id: "a") as office
+  answer x with begin as clerk who ana
+  signal hurry(Word { id: "a", why: "customer rang" })
+  expect notified office "customer rang"
+  answer x with provide "ok" as clerk who ana
+  expect result == "ok"
+}
+
+// ORO, ARO, SRO: offered anew, to others.
+workflow reoffer(id: Text) -> Text {
+  ask clerk -> x: Text { label: "Transport"  show: id  pass to manager after 1d }
+  return "{x} by {work(x).who}"
+}
+test "ORO offered to clerks, then to managers only" {
+  run reoffer(id: "a") as office
+  later 25h
+  answer x with provide "no" as clerk who bo refused "manager"
+  answer x with provide "ok" as manager who mia
+  expect result == "ok by mia"
+}
+test "ARO allocated, then offered to managers" {
+  run reoffer(id: "a") as office
+  answer x with claim as clerk who ana
+  later 25h
+  answer x with provide "no" as clerk who ana refused "manager"
+  answer x with claim as manager who mia
+  answer x with provide "ok" as manager who mia
+  expect result == "ok by mia"
+}
+workflow let_go(id: Text) -> Text {
+  ask clerk -> x: Text { label: "Transport"  show: id  release after 2h }
+  return "{x} by {work(x).who}"
+}
+test "SRO begun and halted: anybody's again" {
+  run let_go(id: "a") as office
+  answer x with begin as clerk who ana
+  later 2h
+  answer x with begin as clerk who bo
+  answer x with provide "no" as clerk who ana refused "bo"
+  answer x with provide "ok" as clerk who bo
+  expect result == "ok by bo"
+}
+// ARA, SRA: another's.
+workflow anothers(id: Text) -> Text {
+  ask clerk("ana") -> x: Text { label: "Transport"  show: id  pass to clerk("bo") after 1d }
+  return "{x} by {work(x).who}"
+}
+test "ARA allocated to ana, then to bo" {
+  run anothers(id: "a") as office
+  answer x with claim as clerk who ana
+  later 25h
+  answer x with provide "no" as clerk who ana refused
+  answer x with provide "ok" as clerk who bo
+  expect result == "ok by bo"
+}
+test "SRA begun by ana, then bo's" {
+  run anothers(id: "a") as office
+  answer x with begin as clerk who ana
+  later 25h
+  answer x with provide "no" as clerk who ana refused
+  answer x with provide "ok" as clerk who bo
+  expect result == "ok by bo"
+}
+workflow an_agents(id: Text) -> Text {
+  task draft -> t: Text { by: junior  goal: "A line on {id}"  ensure t.words >= 1  within: 10m
+    on fail transient { retry 0 }
+    on fail { retry 0  escalate to senior  notify office "none"  abort } }
+  return "{t} by {(work(draft).by ?? junior).name}"
+}
+test "SRA for an agent: out of time, and the senior has it" {
+  run an_agents(id: "a") as office
+  task draft takes 11m returns "x" then returns "ok"
+  later 12m
+  later 12m
+  expect result == "ok by senior"
+}
+
+// OFF, AFF, SFF: failed, and nothing follows.
+workflow fails(id: Text) -> Text {
+  ask clerk -> x: Text { label: "Transport"  show: id  timeout 1d then abort }
+  notify office "{id} goes out"
+  return x
+}
+test "OFF" { run fails(id: "a") as office  later 25h  expect failed  expect !notified office "goes out" }
+test "AFF" { run fails(id: "a") as office  answer x with claim as clerk who ana  later 25h  expect failed  expect !notified office "goes out" }
+test "SFF" { run fails(id: "a") as office  answer x with begin as clerk who ana  later 25h  expect failed  expect !notified office "goes out" }
+workflow fails_on_word(id: Text) -> Text {
+  race { ask clerk -> x: Text { label: "Transport"  show: id } }
+  or { wait for signal hurry where w.id == id -> w  fail "{w.why}" }
+  return "went out"
+}
+test "OFF, AFF, SFF on a word from outside" {
+  run fails_on_word(id: "a") as office
+  answer x with begin as clerk who ana
+  signal hurry(Word { id: "a", why: "no lorry" })
+  expect failed "no lorry"
+}
+
+// OFC, AFC, SFC: as if done, and what follows goes on.
+workflow completes(id: Text) -> Text {
+  x = race { ask clerk -> a: Text { label: "Tidy the room"  show: id }  yield a }
+      or { wait 1d  yield "left as it was" }
+  notify office "{id} goes on"
+  return x
+}
+test "OFC" { run completes(id: "a") as office  later 25h  expect result == "left as it was"  expect notified office "goes on" }
+test "AFC" { run completes(id: "a") as office  answer a with claim as clerk who ana  later 25h  expect result == "left as it was" }
+test "SFC" { run completes(id: "a") as office  answer a with begin as clerk who ana  answer a with draft "half" as clerk who ana  later 25h  expect result == "left as it was" }
+
+// SRS: again, from the beginning, by the same.
+workflow again_agent(id: Text) -> Text {
+  task draft -> t: Text { by: junior  goal: "A line on {id}"  ensure t.words >= 1  within: 10m
+    on fail transient { retry 2 }
+    on fail { retry 0  notify office "none"  abort } }
+  return "{t} at the {work(draft).attempts}. time"
+}
+test "SRS an agent: out of time, and it begins again" {
+  run again_agent(id: "a") as office
+  task draft takes 11m returns "x" then returns "ok"
+  later 12m
+  later 12m
+  expect result == "ok at the 2. time"
+}
+workflow again_person(id: Text) -> Text {
+  var_who = repeat up to 5 until said != "" {
+    said = race {
+      ask clerk("ana") -> x: Text { label: "Audit"  show: id }
+      yield x
+    } or {
+      wait for signal hurry where w.id == id from now -> w
+      yield ""
+    }
+    yield said
+  }
+  return var_who
+}
+test "SRS a person, by a loop of the program's own" {
+  run again_person(id: "a") as office
+  answer x with begin as clerk who ana
+  answer x with draft "half" as clerk who ana
+  signal hurry(Word { id: "a", why: "start over" })
+  answer x with begin as clerk who ana
+  answer x with provide "whole" as clerk who ana
+  expect result == "whole"
+}

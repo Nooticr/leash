@@ -1,0 +1,10 @@
+type At { run: Text, place: Text, lap: Int }
+signal enabled: At
+main(laps: Int = 5) -> Text {
+  let me = run_id()
+  seen = for t in [At { run: me, place: "B", lap: 1 }, At { run: me, place: "D", lap: 1 }] and each signal enabled where t.run == me parallel 20 {
+    if t.place == "D" && t.lap < laps { wait 1s  emit enabled(At { run: me, place: "D", lap: t.lap + 1 })  emit enabled(At { run: me, place: "B", lap: t.lap + 1 }) }
+    yield "{t.place}{t.lap}"
+  }
+  return "{seen.len} {seen.sort.join(",")}"
+}

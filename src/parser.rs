@@ -1,10 +1,26 @@
 use crate::ast::*;
 use crate::lexer::{lex, Tok, Token, CLOSE, OPEN};
 use serde_json::Value;
+use std::collections::HashSet;
 
+mod branches;
 pub(crate) mod habits;
+mod image;
 mod kept;
+mod recover;
 mod sandbox;
+
+pub use recover::parse_whole;
+
+/// What is said of an `await` and of `calls` when what they are of is not
+/// there.
+const AWAITS_NONE: &str = "`await` with nothing started";
+const LISTEN: &str = "listen timeout 7d { on order_placed -> o { ... }  until signal closed -> c }";
+pub(crate) const AROUND: &str =
+    "around call when step.name != \"clock.now\" { run told(\"begins\", step.name)  proceed  run told(\"ended\", step.name) }";
+pub(crate) const STAGES: &str =
+    "stages { draft { ... go to review(text: text) }  review(text: Text) { ... } }";
+const CALLS_NONE: &str = "`calls` is what every `call` of this workflow does, and it has none";
 
 pub type PResult<T> = Result<T, String>;
 
@@ -14,9 +30,15 @@ pub struct Parser<'s> {
     pos: usize,
     /// Added to token lines when parsing an expression inside a string.
     line_off: usize,
+    /// The tokens of what the program only says of itself (`version:`,
+    /// `tags:`, `metadata:`, `program ... { }`): no part of what a step is.
+    aside: Vec<std::ops::Range<usize>>,
     /// Blocks (`for`, `if`, `repeat`, workflow-level `ensure`) seen so far in
     /// the workflow being read.
     blocks: usize,
+    /// How many steps have said something of themselves that they do not
+    /// carry (`with metadata`).
+    noted: usize,
     /// `explore: N` and `pick: "..."` of the task just read, if it had them.
     explore: (Option<i64>, Option<String>),
     /// `note: Text = task draft { ... }`: what the task about to be read
@@ -29,6 +51,10 @@ pub struct Parser<'s> {
     /// The hidden name of the `else if` about to be read, when the chain it
     /// belongs to has a name on its left.
     chained: Option<String>,
+    /// How many ways of a `race` the steps being read stand in.
+    racing: usize,
+    /// The value being read stands before a block: `if move == Closing { ... }`.
+    heads: bool,
     /// The full name of each name, in a module (`workflows::email`).
     resolve: Option<&'s Resolve<'s>>,
     /// What the code in each string's braces may not resolve.
@@ -41,6 +67,25 @@ pub struct Parser<'s> {
     self_ty: Option<Type>,
     /// The types made from a type that takes types, as they are written.
     applied: Applied,
+    /// The program declares a type named `Money`: the name is that type's.
+    own_money: bool,
+    own_duration: bool,
+    own_secret: bool,
+    own_json: bool,
+    /// The same of `Number`.
+    own_number: bool,
+    /// Whether `work(...)` is a function, a rule or an agent of the program,
+    /// and not what the agent of a task did.
+    own_work: std::cell::OnceCell<bool>,
+    /// The same for `received`.
+    own_received: std::cell::OnceCell<bool>,
+    /// The named policies used: `on fail as patient`.
+    used_failures: std::collections::BTreeSet<String>,
+    /// The tasks whose work is read: `work(triage)`.
+    asked: std::cell::RefCell<std::collections::BTreeSet<String>>,
+    /// `person: clerk(handler)`, of the workflow being read, and those of the
+    /// ones around it.
+    persons: Vec<(String, Vec<AskedOf>, usize)>,
     /// Steps a step stood for more than one of (`let (a, b) = ...`): those
     /// after the first, for whoever gathers the steps.
     queued: Vec<Step>,
@@ -48,7 +93,13 @@ pub struct Parser<'s> {
     /// many `return task "..."` the innermost has had: each is a task with
     /// a name of its own.
     out_types: Vec<Type>,
+    /// The workflows being read, innermost last: the name, the inputs, and
+    /// whether it stands on its own (what `begin again` begins).
+    inside: Vec<(String, Vec<String>, bool)>,
     returned: usize,
+    /// `run x() -> r { on fail { skip } }`: the results that may be none
+    /// because what gives them failed (`work(r).failed` says why).
+    gone: HashSet<String>,
     /// Where the last value read ended: what follows it on its line, when
     /// nothing can, was meant to go on with it.
     value_end: usize,
@@ -57,6 +108,20 @@ pub struct Parser<'s> {
     str_at: usize,
     /// The source is a value written inside a text, between its braces.
     in_text: bool,
+    /// How deep what is read now is, in levels ([`DEEPEST`]).
+    deep: std::cell::Cell<usize>,
+    /// How many levels what was last read has under it.
+    tall: std::cell::Cell<usize>,
+    /// How many of the levels it is in are blocks'.
+    in_blocks: std::cell::Cell<usize>,
+    /// Where the `*` of a `wait n * 30s` stands, while its `n` is read.
+    nap_unit: Option<usize>,
+    /// Where the `=>` of an arm stands, while the condition before it is
+    /// read: `"regular" if sum < 100 EUR => 2`.
+    arrow: Option<usize>,
+    /// The tokens of the whole file, when some were taken out to read on
+    /// after an error: what they declare is still declared.
+    whole: Option<std::rc::Rc<Vec<Token>>>,
 }
 
 /// The name `lead?.company` gives the lead while it reads its field: one
@@ -179,6 +244,7 @@ fn named_seen(
     mut seen: Option<&mut Vec<Seen>>,
 ) -> (Vec<Token>, StrLocals) {
     let mut toks = crate::lexer::join_paths(toks);
+    crate::brings::rename(&mut toks);
     let Some(resolve) = resolve else {
         return (toks, Default::default());
     };
@@ -349,6 +415,12 @@ fn named_seen(
                 | "handlers"
         ) || (depth == 0 && matches!(kw, "task" | "let" | "fn" | "trait"))
             || (depth == 0
+                && matches!(
+                    kw,
+                    "failures" | "oauth" | "basic" | "digest" | "aws" | "oci"
+                )
+                && sym(toks.get(i + 1), "{"))
+            || (depth == 0
                 && (name == "main" || name.ends_with("::main"))
                 && opens
                 && !matches!(kw, "workflow" | "run" | "spawn" | "start"));
@@ -429,7 +501,7 @@ fn named_seen(
         let binder = kw == "let"
             || (kw == "for" && depth > 0)
             || (sym(toks.get(i + 1), "=>") && !shape)
-            || (!shape && guarded(&toks, i + 1))
+            || (!shape && guarded(&toks, i + 1).is_some())
             || bound_by_step;
         if sym(toks.get(i + 1), ":") || binder || name == "result" {
             locals.insert((block[i], name));
@@ -582,6 +654,24 @@ fn named_seen(
     (toks, strs)
 }
 
+/// Whether a word is a request's, as a tool of an `api` writes it.
+fn named_method(word: &str) -> bool {
+    matches!(
+        word,
+        "get"
+            | "post"
+            | "put"
+            | "patch"
+            | "delete"
+            | "head"
+            | "options"
+            | "sql"
+            | "rpc"
+            | "operation"
+            | "method"
+    )
+}
+
 /// `lim(v)`: a name called is a rule (or a function), never a value a block
 /// binds, so a local `lim` hides nothing there.
 fn wants_call(toks: &[Token], i: usize) -> bool {
@@ -594,34 +684,49 @@ fn wants_call(toks: &[Token], i: usize) -> bool {
 fn arm_follows(toks: &[Token], at: usize) -> bool {
     match toks.get(at).map(|t| &t.tok) {
         Some(Tok::Sym("=>")) | Some(Tok::Sym("|")) => true,
-        _ => guarded(toks, at),
+        _ => guarded(toks, at).is_some(),
     }
 }
 
 /// `if` at `at`, with `=>` after its condition and before any brace: the
-/// condition of an arm, not the `if` of a step.
-fn guarded(toks: &[Token], at: usize) -> bool {
+/// condition of an arm, not the `if` of a step. Where the `=>` stands.
+fn guarded(toks: &[Token], at: usize) -> Option<usize> {
     if !matches!(toks.get(at).map(|t| &t.tok), Some(Tok::Ident(n)) if n == "if") {
-        return false;
+        return None;
     }
     let mut d = 0i32;
-    for t in &toks[at + 1..] {
+    for (i, t) in toks[at + 1..].iter().enumerate() {
         match &t.tok {
             Tok::Sym("(") | Tok::Sym("[") => d += 1,
             Tok::Sym(")") | Tok::Sym("]") => d -= 1,
-            Tok::Sym("{") | Tok::Sym("}") => return false,
-            Tok::Sym("=>") if d == 0 => return true,
+            Tok::Sym("{") | Tok::Sym("}") => return None,
+            Tok::Sym("=>") if d == 0 => return Some(at + 1 + i),
             _ => {}
         }
         if d < 0 {
-            return false;
+            return None;
         }
     }
-    false
+    None
 }
 
 /// One condition, read on its own: what a person writes after `when` on
 /// the command line, or what the store keeps of it.
+/// A type by its name, as [`crate::expr::type_name`] says it.
+pub fn parse_type(src: &str) -> PResult<Type> {
+    let wrapped = format!("rule __t(v: {src}) = true");
+    let f = parse_file(&wrapped)?;
+    match f
+        .rules
+        .into_iter()
+        .next()
+        .and_then(|r| r.params.into_iter().next())
+    {
+        Some(p) => Ok(p.ty),
+        None => Err(format!("`{src}` is not a type")),
+    }
+}
+
 pub fn parse_condition(src: &str) -> PResult<Expr> {
     let wrapped = format!("rule __c() = {src}");
     let f = parse_file(&wrapped)?;
@@ -631,49 +736,117 @@ pub fn parse_condition(src: &str) -> PResult<Expr> {
     }
 }
 
-thread_local! {
-    /// The queues and rules the other files of the program declare, by every
-    /// name they may be written with: a step in one file may take from a
-    /// queue declared in another (`for r in public_reviews.ready`).
-    static ELSEWHERE: std::cell::RefCell<(std::collections::HashSet<String>, std::collections::HashSet<String>)> =
-        std::cell::RefCell::new(Default::default());
+/// The queues (`queue name:`), rules (`rule name(`) and memories (`memory
+/// name:`) of some files, by every name they may be written with.
+#[derive(Debug, Clone, Default)]
+pub struct Declares {
+    pub queues: std::collections::HashSet<String>,
+    pub rules: std::collections::HashSet<String>,
+    pub memories: std::collections::HashSet<String>,
+    /// `use roles { owner, clerk }`.
+    pub roles: std::collections::HashSet<String>,
+    /// `failures patient { ... }`, and what each says once its file is read.
+    pub failures: std::collections::HashMap<String, Option<Vec<Action>>>,
 }
 
-/// Says which queues and rules the program declares in all its files, for
-/// the files read next; cleared by giving empty sets.
-pub fn declared_elsewhere(
-    queues: std::collections::HashSet<String>,
-    rules: std::collections::HashSet<String>,
-) {
-    ELSEWHERE.with(|e| *e.borrow_mut() = (queues, rules));
-}
-
-/// What `declared_elsewhere` last said, taken: put back with it.
-pub(crate) fn elsewhere_take() -> (
-    std::collections::HashSet<String>,
-    std::collections::HashSet<String>,
-) {
-    ELSEWHERE.with(|e| std::mem::take(&mut *e.borrow_mut()))
-}
-
-/// The queues (`queue name:`) and rules (`rule name(`) a file declares.
-pub fn queues_and_rules(src: &str) -> (Vec<String>, Vec<String>) {
-    let Ok(toks) = lex(src) else {
-        return (vec![], vec![]);
-    };
-    let mut q = vec![];
-    let mut r = vec![];
-    for w in toks.windows(3) {
-        if let (Tok::Ident(k), Tok::Ident(n)) = (&w[0].tok, &w[1].tok) {
-            if k == "queue" && w[2].tok == Tok::Sym(":") {
-                q.push(n.clone());
+impl Declares {
+    /// Those a file declares, as it writes them.
+    pub fn of(src: &str) -> Declares {
+        let mut out = Declares::default();
+        let toks = lex(src).unwrap_or_default();
+        out.roles = roles_of(&toks);
+        for w in toks.windows(3) {
+            if let (Tok::Ident(k), Tok::Ident(n), Tok::Sym(s)) = (&w[0].tok, &w[1].tok, &w[2].tok) {
+                let of = match (k.as_str(), *s) {
+                    ("failures", "{") => {
+                        out.failures.insert(n.clone(), None);
+                        continue;
+                    }
+                    ("queue", ":") => &mut out.queues,
+                    ("rule", "(") => &mut out.rules,
+                    ("memory", ":") => &mut out.memories,
+                    _ => continue,
+                };
+                of.insert(n.clone());
             }
-            if k == "rule" && w[2].tok == Tok::Sym("(") {
-                r.push(n.clone());
+        }
+        out
+    }
+
+    /// And those of a file of `module`, by the names it gives them too.
+    pub fn add(&mut self, more: Declares, module: &str) {
+        self.roles.extend(more.roles);
+        for n in more.failures.into_keys() {
+            if !module.is_empty() {
+                self.failures.insert(format!("{module}::{n}"), None);
+            }
+            self.failures.insert(n, None);
+        }
+        for (from, to) in [
+            (more.queues, &mut self.queues),
+            (more.rules, &mut self.rules),
+            (more.memories, &mut self.memories),
+        ] {
+            for n in from {
+                if !module.is_empty() {
+                    to.insert(format!("{module}::{n}"));
+                }
+                to.insert(n);
             }
         }
     }
-    (q, r)
+}
+
+thread_local! {
+    /// What the other files of the program declare: a step in one file may
+    /// take from a queue declared in another (`for r in public_reviews.ready`).
+    static ELSEWHERE: std::cell::RefCell<Declares> = std::cell::RefCell::new(Declares::default());
+}
+
+/// Says what the program declares in all its files, for the files read next;
+/// cleared by giving nothing.
+pub fn declared_elsewhere(all: Declares) {
+    ELSEWHERE.with(|e| *e.borrow_mut() = all);
+}
+
+/// What the named policies of a file say, for the files read next.
+pub fn failures_known(all: Vec<NamedFailures>) {
+    ELSEWHERE.with(|e| {
+        let mut e = e.borrow_mut();
+        for n in all {
+            e.failures.insert(n.name, Some(n.acts));
+        }
+    });
+}
+
+/// The roles these tokens declare: `use roles { owner, clerk }`.
+fn roles_of(toks: &[Token]) -> std::collections::HashSet<String> {
+    let word = |t: &Token, w: &str| matches!(&t.tok, Tok::Ident(k) if k == w);
+    let mut out = std::collections::HashSet::new();
+    for (i, w) in toks.windows(3).enumerate() {
+        if word(&w[0], "use") && word(&w[1], "roles") && w[2].tok == Tok::Sym("{") {
+            let all = toks[i + 3..].iter().take_while(|t| t.tok != Tok::Sym("}"));
+            out.extend(all.filter_map(|t| match &t.tok {
+                Tok::Ident(n) => Some(n.clone()),
+                _ => None,
+            }));
+        }
+    }
+    out
+}
+
+/// The names that stand after `word` and before a `{`.
+fn toks_named(toks: &[Token], word: &str) -> Vec<String> {
+    let of = |w: &[Token]| match (&w[0].tok, &w[1].tok, &w[2].tok) {
+        (Tok::Ident(k), Tok::Ident(n), Tok::Sym("{")) if k == word => Some(n.clone()),
+        _ => None,
+    };
+    toks.windows(3).filter_map(of).collect()
+}
+
+/// What `declared_elsewhere` last said, taken: put back with it.
+pub(crate) fn elsewhere_take() -> Declares {
+    ELSEWHERE.with(|e| std::mem::take(&mut *e.borrow_mut()))
 }
 
 pub fn parse_file(src: &str) -> PResult<File> {
@@ -701,6 +874,25 @@ pub fn parse_module<'a>(
     );
     let mut p = Parser::new(src, toks, line_off, resolve, str_locals);
     p.file()
+}
+
+/// What `huggingface::download` is a call of.
+#[inline(never)]
+fn hub_tool() -> Endpoint {
+    Endpoint {
+        name: "huggingface".into(),
+        names: vec!["download".into()],
+        hub: true,
+        contracts: vec![ApiTool {
+            name: "download".into(),
+            describe: "Download a model file from the Hugging Face hub, once, and answer its path on this machine.".into(),
+            inputs: vec![("repo".into(), Type::Text), ("file".into(), Type::Text)],
+            has_input: true,
+            output: Some(Type::Text),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
 }
 
 /// The file at the root of a workspace: `workspace shop { goal: "..."
@@ -822,21 +1014,87 @@ fn describe(t: &Tok) -> String {
     }
 }
 
+impl Task {
+    /// The waits it begins with have numbers of their own, after its own.
+    fn number_needs(&mut self, n: &mut usize) {
+        for s in &mut self.needs {
+            if let Step::WaitHeld(w) = s {
+                w.num = next_num(n);
+            }
+        }
+    }
+}
+
 fn next_num(n: &mut usize) -> usize {
     *n += 1;
     *n
 }
 
-/// What a limit is counted over: its window, per run, its key and its agent.
+/// What only a route has, of the settings between its braces: how it replies,
+/// the input its body is, those read from headers, and its page's scripts.
+type RouteOwn = (Reply, Option<String>, Vec<(String, String)>, Vec<String>);
+
+/// What a limit is counted over: its window, per run, its key and its agent;
+/// and whether what goes over it waits.
 type LimitScope = (
     Option<Window>,
     bool,
     Option<(String, Expr, String)>,
     Option<String>,
+    bool,
 );
 
 /// The kinds a failure section is for, with its line, and its actions.
-type FailSection = (Option<(Vec<crate::failure::FailKind>, usize)>, Vec<Action>);
+type FailSection = crate::failure::Written;
+
+/// How deep a program may be written, in levels: a block in a block is
+/// [`STEP`] of them, a value in a value [`VALUE`], one more `+` on a sum one.
+/// The compiler and the engine go down a program by their own recursion, on
+/// the stack of whoever calls them: this is half of what a server's thread
+/// has room for, so that no program ends the process that reads it.
+const DEEPEST: usize = 400;
+const STEP: usize = 4;
+const VALUE: usize = 2;
+
+const STEP_TOO_DEEP: &str = "blocks go 100 deep inside one another, and no deeper: put what is inside in a workflow of its own, and `run` it";
+const VALUE_TOO_DEEP: &str = "a value goes no deeper than this (200 brackets inside one another, 400 `+` in a row): give a part of it a name with `let`";
+const TYPE_TOO_DEEP: &str = "a type goes no deeper than this: give a part of it a name with `type`";
+
+/// What a rule made of a `require` or of a request takes: these fields.
+/// `none` is the word there: a field of that name is `it."none"`.
+fn params_of(fields: &[(String, Type)]) -> Vec<Param> {
+    let named = fields.iter().filter(|(n, _)| n != "none");
+    named
+        .map(|(n, ty)| Param {
+            name: n.clone(),
+            ty: ty.clone(),
+            default: None,
+            untrusted: false,
+            labels: Default::default(),
+            doc: None,
+        })
+        .collect()
+}
+
+/// A header that the engine itself writes: neither a program nor a call says it.
+pub(crate) fn a_header_of_ours(name: &str) -> bool {
+    const OURS: [&str; 13] = [
+        "authorization",
+        "connection",
+        "content-length",
+        "content-type",
+        "expect",
+        "host",
+        "idempotency-key",
+        "mcp-method",
+        "mcp-name",
+        "mcp-protocol-version",
+        "mcp-session-id",
+        "payment-signature",
+        "transfer-encoding",
+    ];
+    OURS.iter().any(|o| name.eq_ignore_ascii_case(o))
+}
 
 impl<'s> Parser<'s> {
     fn new(
@@ -846,30 +1104,115 @@ impl<'s> Parser<'s> {
         resolve: Option<&'s Resolve<'s>>,
         str_locals: StrLocals,
     ) -> Parser<'s> {
+        // A type of the program's own by one of these names is meant by it.
+        let own = |name: &str| {
+            resolve.is_some_and(|r| r(name, 0).is_some())
+                || toks.windows(2).any(|w| {
+                    matches!((&w[0].tok, &w[1].tok), (Tok::Ident(k), Tok::Ident(n))
+                    if matches!(k.as_str(), "type" | "enum") && n == name)
+                })
+        };
+        let (own_money, own_number, own_json) = (own("Money"), own("Number"), own("Json"));
+        let own_duration = own("Duration");
+        let own_secret = own("Secret");
         Parser {
             src,
             toks,
             pos: 0,
             line_off,
+            aside: vec![],
             blocks: 0,
+            noted: 0,
             explore: (None, None),
             named: None,
             named_at: None,
             uses_hub: false,
             chained: None,
+            racing: 0,
+            heads: false,
             resolve,
             str_locals,
             last_str: None,
             type_params: vec![],
             self_ty: None,
             applied: Default::default(),
+            own_money,
+            own_duration,
+            own_secret,
+            own_json,
+            own_number,
+            own_work: Default::default(),
+            own_received: Default::default(),
+            persons: vec![],
+            asked: Default::default(),
+            used_failures: Default::default(),
             queued: vec![],
             out_types: vec![],
+            inside: vec![],
             returned: 0,
+            gone: HashSet::new(),
             value_end: 0,
             str_at: 0,
             in_text: false,
+            deep: Default::default(),
+            tall: Default::default(),
+            in_blocks: Default::default(),
+            nap_unit: None,
+            arrow: None,
+            whole: None,
         }
+    }
+
+    /// Reads what is `levels` further in, if there is room for it.
+    fn inside<T>(
+        &mut self,
+        levels: usize,
+        too_deep: &str,
+        read: impl FnOnce(&mut Self) -> PResult<T>,
+    ) -> PResult<T> {
+        let (deep, tall) = (self.deep.get(), self.tall.replace(0));
+        if deep + levels > DEEPEST {
+            return self.too_deep(too_deep);
+        }
+        self.deep.set(deep + levels);
+        let read = read(self);
+        self.deep.set(deep);
+        self.tall.set(tall.max(self.tall.get() + levels));
+        read
+    }
+
+    /// What was read is now under one level more: `a + b + c` is as deep as
+    /// it has `+`.
+    fn under(&self) -> PResult<()> {
+        self.tall.set(self.tall.get() + 1);
+        if self.deep.get() + self.tall.get() > DEEPEST {
+            return self.too_deep(VALUE_TOO_DEEP);
+        }
+        Ok(())
+    }
+
+    /// What is too deep is said of what takes the room: a short condition
+    /// may be the last thing a hundred blocks have none for.
+    fn too_deep<T>(&self, what: &str) -> PResult<T> {
+        let blocks = self.in_blocks.get() * 2 > DEEPEST;
+        self.stop(if blocks { STEP_TOO_DEEP } else { what })
+    }
+
+    /// The right side of an operator, whose left side and sign were read.
+    fn right(&mut self, read: fn(&mut Self) -> PResult<Expr>) -> PResult<Box<Expr>> {
+        let (left, sign) = (self.tall.replace(0), self.pos - 1);
+        let right = read(self)?;
+        self.tall.set(left.max(self.tall.get()));
+        if self.deep.get() + self.tall.get() >= DEEPEST {
+            self.pos = sign;
+        }
+        self.under()?;
+        Ok(Box::new(right))
+    }
+
+    /// The tokens of the file, all of them.
+    fn all_tokens(&self) -> &[Token] {
+        self.whole.as_ref().map_or(&self.toks, |w| w)
     }
     fn peek(&self) -> &Tok {
         &self.toks[self.pos].tok
@@ -939,22 +1282,25 @@ impl<'s> Parser<'s> {
     /// quotes as JSON writes it (`{ "for": "applicants" }`), which is then
     /// followed by its value.
     fn field_name(&mut self) -> PResult<String> {
-        if let (Tok::Str(name), Tok::Sym(":")) = (self.peek().clone(), self.peek_n(1).clone()) {
-            let line = self.line();
-            let ok = name
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_alphabetic() || c == '_')
-                && name.chars().all(|c| c.is_alphanumeric() || c == '_');
-            if !ok {
-                return Err(format!(
-                    "line {line}: `\"{name}\"`: a field's name is letters, digits and `_`, the first a letter"
-                ));
-            }
-            self.bump();
-            return Ok(name);
+        match (self.peek(), self.peek_n(1)) {
+            (Tok::Str(_), Tok::Sym(":")) => self.quoted_name(),
+            _ => self.ident(),
         }
-        self.ident()
+    }
+
+    /// `"first-name"`: a field whose name is no name of the language's.
+    fn quoted_name(&mut self) -> PResult<String> {
+        let line = self.line();
+        let name = self.label()?;
+        if name.is_empty() {
+            return Err(format!("line {line}: a field's name is not empty"));
+        }
+        if !crate::names::may_be_quoted(&name) {
+            return Err(format!(
+                "line {line}: `\"{name}\"`: a name that begins so is the engine's own. A `Json` holds a field of any name, `x.at(\"{name}\")`"
+            ));
+        }
+        Ok(name)
     }
 
     /// A name a program gives to something of its own (a value, an input,
@@ -963,8 +1309,11 @@ impl<'s> Parser<'s> {
         let line = self.line();
         let name = self.ident()?;
         let declared = what == "a workflow" || what == "an agent";
+        // `delegate(task: Text)`: a caller's own word for what it asks. No
+        // value is read where a step called so begins, nor the reverse.
+        let of_a_value = !declared && crate::names::A_VALUE_TOO.contains(&name.as_str());
         if crate::names::NOT_A_NAME.contains(&name.as_str())
-            || (!declared && crate::names::NOT_A_VALUE.contains(&name.as_str()))
+            || (!declared && !of_a_value && crate::names::NOT_A_VALUE.contains(&name.as_str()))
         {
             return Err(format!(
                 "line {line}: `{name}` is a reserved word of the language, and cannot name {what}: give it another name (`{name}_value`, `my_{name}`)"
@@ -982,11 +1331,33 @@ impl<'s> Parser<'s> {
                 && s.len() <= 64
                 && s.chars()
                     .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+            // Which setting it is: the word before the `:`.
+            let word = match self
+                .pos
+                .checked_sub(2)
+                .map(|i| (&self.toks[i].tok, &self.toks[i + 1].tok))
+            {
+                Some((Tok::Ident(w), Tok::Sym(":"))) => w.clone(),
+                _ => "key".to_string(),
+            };
+            let line = self.line();
+            if ["client", "user", "audience", "scope"].contains(&word.as_str()) {
+                let shown = if named {
+                    s
+                } else {
+                    format!("MY_{}", word.to_ascii_uppercase())
+                };
+                return Err(format!(
+                    "line {line}: `{word}:` names the environment variable that holds it, written without quotes (`{word}: {shown}`): it is another one wherever the program is installed, and is no part of it"
+                ));
+            }
             let shown = if named { s } else { "MY_API_KEY".to_string() };
             return Err(format!(
-                "line {}: `key:` names the environment variable that holds the key, written without quotes (`key: {shown}`); the key itself is never written in a program",
-                self.line()
+                "line {line}: `{word}:` names the environment variable that holds the key, written without quotes (`{word}: {shown}`); the key itself is never written in a program"
             ));
+        }
+        if self.is_kw("per") && self.is_kw_at(1, "run") {
+            return self.stop("`per run` is for the key of an `api`, or of the `tools` of an MCP server or a remote agent, and for the sign-in of one: here the key is the program's own, the variable that holds it (`key: MY_API_KEY`)");
         }
         self.ident()
     }
@@ -1013,6 +1384,10 @@ impl<'s> Parser<'s> {
     /// A system prompt: written here, or the name of an imported text.
     fn system_text(&mut self, line: usize) -> PResult<Vec<Part>> {
         if matches!(self.peek(), Tok::Ident(_)) {
+            // `system: voice(who)`: an imported text with inputs.
+            if matches!(self.peek_n(1), Tok::Sym("(")) {
+                return Ok(vec![Part::Expr(self.expr()?)]);
+            }
             return Ok(vec![Part::Expr(Expr::Var(self.ident()?))]);
         }
         let s = self.raw_string()?;
@@ -1022,16 +1397,31 @@ impl<'s> Parser<'s> {
     /// A label is a name shown to people, the same on every run.
     fn label(&mut self) -> PResult<String> {
         let line = self.line();
+        // `label: question`: a value where a text is wanted.
+        if matches!(self.peek(), Tok::Ident(_)) {
+            return self.stop("a label is plain text between quotes, the same in every run: what differs goes in `show:` (`ask owner -> ok: Bool { label: \"Do we go on?\"  show: question }`)");
+        }
         let raw = self.raw_string()?;
         if raw.contains('{') {
             return Err(format!(
-                "line {line}: a label is plain text: it cannot hold `{{...}}` (put values in `goal` or `show`)"
+                "line {line}: a label is plain text, the same in every run: it cannot hold `{{...}}`. What differs goes in `show:` (or in the `goal` of a task)"
             ));
         }
         Ok(plain(&raw))
     }
     fn string(&mut self) -> PResult<String> {
         self.raw_string().map(|s| plain(&s))
+    }
+    /// A document of the program: its file, its address, or the NAME of a
+    /// variable that holds the address (`"{NAME}"`).
+    fn document(&mut self) -> PResult<String> {
+        match self.peek().clone() {
+            Tok::Ident(v) if crate::ast::is_variable(&v) => {
+                self.bump();
+                Ok(format!("{{{v}}}"))
+            }
+            _ => self.string(),
+        }
     }
     fn int(&mut self) -> PResult<i64> {
         match self.peek().clone() {
@@ -1131,13 +1521,40 @@ impl<'s> Parser<'s> {
 
     /// `require cents <= 50000 else "a refund is at most 500.00"`, in a
     /// tool's contract.
-    fn guard(&mut self) -> PResult<Guard> {
+    fn guard(&mut self, when: &str, such: &str) -> PResult<Guard> {
         let line = self.line();
         self.expect_kw("require")?;
+        if self.is_kw("no") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            if !self.is_kw_at(1, "other")
+                || !matches!(self.peek_n(2), Tok::Ident(w) if matches!(w.as_str(), "field" | "fields"))
+            {
+                return self.stop("`require no other field` says that a value has the fields of its type and none beside; anything else after `require` is a condition over the fields");
+            }
+            if when == "a call" {
+                return self.stop("`require no other field` is said of a type: a call has the inputs its tool says, and is refused with any other");
+            }
+            for _ in 0..3 {
+                self.bump();
+            }
+            let says = match self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_)) {
+                true => {
+                    self.bump();
+                    plain(&self.raw_string()?)
+                }
+                false => "it has no field beside those of its type".to_string(),
+            };
+            return Ok(Guard {
+                rule: String::new(),
+                src: Guard::NO_OTHER.into(),
+                says,
+                expr: None,
+                line,
+            });
+        }
         let (expr, src) = self.expr_src()?;
         if !(self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_))) {
             return Err(format!(
-                "line {line}: a `require` says what it means when a call does not meet it: `require {src} else \"a refund is at most 500.00\"`"
+                "line {line}: a `require` says what it means when {when} does not meet it: `require {src} else \"{such}\"`"
             ));
         }
         self.bump();
@@ -1151,15 +1568,81 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// `18.50 EUR`, `1500 JPY`: a number and the code of a currency on one
+    /// line, that is not the head of an arm (`USD => 2  EUR => 3`).
+    fn money_ahead(&self) -> bool {
+        let (n, c) = (&self.toks[self.pos], self.toks.get(self.pos + 1));
+        matches!(n.tok, Tok::Int(_) | Tok::Dec(_))
+            && c.is_some_and(|c| {
+                c.line == n.line
+                    && matches!(&c.tok, Tok::Ident(w) if crate::money::decimals(w).is_some())
+            })
+            && (self.arrow == Some(self.pos + 2) || !arm_follows(&self.toks, self.pos + 2))
+            && !matches!(self.peek_n(2), Tok::Sym("(" | "::" | ":"))
+    }
+
+    /// The amount `money_ahead` saw.
+    fn money(&mut self) -> PResult<crate::money::Money> {
+        let line = self.line();
+        let n = match self.bump() {
+            Tok::Dec(d) => d,
+            Tok::Int(n) => n.to_string(),
+            _ => String::new(),
+        };
+        let currency = self.ident()?;
+        crate::money::Money::parse(&format!("{n} {currency}"))
+            .map_err(|why| format!("line {line}: {why}"))
+    }
+
+    /// The most of a `limit total`: a whole number, or an amount of money,
+    /// in the smallest unit of its currency.
+    fn most(&mut self) -> PResult<(i64, Option<String>)> {
+        if self.money_ahead() {
+            let m = self.money()?;
+            return Ok((m.minor, Some(m.currency)));
+        }
+        Ok((self.int()?, None))
+    }
+
     /// `shop.refund.cents`: the tool and the input a total is kept of.
-    fn total(path: &str, most: i64, line: usize) -> PResult<Policy> {
+    fn total(path: &str, most: i64, money: Option<String>, line: usize) -> PResult<Policy> {
         match path.rsplit_once('.') {
             Some((tool, input)) if tool.contains('.') && !tool.ends_with('*') => {
-                Ok(Policy::LimitTotal(tool.into(), input.into(), most, line))
+                Ok(Policy::LimitTotal(
+                    tool.into(),
+                    input.into(),
+                    most,
+                    line,
+                    money,
+                ))
             }
             _ => Err(format!(
                 "line {line}: a total is kept of one input of one tool: `limit total shop.refund.cents to 100000`"
             )),
+        }
+    }
+
+    /// Each `require` of what has these fields, made a rule of the file.
+    fn rules_of(
+        own: &str,
+        fields: &[(String, Type)],
+        guards: &mut [Guard],
+        rules: &mut Vec<RuleDecl>,
+    ) {
+        if guards.is_empty() {
+            return;
+        }
+        let params = params_of(fields);
+        for (i, g) in guards.iter_mut().enumerate() {
+            let Some(body) = g.expr.take() else { continue };
+            g.rule = format!("{own}_require_{}", i + 1);
+            rules.push(RuleDecl {
+                name: g.rule.clone(),
+                params: params.clone(),
+                body,
+                src: g.src.clone(),
+                line: g.line,
+            });
         }
     }
 
@@ -1168,26 +1651,18 @@ impl<'s> Parser<'s> {
     fn guard_rules(e: &mut Endpoint, rules: &mut Vec<RuleDecl>) {
         let set = e.name.clone();
         for t in e.apis.iter_mut().chain(e.contracts.iter_mut()) {
-            let params: Vec<Param> = t
-                .inputs
-                .iter()
-                .map(|(n, ty)| Param {
-                    name: n.clone(),
-                    ty: ty.clone(),
-                    default: None,
-                    untrusted: false,
-                    labels: Default::default(),
-                })
-                .collect();
-            for (i, g) in t.guards.iter_mut().enumerate() {
-                let Some(body) = g.expr.take() else { continue };
-                g.rule = format!("{set}_{}_require_{}", t.name, i + 1);
+            let own = format!("{set}_{}", t.name);
+            Self::rules_of(&own, &t.inputs, &mut t.guards, rules);
+            let params = params_of(&t.inputs);
+            for (i, m) in t.made.iter_mut().enumerate() {
+                let Some(body) = m.expr.take() else { continue };
+                m.rule = format!("{own}_sends_{}", i + 1);
                 rules.push(RuleDecl {
-                    name: g.rule.clone(),
+                    name: m.rule.clone(),
                     params: params.clone(),
                     body,
-                    src: g.src.clone(),
-                    line: g.line,
+                    src: m.src.clone(),
+                    line: m.line,
                 });
             }
         }
@@ -1222,6 +1697,21 @@ impl<'s> Parser<'s> {
                 "line {line}: a level is `auto`, `notify`, `ask <role>` or `never`"
             )),
         }
+    }
+
+    /// `even untrusted`, at the end of a line of a rule that lets calls go
+    /// without a person.
+    fn even_untrusted(&mut self, after: &str) -> PResult<bool> {
+        let line = self.line();
+        if !self.eat_kw("even") {
+            return Ok(false);
+        }
+        if !self.eat_kw("untrusted") {
+            return Err(format!(
+                "line {line}: `even` is followed by `untrusted`: `{after} even untrusted`"
+            ));
+        }
+        Ok(true)
     }
 
     /// The tools a rule or one of its lines speaks of: `shop.refund`,
@@ -1301,7 +1791,7 @@ impl<'s> Parser<'s> {
             let bound = matches!(self.peek(), Tok::Ident(_))
                 && matches!(self.peek_n(1), Tok::Ident(w) if w == "may");
             if bound {
-                // `owner may change it up to auto [for ...] [when ...] [even untrusted]`
+                // `owner may change it up to auto [in one run] [for ...] [when ...] [even untrusted]`
                 let role = self.ident()?;
                 self.expect_kw("may")?;
                 self.expect_kw("change")?;
@@ -1309,6 +1799,13 @@ impl<'s> Parser<'s> {
                 self.expect_kw("up")?;
                 self.expect_kw("to")?;
                 let up_to = self.level()?;
+                let one_run = self.eat_kw("in");
+                if one_run && !(self.eat_kw("one") && self.eat_kw("run")) {
+                    return Err(format!(
+                        "line {l}: `in` is followed by `one run`: `{role} may change it up to {} in one run`",
+                        up_to.word()
+                    ));
+                }
                 let tools = if self.eat_kw("for") {
                     self.tool_list()?
                 } else {
@@ -1319,22 +1816,14 @@ impl<'s> Parser<'s> {
                 } else {
                     None
                 };
-                let untrusted = if self.eat_kw("even") {
-                    if !self.eat_kw("untrusted") {
-                        return Err(format!(
-                            "line {l}: `even` is followed by `untrusted`: `owner may change it up to auto even untrusted`"
-                        ));
-                    }
-                    true
-                } else {
-                    false
-                };
+                let untrusted = self.even_untrusted("owner may change it up to auto")?;
                 r.bounds.push(RuleBound {
                     role,
                     up_to,
                     when,
                     tools,
                     untrusted,
+                    one_run,
                     line: l,
                 });
             } else {
@@ -1372,8 +1861,10 @@ impl<'s> Parser<'s> {
                     backup: None,
                     timeout: None,
                     skip: None,
+                    refused: None,
                     queued: false,
                     as_asked: false,
+                    untrusted: self.even_untrusted("auto otherwise")?,
                     line: l,
                 };
                 // `, else admin after 4h, timeout 20h skip "why"`: as on an
@@ -1417,6 +1908,8 @@ impl<'s> Parser<'s> {
                         } else {
                             let _ = self.eat_kw("fail");
                         }
+                    } else if self.is_kw("refused") && arm.refused.is_none() {
+                        arm.refused = self.refused_skip(l)?;
                     } else if self.is_kw("queued") && !arm.queued {
                         // `queued`: the question is not awaited; a run of
                         // its own asks it and makes the call on a yes.
@@ -1428,11 +1921,15 @@ impl<'s> Parser<'s> {
                         break;
                     }
                 }
-                if (arm.backup.is_some() || arm.timeout.is_some() || arm.queued)
+                Self::queued_or_refused(l, arm.queued, &arm.refused)?;
+                if (arm.backup.is_some()
+                    || arm.timeout.is_some()
+                    || arm.queued
+                    || arm.refused.is_some())
                     && !matches!(arm.level, Level::Ask(_))
                 {
                     return Err(format!(
-                        "line {l}: rule `{}`: `else ... after`, `timeout` and `queued` are for the question an `ask` arm puts, and this arm is `{}`",
+                        "line {l}: rule `{}`: `else ... after`, `timeout`, `refused skip` and `queued` are for the question an `ask` arm puts, and this arm is `{}`",
                         r.name,
                         arm.level.word()
                     ));
@@ -1451,6 +1948,270 @@ impl<'s> Parser<'s> {
         Ok(r)
     }
 
+    /// Where each thing stands that the program only says of itself: its
+    /// line, its first word, and how many times the line had that word before.
+    /// (An offset would not do: what is read here is the file with what it
+    /// takes from others written in.)
+    fn places_aside(&self) -> Vec<(usize, String, usize)> {
+        let mut out = vec![];
+        for r in &self.aside {
+            let first = &self.toks[r.start];
+            let word = match &first.tok {
+                Tok::Ident(word) => word.clone(),
+                // The braces of a step that hold nothing else.
+                Tok::Sym("{") => "{".to_string(),
+                _ => continue,
+            };
+            let before = (self.toks[..r.start].iter().rev())
+                .take_while(|t| t.line == first.line)
+                .filter(|t| t.tok == first.tok)
+                .count();
+            out.push((first.line, word, before));
+        }
+        out
+    }
+
+    /// `version: "1.4.0"`, `tags: ["orders", "eu"]` or `metadata: { team:
+    /// "payments", desk: 12 }`, where one of them stands here.
+    fn marks(&mut self, m: &mut Marks) -> PResult<bool> {
+        let at = self.pos;
+        let read = self.mark(m)?;
+        if read {
+            self.aside.push(at..self.pos);
+        }
+        Ok(read)
+    }
+
+    fn mark(&mut self, m: &mut Marks) -> PResult<bool> {
+        let line = self.line();
+        let twice = |what: &str| Err(format!("line {line}: `{what}:` is said twice"));
+        if self.is_kw("version") && matches!(self.peek_n(1), Tok::Sym(":")) {
+            self.bump();
+            self.bump();
+            let v = self.label()?;
+            if m.version.is_some() {
+                return twice("version");
+            }
+            if !crate::marks::is_version(&v) {
+                return Err(format!(
+                    "line {line}: `version: \"{v}\"`: a version is three numbers, \"1.4.0\", and may go on after a `-`: \"2.0.0-beta.1\""
+                ));
+            }
+            m.version = Some(v);
+        } else if self.is_kw("tags")
+            && matches!(self.peek_n(1), Tok::Sym(":"))
+            && matches!(self.peek_n(2), Tok::Sym("{"))
+        {
+            self.bump();
+            self.bump();
+            if !m.tags.is_empty() {
+                return twice("tags");
+            }
+            for (key, value) in self.facts("tags")? {
+                let value = match value {
+                    Value::String(s) => s,
+                    v @ (Value::Bool(_) | Value::Number(_)) => v.to_string(),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `tags: {{ {key}: ... }}`: what a run is found by is a word, a number, `true` or `false`; what holds more is `metadata`"
+                        ))
+                    }
+                };
+                if key.contains('=') || value.trim().is_empty() {
+                    return Err(format!(
+                        "line {line}: `tags: {{ {key}: ... }}`: a key without `=` in it, and a value: `tags: {{ region: \"eu\" }}`, found by `--tag region=eu`"
+                    ));
+                }
+                m.tags.push(format!("{key}={value}"));
+            }
+        } else if self.is_kw("tags")
+            && matches!(self.peek_n(1), Tok::Sym(":"))
+            && matches!(self.peek_n(2), Tok::Sym("["))
+        {
+            self.bump();
+            self.bump();
+            self.bump();
+            if !m.tags.is_empty() {
+                return twice("tags");
+            }
+            while !self.eat_sym("]") {
+                let t = self.label()?;
+                if t.trim().is_empty() || m.tags.contains(&t) {
+                    return Err(format!(
+                        "line {line}: `tags`: each a word or a few, said once: `tags: [\"orders\", \"eu\"]`"
+                    ));
+                }
+                m.tags.push(t);
+                if !self.eat_sym(",") {
+                    self.expect_sym("]")?;
+                    break;
+                }
+            }
+        } else if self.is_kw("metadata")
+            && matches!(self.peek_n(1), Tok::Sym(":"))
+            && matches!(self.peek_n(2), Tok::Sym("{"))
+        {
+            self.bump();
+            self.bump();
+            if !m.metadata.is_empty() {
+                return twice("metadata");
+            }
+            m.metadata = self.facts("metadata")?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// `{ team: "payments", contacts: ["ana"], price: { eur: 1.5 } }`: what
+    /// `what` keeps, written out whole.
+    fn facts(&mut self, what: &str) -> PResult<Vec<(String, Value)>> {
+        match self.fact(what, "", 0)? {
+            Value::Object(all) => Ok(all.into_iter().collect()),
+            _ => self.err(&format!("`{what}` is a map of names and values")),
+        }
+    }
+
+    /// One value of them, at `at` (`price.eur`).
+    fn fact(&mut self, what: &str, at: &str, deep: usize) -> PResult<Value> {
+        let line = self.line();
+        if deep > 16 {
+            return Err(format!(
+                "line {line}: `{what}` goes more than 16 levels deep"
+            ));
+        }
+        if self.eat_sym("{") {
+            let mut all = serde_json::Map::new();
+            while !self.eat_sym("}") {
+                let line = self.line();
+                let key = match self.peek().clone() {
+                    Tok::Str(_) => self.label()?,
+                    _ => self.ident()?,
+                };
+                self.expect_sym(":")?;
+                let at = match at.is_empty() {
+                    true => key.clone(),
+                    false => format!("{at}.{key}"),
+                };
+                let value = self.fact(what, &at, deep + 1)?;
+                if all.insert(key, value).is_some() {
+                    return Err(format!("line {line}: `{what}` says `{at}` twice"));
+                }
+                self.eat_sym(",");
+            }
+            return Ok(Value::Object(all));
+        }
+        if self.eat_sym("[") {
+            let mut all = vec![];
+            while !self.eat_sym("]") {
+                all.push(self.fact(what, at, deep + 1)?);
+                if !self.eat_sym(",") {
+                    self.expect_sym("]")?;
+                    break;
+                }
+            }
+            return Ok(Value::Array(all));
+        }
+        let minus = self.eat_sym("-");
+        let value = match self.peek().clone() {
+            Tok::Str(_) if !minus => return Ok(Value::String(self.label()?)),
+            Tok::Int(n) => Some(Value::from(if minus { -n } else { n })),
+            Tok::Dec(n) => {
+                let n = if minus { format!("-{n}") } else { n };
+                serde_json::from_str(&n).ok()
+            }
+            Tok::Ident(w) if !minus => match w.as_str() {
+                "true" | "false" => Some(Value::Bool(w == "true")),
+                "none" => Some(Value::Null),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(value) = value else {
+            return Err(format!(
+                "line {line}: `{what}: {{ {at}: ... }}`: a text, a number, `true`, `false`, `none`, or a list (`[...]`) or a map (`{{ ... }}`) of them, written out: it is said of the program and not worked out in a run"
+            ));
+        };
+        self.bump();
+        Ok(value)
+    }
+
+    /// `metadata: { desk: "refunds" }` of a step, where it stands here: no
+    /// part of what the step does, nor of the plan.
+    fn step_facts(&mut self, into: &mut crate::ast::Facts, what: &str) -> PResult<bool> {
+        if !self.is_kw("metadata") {
+            return Ok(false);
+        }
+        let (line, mut m) = (self.line(), Marks::default());
+        if !self.marks(&mut m)? {
+            return Err(format!(
+                "line {line}: `metadata` of `{what}` is a map: `metadata: {{ desk: \"refunds\" }}`"
+            ));
+        }
+        if into.is_some() {
+            return Err(format!("line {line}: `{what}` says `metadata:` once"));
+        }
+        *into = Some(Box::new(m.facts()));
+        self.eat_sym(",");
+        Ok(true)
+    }
+
+    /// `program shop.orders { version: "1.4.0"  title: "Orders"  summary:
+    /// "..."  tags: [...]  metadata: { ... } }`
+    fn program_decl(&mut self) -> PResult<ProgramDecl> {
+        let line = self.line();
+        self.bump();
+        const NAMED: &str = "a program says its name, and between braces what it is: `program shop.late-orders { version: \"1.2\" }`. The name is words with `.` between them, without quotes, each of letters, digits, `_` and `-`";
+        let mut name = String::new();
+        loop {
+            match self.peek().clone() {
+                Tok::Ident(w) => name += &w,
+                Tok::Int(n) if name.ends_with('-') => name += &n.to_string(),
+                _ => return self.stop(NAMED),
+            }
+            self.bump();
+            match self.peek() {
+                Tok::Sym(".") => name.push('.'),
+                Tok::Sym("-") => name.push('-'),
+                Tok::Sym("{") => break,
+                _ => return self.stop(NAMED),
+            }
+            self.bump();
+        }
+        let mut p = ProgramDecl {
+            name,
+            line,
+            ..Default::default()
+        };
+        self.expect_sym("{")?;
+        while !self.eat_sym("}") {
+            if self.setting("title")? {
+                p.title = Some(self.label()?);
+            } else if self.setting("summary")? {
+                p.summary = Some(self.string()?.trim().to_string());
+            } else if self.is_kw("leash") && matches!(self.peek_n(1), Tok::Sym(":")) {
+                let (at, line) = (self.pos, self.line());
+                self.bump();
+                self.bump();
+                let v = self.label()?;
+                if p.leash.is_some() {
+                    return Err(format!("line {line}: `leash:` is said twice"));
+                }
+                if let Some(why) = crate::marks::unplayed(&v) {
+                    return Err(format!("line {line}: {why}"));
+                }
+                p.leash = Some(v);
+                self.aside.push(at..self.pos);
+            } else if !self.marks(&mut p.marks)? {
+                return self.err(
+                    "a `program` says `version:`, `title:`, `summary:`, `tags:`, `metadata:` and `leash:`, the version of Leash it is written for",
+                );
+            }
+            self.eat_sym(",");
+        }
+        Ok(p)
+    }
+
     fn setting(&mut self, key: &str) -> PResult<bool> {
         if self.is_kw(key) && matches!(self.peek_n(1), Tok::Sym(":")) {
             self.bump();
@@ -1458,6 +2219,13 @@ impl<'s> Parser<'s> {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// A setting written with no `:` after it, where these are taken.
+    fn no_colon(&self, takes: &[&str]) -> Option<String> {
+        let w = takes.iter().find(|w| self.is_kw(w))?;
+        (!matches!(self.peek_n(1), Tok::Sym(":")))
+            .then(|| format!("`{w}` is followed by `:`: `{w}: ...`"))
     }
 
     // ---- file level ----
@@ -1495,7 +2263,34 @@ impl<'s> Parser<'s> {
                 } else {
                     None
                 };
-                f.imports.push(Import { path, alias, line });
+                // `as brief(ticket: Text)`: read before this, as the `fn` it
+                // stands for (`with_texts`), but where the file has a fault
+                // that keeps it from being read. The fault is not here.
+                if alias.is_some() && self.is_sym("(") {
+                    let mut depth = 0;
+                    loop {
+                        match self.bump() {
+                            Tok::Sym("(") => depth += 1,
+                            Tok::Sym(")") => depth -= 1,
+                            Tok::Eof => break,
+                            _ => {}
+                        }
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                }
+                // `as staff: List<Staff>`: a value, and not its words.
+                let ty = match alias.is_some() && self.eat_sym(":") {
+                    true => Some(self.ty()?),
+                    false => None,
+                };
+                f.imports.push(Import {
+                    path,
+                    alias,
+                    ty,
+                    line,
+                });
             } else if self.is_kw("skill")
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Ident(w) if w == "from")
@@ -1528,6 +2323,25 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek_n(2), Tok::Sym("{"))
             {
                 f.rubrics.push(self.rubric()?);
+            } else if self.is_kw("failures")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("{"))
+            {
+                f.failures.push(self.failures()?);
+            } else if self.arounds(0) {
+                f.arounds.push(self.around()?);
+            } else if ["oauth", "basic", "digest", "aws", "oci"]
+                .iter()
+                .any(|w| self.is_kw(w))
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("{"))
+            {
+                f.sign_ins.push(self.sign_in()?);
+            } else if self.is_kw("tls")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("{"))
+            {
+                f.tls.push(self.tls()?);
             } else if (self.is_kw("moderation")
                 || self.is_kw("injection_scan")
                 || self.is_kw("web_search"))
@@ -1535,7 +2349,31 @@ impl<'s> Parser<'s> {
             {
                 f.screens.push(self.screen()?);
             } else if self.is_kw("type") {
-                f.types.push(self.type_decl()?);
+                let mut t = self.type_decl()?;
+                let own = t.name.clone();
+                match &t.held.is {
+                    Some(is) => {
+                        let it = [(Held::IT.to_string(), is.clone())];
+                        Self::rules_of(&own, &it, &mut t.guards, &mut f.rules)
+                    }
+                    None => {
+                        let mut fields = t.fields.clone();
+                        // `it`, the whole of the value: `it."first-name"`.
+                        let reads = |g: &Guard| {
+                            let mut read = vec![];
+                            if let Some(e) = &g.expr {
+                                crate::expr::reads(e, &mut vec![], &mut read);
+                            }
+                            read.iter().any(|n| n == Held::IT)
+                        };
+                        if t.guards.iter().any(reads) && !fields.iter().any(|(n, _)| n == Held::IT)
+                        {
+                            fields.push((Held::IT.into(), Type::Named(own.clone())));
+                        }
+                        Self::rules_of(&own, &fields, &mut t.guards, &mut f.rules)
+                    }
+                }
+                f.types.push(t);
             } else if self.is_kw("enum") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 f.types.push(self.enum_decl()?);
             } else if self.is_kw("fn") && matches!(self.peek_n(1), Tok::Ident(_)) {
@@ -1557,6 +2395,48 @@ impl<'s> Parser<'s> {
             } else if self.at_sandbox() {
                 // `sandbox { root: "work"  timeout: 60s }`
                 self.sandbox_decl(&mut f)?;
+            } else if self.is_kw("events")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("{"))
+            {
+                // `events shop { url: EVENTS_URL  send order_placed }`
+                let (d, hears) = self.events_out()?;
+                f.events.push(d);
+                f.webhooks.extend(hears);
+            } else if self.is_kw("webhook") && matches!(self.peek_n(1), Tok::Str(_)) {
+                // `webhook "/github" from github key GITHUB_SECRET as robot`
+                let h = self.webhook()?;
+                f.webhooks.push(h);
+            } else if self.is_kw("people") && matches!(self.peek_n(1), Tok::Sym(":")) {
+                // `people: staff`, `people: staff()`
+                let line = self.line();
+                self.bump();
+                self.bump();
+                if f.people.is_some() {
+                    return Err(format!(
+                        "line {line}: a program says once who its people are (`people: ...`)"
+                    ));
+                }
+                let from = self.ident()?;
+                let call = self.eat_sym("(");
+                if call {
+                    self.expect_sym(")")?;
+                }
+                f.people = Some(People {
+                    from,
+                    call,
+                    all: vec![],
+                    under: vec![],
+                    line,
+                });
+            } else if self.is_kw("program") {
+                let at = self.pos;
+                let p = self.program_decl()?;
+                self.aside.push(at..self.pos);
+                if f.program.is_some() {
+                    return Err(format!("line {}: a program says once what it is", p.line));
+                }
+                f.program = Some(p);
             } else if self.is_kw("zone") && matches!(self.peek_n(1), Tok::Str(_)) {
                 // `zone "Europe/Paris"`: the time zone of the run's day.
                 let line = self.line();
@@ -1586,91 +2466,36 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Sym(":"))
             {
-                // `queue fixes: Fix by store`
-                let line = self.line();
-                self.bump();
-                let name = self.ident()?;
-                self.expect_sym(":")?;
-                let ty = self.ty()?;
-                if !self.eat_kw("by") {
-                    return Err(format!(
-                        "line {line}: a queue says which field names an item: `queue {name}: Item by id`"
-                    ));
-                }
-                let by = self.ident()?;
-                // `owned by reviews`: the agent whose workflows take its
-                // items; `helped by care, social`: agents that may add to
-                // them; `at most 3 taken`; `evidence Receipt`. In any order.
-                let (mut owner, mut helpers, mut wip, mut evidence) = (None, vec![], None, None);
-                let mut tries = None;
-                loop {
-                    if self.is_kw("owned") && owner.is_none() {
-                        self.bump();
-                        if !self.eat_kw("by") {
-                            return Err(format!(
-                                "line {line}: a queue names the agent that owns it: `queue {name}: Item by id owned by reviews`"
-                            ));
-                        }
-                        owner = Some(self.ident()?);
-                    } else if self.is_kw("helped") && helpers.is_empty() {
-                        self.bump();
-                        if !self.eat_kw("by") {
-                            return Err(format!(
-                                "line {line}: a queue names the agents that help with it: `queue {name}: Item by id owned by reviews helped by care, social`"
-                            ));
-                        }
-                        helpers.push(self.ident()?);
-                        while self.eat_sym(",") {
-                            helpers.push(self.ident()?);
-                        }
-                    } else if self.is_kw("at")
-                        && (wip.is_none() || tries.is_none())
-                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "most")
-                    {
-                        self.bump();
-                        self.bump();
-                        let n = self.int()?;
-                        if n >= 1 && wip.is_none() && self.eat_kw("taken") {
-                            wip = Some(n);
-                        } else if n >= 1 && tries.is_none() && self.eat_kw("attempts") {
-                            tries = Some(n);
-                        } else {
-                            return Err(format!(
-                                "line {line}: a queue limits the work in progress and how often a run may fail on an item, each once: `queue {name}: Item by id at most 3 taken at most 5 attempts`"
-                            ));
-                        }
-                    } else if self.is_kw("evidence") && evidence.is_none() {
-                        self.bump();
-                        evidence = Some(self.ty()?);
-                    } else {
-                        break;
-                    }
-                }
-                f.queues.push(QueueDecl {
-                    name,
-                    ty,
-                    by,
-                    owner,
-                    helpers,
-                    wip,
-                    tries,
-                    evidence,
-                    line,
-                });
+                self.file_queue(&mut f)?;
             } else if self.is_kw("lock") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 // `lock account(id: Text)`, `lock deploy`, `lock gpu at most 2`
                 self.lock_decl(&mut f)?;
             } else if self.is_kw("notes")
                 && matches!(self.peek_n(1), Tok::Ident(_))
-                && matches!(self.peek_n(2), Tok::Sym("{"))
+                && (matches!(self.peek_n(2), Tok::Sym("{"))
+                    || matches!(self.peek_n(2), Tok::Ident(w) if w == "per"))
             {
                 // `notes care { last_run: Text = "" }`: notes every workflow
                 // may read and write, under a name.
                 let line = self.line();
                 self.bump();
                 let name = self.ident()?;
+                // `notes claim per run { … }`: each run has its own.
+                let per_run = self.eat_kw("per");
+                if per_run && !self.eat_kw("run") {
+                    let of = match self.peek() {
+                        Tok::Ident(w) => w.clone(),
+                        _ => "customer".into(),
+                    };
+                    return self.stop(&format!("notes are one set for the whole program (`notes {name} {{ … }}`) or one for each run (`notes {name} per run {{ … }}`). What the program keeps of each {of}, whichever run it is, is a memory: `memory {name}: <a type> by {of}`"));
+                }
                 let notes = self.note_fields()?;
-                f.shared_notes.push(SharedNotes { name, notes, line });
+                f.shared_notes.push(SharedNotes {
+                    name,
+                    notes,
+                    per_run,
+                    line,
+                });
             } else if self.is_kw("signal") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 self.file_signal(&mut f)?;
             } else if self.is_kw("team") && matches!(self.peek_n(1), Tok::Sym("{")) {
@@ -1681,6 +2506,9 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("policy") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 self.file_policy(&mut f)?;
             } else if self.is_kw("rule") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                if self.is_kw_at(2, "for") {
+                    return self.stop("a `rule ... for` a tool says what an agent may do by itself, and stands in the policy: `policy { rule refunds for desk.refund { ask owner when amount > 100.00  auto otherwise } }`. A `rule` at the top of a file is a condition with a name: `rule small(amount: Money) = amount <= 100.00`");
+                }
                 self.file_rule(&mut f)?;
             } else if self.is_kw("public") || self.is_kw("private") {
                 // `public workflow send(...)`: what comes next may be reached
@@ -1688,8 +2516,17 @@ impl<'s> Parser<'s> {
                 let public = self.is_kw("public");
                 let line = self.line();
                 self.bump();
+                // A lock is no name of a module, which `public` opens: it
+                // says of itself that the other members may hold it.
+                if self.is_kw("lock") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                    self.lock_decl(&mut f)?;
+                    if let Some(l) = f.locks.last_mut() {
+                        l.public = public;
+                    }
+                    continue;
+                }
                 let declares = matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(),
-                    "workflow" | "task" | "agent" | "type" | "enum" | "rule" | "rubric" | "fn" | "trait" | "tools" | "api" | "db" | "let" | "signal" | "handlers" | "main")
+                    "workflow" | "task" | "agent" | "type" | "enum" | "rule" | "rubric" | "failures" | "oauth" | "basic" | "digest" | "aws" | "oci" | "fn" | "trait" | "tools" | "api" | "db" | "let" | "signal" | "handlers" | "main")
                     || k.ends_with("::main"));
                 if self.is_kw("impl") {
                     return Err(format!(
@@ -1698,7 +2535,7 @@ impl<'s> Parser<'s> {
                 }
                 if !declares {
                     return Err(format!(
-                        "line {line}: `{}` goes before a declaration: `workflow`, `task`, `agent`, `type`, `enum`, `rule`, `rubric`, `fn`, `trait`, `tools`, `api`, `signal` or a model's `let`",
+                        "line {line}: `{}` goes before a declaration: `workflow`, `task`, `agent`, `type`, `enum`, `rule`, `rubric`, `fn`, `trait`, `tools`, `api`, `signal`, `lock` or a model's `let`. (`notes`, a `queue` and a `memory` are the whole program's, and need none)",
                         if public { "public" } else { "private" }
                     ));
                 }
@@ -1725,27 +2562,8 @@ impl<'s> Parser<'s> {
                 f.models.push(self.model_decl()?);
             } else if self.is_kw("agent") {
                 f.agents.push(self.agent()?);
-            } else if self.eat_kw("tools") {
-                let mut e = self.endpoint(false)?;
-                Self::guard_rules(&mut e, &mut f.rules);
-                f.tools.push(e);
-            } else if self.is_kw("api") && matches!(self.peek_n(1), Tok::Ident(_)) {
-                self.bump();
-                let mut e = self.api()?;
-                Self::guard_rules(&mut e, &mut f.rules);
-                f.tools.push(e);
-            } else if self.is_kw("db")
-                && matches!(self.peek_n(1), Tok::Ident(_))
-                && matches!(self.peek_n(2), Tok::Sym("{"))
-            {
-                self.bump();
-                let mut e = self.db()?;
-                Self::guard_rules(&mut e, &mut f.rules);
-                f.tools.push(e);
-            } else if self.eat_kw("handlers") {
-                let e = self.endpoint(true)?;
-                f.handlers.extend(e.names.iter().cloned());
-                f.handler_sets.push(e);
+            } else if self.at_tools() {
+                self.file_tools(&mut f)?;
             } else if self.is_kw("test") {
                 f.tests.push(self.test()?);
             } else if self.is_kw("eval")
@@ -1753,6 +2571,11 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek_n(2), Tok::Str(_))
             {
                 f.live_evals.push(self.live_eval()?);
+            } else if self.is_kw("trial")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("{"))
+            {
+                f.trials.push(self.trial_decl()?);
             } else if self.is_kw("eval") && matches!(self.peek_n(1), Tok::Str(_)) {
                 f.evals.push(self.eval_decl()?);
             } else if self.is_kw("eval") && matches!(self.peek_n(1), Tok::Ident(_)) {
@@ -1762,23 +2585,171 @@ impl<'s> Parser<'s> {
             }
         }
         if self.uses_hub && !f.tools.iter().any(|e| e.hub) {
-            f.tools.push(Endpoint {
-                name: "huggingface".into(),
-                names: vec!["download".into()],
-                hub: true,
-                contracts: vec![ApiTool {
-                    name: "download".into(),
-                    describe: "Download a model file from the Hugging Face hub, once, and answer its path on this machine.".into(),
-                    inputs: vec![("repo".into(), Type::Text), ("file".into(), Type::Text)],
-                    has_input: true,
-                    output: Some(Type::Text),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            });
+            f.tools.push(hub_tool());
         }
         f.applied = std::mem::take(&mut self.applied);
+        f.asked = self.asked.take();
+        f.used_failures = std::mem::take(&mut self.used_failures);
+        f.aside = self.places_aside();
         Ok(f)
+    }
+
+    /// A branch of `file`, out of line: inlined, every branch shared one
+    /// frame, large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn file_queue(&mut self, f: &mut File) -> PResult<()> {
+        // `queue fixes: Fix by store`
+        let line = self.line();
+        self.bump();
+        let name = self.ident()?;
+        self.expect_sym(":")?;
+        let ty = self.ty()?;
+        if !self.eat_kw("by") {
+            return Err(format!(
+                "line {line}: a queue says which field names an item: `queue {name}: Item by id`"
+            ));
+        }
+        let by = self.ident()?;
+        // `owned by reviews`: the agent whose workflows take its
+        // items; `helped by care, social`: agents that may add to
+        // them; `at most 3 taken`; `evidence Receipt`. In any order.
+        let (mut owner, mut helpers, mut wip, mut evidence) = (None, vec![], None, None);
+        let (mut tries, mut people, mut seen) = (None, vec![], vec![]);
+        let (mut at_once, mut release, mut expires) = (false, None, None);
+        loop {
+            if self.is_kw("owned") && owner.is_none() {
+                self.bump();
+                if !self.eat_kw("by") {
+                    return Err(format!(
+                        "line {line}: a queue names the agent that owns it: `queue {name}: Item by id owned by reviews`"
+                    ));
+                }
+                owner = Some(self.ident()?);
+            } else if self.is_kw("helped") && helpers.is_empty() {
+                self.bump();
+                if !self.eat_kw("by") {
+                    return Err(format!(
+                        "line {line}: a queue names the agents that help with it: `queue {name}: Item by id owned by reviews helped by care, social`"
+                    ));
+                }
+                helpers.push(self.ident()?);
+                while self.eat_sym(",") {
+                    helpers.push(self.ident()?);
+                }
+            } else if self.is_kw("at")
+                && (wip.is_none() || tries.is_none())
+                && matches!(self.peek_n(1), Tok::Ident(w) if w == "most")
+            {
+                self.bump();
+                self.bump();
+                let n = self.int()?;
+                if n >= 1 && wip.is_none() && self.eat_kw("taken") {
+                    wip = Some(n);
+                } else if n >= 1 && tries.is_none() && self.eat_kw("attempts") {
+                    tries = Some(n);
+                } else {
+                    return Err(format!(
+                        "line {line}: a queue limits the work in progress and how often a run may fail on an item, each once: `queue {name}: Item by id at most 3 taken at most 5 attempts`"
+                    ));
+                }
+            } else if self.is_kw("evidence") && evidence.is_none() {
+                self.bump();
+                evidence = Some(self.ty()?);
+            } else if people.is_empty() && self.eat_kw("for") {
+                people.push(self.ident()?);
+                while self.eat_sym(",") {
+                    people.push(self.ident()?);
+                }
+            } else if seen.is_empty() && self.eat_kw("seen") {
+                self.expect_kw("by")?;
+                seen.push(self.ident()?);
+                while self.eat_sym(",") {
+                    seen.push(self.ident()?);
+                }
+            } else if !at_once && self.is_kw("begin") {
+                self.begin_at_once()?;
+                at_once = true;
+            } else if release.is_none() && self.is_kw("release") {
+                release = Some(self.lapse()?);
+            } else if expires.is_none() && self.eat_kw("expires") {
+                let long = match (self.eat_kw("in"), self.peek().clone()) {
+                    (true, Tok::Dur(d)) if crate::expr::duration_ms(&d).is_some_and(|ms| ms > 0) => d,
+                    _ => {
+                        return self.stop(&format!(
+                            "how long an item is for anybody, from when it is carried: `queue {name}: Item by id expires in 30m`"
+                        ))
+                    }
+                };
+                self.bump();
+                let to = match self.eat_kw("to") {
+                    true => Some(self.ident()?),
+                    false => None,
+                };
+                expires = Some((long, to));
+            } else {
+                break;
+            }
+        }
+        if at_once && people.is_empty() {
+            return Err(format!(
+                "line {line}: `begin at once` is said of work that people take: `queue {name}: ... for clerk begin at once`; what a run takes it is at already"
+            ));
+        }
+        if release.is_some() && people.is_empty() {
+            return Err(format!(
+                "line {line}: `release after` is said of work that people take: `queue {name}: ... for clerk release after 2h`; what a run takes it lets go of when it ends"
+            ));
+        }
+        f.queues.push(QueueDecl {
+            name,
+            ty,
+            by,
+            owner,
+            helpers,
+            wip,
+            tries,
+            evidence,
+            people,
+            seen,
+            at_once,
+            release,
+            expires,
+            line,
+        });
+        Ok(())
+    }
+
+    /// Whether `tools`, `api`, `db` or `handlers` begins here.
+    fn at_tools(&self) -> bool {
+        self.is_kw("tools")
+            || self.is_kw("handlers")
+            || (self.is_kw("api") && matches!(self.peek_n(1), Tok::Ident(_)))
+            || (self.is_kw("db")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("{")))
+    }
+
+    /// A branch of `file`, out of line: inlined, every branch shared one
+    /// frame, large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn file_tools(&mut self, f: &mut File) -> PResult<()> {
+        if self.eat_kw("handlers") {
+            let e = self.endpoint(true)?;
+            f.handlers.extend(e.names.iter().cloned());
+            f.handler_sets.push(e);
+            return Ok(());
+        }
+        let mut e = if self.eat_kw("tools") {
+            self.endpoint(false)?
+        } else if self.eat_kw("api") {
+            self.api()?
+        } else {
+            self.bump();
+            self.db()?
+        };
+        Self::guard_rules(&mut e, &mut f.rules);
+        f.tools.push(e);
+        Ok(())
     }
 
     /// A branch of `file`, out of line: inlined, every branch shared one
@@ -1788,7 +2759,7 @@ impl<'s> Parser<'s> {
         let what = self.ident()?;
         match what.as_str() {
             "roles" => f.roles.extend(self.ident_block()?),
-            "context" => f.context.extend(self.ident_block()?),
+            "context" => self.context_block(f)?,
             // The engine's own tools. Asked for in several places,
             // they are one set.
             "tools" => {
@@ -1850,13 +2821,89 @@ impl<'s> Parser<'s> {
         } else {
             None
         };
+        let brings = match self.eat_sym("{") {
+            true => Some(self.package_brings(&name)?),
+            false => None,
+        };
         f.packages.push(PackageDecl {
             name,
             source,
             at,
+            brings,
             line,
         });
         Ok(())
+    }
+
+    /// `{ tools: [store, crm(search as crm_search)]  agents: [care]  hosts:
+    /// ["petstore.example"]  env: [STORE_KEY]  programs: ["npx"] }`.
+    fn package_brings(&mut self, name: &str) -> PResult<Brings> {
+        let mut b = Brings::default();
+        let mut said: Vec<String> = vec![];
+        while !self.is_sym("}") {
+            let line = self.line();
+            let key = self.ident()?;
+            if said.contains(&key) {
+                return Err(format!(
+                    "line {line}: `package {name}` says `{key}` twice: write them in one list"
+                ));
+            }
+            const SAYS: [&str; 6] = ["tools", "agents", "hosts", "env", "programs", "folders"];
+            if !SAYS.contains(&key.as_str()) {
+                return Err(format!(
+                    "line {line}: between its braces a package has `tools` and `agents`, those of its own that it brings, and `hosts`, `env`, `programs` and `folders`, what they may reach; not `{key}`{}",
+                    crate::check::near(&key, SAYS.into_iter())
+                ));
+            }
+            self.expect_sym(":")?;
+            self.expect_sym("[")?;
+            while !self.is_sym("]") {
+                let line = self.line();
+                match key.as_str() {
+                    "tools" => {
+                        let set = self.ident()?;
+                        let mut other = vec![];
+                        if self.eat_sym("(") {
+                            while !self.is_sym(")") {
+                                let its = self.ident()?;
+                                self.expect_kw("as")?;
+                                other.push((its, self.ident()?));
+                                self.eat_sym(",");
+                            }
+                            self.expect_sym(")")?;
+                        }
+                        b.tools.push((set, other, line));
+                    }
+                    "agents" => b.agents.push((self.ident()?, line)),
+                    "env" => {
+                        let var = self.ident()?;
+                        b.env.push(var);
+                    }
+                    _ => {
+                        let one = match self.peek() {
+                            Tok::Ident(_) if key == "programs" => self.ident()?,
+                            _ => plain(&self.raw_string()?),
+                        };
+                        if key == "hosts" {
+                            if let Some(why) = crate::egress::pattern_problem(&one) {
+                                return Err(format!("line {line}: `hosts`: {why}"));
+                            }
+                            b.hosts.push(one);
+                        } else if key == "folders" {
+                            b.folders.push(one);
+                        } else {
+                            b.programs.push(one);
+                        }
+                    }
+                }
+                self.eat_sym(",");
+            }
+            self.expect_sym("]")?;
+            self.eat_sym(",");
+            said.push(key);
+        }
+        self.expect_sym("}")?;
+        Ok(b)
     }
 
     /// A branch of `file`, out of line: inlined, every branch shared one
@@ -1878,10 +2925,25 @@ impl<'s> Parser<'s> {
         } else {
             None
         };
+        let kept = match self.is_kw("kept") && matches!(self.peek_n(1), Tok::Dur(_)) {
+            true => {
+                self.bump();
+                let kept = self.duration("how long a signal is `kept`")?;
+                let ms = crate::expr::duration_ms(&kept).unwrap_or(0);
+                if !(1_000..=crate::ast::PARKED_MS).contains(&ms) {
+                    return Err(format!(
+                        "line {line}: `signal {name}` is `kept {kept}`: for a second at least, and ten years (`3650d`) at most"
+                    ));
+                }
+                Some(kept)
+            }
+            false => None,
+        };
         f.signals.push(SignalDecl {
             name,
             ty,
             priority,
+            kept,
             line,
         });
         Ok(())
@@ -2042,14 +3104,28 @@ impl<'s> Parser<'s> {
                     }
                 };
                 let whole = amount.parse::<i64>().ok();
-                if self.eat_kw("in") {
+                // `at most 2000.00 EUR in total for bank.pay.amount`: beside
+                // `at most 2.00 USD`, which is what the models may cost.
+                if matches!(self.peek(), Tok::Ident(w) if crate::money::decimals(w).is_some())
+                    && matches!(self.peek_n(1), Tok::Ident(w) if w == "in")
+                {
+                    let currency = self.ident()?;
+                    let most = crate::money::Money::parse(&format!("{amount} {currency}"))
+                        .map_err(|why| format!("line {line}: {why}"))?;
+                    self.bump();
+                    self.expect_kw("total")?;
+                    self.expect_kw("for")?;
+                    let path = self.dotted()?;
+                    f.policy
+                        .push(Self::total(&path, most.minor, Some(currency), line)?);
+                } else if self.eat_kw("in") {
                     // `at most 100000 in total for shop.refund.cents`
                     self.expect_kw("total")?;
                     self.expect_kw("for")?;
                     let path = self.dotted()?;
                     let n =
                         whole.ok_or(format!("line {line}: a total of calls is a whole number"))?;
-                    f.policy.push(Self::total(&path, n, line)?);
+                    f.policy.push(Self::total(&path, n, None, line)?);
                 } else if self.eat_kw("calls") {
                     self.expect_kw("to")?;
                     let pattern = self.dotted()?;
@@ -2114,17 +3190,29 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("keep")
                 && matches!(self.peek_n(1), Tok::Ident(w) if w == "journals")
             {
-                // `keep journals 90d`, `keep journals for 90d`
+                // `keep journals 90d`, `keep journals for 90d`, `keep
+                // journals last 100`
                 self.bump();
                 self.bump();
-                self.eat_kw("for");
+                let last = self.eat_kw("last");
+                if !last {
+                    self.eat_kw("for");
+                }
                 match self.bump() {
+                    Tok::Int(n) if last && n >= 1 => {
+                        f.policy.push(Policy::KeepLast(n as usize, line));
+                    }
+                    _ if last => {
+                        return Err(format!(
+                            "line {line}: `keep journals last` takes how many finished runs of each workflow are kept: `keep journals last 100`"
+                        ))
+                    }
                     Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 3_600_000) => {
                         f.policy.push(Policy::KeepJournals(d, line));
                     }
                     _ => {
                         return Err(format!(
-                            "line {line}: `keep journals` takes a duration of an hour or more: `keep journals 90d`"
+                            "line {line}: `keep journals` takes a duration of an hour or more, `keep journals 90d`, or how many finished runs of each workflow, `keep journals last 100`"
                         ))
                     }
                 }
@@ -2219,9 +3307,24 @@ impl<'s> Parser<'s> {
                     && !matches!(self.peek_n(1), Tok::Ident(w) if w == "tools"))
             {
                 self.data_or_egress(f, None)?;
+            } else if (self.is_kw("deny") || self.is_kw("allow")) && self.is_kw_at(1, "tools") {
+                let w = self.written();
+                return self.stop(&format!(
+                    "`{w} tools` is said of an agent: `policy for writer {{ {w} tools {} }}`",
+                    if w == "deny" {
+                        "mail.send"
+                    } else {
+                        "[crm.find]"
+                    }
+                ));
+            } else if self.is_kw("suspend") || self.is_kw("pass") || self.is_kw("release") {
+                let w = self.written();
+                return self.stop(&format!(
+                    "`{w}` is a setting of a question (`ask clerk -> paid: Approval {{ timeout 1d then abort  suspend up to 5d }}`): what a line `approve tool_call` says of time is `timeout 1d`, and no answer by then is a no"
+                ));
             } else {
                 return Err(format!(
-                    "line {line}: a policy holds `role approves set.tool`, `at most N calls to set.tool`, `at most N turns`, `at most 2.00 USD`, `gate tool_call ... {{ require ... }}`, `only verified tools`, `keep journals 90d`, `migrate waiting runs auto`, `sign journals with KEY`, `redact emails, cards after 7d`, `mask emails before model`, `deny cards to model *`, `allow ibans to tool bank.*` and `egress allow [host]` / `egress deny private`"
+                    "line {line}: a policy holds `role approves set.tool`, `at most N calls to set.tool`, `at most N turns`, `at most 2.00 USD`, `limit tokens 250000`, `gate tool_call ... {{ require ... }}`, `only verified tools`, `keep journals 90d`, `migrate waiting runs auto`, `sign journals with KEY`, `redact emails, cards after 7d`, `mask emails before model`, `deny cards to model *`, `allow ibans to tool bank.*` and `egress allow [host]` / `egress deny private`"
                 ));
             }
             self.eat_sym(",");
@@ -2248,6 +3351,7 @@ impl<'s> Parser<'s> {
                 default: None,
                 untrusted: false,
                 labels: Default::default(),
+                doc: None,
             });
             self.eat_sym(",");
         }
@@ -2269,32 +3373,113 @@ impl<'s> Parser<'s> {
     fn params(&mut self) -> PResult<Vec<Param>> {
         let mut params = vec![];
         while !self.is_sym(")") {
-            let pname = self.binder("an input")?;
-            self.expect_sym(":")?;
-            let ty = self.ty()?;
-            let (untrusted, labels) = self.eat_marks()?;
-            let default = if self.eat_sym("=") {
-                Some(self.expr()?)
-            } else {
-                None
-            };
-            params.push(Param {
-                name: pname,
-                ty,
-                default,
-                untrusted,
-                labels,
-            });
-            self.eat_sym(",");
+            params.push(self.input()?);
         }
         self.expect_sym(")")?;
         Ok(params)
+    }
+
+    /// `max_results: Int = 5`, with its comma: an input of a tool, what it
+    /// is where a call leaves it out, and what `///` says of it.
+    fn tool_input(&mut self, t: &mut ApiTool, api: bool) -> PResult<()> {
+        let mut said = self.docs_before();
+        let name = self.ident()?;
+        self.expect_sym(":")?;
+        t.inputs.push((name.clone(), self.ty()?));
+        if self.is_kw("as") {
+            t.sent_as.push(self.sent_as(&name, &t.name, api)?);
+        }
+        if self.eat_sym("=") {
+            t.optional.push(name.clone());
+            t.defaults.push((name.clone(), self.expr()?));
+        }
+        if self.is_kw("as") && matches!(self.peek_n(1), Tok::Str(_) | Tok::Ident(_)) {
+            return self.stop(&format!(
+                "where `{name}` goes is said before what it is when nothing is given: `{name}: Text as header \"X-Lang\" = \"en\"`"
+            ));
+        }
+        self.eat_sym(",");
+        said.extend(self.doc_after());
+        if !said.is_empty() {
+            t.about.push((name, said.join(" ")));
+        }
+        Ok(())
+    }
+
+    /// `as "page[size]"`, `as query "dry_run"`, `as header "If-Match"`, `as cookie "session"`,
+    /// after the type of an input: what the service calls it, and where it
+    /// reads it.
+    fn sent_as(&mut self, input: &str, tool: &str, api: bool) -> PResult<(String, Place, String)> {
+        let line = self.line();
+        self.bump();
+        let place = match self.peek() {
+            Tok::Str(_) => Place::Own,
+            Tok::Ident(w) if w == "query" && matches!(self.peek_n(1), Tok::Str(_)) => Place::Query,
+            Tok::Ident(w) if w == "query" => Place::Queries,
+            Tok::Ident(w) if w == "header" => Place::Header,
+            Tok::Ident(w) if w == "cookie" => Place::Cookie,
+            Tok::Ident(w) if w == "headers" => Place::Headers,
+            _ => {
+                return Err(format!(
+                    "line {line}: tool `{tool}`: after `as` comes what the service calls `{input}`, in quotes: `as \"page[size]\"`, or `as query \"dry_run\"`, `as header \"If-Match\"`, `as cookie \"session\"`; of a map, `as query` or `as headers`"
+                ))
+            }
+        };
+        if place != Place::Own {
+            self.bump();
+        }
+        let name = match place {
+            Place::Queries | Place::Headers => String::new(),
+            _ => self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}"),
+        };
+        // Of an MCP server a header of its request, and of a prompt a name,
+        // which is said after its inputs: see `endpoint`.
+        if !api && !matches!(place, Place::Own | Place::Header | Place::Headers) {
+            return Err(Self::under_its_own(line, tool, input));
+        }
+        Ok((input.to_string(), place, name))
+    }
+
+    fn under_its_own(line: usize, tool: &str, input: &str) -> String {
+        format!(
+            "line {line}: tool `{tool}`: `{input}` is sent to its server under its own name, among what the tool takes: `as \"name\"`, `as query` and `as cookie` are for a tool of an `api`, whose request the program writes. A header of the call is `{input}: Text as header \"X-Name\"`"
+        )
+    }
+
+    /// `depth: Int = 1`, with its comma, and what `///` says of it: before
+    /// it, or after it on its line.
+    fn input(&mut self) -> PResult<Param> {
+        let mut said = self.docs_before();
+        let name = self.binder("an input")?;
+        self.expect_sym(":")?;
+        let ty = self.ty()?;
+        let (untrusted, labels) = self.eat_marks()?;
+        let default = if self.eat_sym("=") {
+            Some(self.expr()?)
+        } else {
+            None
+        };
+        self.eat_sym(",");
+        said.extend(self.doc_after());
+        Ok(Param {
+            name,
+            ty,
+            default,
+            untrusted,
+            labels,
+            doc: (!said.is_empty()).then(|| said.join(" ")),
+        })
     }
 
     /// `writer`, `writer(company, "warm")` or `writer(company, tone: "warm")`:
     /// an agent and what it is given, in order or by name.
     fn agent_ref(&mut self) -> PResult<AgentRef> {
         let line = self.line();
+        if matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "match" | "if"))
+            && !matches!(self.peek_n(1), Tok::Sym("(" | "."))
+        {
+            return self.stop(habits::AN_AGENT_CHOSEN);
+        }
         let name = self.ident()?;
         let (mut args, mut names, mut path) = (vec![], vec![], vec![]);
         if self.is_sym("(") {
@@ -2350,11 +3535,87 @@ impl<'s> Parser<'s> {
         Ok((args, names))
     }
 
-    /// An address: written out, or the NAME of a variable that holds it.
+    /// The address of a service, which is held to being one: the words of a
+    /// string stand as they are written here, and a name in braces would be sent
+    /// to as such. (A database's says its kind, and `db.rs` reads it.)
     fn address(&mut self, what: &str) -> PResult<(Option<String>, Option<String>)> {
+        self.address_of(what, false, false)
+    }
+
+    /// `parts`: whether a call may fill in some of it; `a_server`: it is that of
+    /// an MCP server, whose tools have no path.
+    fn address_of(
+        &mut self,
+        what: &str,
+        parts: bool,
+        a_server: bool,
+    ) -> PResult<(Option<String>, Option<String>)> {
+        let line = self.line();
+        let at = self.place(what)?;
+        if let Some(said) = &at.0 {
+            let whole = parts && crate::hosts::whole(said).is_some();
+            let is_one = said.contains("://") || said.is_empty() || whole;
+            if said.contains('{') && !parts || !is_one {
+                return Err(format!(
+                    "line {line}: {what}: `url` is an address (\"https://...\"), or the NAME of a variable that holds one: \"{said}\" is neither. {}",
+                    match (a_server, parts) {
+                        (true, true) => "What differs from one call to the next is an input of its tools, which the server asks for, or a part of the address (`\"https://{shop}.example.com/mcp\"`)",
+                        (true, false) => "It is the same for every call",
+                        _ => "It is the same for every call; what differs from one to the next stands in the path of a tool (`post \"/orders/{id}\"`)",
+                    }
+                ));
+            }
+            let scheme = said.split_once("://").map_or("", |(s, _)| s);
+            let scheme = scheme.to_ascii_lowercase();
+            if matches!(scheme.as_str(), "ws" | "wss") {
+                return Err(format!(
+                    "line {line}: {what}: \"{said}\" is a web socket, which stays open and speaks both ways: a service is asked, and answers, over https (`url: \"https://...\"`). What speaks on a socket of its own is put behind a small server, or gives its news as signals"
+                ));
+            }
+            if !matches!(scheme.as_str(), "" | "http" | "https") {
+                return Err(format!(
+                    "line {line}: {what}: \"{said}\": a service is asked over https (`url: \"https://...\"`), not `{scheme}`{}",
+                    match scheme.starts_with("grpc") {
+                        true => ". One that speaks gRPC is too: its `proto: \"orders.proto\"` says that it does",
+                        false => "",
+                    }
+                ));
+            }
+        }
+        Ok(at)
+    }
+
+    /// `hosts: ["*.partner.example"]`: where the addresses may be that come
+    /// with a call.
+    fn hosts(&mut self, what: &str, line: usize, into: &mut Vec<String>) -> PResult<()> {
+        if !into.is_empty() {
+            return Err(format!("line {line}: {what} has two `hosts`"));
+        }
+        self.expect_sym("[")?;
+        while !self.is_sym("]") {
+            into.push(self.string()?);
+            self.eat_sym(",");
+        }
+        self.expect_sym("]")?;
+        match into.is_empty() {
+            true => Err(format!("line {line}: {what}: `hosts` names the hosts its addresses may be at: `hosts: [\"*.partner.example\"]`")),
+            false => Ok(()),
+        }
+    }
+
+    /// An address: written out, or the NAME of a variable that holds it.
+    fn place(&mut self, what: &str) -> PResult<(Option<String>, Option<String>)> {
         let line = self.line();
         match self.peek().clone() {
-            Tok::Str(_) => Ok((Some(self.string()?), None)),
+            Tok::Str(_) => {
+                let said = self.string()?;
+                if let Some(what) = crate::net::key_in(&said) {
+                    return Err(format!(
+                        "line {line}: {what}, and a key is never written in a program: the whole address can be the value of a variable (`SERVICE_URL`), or the key goes beside it, by the name of the variable that holds it (`key: SERVICE_KEY`, `basic {{ user: SERVICE_USER  password: SERVICE_PASSWORD }}`)"
+                    ));
+                }
+                Ok((Some(said), None))
+            }
             Tok::Ident(var)
                 if var.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
                     && var.chars().next().is_some_and(|c| c.is_ascii_uppercase()) =>
@@ -2399,6 +3660,27 @@ impl<'s> Parser<'s> {
                 self.eat_sym(",");
                 continue;
             }
+            // Those of the agent it starts from are said too, but for one it
+            // writes itself.
+            if self.is_kw("headers") && matches!(self.peek_n(1), Tok::Sym("{" | ":")) {
+                let line = self.line();
+                self.headers(&mut a.headers)?;
+                let ours = ["a2a-version", "anthropic-version", "x-api-key"];
+                let said = |h: &&Header| ours.contains(&h.name.to_ascii_lowercase().as_str());
+                if let Some(h) = a.headers.iter().find(said) {
+                    return Err(format!(
+                        "line {line}: agent `{}`: the engine writes the header \"{}\" itself{}",
+                        a.name,
+                        h.name,
+                        match h.name.eq_ignore_ascii_case("x-api-key") {
+                            true => " (the agent's key is `key: NAME_OF_A_VARIABLE`)",
+                            false => "",
+                        }
+                    ));
+                }
+                self.eat_sym(",");
+                continue;
+            }
             if self.setting("rules")? {
                 let line = self.line();
                 for name in self.ident_list()? {
@@ -2412,6 +3694,27 @@ impl<'s> Parser<'s> {
                 }
                 self.eat_sym(",");
                 continue;
+            }
+            // `oauth: vertex`, `aws { ... }`: signed in to, in place of a key.
+            let word = match self.peek() {
+                Tok::Ident(w) => w.clone(),
+                _ => String::new(),
+            };
+            let mut door = a.door.take().unwrap_or_else(|| {
+                Box::new(Endpoint {
+                    name: format!("agent {}", a.name),
+                    line: a.line,
+                    ..Default::default()
+                })
+            });
+            if self.signs_in(&mut door)? {
+                a.door = Some(door);
+                a.set.push(word);
+                self.eat_sym(",");
+                continue;
+            }
+            if door.way_in().is_some() || door.signed_by.is_some() {
+                a.door = Some(door);
             }
             let line = self.line();
             let key = self.ident()?;
@@ -2430,9 +3733,10 @@ impl<'s> Parser<'s> {
                         a.name
                     ));
                 }
-                let (i, o, currency, cached) = self.price()?;
+                let (i, o, currency, [cached, searches]) = self.price()?;
                 a.price = Some((i, o, currency));
                 a.cached_price = cached;
+                a.search_price = searches;
                 continue;
             }
             if key == "choices" && self.is_sym("{") {
@@ -2447,14 +3751,31 @@ impl<'s> Parser<'s> {
             // when a task this agent performs is out of attempts.
             if key == "on" && self.is_kw("fail") {
                 self.bump();
-                let (kinds, acts) = self.fail_block()?;
+                let said = self.fail_block()?;
                 let (mut list, at) = a.on_fail.take().unwrap_or((vec![], line));
-                crate::failure::merge(&mut list, kinds, acts)
+                crate::failure::join(&mut list, said)
                     .map_err(|m| format!("line {line}: agent `{}` has {m}", a.name))?;
                 a.on_fail = Some((list, at));
                 continue;
             }
-            self.expect_sym(":")?;
+            // `tools += [solver]`: beside those of the agent it starts from.
+            if self.is_sym("+=") {
+                if !matches!(key.as_str(), "system" | "tools" | "knows" | "can") {
+                    return self.stop(&format!(
+                        "`+=` adds to what the agent it starts from says, for `system`, `tools`, `knows` and `can` (`skills`, `headers`, `parameters`, `metadata` and house rules add up by themselves): `{key}: ...` takes the place of the other's"
+                    ));
+                }
+                if a.base.is_none() {
+                    return self.stop(&format!(
+                        "`{key} += ...` adds to what the agent it starts from says, and `{0}` starts from none: `agent {0} from other {{ ... }}`, or `{key}: ...`",
+                        a.name
+                    ));
+                }
+                self.bump();
+                a.adds.push(key.clone());
+            } else {
+                self.expect_sym(":")?;
+            }
             // `thinking: none`: the agent leaves it unsaid, whatever the
             // agent it starts from says of it.
             if matches!(self.peek(), Tok::Ident(n) if n == "none")
@@ -2462,12 +3783,14 @@ impl<'s> Parser<'s> {
                     key.as_str(),
                     "thinking"
                         | "tool_calls"
+                        | "interface"
                         | "max_tokens"
                         | "max_turns"
                         | "key"
                         | "system"
                         | "price"
                         | "timeout"
+                        | "rest"
                         | "voice"
                         | "size"
                         | "language"
@@ -2475,6 +3798,9 @@ impl<'s> Parser<'s> {
                         | "hears"
                         | "max_file"
                         | "max_turn_files"
+                        | "long_messages"
+                        | "long_answers"
+                        | "long_conversation"
                         | "serve"
                         | "temperature"
                         | "top_p"
@@ -2488,6 +3814,9 @@ impl<'s> Parser<'s> {
                     "hears" => a.hears = None,
                     "max_file" => a.max_file = None,
                     "max_turn_files" => a.max_turn_files = None,
+                    "long_messages" => a.long_messages = None,
+                    "long_answers" => a.long_answers = None,
+                    "long_conversation" => a.long_conversation = None,
                     "temperature" => a.temperature = None,
                     "top_p" => a.top_p = None,
                     "seed" => a.seed = None,
@@ -2539,6 +3868,16 @@ impl<'s> Parser<'s> {
                 // `does: speech_to_text`: what a model that is not of the
                 // hub does.
                 "does" => {
+                    if let Tok::Str(_) = self.peek() {
+                        return self.stop(&format!(
+                            "`does` is the kind of model, a word without quotes ({}): what the agent is for is said in its `system: \"...\"`",
+                            crate::catalogue::KINDS
+                                .iter()
+                                .map(|k| format!("`{}`", k.word()))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ));
+                    }
                     let word = self.ident()?;
                     let Some(kind) = crate::catalogue::Kind::of(&word) else {
                         return Err(format!(
@@ -2578,6 +3917,11 @@ impl<'s> Parser<'s> {
                     a.takes = Some(said);
                 }
                 "hears" => a.hears = Some(self.ident()?),
+                "long_messages" => a.long_messages = Some(self.condensed(&key, &a.name)?),
+                "long_answers" => a.long_answers = Some(self.condensed(&key, &a.name)?),
+                "long_conversation" => {
+                    a.long_conversation = Some(self.condensed(&key, &a.name)?)
+                }
                 "max_file" | "max_turn_files" => {
                     let said = self.string()?;
                     let Some(n) = crate::seen::bytes_said(&said) else {
@@ -2598,6 +3942,13 @@ impl<'s> Parser<'s> {
                 }
                 "key" => a.key = Some(self.key_name()?),
                 // The text itself, or the name of an imported file.
+                "system"
+                    if matches!(self.peek(), Tok::Ident(_))
+                        && matches!(self.peek_n(1), Tok::Sym("(")) =>
+                {
+                    a.system_parts = Some(vec![Part::Expr(self.expr()?)]);
+                    a.system = None;
+                }
                 "system" if matches!(self.peek(), Tok::Ident(_)) => a.system_ref = Some(self.ident()?),
                 // Values are written into it as into any text: the agent's
                 // inputs and the imported texts. With none, it is the text.
@@ -2619,6 +3970,16 @@ impl<'s> Parser<'s> {
                     _ => {
                         return Err(format!(
                             "line {line}: agent `{}`: write `quarantined` alone",
+                            a.name
+                        ))
+                    }
+                },
+                "record" => match self.ident()?.as_str() {
+                    "result" => a.unrecorded = true,
+                    "all" => a.unrecorded = false,
+                    _ => {
+                        return Err(format!(
+                            "line {line}: agent `{}`: `record` is `all`, what every agent has, or `result`: what it was asked, what it said and what its tools answered are then not written in the run's journal",
                             a.name
                         ))
                     }
@@ -2652,6 +4013,8 @@ impl<'s> Parser<'s> {
                     ))
                 }
                 // What a provider is sent besides the words.
+                "parameters" => a.parameters = self.facts("parameters")?,
+                "metadata" => a.metadata = self.facts("metadata")?,
                 "temperature" => a.temperature = Some(self.thousandths(&a.name, "temperature", 2000)?),
                 "top_p" => a.top_p = Some(self.thousandths(&a.name, "top_p", 1000)?),
                 "seed" => match self.bump() {
@@ -2679,8 +4042,41 @@ impl<'s> Parser<'s> {
                     }
                 }
                 "tool_calls" => a.tool_calls = Some(self.ident()?),
+                "interface" => a.interface = Some(self.ident()?),
                 "max_tokens" => a.max_tokens = Some(self.int()?),
                 "max_turns" => a.max_turns = Some(self.int()?),
+                "tries" => match self.bump() {
+                    Tok::Int(n @ 1..=20) => a.tries = Some(n as u64),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: agent `{}`: `tries` is how many times one request is sent at most while the provider is busy or briefly down: from 1 (sent once, and its failure is the program's) to 20",
+                            a.name
+                        ))
+                    }
+                },
+                // What it is good for: `can: ["French", "contracts"]`.
+                "can" => {
+                    a.can.clear();
+                    let says = format!(
+                        "line {line}: agent `{}`: `can` is a list of the things it is good for, each in a few words between quotes: `can: [\"French\", \"contracts\"]`",
+                        a.name
+                    );
+                    if !self.eat_sym("[") {
+                        return Err(says);
+                    }
+                    while !self.is_sym("]") {
+                        let Tok::Str(one) = self.bump() else {
+                            return Err(says);
+                        };
+                        if one.trim().is_empty() || one.contains(['{', '\n']) || a.can.contains(&one)
+                        {
+                            return Err(says);
+                        }
+                        a.can.push(one);
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("]")?;
+                }
                 // What the model can hold, and what it cannot do: said once
                 // so that the engine can check before it asks.
                 "port" => match self.bump() {
@@ -2701,33 +4097,83 @@ impl<'s> Parser<'s> {
                         ))
                     }
                 },
+                "tools" if self.is_sym("[") => {
+                    let (tools, fixed, sometimes) = self.offered_list()?;
+                    if let Some(n) = (fixed.first().map(|x| &x.tool))
+                        .or(sometimes.first().map(|x| &x.name))
+                    {
+                        return Err(format!(
+                            "line {line}: agent `{}`: the tools an agent brings are named alone, `tools: [{n}]`: an input the program gives, or a condition, is said by the task (`tools: [{n}(customer: order.customer)]`, `tools: [{n} when verified]`)",
+                            a.name
+                        ));
+                    }
+                    a.tools = tools;
+                }
                 "tools" => match self.ident()?.as_str() {
                     "none" => a.no_tools = true,
                     other => {
                         return Err(format!(
-                            "line {line}: agent `{}`: `tools` is `none` (a model that cannot call tools), not `{other}`; a model that can is left unsaid",
+                            "line {line}: agent `{}`: `tools` is the list of those it brings to every task it does, `tools: [{other}]`, or `none`, for a model that cannot call any",
                             a.name
                         ))
                     }
                 },
-                "timeout" => match self.bump() {
-                    Tok::Dur(d) => a.timeout = Some(d),
+                "knows" => {
+                    a.knows = self.knows_list()?;
+                    if let Some(k) = a.knows.iter().find(|k| k.about.is_some()) {
+                        return Err(format!(
+                            "line {line}: agent `{}`: what it knows is looked up by the goal of the task it does, `knows: [{}]`: `about` is said by a task",
+                            a.name, k.source
+                        ));
+                    }
+                }
+                "timeout" => a.timeout = Some(self.set_time("`timeout` is a duration: `timeout: 10m`", 0)?),
+                "quiet" => a.quiet = Some(self.silence()?),
+                "poll" => a.poll = Some(self.between_looks()?),
+                "poll_interval" | "polling_interval" | "poll_every" => {
+                    return self.stop(&format!(
+                        "how long an agent of another program is left alone between two looks at its task is `poll: 10s`, not `{key}`"
+                    ))
+                }
+                "concurrent" => match self.bump() {
+                    Tok::Int(n) if (1..=10_000).contains(&n) => a.concurrent = Some(n as u64),
                     _ => {
                         return Err(format!(
-                            "line {line}: `timeout` is a duration: `timeout: 10m`"
+                            "line {line}: agent `{}`: `concurrent` is how many requests to its model may be under way at once, a whole number, 1 or more: `concurrent: 4`",
+                            a.name
                         ))
                     }
                 },
+                "concurrency" | "max_concurrency" | "max_concurrent" | "max_parallel"
+                | "parallel" | "at_once" => {
+                    return self.stop(&format!(
+                        "how many requests to an agent's model may be under way at once is `concurrent: 4`, not `{key}`"
+                    ))
+                }
+                "rest" => a.rest = Some(self.rest_after()?),
+                "handoffs" | "handoff" | "speakers" | "agents" | "subagents" | "sub_agents"
+                | "transfer_to" => {
+                    return self.stop(&format!(
+                        "whom an agent may give its work to is said in the task, not in the agent: `handoffs: [billing, tech] up to 4` beside its `by: {}` (each goes on in the same conversation), or `speakers: [...]`, where `{}` leads and the others say their words",
+                        a.name, a.name
+                    ))
+                }
+                // As other tools call it.
+                "trip" | "breaker" | "circuit_breaker" | "cooldown" | "cool_down" => {
+                    return self.stop(&format!(
+                        "an agent has no `{key}`: `rest: 10m after 5 failures` leaves it alone for ten minutes once its service failed five times in a row, over all the runs"
+                    ))
+                }
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key` (or a sign-in: `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `system`, `thinking`, `tool_calls`, `interface`, `tools`, `knows`, `skills`, `context`, `long_messages`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `poll`, `concurrent`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
-                                "provider", "model", "does", "serve", "url", "key", "system",
-                                "thinking", "tool_calls", "tools", "skills", "context", "max_tokens", "max_turns", "timeout",
-                                "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "rules", "quarantined", "spotlight"
+                                "provider", "model", "does", "serve", "url", "key", "oauth", "basic", "digest", "aws", "oci", "headers", "system",
+                                "thinking", "tool_calls", "interface", "tools", "knows", "skills", "context", "long_messages", "long_answers", "long_conversation", "max_tokens", "max_turns", "timeout", "quiet", "poll", "concurrent", "rest", "tries", "can",
+                                "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "parameters", "metadata", "rules", "quarantined", "spotlight", "record"
                             ]
                             .into_iter()
                         )
@@ -2966,6 +4412,215 @@ impl<'s> Parser<'s> {
         Ok(set)
     }
 
+    /// `long_messages` and `long_answers: digest over 8000 characters`, and
+    /// `long_conversation: digest over 60000 characters keep 3 turns` (or
+    /// `over 20 turns`): the workflow that sums up, and from when; and the
+    /// words its summary is read in, `as "In short: {summary}"`.
+    fn condensed(&mut self, key: &str, agent: &str) -> PResult<crate::condense::Condense> {
+        let line = self.line();
+        let talk = key == "long_conversation";
+        let takes = match key {
+            "long_messages" => "a workflow, and how long a text may be before it is summed up: `long_messages: digest over 8000 characters`",
+            "long_answers" => "a workflow, and how long an answer may be before it is summed up: `long_answers: digest over 8000 characters`",
+            _ => "a workflow, and how much is said before what is old is summed up: `long_conversation: digest over 60000 characters keep 3 turns`, or `over 20 turns`",
+        };
+        let wrong = |why: &str| format!("line {line}: agent `{agent}`: `{key}` takes {takes}{why}");
+        let by = match self.bump() {
+            Tok::Ident(n) => n,
+            _ => return Err(wrong("")),
+        };
+        if !self.eat_kw("over") {
+            return Err(wrong(""));
+        }
+        let Tok::Int(over) = self.bump() else {
+            return Err(wrong(""));
+        };
+        let turns = talk && self.eat_kw("turns");
+        if !turns && !self.eat_kw("characters") {
+            return Err(wrong(""));
+        }
+        let least = match (talk, turns) {
+            (false, _) => crate::condense::LEAST.0,
+            (_, false) => crate::condense::LEAST.1,
+            _ => 1,
+        };
+        let over = usize::try_from(over).unwrap_or(0);
+        if over < least {
+            return Err(wrong(&format!(" ({least} is the least)")));
+        }
+        let mut keep = crate::condense::KEEP;
+        if talk && self.eat_kw("keep") {
+            keep = match self.bump() {
+                Tok::Int(n) if (1..=1000).contains(&n) => n as usize,
+                _ => {
+                    return Err(wrong(
+                        " (`keep` is how many of the last turns stay as they are, at least 1)",
+                    ))
+                }
+            };
+            if !self.eat_kw("turns") {
+                self.eat_kw("turn");
+            }
+        }
+        let read_as = match self.eat_kw("as") {
+            true => Some(self.read_as(agent, key)?),
+            false => None,
+        };
+        Ok(crate::condense::Condense {
+            by,
+            over,
+            turns,
+            keep,
+            read_as,
+            line,
+        })
+    }
+
+    /// `as "In short: {summary}"`: what stands before a summary, and after.
+    fn read_as(&mut self, agent: &str, key: &str) -> PResult<(String, String)> {
+        let line = self.line();
+        let wrong = || {
+            format!("line {line}: agent `{agent}`: `{key}: ... as` takes the words a summary is read in, with `{{summary}}` once, where it goes, and no other value: `as \"In short: {{summary}}\"`")
+        };
+        let Tok::Str(raw) = self.bump() else {
+            return Err(wrong());
+        };
+        let sides: Vec<&str> = raw.split("{summary}").collect();
+        let [before, after] = sides[..] else {
+            return Err(wrong());
+        };
+        let words = |s: &str| match self.parts(s, line).as_deref() {
+            Ok([]) => Ok(String::new()),
+            Ok([Part::Lit(l)]) => Ok(l.clone()),
+            _ => Err(wrong()),
+        };
+        Ok((words(before)?, words(after)?))
+    }
+
+    /// `quiet: 20s`: how long an answer may say nothing.
+    fn silence(&mut self) -> PResult<String> {
+        self.set_time("`quiet` is how long nothing at all may come before the wait is given up, from 1s to 24h: `quiet: 30s`", 1_000)
+    }
+
+    /// The time a setting takes: written out, `30s`, or that of a `fn` that
+    /// is one, `patience()`, which is put in its place once every file is
+    /// read (`span::settle`).
+    fn set_time(&mut self, takes: &str, least: i64) -> PResult<String> {
+        let line = self.line();
+        match self.bump() {
+            Tok::Dur(d) if crate::span::own(&d).is_some_and(|ms| ms >= least) => {
+                let most = if least == 1_000 { 86_400_000 } else { i64::MAX };
+                match crate::span::own(&d) {
+                    Some(ms) if ms > most => Err(format!("line {line}: {takes}")),
+                    _ => Ok(d),
+                }
+            }
+            Tok::Ident(mut name) => {
+                while self.eat_sym("::") {
+                    name = format!("{name}::{}", self.ident()?);
+                }
+                if !self.eat_sym("(") || !self.eat_sym(")") {
+                    return Err(format!(
+                        "line {line}: {takes}, or that of a `fn`: `{name}()`"
+                    ));
+                }
+                Ok(format!("{name}()"))
+            }
+            _ => Err(format!("line {line}: {takes}")),
+        }
+    }
+
+    /// `poll: 10s`, of an agent of another program.
+    fn between_looks(&mut self) -> PResult<String> {
+        self.set_time(
+            "`poll` is how long the other agent is left alone between two looks at its task, from 100ms to 1h: `poll: 10s`",
+            100,
+        )
+    }
+
+    /// `rest: 10m after 5 failures`, of an agent.
+    fn rest_after(&mut self) -> PResult<crate::rest::Rest> {
+        let how = "`rest` says how long it is left alone, from 1s to 24h, and after how many failures of its service in a row, from 1 to 100: `rest: 10m after 5 failures`";
+        let line = self.line();
+        let wrong = || Err(format!("line {line}: {how}"));
+        let long = self.set_time(how, 1_000)?;
+        if !self.eat_kw("after") {
+            return wrong();
+        }
+        let after = match self.bump() {
+            Tok::Int(n @ 1..=100) => n as u32,
+            _ => return wrong(),
+        };
+        if !self.eat_kw("failures") && !self.eat_kw("failure") {
+            return wrong();
+        }
+        Ok(crate::rest::Rest { long, after })
+    }
+
+    /// `tls bank { hosts: ["api.bank.example"]  cert: BANK_CERT  key: BANK_KEY }`.
+    fn tls(&mut self) -> PResult<crate::tls::TlsDecl> {
+        let line = self.line();
+        self.bump();
+        let mut d = crate::tls::TlsDecl {
+            name: self.binder("a `tls` block")?,
+            line,
+            ..Default::default()
+        };
+        self.expect_sym("{")?;
+        let mut said: Vec<&str> = vec![];
+        while !self.is_sym("}") {
+            let line = self.line();
+            let word = ["hosts", "cert", "key", "ca"]
+                .into_iter()
+                .find(|w| self.is_kw(w) && matches!(self.peek_n(1), Tok::Sym(":")));
+            let Some(word) = word else {
+                return self
+                    .err("`hosts`, `cert`, `key` or `ca`: a `tls` block holds nothing else");
+            };
+            self.bump();
+            self.bump();
+            if said.contains(&word) {
+                return Err(format!("line {line}: tls `{}` has two `{word}`", d.name));
+            }
+            said.push(word);
+            match word {
+                "hosts" => d.hosts = self.texts()?,
+                "cert" => d.cert = Some(self.certificate(&d.name, word)?),
+                "ca" => d.ca = Some(self.certificate(&d.name, word)?),
+                _ => {
+                    if matches!(self.peek(), Tok::Str(_)) {
+                        return Err(format!(
+                            "line {line}: tls `{}`: a private key is no part of a program, nor is where it is kept: `key: BANK_KEY` names the variable that holds it, or the path of its file",
+                            d.name
+                        ));
+                    }
+                    d.key = Some(self.key_name()?);
+                }
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(d)
+    }
+
+    /// `"certs/bank.pem"`, or the variable that holds it.
+    fn certificate(&mut self, name: &str, word: &str) -> PResult<crate::tls::Kept> {
+        use crate::tls::Kept;
+        let line = self.line();
+        let Tok::Str(p) = self.peek().clone() else {
+            return Ok(Kept::Var(self.key_name()?));
+        };
+        self.bump();
+        let out = p.starts_with(['/', '~']) || p.split(['/', '\\']).any(|p| p == "..");
+        if out || p.trim().is_empty() || p.contains("-----BEGIN") {
+            return Err(format!(
+                "line {line}: tls `{name}`: `{word}` is a file of the program's folder (`\"certs/bank.pem\"`, without `..`), or the NAME of a variable, in capitals, that holds the certificate or the path of its file (`{word}: BANK_{}`)",
+                word.to_uppercase()
+            ));
+        }
+        Ok(Kept::File(p))
+    }
+
     /// `moderation { url: … key: … protocol: openai }`, `injection_scan { tool: guard.scan }`.
     fn screen(&mut self) -> PResult<crate::house::Screen> {
         let line = self.line();
@@ -2987,22 +4642,31 @@ impl<'s> Parser<'s> {
                 s.model = Some(self.string()?);
             } else if self.setting("tool")? {
                 s.tool = Some(self.dotted()?);
-            } else if self.setting("timeout")? {
-                match self.bump() {
-                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
-                        s.timeout = Some(d)
-                    }
-                    _ => {
+            } else if which == "web_search" && self.setting("allow")? {
+                s.allow = self.texts()?;
+            } else if which == "web_search" && self.setting("deny")? {
+                s.deny = self.texts()?;
+            } else if which == "web_search" && self.setting("most")? {
+                let line = self.line();
+                match self.int()? {
+                    n if n >= 1 => s.most = Some(n),
+                    n => {
                         return Err(format!(
-                            "line {}: `timeout` takes a duration of a second or more: 30s, 2m",
-                            self.line()
-                        ))
+                        "line {line}: `most: {n}`: how many searches a turn may make, one or more"
+                    ))
                     }
                 }
+            } else if self.setting("timeout")? {
+                s.timeout =
+                    Some(self.set_time("`timeout` takes a duration of 10ms or more: 30s, 2m", 10)?)
             } else {
                 return Err(format!(
-                    "line {}: `{which}` holds `url`, `key`, `protocol`, `model`, `tool` and `timeout`",
-                    self.line()
+                    "line {}: `{which}` holds {}",
+                    self.line(),
+                    match which.as_str() {
+                        "web_search" => "`url`, `key`, `protocol`, `tool`, `allow`, `deny`, `most` and `timeout`",
+                        _ => "`url`, `key`, `protocol`, `model`, `tool` and `timeout`",
+                    }
                 ));
             }
             self.eat_sym(",");
@@ -3011,9 +4675,83 @@ impl<'s> Parser<'s> {
         Ok(s)
     }
 
-    /// `price { input: "4.00" output: "20.00" currency: USD }`, per million
-    /// tokens; `cached: "0.40"` for an input token read back from the
-    /// provider's cache.
+    /// `page: chat { hello: "…"  try: ["…", "…"]  placeholder: "…" }`.
+    fn opens(&mut self, chat: bool) -> PResult<Opens> {
+        let mut o = Opens::default();
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let l = self.line();
+            let k = self.ident()?;
+            self.expect_sym(":")?;
+            // How the place where people sign in knows the page.
+            let signs = match k.as_str() {
+                "client" => {
+                    o.client = Some(match self.peek() {
+                        Tok::Str(_) => Told::Text(self.string()?),
+                        _ => Told::Var(self.key_name()?),
+                    });
+                    true
+                }
+                "secret" if matches!(self.peek(), Tok::Str(_)) => return Err(format!(
+                    "line {l}: `secret` is the NAME of the variable that holds it, without quotes (`secret: PAGE_SECRET`): the secret itself is never written in a program"
+                )),
+                "secret" => {
+                    o.secret = Some(self.key_name()?);
+                    true
+                }
+                "scopes" => {
+                    o.scopes = self.texts()?;
+                    true
+                }
+                "lasts" => match self.bump() {
+                    Tok::Dur(d) => {
+                        o.lasts = Some(d);
+                        true
+                    }
+                    _ => return Err(format!("line {l}: `lasts` is how long people stay signed in on the page: `lasts: 8h`")),
+                },
+                _ => false,
+            };
+            if signs {
+                self.eat_sym(",");
+                continue;
+            }
+            let all = match k.as_str() {
+                "try" | "hello" | "placeholder" if !chat => return Err(format!("line {l}: `{k}` is of a chat page: `page: chat {{ ... }}`")),
+                "try" => self.texts()?,
+                "hello" | "placeholder" => vec![self.string()?],
+                _ if chat => return Err(format!("line {l}: a chat page takes `hello` (what it says first), `try` (messages to begin with) and `placeholder` (in the empty box), and, where people sign in to it, `client`, `secret`, `scopes` and `lasts`, not `{k}`. Its title is the workflow's `label`")),
+                _ => return Err(format!("line {l}: a page takes `client`, `secret`, `scopes` and `lasts`, of how people sign in to it, not `{k}`. Its title is the workflow's `label`")),
+            };
+            if all.is_empty() || all.iter().any(|t| t.trim().is_empty()) {
+                return Err(format!("line {l}: `{k}` is empty"));
+            }
+            if all.len() > 6 {
+                return Err(format!("line {l}: `try` holds six messages at most"));
+            }
+            match k.as_str() {
+                "try" => o.ideas = all,
+                "hello" => o.hello = all.into_iter().next(),
+                _ => o.placeholder = all.into_iter().next(),
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(o)
+    }
+
+    /// `["a.example", "b.example"]`.
+    fn texts(&mut self) -> PResult<Vec<String>> {
+        let mut all = vec![];
+        self.expect_sym("[")?;
+        while !self.is_sym("]") {
+            all.push(self.string()?);
+            self.eat_sym(",");
+        }
+        self.expect_sym("]")?;
+        Ok(all)
+    }
+
     /// `{ model: ["claude-a", "claude-b"]  thinking: [low, high] }`: what a
     /// tenant may choose for an agent.
     fn agent_choices(&mut self) -> PResult<crate::choice::Offered> {
@@ -3045,17 +4783,20 @@ impl<'s> Parser<'s> {
         Ok(o)
     }
 
-    fn price(&mut self) -> PResult<(i64, i64, String, Option<i64>)> {
+    /// `price { input: "4.00" output: "20.00" currency: USD }`, per million
+    /// tokens; `cached: "0.40"` for an input token read back from the
+    /// provider's cache; `searches: "10.00"`, per thousand searches it makes.
+    fn price(&mut self) -> PResult<(i64, i64, String, [Option<i64>; 2])> {
         let line = self.line();
         self.expect_sym("{")?;
-        let (mut input, mut output, mut cached, mut currency) =
-            (None, None, None, "USD".to_string());
+        let (mut input, mut output, mut cached, mut searches) = (None, None, None, None);
+        let mut currency = "USD".to_string();
         while !self.is_sym("}") {
             let key = self.ident()?;
             self.expect_sym(":")?;
             match key.as_str() {
                 "currency" => currency = self.ident()?,
-                "input" | "output" | "cached" => {
+                "input" | "output" | "cached" | "searches" => {
                     let text = self.string()?;
                     let micros = decimal_micros(&text).ok_or_else(|| {
                         format!("line {line}: `{text}` is not an amount: write it like \"4.00\"")
@@ -3063,6 +4804,7 @@ impl<'s> Parser<'s> {
                     let slot = match key.as_str() {
                         "input" => &mut input,
                         "output" => &mut output,
+                        "searches" => &mut searches,
                         _ => &mut cached,
                     };
                     if slot.replace(micros).is_some() {
@@ -3071,7 +4813,7 @@ impl<'s> Parser<'s> {
                 }
                 _ => {
                     return Err(format!(
-                        "line {line}: a price takes `input`, `output`, `cached` and `currency`, not `{key}`"
+                        "line {line}: a price takes `input`, `output`, `cached`, `searches` and `currency`, not `{key}`"
                     ))
                 }
             }
@@ -3079,7 +4821,7 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("}")?;
         match (input, output) {
-            (Some(i), Some(o)) => Ok((i, o, currency, cached)),
+            (Some(i), Some(o)) => Ok((i, o, currency, [cached, searches])),
             _ => Err(format!(
                 "line {line}: a price needs both `input` and `output`"
             )),
@@ -3100,41 +4842,1213 @@ impl<'s> Parser<'s> {
             let line = self.line();
             if self.setting("url")? {
                 let what = format!("api `{}`", e.name);
-                (e.url, e.url_var) = self.address(&what)?;
+                (e.url, e.url_var) = self.address_of(&what, true, false)?;
+            } else if self.setting("hosts")? {
+                self.hosts(&format!("api `{}`", e.name), line, &mut e.hosts)?;
             } else if self.setting("key")? {
-                e.key = Some(self.key_name()?);
+                e.key = Some(self.key_or_the_runs()?);
+                e.key_per_tenant = self.per_tenant();
             } else if self.setting("header")? {
-                e.header = Some(self.string()?);
-            } else if self.setting("timeout")? {
-                match self.bump() {
-                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
-                        e.timeout = Some(d)
-                    }
-                    _ => {
-                        return Err(format!(
-                            "line {line}: `timeout` takes a duration of a second or more: 30s, 2m"
-                        ))
-                    }
+                let name = self.string()?;
+                if let Tok::Str(_) = self.peek() {
+                    return Err(format!(
+                        "line {line}: `header` names the header the key goes in; one that is the same in every request is written `headers {{ \"{name}\": \"...\" }}`"
+                    ));
                 }
+                e.header = Some(name);
+            } else if self.setting("query")? {
+                e.query = Some(self.string()?);
+            } else if self.setting("cookie")? {
+                e.cookie = Some(self.string()?);
+            } else if self.setting("proto")? {
+                if e.proto.is_some() {
+                    return Err(format!("line {line}: api `{}` has two `proto`", e.name));
+                }
+                e.proto = Some(Proto {
+                    path: self.document()?,
+                    line,
+                    ..Default::default()
+                });
+            } else if self.setting("a2a")? {
+                if e.a2a.as_ref().is_some_and(|a| a.said) {
+                    return Err(format!("line {line}: api `{}` has two `a2a`", e.name));
+                }
+                self.speaks_a2a(&mut e, line)?;
+            } else if self.setting("call_back")? {
+                let its = e.a2a.get_or_insert_with(Default::default);
+                if its.call_back.is_some() {
+                    return Err(format!("line {line}: api `{}` has two `call_back`", e.name));
+                }
+                its.call_back = Some(self.string()?);
+                its.line = line;
+            } else if self.setting("openapi")? {
+                if e.document.is_some() {
+                    return Err(format!("line {line}: api `{}` has two `openapi`", e.name));
+                }
+                e.document = Some(Document {
+                    path: self.document()?,
+                    line,
+                    ..Default::default()
+                });
+            } else if self.is_kw("headers") && matches!(self.peek_n(1), Tok::Sym("{" | ":")) {
+                self.headers(&mut e.headers)?;
+            } else if self.signs_in(&mut e)? {
+            } else if self.is_kw("x402") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                self.x402(&mut e)?;
+            } else if self.setting("timeout")? {
+                e.timeout =
+                    Some(self.set_time("`timeout` takes a duration of 10ms or more: 30s, 2m", 10)?);
+            } else if self.setting("quiet")? {
+                e.quiet = Some(self.silence()?);
+            } else if self.setting("poll")? {
+                if e.poll.is_some() {
+                    return Err(format!("line {line}: api `{}` has two `poll`", e.name));
+                }
+                e.poll = Some(self.between_looks()?);
+            } else if self.setting("rest")? {
+                e.rest = Some(self.rest_after()?);
+            } else if self.setting("tries")? {
+                e.tries = Some(self.tries_of_a_call(line)?);
+            } else if self.is_kw("metadata") && matches!(self.peek_n(1), Tok::Sym(":")) {
+                self.bump();
+                self.bump();
+                e.metadata = self.facts("metadata")?;
             } else if self.eat_kw("tool") {
                 let t = self.tool_contract(line, true)?;
                 e.names.push(t.name.clone());
                 e.apis.push(t);
             } else {
-                return Err(format!(
-                    "line {line}: an api holds `url`, `key`, `header`, `timeout` and its `tool`s"
+                // Written under its tool, and not within its braces.
+                let word = match self.peek() {
+                    Tok::Ident(w) => w.as_str(),
+                    _ => "",
+                };
+                let of_tool = match word {
+                    "fails" => "what `fails` says of an answer goes in the braces of its tool, where it has any (`tool find { get \"/find\"  describe: \"...\"  fails 409 as ok }`), and right after one that is written on a line: ",
+                    "grpc" if matches!(self.peek_n(1), Tok::Str(_)) => habits::RPC,
+                    "agent" | "card" | "agent_card" => "an api that is an agent of another kind says `a2a: yes`, and its card is found from its `url`: ",
+                    "callback" | "webhook" | "push" | "notify" => "what is told how a task there goes on is a `webhook` of this program, and the api names its path: `call_back: \"/told\"`: ",
+                    "poll_interval" | "polling_interval" | "poll_every" => "how long a tool that waits for a task leaves the agent alone between two looks is `poll: 10s`: ",
+                    "document" | "swagger" | "spec" | "schema" => "the document that describes a service is its `openapi: \"service.yaml\"`, a file beside the program: ",
+                    "grpc" | "protobuf" | "protos" => "the file that says which calls a gRPC service has is its `proto: \"orders.proto\"`: ",
+                    _ => "",
+                };
+                return self.stop(&format!(
+                    "{of_tool}an api holds `url`, `hosts` (where the addresses may be that come with its calls), `openapi` (the document its tools name an `operation` of), `proto` (for a service that speaks gRPC), `a2a`, `call_back` and `poll` (for an agent), `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries`, `rest` and its `tool`s"
                 ));
             }
             self.eat_sym(",");
         }
         self.expect_sym("}")?;
+        if e.a2a.is_some() {
+            for t in &mut e.apis {
+                let reads = crate::a2a::calls::Does::named(&t.path).is_some_and(|d| d.reads());
+                t.reads |= reads && t.method == "rpc" && !t.acts && !t.once;
+            }
+        }
         Ok(e)
+    }
+
+    /// `a2a: yes`, `a2a: "0.3"`: the api is an agent, and each of its tools a
+    /// call of Agent2Agent.
+    fn speaks_a2a(&mut self, e: &mut Endpoint, line: usize) -> PResult<()> {
+        use crate::a2a::Version;
+        let what = "`a2a` is `yes` (the agent's card, found from its `url`, says how it speaks), or the version it speaks where it has no card, `\"1.0\"` or `\"0.3\"`";
+        let version = match self.peek().clone() {
+            Tok::Ident(w) if w == "yes" => None,
+            Tok::Str(_) => {
+                let said = self.string()?;
+                let known = Version::of(&said);
+                Some(known.ok_or_else(|| {
+                    format!("line {line}: api `{}`: {what}, not \"{said}\"", e.name)
+                })?)
+            }
+            _ => return Err(format!("line {line}: api `{}`: {what}", e.name)),
+        };
+        if version.is_none() {
+            self.bump();
+        }
+        let its = e.a2a.get_or_insert_with(Default::default);
+        (its.version, its.said, its.line) = (version, true, line);
+        Ok(())
+    }
+
+    /// `per tenant`, after the name of a key: each tenant has its own.
+    fn per_tenant(&mut self) -> bool {
+        let its = self.is_kw("per") && self.is_kw_at(1, "tenant");
+        if its {
+            self.bump();
+            self.bump();
+        }
+        its
+    }
+
+    /// `headers { "Notion-Version": "2022-06-28"  "X-Org": ORG_ID }`: said in
+    /// every request to the service.
+    fn headers(&mut self, all: &mut Vec<Header>) -> PResult<()> {
+        self.bump();
+        self.eat_sym(":");
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let line = self.line();
+            let name = self.string()?;
+            let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+            if name.is_empty() || !name.chars().all(plain) {
+                return Err(format!(
+                    "line {line}: \"{name}\" is no name of a header: letters, digits and `-` (\"Notion-Version\")"
+                ));
+            }
+            let low = name.to_ascii_lowercase();
+            if all.iter().any(|h| h.name.to_ascii_lowercase() == low) {
+                return Err(format!(
+                    "line {line}: the header \"{name}\" is written twice"
+                ));
+            }
+            if a_header_of_ours(&low) {
+                return Err(match low.as_str() {
+                    "authorization" => format!(
+                        "line {line}: the key of a service goes in `key: SERVICE_KEY` (sent as `Authorization: Bearer`, or in the header that `header:` names), or it is signed in to with `oauth {{ ... }}`. For a service that wants another word before it (`Authorization: Key ...`): `key: SERVICE_KEY  header: \"Authorization\"`, and the variable holds the word too, `Key ...`"
+                    ),
+                    "mcp-protocol-version" | "mcp-session-id" => format!(
+                        "line {line}: the header \"{name}\" is of a tool server that speaks MCP, and the engine writes it to those: such a server is a `tools name {{ url: ... }}`, whose tools are listed by it, and no `api`"
+                    ),
+                    _ => format!("line {line}: the engine writes the header \"{name}\" itself"),
+                });
+            }
+            self.expect_sym(":")?;
+            let line = self.line();
+            let mut h = Header {
+                name,
+                ..Default::default()
+            };
+            match self.peek().clone() {
+                Tok::Str(_) => {
+                    let text = self.string()?;
+                    if crate::net::carries_a_key(&[(&h.name, String::new())]) {
+                        return Err(format!(
+                            "line {line}: \"{}\" carries a key, and a key is never written in a program: name the variable that holds it, in capitals",
+                            h.name
+                        ));
+                    }
+                    if text.contains('{') || !text.chars().all(|c| (' '..='~').contains(&c)) {
+                        return Err(format!(
+                            "line {line}: the header \"{}\" is the same in every request: a plain text of one line, or the NAME of a variable that holds it",
+                            h.name
+                        ));
+                    }
+                    h.text = Some(text);
+                }
+                _ => h.var = Some(self.key_name()?),
+            }
+            all.push(h);
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")
+    }
+
+    /// `env: { PLACE: "attic", TOKEN: SHOP_TOKEN, HOME_PAGE }`: what a program
+    /// started on this machine finds in its environment.
+    fn env_set(&mut self, all: &mut Vec<Header>) -> PResult<()> {
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let line = self.line();
+            let name = match self.peek() {
+                Tok::Str(_) => self.string()?,
+                _ => self.ident()?,
+            };
+            let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            if !name.chars().all(plain)
+                || !name.starts_with(|c: char| c == '_' || c.is_alphabetic())
+            {
+                return Err(format!("line {line}: \"{name}\" is no name of a variable"));
+            }
+            if all.iter().any(|h| h.name == name) {
+                return Err(format!("line {line}: `env` says `{name}` twice"));
+            }
+            let mut h = Header {
+                name,
+                ..Default::default()
+            };
+            if !self.eat_sym(":") {
+                h.var = Some(h.name.clone());
+            } else if let Tok::Str(_) = self.peek() {
+                let text = self.raw_string()?;
+                if crate::net::names_a_secret(&h.name) && !text.is_empty() {
+                    return Err(format!(
+                        "line {line}: `{0}` holds a secret, and a secret is never written in a program: name the variable of the machine that holds it, without quotes (`{0}: MY_{1}`)",
+                        h.name,
+                        h.name.to_ascii_uppercase().trim_start_matches("MY_")
+                    ));
+                }
+                if text.contains(['{', '\0']) {
+                    return Err(format!(
+                        "line {line}: `{}` is the same for every call of the run: a plain text, or the NAME of a variable of the machine",
+                        h.name
+                    ));
+                }
+                h.text = Some(text.replace(OPEN, "{").replace(CLOSE, "}"));
+            } else {
+                h.var = Some(self.key_name()?);
+            }
+            all.push(h);
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")
+    }
+
+    /// The name of a variable, or `per run`: the key comes with the run.
+    fn key_or_the_runs(&mut self) -> PResult<String> {
+        if self.is_kw("per") && self.is_kw_at(1, "run") {
+            self.bump();
+            self.bump();
+            if self.is_kw("per") {
+                return self.stop("a key that comes with the run is that run's alone, whichever tenant it is of: `per run`, and nothing after it");
+            }
+            return Ok(PER_RUN.into());
+        }
+        self.key_name()
+    }
+
+    /// The same, of a set's sign-in.
+    fn key_var_or_the_runs(&mut self) -> PResult<KeyVar> {
+        Ok(KeyVar {
+            var: self.key_or_the_runs()?,
+            per_tenant: self.per_tenant(),
+        })
+    }
+
+    /// `SHOP_KEY` or `SHOP_KEY per tenant`.
+    fn key_var(&mut self) -> PResult<KeyVar> {
+        Ok(KeyVar {
+            var: self.key_name()?,
+            per_tenant: self.per_tenant(),
+        })
+    }
+
+    /// `mandate { key: MANDATE_KEY  kid: "buyer-1"  shop: "https://…"  payee: "…" }`,
+    /// from its first word.
+    fn mandate(&mut self, e: &mut Endpoint) -> PResult<()> {
+        let line = self.line();
+        self.bump();
+        if e.mandate.is_some() {
+            return Err(format!("line {line}: `{}` has two `mandate`", e.name));
+        }
+        let mut m = Mandate {
+            line,
+            ..Default::default()
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let at = self.line();
+            if self.setting("key")? {
+                m.key = self.key_var()?;
+            } else if self.setting("kid")? {
+                m.kid = self.string()?;
+            } else if self.setting("shop")? {
+                m.shop = self.string()?;
+                if !(m.shop.starts_with("https://")
+                    || m.shop.starts_with("http://") && crate::net::is_local(&m.shop))
+                {
+                    return Err(format!(
+                        "line {at}: `shop` is the address of the shop's profile, on https:// (\"https://shop.example/.well-known/ucp\"): the keys it signs with are read there"
+                    ));
+                }
+            } else if self.setting("payee")? {
+                m.payee = self.string()?;
+            } else {
+                return Err(format!(
+                    "line {at}: `mandate` holds `key` (the variable of the key that signs), `kid` (its name in the buyer's profile), `shop` (the address of the shop's profile) and `payee` (the shop's name)"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        for (what, missing) in [
+            ("key: MY_MANDATE_KEY", m.key.var.is_empty()),
+            ("kid: \"buyer-1\"", m.kid.trim().is_empty()),
+            (
+                "shop: \"https://shop.example/.well-known/ucp\"",
+                m.shop.is_empty(),
+            ),
+            ("payee: \"Shop Ltd\"", m.payee.trim().is_empty()),
+        ] {
+            if missing {
+                return Err(format!(
+                    "line {line}: `mandate` of `{}` has no `{what}`",
+                    e.name
+                ));
+            }
+        }
+        e.mandate = Some(m);
+        Ok(())
+    }
+
+    /// `x402 { wallet: WALLET_KEY  network: "eip155:8453"  asset: "0x…"
+    ///   decimals: 6  currency: USD }`: what the set is paid with by the call.
+    fn x402(&mut self, e: &mut Endpoint) -> PResult<()> {
+        let line = self.line();
+        self.bump();
+        if e.x402.is_some() {
+            return Err(format!("line {line}: `{}` has two `x402`", e.name));
+        }
+        let mut x = X402 {
+            decimals: 6,
+            line,
+            ..Default::default()
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let at = self.line();
+            if self.setting("wallet")? {
+                x.wallet = self.key_var()?;
+            } else if self.setting("network")? {
+                x.network = self.string()?;
+                let chain = x.network.strip_prefix("eip155:").unwrap_or("");
+                if chain.parse::<u64>().is_err() || !chain.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(format!(
+                        "line {at}: `network` is an EVM network by its number, as in \"eip155:8453\" (Base) or \"eip155:84532\" (its test network)"
+                    ));
+                }
+            } else if self.setting("asset")? {
+                x.asset = self.string()?;
+                if crate::x402::address(&x.asset).is_none() {
+                    return Err(format!(
+                        "line {at}: `asset` is the address of the token's contract: `0x` and 40 hexadecimal digits"
+                    ));
+                }
+            } else if self.setting("decimals")? {
+                x.decimals = match self.bump() {
+                    Tok::Int(n) if (0..=36).contains(&n) => n as u32,
+                    _ => {
+                        return Err(format!(
+                            "line {at}: `decimals` is how many the token has, 0 to 36 (6 for USDC)"
+                        ))
+                    }
+                };
+            } else if self.setting("currency")? {
+                x.currency = self.ident()?;
+            } else {
+                return Err(format!(
+                    "line {at}: `x402` holds `wallet` (the variable of its key), `network`, `asset`, `currency` (what one of the token is counted as) and may hold `decimals`"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        for (what, missing) in [
+            ("wallet: MY_WALLET_KEY", x.wallet.var.is_empty()),
+            ("network: \"eip155:8453\"", x.network.is_empty()),
+            ("asset: \"0x...\"", x.asset.is_empty()),
+            ("currency: USD", x.currency.is_empty()),
+        ] {
+            if missing {
+                return Err(format!(
+                    "line {line}: `x402` of `{}` has no `{what}`",
+                    e.name
+                ));
+            }
+        }
+        match crate::money::decimals(&x.currency) {
+            None => {
+                return Err(format!(
+                    "line {line}: {}",
+                    crate::money::unknown(&x.currency)
+                ))
+            }
+            Some(d) if d > x.decimals => {
+                return Err(format!(
+                    "line {line}: a token of {} decimals cannot count {}, which has {d}",
+                    x.decimals, x.currency
+                ))
+            }
+            _ => {}
+        }
+        e.x402 = Some(x);
+        Ok(())
+    }
+
+    /// `basic { user: SHOP_USER  password: SHOP_PASSWORD }`, or `digest`.
+    /// `documents`: where those hosts go, of a sign-in that has a name.
+    fn login(
+        &mut self,
+        digest: bool,
+        who: &str,
+        line: usize,
+        mut documents: Option<&mut Vec<String>>,
+    ) -> PResult<Login> {
+        let how = if digest { "digest" } else { "basic" };
+        let mut l = Login {
+            digest,
+            line,
+            ..Default::default()
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let at = self.line();
+            if self.setting("user")? {
+                match self.peek() {
+                    Tok::Str(_) => l.name = Some(self.string()?),
+                    _ => l.user = self.key_var_or_the_runs()?,
+                }
+            } else if self.setting("password")? {
+                if let Tok::Str(_) = self.peek() {
+                    return Err(format!(
+                        "line {at}: `password` names the variable of the machine that holds it (`password: SHOP_PASSWORD`): a password is not written in a program"
+                    ));
+                }
+                l.password = self.key_var_or_the_runs()?;
+            } else if self.setting("documents")? {
+                self.document_hosts(who, at, documents.as_deref_mut())?;
+            } else {
+                return Err(format!(
+                    "line {at}: `{how}` holds `user` (a name, or the variable that holds it) and `password` (a variable)"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        if l.password.var.is_empty() || l.name.is_none() && l.user.var.is_empty() {
+            return Err(format!(
+                "line {line}: {who} holds a `user` and a `password`: `{how} {{ user: SHOP_USER  password: SHOP_PASSWORD }}`"
+            ));
+        }
+        // Both come as one, `name:password`, as they are sent.
+        if l.user.var == PER_RUN && l.password.var != PER_RUN {
+            return Err(format!(
+                "line {line}: {who}: `user: per run` with the password of the machine: the secret that the run is given is then both, `name:password`: `{how} {{ user: per run  password: per run }}`"
+            ));
+        }
+        Ok(l)
+    }
+
+    /// `aws { id: AWS_ACCESS_KEY_ID  secret: AWS_SECRET_ACCESS_KEY }`, `oci {
+    /// ... }`, from its `{`.
+    fn signed(
+        &mut self,
+        word: &'static str,
+        who: &str,
+        line: usize,
+        mut documents: Option<&mut Vec<String>>,
+    ) -> PResult<Signed> {
+        let all = crate::clouds::holds(word);
+        let mut s = Signed {
+            word,
+            says: vec![],
+            line,
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let at = self.line();
+            if self.setting("documents")? {
+                self.document_hosts(who, at, documents.as_deref_mut())?;
+                self.eat_sym(",");
+                continue;
+            }
+            let its = match (self.peek(), self.peek_n(1)) {
+                (Tok::Ident(w), Tok::Sym(":")) => all.iter().find(|x| x.name == w),
+                _ => None,
+            };
+            let Some(its) = its else {
+                return Err(format!(
+                    "line {at}: `{word}` holds {}: `{word} {{ {} }}`",
+                    crate::clouds::named(word),
+                    crate::clouds::form(word)
+                ));
+            };
+            if s.says.iter().any(|(k, _)| *k == its.name) {
+                return Err(format!("line {at}: {who} says its `{}` twice", its.name));
+            }
+            self.bump();
+            self.bump();
+            let said = match self.peek() {
+                Tok::Ident(w) if its.name == "identity" && w == "machine" => {
+                    self.bump();
+                    Written::Text("machine".into())
+                }
+                _ if its.name == "identity" => {
+                    return Err(format!(
+                        "line {at}: `identity: machine` signs as the machine this runs on, which its cloud knows. Keys that you were given are {}",
+                        crate::clouds::form(word)
+                    ));
+                }
+                Tok::Str(_) if its.written => {
+                    let text = self.string()?;
+                    let odd = |c: char| c.is_whitespace() || c.is_control() || "/\"{}".contains(c);
+                    if text.is_empty() || text.contains(odd) {
+                        return Err(format!(
+                            "line {at}: `{}: \"{text}\"`: it is one word, as the service writes it",
+                            its.name
+                        ));
+                    }
+                    Written::Text(text)
+                }
+                Tok::Ident(w) if w == "per" && self.is_kw_at(1, "run") => {
+                    return Err(format!(
+                        "line {at}: {who}: what a request is signed with is the program's own, or each tenant's (`{}: {} per tenant`), and does not come with a run",
+                        its.name,
+                        its.like.trim_matches('"')
+                    ));
+                }
+                _ => Written::Var(self.key_var()?),
+            };
+            s.says.push((its.name, said));
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        let there = |x: &str| s.says.iter().any(|(k, _)| *k == x);
+        if let Some(why) = crate::clouds::who(word, &there) {
+            return Err(format!(
+                "line {line}: {who} {why}: `{word} {{ {} }}`, or `{word} {{ identity: machine }}`",
+                crate::clouds::form(word)
+            ));
+        }
+        Ok(s)
+    }
+
+    /// `oauth erp { ... }`, `basic legacy { ... }`, `digest old { ... }`, `aws
+    /// cloud { ... }`.
+    #[inline(never)]
+    fn sign_in(&mut self) -> PResult<SignIn> {
+        let line = self.line();
+        let word = self.ident()?;
+        let name = self.ident()?;
+        let who = format!("`{word} {name}`");
+        let mut documents = vec![];
+        let all = Some(&mut documents);
+        let how = match word.as_str() {
+            "oauth" => How::OAuth(self.oauth(&who, line, all)?.into()),
+            "aws" => How::Signed(self.signed("aws", &who, line, all)?),
+            "oci" => How::Signed(self.signed("oci", &who, line, all)?),
+            _ => How::Login(self.login(word == "digest", &who, line, all)?),
+        };
+        let s = SignIn {
+            name,
+            how,
+            documents,
+            line,
+        };
+        if !s.documents.is_empty() {
+            let door = s.door();
+            let whose = match () {
+                _ if door.per_run() => "per run",
+                _ if door.oauth.as_ref().is_some_and(|o| o.each) => "account: per person",
+                _ if door.signs_in_with().any(|k| k.per_tenant) => "per tenant",
+                _ if (door.oauth.as_ref()).is_some_and(|o| matches!(o.at(), Told::Own(_))) => {
+                    "per tenant"
+                }
+                _ => return Ok(s),
+            };
+            return Err(format!(
+                "line {line}: {who} has `documents` and `{whose}`: documents are read by `leash fetch`, before there is a run, in the program's own name. Say a sign-in for them alone"
+            ));
+        }
+        Ok(s)
+    }
+
+    /// `documents: ["schemas.example.com"]`, in a sign-in with a name.
+    fn document_hosts(
+        &mut self,
+        who: &str,
+        at: usize,
+        into: Option<&mut Vec<String>>,
+    ) -> PResult<()> {
+        const FORM: &str = "`documents: [\"schemas.example.com\", \"texts.example.com:8443\"]`";
+        let Some(into) = into else {
+            return Err(format!(
+                "line {at}: {who}: `documents` stands in a sign-in with a name, at the top of a file: `oauth erp {{ ... documents: [\"schemas.example.com\"] }}`. `leash fetch` reads the documents of those hosts signed in that way"
+            ));
+        };
+        self.expect_sym("[")?;
+        while !self.is_sym("]") {
+            let host = self.string()?.to_ascii_lowercase();
+            let (name, port) = match host.rsplit_once(':') {
+                Some((name, port)) => (name, Some(port)),
+                None => (host.as_str(), None),
+            };
+            let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-');
+            if name.is_empty()
+                || !name.chars().all(plain)
+                || port.is_some_and(|p| p.parse::<u16>().is_err())
+            {
+                return Err(format!(
+                    "line {at}: {who}: `documents` names hosts, each as it stands in an address between `https://` and the next `/`: {FORM}, not \"{host}\""
+                ));
+            }
+            into.push(host);
+            self.eat_sym(",");
+        }
+        self.expect_sym("]")?;
+        match into.is_empty() {
+            true => Err(format!(
+                "line {at}: {who}: `documents` names no host: {FORM}"
+            )),
+            false => Ok(()),
+        }
+    }
+
+    /// How a set is signed in to: `oauth { ... }`, `basic { ... }`, `digest {
+    /// ... }`, `aws { ... }` or `oci { ... }`, or one that has a name (`oauth:
+    /// erp`). Whether one stood here.
+    #[inline(never)]
+    fn signs_in(&mut self, e: &mut Endpoint) -> PResult<bool> {
+        let word = match self.peek() {
+            Tok::Ident(w) if matches!(w.as_str(), "oauth" | "basic" | "digest" | "aws" | "oci") => {
+                w.clone()
+            }
+            _ => return Ok(false),
+        };
+        let named = match self.peek_n(1) {
+            Tok::Sym(":") => true,
+            Tok::Sym("{") => false,
+            _ => return Ok(false),
+        };
+        let line = self.line();
+        fn kind(w: &str) -> u8 {
+            match w {
+                "oauth" => 0,
+                "aws" | "oci" => 1,
+                _ => 2,
+            }
+        }
+        let its = |e: &SignedBy| kind(&e.word) == kind(&word);
+        let two = e.signed_by.as_ref().is_some_and(its);
+        if word == "oauth" && (e.oauth.is_some() || two) {
+            return Err(format!("line {line}: `{}` has two `oauth`", e.name));
+        }
+        if kind(&word) == 1 && (e.signed.is_some() || two) {
+            return Err(format!(
+                "line {line}: `{}` says twice how its requests are signed",
+                e.name
+            ));
+        }
+        if kind(&word) == 2 && (e.login.is_some() || two) {
+            return Err(format!(
+                "line {line}: `{}` has a name and a password twice",
+                e.name
+            ));
+        }
+        self.bump();
+        if named {
+            self.bump();
+            if !matches!(self.peek(), Tok::Ident(_)) {
+                return self.err(&format!(
+                    "`{word}: ` takes the name of a sign-in declared at the top of a file (`{word} erp {{ ... }}`, then `{word}: erp`), and `{word} {{ ... }}` says it here"
+                ));
+            }
+            if e.signed_by.is_some() {
+                return self.err(&format!(
+                    "`{}` signs in with two that have a name: a service is signed in to in one way",
+                    e.name
+                ));
+            }
+            let name = self.ident()?;
+            e.signed_by = Some(SignedBy { word, name, line });
+            return Ok(true);
+        }
+        let who = format!("`{word}` of `{}`", e.name);
+        match word.as_str() {
+            "oauth" => e.oauth = Some(self.oauth(&who, line, None)?),
+            "aws" => e.signed = Some(self.signed("aws", &who, line, None)?),
+            "oci" => e.signed = Some(self.signed("oci", &who, line, None)?),
+            _ => e.login = Some(self.login(word == "digest", &who, line, None)?),
+        }
+        Ok(true)
+    }
+
+    /// What is wrong with an `oauth` that has `credentials` or an `identity`.
+    fn of_a_cloud(&self, o: &OAuth) -> Option<String> {
+        let azure = o.identity == Some("azure");
+        let word = match o.identity {
+            Some(_) if o.file.is_some() => {
+                return Some("has both `credentials` and an `identity`: the account is that of a file, or that of the machine".into())
+            }
+            Some(cloud) => format!("`identity: {cloud}`"),
+            None => "`credentials`".into(),
+        };
+        let more = [
+            (o.token != Told::default(), "token"),
+            (o.issuer.is_some() || o.discovers, "issuer"),
+            (!azure && !o.client.var.is_empty() || o.registers, "client"),
+            (o.secret.is_some(), "secret"),
+            (o.secret_in != SecretIn::Any, "secret_in"),
+            (o.signs.is_some(), "signs"),
+            (o.kid.is_some(), "kid"),
+            (o.refresh.is_some(), "refresh"),
+            (o.user.is_some() && o.identity.is_some(), "user"),
+            (o.password.is_some(), "password"),
+            (o.subject.is_some(), "subject"),
+            (o.actor.is_some(), "actor"),
+            (o.assertion, "grant"),
+            (!o.audience.is_empty(), "audience"),
+            (o.resource.is_some() && !azure, "resource"),
+            (o.each, "account"),
+            (o.authorize.is_some(), "authorize"),
+            (o.revoke.is_some(), "revoke"),
+            (o.register.is_some(), "register"),
+            (o.renew.is_some(), "renew"),
+            (o.redirect.is_some(), "redirect"),
+            (o.given.is_some(), "assertion"),
+            (o.json, "body"),
+            (!o.issued_by.is_empty(), "issued_by"),
+            (o.pkce, "pkce"),
+        ];
+        if let Some((_, w)) = more.iter().find(|(there, _)| *there) {
+            return Some(format!(
+                "has {word} and a `{w}`: the one says who asks and where, and leaves nothing of that to say"
+            ));
+        }
+        match azure {
+            true => match (&o.resource, o.scopes.as_slice()) {
+                (Some(_), []) | (None, [_]) => None,
+                _ => Some("has an `identity: azure`, which is given a token for one service: `resource: \"https://cognitiveservices.azure.com\"`, or `scopes: [\"api://orders/.default\"]`".into()),
+            },
+            false => o.scopes.is_empty().then(|| {
+                format!("has {word} and does not say what for: `scopes: [\"https://www.googleapis.com/auth/cloud-platform\"]`, or a narrower one")
+            }),
+        }
+    }
+
+    /// `oauth { token: "https://auth.example.com/token"  client: SHOP_CLIENT_ID
+    ///   secret: SHOP_CLIENT_SECRET  refresh: SHOP_REFRESH per tenant
+    ///   scopes: ["orders:write"] }`: how the engine signs in to the set.
+    fn oauth(
+        &mut self,
+        who: &str,
+        line: usize,
+        mut documents: Option<&mut Vec<String>>,
+    ) -> PResult<OAuth> {
+        let mut held = None;
+        let mut o = OAuth {
+            line,
+            ..Default::default()
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let at = self.line();
+            let key = match self.peek() {
+                Tok::Ident(k) if matches!(self.peek_n(1), Tok::Sym(":")) => k.clone(),
+                _ => String::new(),
+            };
+            let address = |p: &mut Self| -> PResult<String> {
+                let u = p.string()?;
+                // `https://{shop}.example/token`: filled in by each call.
+                if u.contains(['{', '}']) {
+                    if let Some(why) = crate::hosts::wrong(&u) {
+                        return Err(format!("line {at}: `{key}: \"{u}\"`: {why}"));
+                    }
+                }
+                if u.starts_with("https://") || u.starts_with("http://") && crate::net::is_local(&u)
+                {
+                    return Ok(u);
+                }
+                Err(format!(
+                    "line {at}: `{key}` is an address on `https://`: a secret goes there"
+                ))
+            };
+            // Written here, or in a variable that says where it is.
+            let place = |p: &mut Self| -> PResult<Told> {
+                let Tok::Ident(v) = p.peek().clone() else {
+                    return address(p).map(Told::Text);
+                };
+                if key == "token" && crate::net::names_a_secret(&v) {
+                    return p.stop("`token` is the address of the sign-in service: `token: \"https://auth.example.com/oauth/token\"`, or a variable that holds that address (`token: SIGN_IN_URL`). A token you already hold is a key: `key: THE_VARIABLE`, and no `oauth`");
+                }
+                let var = p.key_name()?;
+                Ok(match p.per_tenant() {
+                    true => Told::Own(var),
+                    false => Told::Var(var),
+                })
+            };
+            let texts = |p: &mut Self| -> PResult<Vec<String>> {
+                let mut all = vec![];
+                p.expect_sym("[")?;
+                while !p.is_sym("]") {
+                    all.push(p.string()?);
+                    p.eat_sym(",");
+                }
+                p.expect_sym("]")?;
+                Ok(all)
+            };
+            if !crate::oauth::HOLDS.contains(&key.as_str()) {
+                return Err(format!(
+                    "line {at}: `oauth` holds `token` (the sign-in address) or `issuer` (the place that says where it is; `discover`: the MCP server says who that is), `client` and `secret` (the variables that hold them), and may hold `refresh` (a variable), `user` and `password`, `subject` and `actor`, `signs` and `kid`, or an `assertion` (a variable), `secret_in`, `grant`, `body: json`, `scopes: [\"...\"]`, `audience`, `resource` and `issued_by`; `credentials: GOOGLE_CREDENTIALS` is the file Google gives with an account, and `identity: google` or `azure` the account of the machine, in place of all these; `account: per person` has each person sign in on their own, at the `authorize` address where no `issuer` says it, `pkce: required` where that must say it proves who asks, `register` and `renew` addresses where those are of their own, and `redirect: \"/oauth/callback\"` where the service sends people back to another path than `/connected`"
+                ));
+            }
+            self.bump();
+            self.bump();
+            match key.as_str() {
+                "token" => {
+                    held = Some(self.pos);
+                    o.token = place(self)?;
+                }
+                "issuer" if self.is_kw("discover") => {
+                    self.bump();
+                    o.discovers = true;
+                }
+                "issuer" => o.issuer = Some(place(self)?),
+                "documents" => self.document_hosts(who, at, documents.as_deref_mut())?,
+                "resource" => o.resource = Some(address(self)?),
+                "authorize" => o.authorize = Some(place(self)?),
+                "revoke" => o.revoke = Some(place(self)?),
+                "register" => o.register = Some(place(self)?),
+                "renew" => o.renew = Some(place(self)?),
+                "redirect" => {
+                    if !matches!(self.peek(), Tok::Str(_)) {
+                        return self.stop("`redirect` is the path at the server that people come back to, written in the program: `redirect: \"/oauth/callback\"`");
+                    }
+                    let path = self.string()?;
+                    crate::endpoint::back_ok(&path)
+                        .map_err(|m| format!("line {at}: `redirect: \"{path}\"`: {m}"))?;
+                    o.redirect = Some(path);
+                }
+                "issued_by" => {
+                    o.issued_by = match self.peek() {
+                        Tok::Str(_) => vec![self.string()?],
+                        _ => texts(self)?,
+                    };
+                    if o.issued_by.iter().any(|i| i.trim().is_empty()) || o.issued_by.is_empty() {
+                        return Err(format!(
+                            "line {at}: `issued_by` says whose tokens are taken, as their `iss` has it: `issued_by: [\"https://auth.example.com\"]`"
+                        ));
+                    }
+                }
+                "body" => {
+                    o.json = match self.ident()?.as_str() {
+                        "json" => true,
+                        "form" => false,
+                        w => {
+                            return Err(format!(
+                                "line {at}: `body: {w}`: what is asked goes as a `form`, as every sign-in must take it, or as `json`"
+                            ))
+                        }
+                    }
+                }
+                "account" => {
+                    let said = (self.ident()?, self.ident()?);
+                    if (said.0.as_str(), said.1.as_str()) != ("per", "person") {
+                        return Err(format!(
+                            "line {at}: `account: {} {}`: the calls act on one account, the program's own, or on that of the person they are made for: `account: per person`",
+                            said.0, said.1
+                        ));
+                    }
+                    o.each = true;
+                }
+                "pkce" => match self.ident()?.as_str() {
+                    "required" => o.pkce = true,
+                    w => {
+                        return Err(format!(
+                            "line {at}: `pkce: {w}`: a person's sign-in always carries the proof (PKCE, `S256`), and `pkce: required` refuses one whose `issuer` does not say it checks it"
+                        ))
+                    }
+                },
+                "client" if self.is_kw("register") => {
+                    self.bump();
+                    o.registers = true;
+                }
+                "audience" => {
+                    o.audience = match self.peek() {
+                        Tok::Str(_) => vec![self.string()?],
+                        _ => texts(self)?,
+                    }
+                }
+                "kid" => o.kid = Some(self.string()?),
+                "secret_in" => {
+                    o.secret_in = match self.ident()?.as_str() {
+                        "header" => SecretIn::Header,
+                        "form" => SecretIn::Form,
+                        "signature" => SecretIn::Signature,
+                        w => {
+                            return Err(format!(
+                                "line {at}: `secret_in: {w}`: the secret goes in a `header` or in the `form`, or a statement is signed with it (`signature`)"
+                            ))
+                        }
+                    }
+                }
+                "grant" => match self.ident()?.as_str() {
+                    "assertion" => o.assertion = true,
+                    w => {
+                        return Err(format!(
+                            "line {at}: `grant: {w}`: how it asks is known by what it holds (`refresh`; `user` and `password`; `subject`; none of these, in the program's own name), and `grant: assertion` says that the statement it `signs` is what it asks with"
+                        ))
+                    }
+                },
+                "scopes" => o.scopes = texts(self)?,
+                "identity" => {
+                    o.identity = match self.peek() {
+                        Tok::Ident(w) if w == "google" => Some("google"),
+                        Tok::Ident(w) if w == "azure" => Some("azure"),
+                        _ => {
+                            return Err(format!(
+                                "line {at}: `identity` says which cloud gives this machine its account: `identity: google` or `identity: azure`. (Amazon and Oracle have requests signed: `aws {{ identity: machine }}`, `oci {{ identity: machine }}`.)"
+                            ))
+                        }
+                    };
+                    self.bump();
+                }
+                "subject" | "actor" => {
+                    let k = self.key_var_or_the_runs()?;
+                    let kind = match self.eat_kw("as") {
+                        true => self.ident()?,
+                        false => "access_token".into(),
+                    };
+                    let kinds = [
+                        "access_token",
+                        "refresh_token",
+                        "id_token",
+                        "jwt",
+                        "saml1",
+                        "saml2",
+                    ];
+                    if !kinds.contains(&kind.as_str()) {
+                        return Err(format!(
+                            "line {at}: `{key}: {} as {kind}`: a token is one of {}",
+                            k.var,
+                            kinds.join(", ")
+                        ));
+                    }
+                    let given = Some((k, format!("urn:ietf:params:oauth:token-type:{kind}")));
+                    match key.as_str() {
+                        "subject" => o.subject = given,
+                        _ => o.actor = given,
+                    }
+                }
+                _ => {
+                    // What says who somebody is may come with the run; who
+                    // the program is, and a token that is given anew at each
+                    // use, are the machine's.
+                    let k = match key.as_str() {
+                        "password" | "assertion" => self.key_var_or_the_runs()?,
+                        _ if self.is_kw("per") => {
+                            return Err(format!(
+                                "line {at}: `{key}: per run`: what may come with the run is the `subject`, the `actor`, the `password` or the `assertion`; `{key}` is a variable of the machine"
+                            ))
+                        }
+                        _ => self.key_var()?,
+                    };
+                    match key.as_str() {
+                        "client" => o.client = k,
+                        "secret" => o.secret = Some(k),
+                        "signs" => o.signs = Some(k),
+                        "credentials" => o.file = Some(k),
+                        "assertion" => o.given = Some(k),
+                        "user" => o.user = Some(k),
+                        "password" => o.password = Some(k),
+                        _ => o.refresh = Some(k),
+                    }
+                }
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        let said = |m: String| Err(format!("line {line}: {who} {m}"));
+        if o.of_a_cloud() {
+            return match self.of_a_cloud(&o) {
+                Some(why) => said(why),
+                None => Ok(o),
+            };
+        }
+        let no_token = o.token == Told::default();
+        let nameless = o.client.var.is_empty() && !o.registers && o.token.var().is_some();
+        if let (true, Some(at)) = (nameless, held) {
+            self.pos = at;
+            return self.stop("`token` is the address where the program signs in, by a name of its own (`client: MY_CLIENT_ID`). A token you already hold is a key: `key: THE_VARIABLE`, and no `oauth`");
+        }
+        let on_behalf: Vec<&str> = [
+            (o.refresh.is_some(), "refresh"),
+            (o.password.is_some(), "password"),
+            (o.subject.is_some(), "subject"),
+            (o.assertion, "grant: assertion"),
+        ]
+        .into_iter()
+        .filter_map(|(there, w)| there.then_some(w))
+        .collect();
+        if let [a, b, ..] = on_behalf.as_slice() {
+            return said(format!(
+                "has both `{a}` and `{b}`: each is a way of asking, and it asks in one"
+            ));
+        }
+        let named = o.issuer.is_some() || o.discovers;
+        let all = [
+            Some(&o.token),
+            o.issuer.as_ref(),
+            o.authorize.as_ref(),
+            o.revoke.as_ref(),
+            o.register.as_ref(),
+            o.renew.as_ref(),
+        ];
+        let all = || all.into_iter().flatten();
+        let filled = o.written().any(|u| u.contains('{'))
+            || all().any(|t| matches!(t, Told::Text(u) if u.contains('{')));
+        for (wrong, what) in [
+            (
+                o.each && filled,
+                "has an `account: per person` and an address with a part that a call fills in: a person signs in once, before there is a call, at one place",
+            ),
+            (
+                o.each && all().any(|t| matches!(t, Told::Own(_))),
+                "has an `account: per person` and an address `per tenant`: people sign in at one place, the same for every tenant",
+            ),
+            (
+                filled && documents.as_deref().is_some_and(|d| !d.is_empty()),
+                "has `documents` and an address with a part that a call fills in: `leash fetch` reads them before there is a call. Say a sign-in for them alone",
+            ),
+            (
+                o.discovers && !o.each,
+                "has an `issuer: discover` and no `account: per person`: who signs people in is what a server says of itself; where the program signs in by itself is the program's to say (`issuer: \"https://...\"`)",
+            ),
+            (
+                o.discovers && (o.secret.is_some() || o.signs.is_some() || o.given.is_some()),
+                "has an `issuer: discover` and a `secret`, `signs` or an `assertion`: that goes to a place the program names, and never to one a server says: write `issuer: \"https://...\"`",
+            ),
+            (
+                o.discovers && (!no_token || all().count() > 1),
+                "has an `issuer: discover` and an address of its own (`issuer`, `token`, `authorize`, `revoke`, `register`, `renew`): the server says them all, or the program does",
+            ),
+            (
+                o.discovers && o.resource.is_some(),
+                "has an `issuer: discover` and a `resource`: the server says what its tokens are good for",
+            ),
+            (
+                no_token && !named && o.each && o.authorize.is_none(),
+                "does not say where people sign in: `issuer: \"https://...\"` (`issuer: discover` for an MCP server that says who it is), or `authorize: \"https://...\"` and `token: \"https://...\"`",
+            ),
+            (
+                no_token && !named,
+                "has no `token: \"https://...\"`",
+            ),
+            (
+                !no_token && o.issuer.is_some(),
+                "has both `token` and `issuer`: the one is where it signs in, the other says where that is",
+            ),
+            (
+                o.client.var.is_empty() && !o.registers,
+                "has no `client: MY_CLIENT_ID`",
+            ),
+            (
+                !o.client.var.is_empty() && o.registers,
+                "has two `client`: a name it was given, or `register` to ask for one",
+            ),
+            (
+                o.registers && !o.each,
+                "has a `client: register` and no `account: per person`: a sign-in that gives a name to whoever asks gives nothing to a program alone",
+            ),
+            (
+                o.registers && !named && o.register.is_none(),
+                "has a `client: register` and does not say where a name is asked for: an `issuer` says it, or `register: \"https://...\"`",
+            ),
+            (
+                o.register.is_some() && !o.registers,
+                "has a `register` address and no `client: register`: a name is asked for there, and it has one",
+            ),
+            (
+                o.renew.is_some() && !o.each && o.refresh.is_none(),
+                "has a `renew` address and nothing to renew with: a `refresh` token (`refresh: MY_REFRESH_TOKEN`), or `account: per person`",
+            ),
+            (
+                o.registers && (o.secret.is_some() || o.signs.is_some() || o.given.is_some()),
+                "has a `client: register` and a `secret`, `signs` or an `assertion`: the sign-in says who the program is, with the name it gives",
+            ),
+            (
+                o.authorize.is_some() && !o.each,
+                "has an `authorize` address and no `account: per person`: only people sign in there",
+            ),
+            (
+                o.revoke.is_some() && !o.each,
+                "has a `revoke` address and no `account: per person`: what is taken back there is what a person's sign-in gave",
+            ),
+            (
+                o.redirect.is_some() && !o.each,
+                "has a `redirect` and no `account: per person`: only a person comes back from a sign-in",
+            ),
+            (
+                o.pkce && !o.each,
+                "has a `pkce: required` and no `account: per person`: the proof goes with a person's sign-in",
+            ),
+            (
+                o.pkce && !named,
+                "has a `pkce: required` and no `issuer`: that is what says whether the proof is checked",
+            ),
+            (
+                o.each && !named && o.authorize.is_none(),
+                "has an `account: per person` and does not say where people sign in: `authorize: \"https://...\"` beside `token`, or an `issuer` that says both (`issuer: discover` for an MCP server that says who it is)",
+            ),
+            (
+                o.each && (!on_behalf.is_empty() || o.user.is_some() || o.actor.is_some()),
+                "has an `account: per person` and an account of its own (`refresh`, `password`, `subject`, `grant`): it acts for each person, or in one name",
+            ),
+            // A client that keeps no secret may hold a token it was given;
+            // one that asks in its own name is known by its secret.
+            (
+                o.secret.is_none() && o.signs.is_none() && o.given.is_none() && !o.each && matches!(on_behalf.as_slice(), [] | ["grant: assertion"]),
+                "has no `secret: MY_CLIENT_SECRET` (or `signs: MY_PRIVATE_KEY`, for a service that knows it by its key; or `assertion: MY_STATEMENT`, where somebody else signs who it is)",
+            ),
+            (
+                o.given.is_some() && o.signs.is_some(),
+                "has both `signs` and an `assertion`: the statement is one it signs, or one it was given",
+            ),
+            (
+                o.given.iter().any(|k| k.var == PER_RUN) && !o.assertion,
+                "has an `assertion: per run` and no `grant: assertion`: a token that comes with the run says for whom it asks, not who the program is",
+            ),
+            (
+                o.given.is_some() && o.secret.is_some() && !o.assertion,
+                "has both a `secret` and an `assertion`: a client is known by the one or the other",
+            ),
+            (
+                o.given.is_some() && o.assertion && o.user.is_some(),
+                "has a `user` and an `assertion`, which says itself whom it is for",
+            ),
+            (
+                o.secret.is_some() && o.signs.is_some(),
+                "has both `secret` and `signs`: a client is known by its secret, or by what it signs",
+            ),
+            (
+                o.assertion && o.signs.is_none() && o.given.is_none(),
+                "has a `grant: assertion` and no `signs: MY_PRIVATE_KEY`: the statement it asks with is signed (or was given: `assertion: MY_STATEMENT`)",
+            ),
+            (
+                o.kid.is_some() && o.signs.is_none(),
+                "has a `kid`, the name of the key it `signs` with, and no `signs`",
+            ),
+            (
+                o.secret_in != SecretIn::Any && o.secret.is_none(),
+                "has a `secret_in` and no `secret`",
+            ),
+            (
+                o.password.is_some() && o.user.is_none(),
+                "has a `password` and no `user`: whose it is",
+            ),
+            (
+                o.user.is_some() && o.password.is_none() && !o.assertion,
+                "has a `user` and no `password` (or a `grant: assertion`, which acts for them)",
+            ),
+            (
+                o.actor.is_some() && o.subject.is_none(),
+                "has an `actor` and no `subject`: whom it acts for",
+            ),
+        ] {
+            if wrong {
+                return said(what.into());
+            }
+        }
+        Ok(o)
+    }
+
+    /// `tries: 1`, of an `api` or a tool server.
+    fn tries_of_a_call(&mut self, line: usize) -> PResult<u64> {
+        match self.bump() {
+            Tok::Int(n @ 1..=20) => Ok(n as u64),
+            _ => Err(format!(
+                "line {line}: `tries` is how many times one call is sent at most while the service is busy or briefly down: from 1 (sent once, and its failure is the program's) to 20"
+            )),
+        }
     }
 
     /// `db stats { url: STATS_DB per tenant  timeout: 10s
     ///   tool top(days: Int) -> List<Sale> sql "select ... where workspace = {tenant}" "Best sellers." }`:
-    /// tools that are read-only queries on a database (Postgres, MySQL,
-    /// SQLite, said by the connection string). Each is an api tool whose
+    /// tools that are queries on a database (Postgres, MySQL, SQLite, said by
+    /// the connection string), which only read unless they say `acts` or
+    /// `once`. Each is an api tool whose
     /// method is `sql` and whose path is its query.
     fn db(&mut self) -> PResult<Endpoint> {
         let mut e = Endpoint {
@@ -3151,12 +6065,10 @@ impl<'s> Parser<'s> {
                 // The connection string holds a password: written out only
                 // for a file (`"sqlite:data/shop.db"`), else a variable,
                 // read like a key, each tenant's own when `per tenant`.
-                let (url, var) = self.address(&what)?;
+                let (url, var) = self.place(&what)?;
                 e.url = url;
                 e.key = var;
-                if self.is_kw("per") && self.is_kw_at(1, "tenant") {
-                    self.bump();
-                    self.bump();
+                if self.per_tenant() {
                     if e.key.is_none() {
                         return Err(format!(
                             "line {line}: db `{}`: `per tenant` names a variable (`url: SHOP_DB per tenant`), each tenant's own connection string",
@@ -3174,6 +6086,10 @@ impl<'s> Parser<'s> {
                     ));
                 }
                 e.db_kind = Some(w);
+            } else if self.is_kw("metadata") && matches!(self.peek_n(1), Tok::Sym(":")) {
+                self.bump();
+                self.bump();
+                e.metadata = self.facts("metadata")?;
             } else if self.setting("tenant")? {
                 let w = self.ident()?;
                 if w != "none" {
@@ -3184,20 +6100,19 @@ impl<'s> Parser<'s> {
                 }
                 e.no_tenant = true;
             } else if self.setting("timeout")? {
-                match self.bump() {
-                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
-                        e.timeout = Some(d)
-                    }
-                    _ => {
-                        return Err(format!(
-                            "line {line}: `timeout` takes a duration of a second or more: 10s, 1m"
-                        ))
-                    }
-                }
+                e.timeout =
+                    Some(self.set_time("`timeout` takes a duration of 10ms or more: 10s, 1m", 10)?)
             } else if self.eat_kw("tool") {
                 let mut t = self.tool_contract(line, true)?;
-                // A query reads: what it answers changes nothing.
-                t.reads = true;
+                // A query reads, and what it answers changes nothing, but
+                // for one that says it does.
+                if t.reads && t.once {
+                    return Err(format!(
+                        "line {line}: tool `{}` of db `{}` says both `once` and `reads`: it changes rows, or it does not",
+                        t.name, e.name
+                    ));
+                }
+                t.reads = !(t.acts || t.once);
                 e.names.push(t.name.clone());
                 e.apis.push(t);
             } else {
@@ -3211,6 +6126,162 @@ impl<'s> Parser<'s> {
         Ok(e)
     }
 
+    /// `post "/notes/{id}"`, and `post "/hook" body payload`: a request whose
+    /// whole body is one input, as it is.
+    fn request_of(&mut self, t: &mut ApiTool) -> PResult<()> {
+        let line = self.line();
+        if !matches!(self.peek(), Tok::Ident(w) if named_method(w)) {
+            return self.stop(&format!(
+                "tool `{}`: its request is `get`, `post`, `put`, `patch`, `delete`, `head` or `options` (or another, `method \"PROPFIND\"`) and a path, like `get \"/contacts/{{id}}\"`",
+                t.name
+            ));
+        }
+        t.method = self.ident()?;
+        if t.method == "method" {
+            // Any other: `method "PROPFIND" "/files/{+path}"`.
+            let said = self.string()?;
+            // `method "{verb}"`: the word is an input of the tool.
+            t.method_in = crate::uri_template::alone(&said, crate::uri_template::Op::Plain)
+                .map(str::to_string);
+            let why = match &t.method_in {
+                Some(_) => "",
+                None => crate::endpoint::no_method(&said).unwrap_or(""),
+            };
+            if !why.is_empty() {
+                return Err(format!(
+                    "line {line}: tool `{}`: `method {said:?}` {why}",
+                    t.name
+                ));
+            }
+            t.method = match &t.method_in {
+                Some(_) => said.clone(),
+                None => said.to_ascii_lowercase(),
+            };
+            if !matches!(self.peek(), Tok::Str(_)) {
+                return self.stop(&format!(
+                    "after its method comes the path of the request: `method {said:?} \"/files/{{id}}\"`"
+                ));
+            }
+        }
+        t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
+        // `body { query: "...", variables: { id: id } }`: written out. One
+        // name alone is that input, as it is.
+        let written = match (self.peek_n(1), self.peek_n(2)) {
+            (Tok::Str(_) | Tok::Sym("{" | "[" | "("), _) => true,
+            (Tok::Ident(w), _) if matches!(w.as_str(), "if" | "match") => true,
+            (Tok::Ident(_), Tok::Sym("(" | ".")) => true,
+            (Tok::Ident(w), Tok::Sym("{")) => w.starts_with(|c: char| c.is_ascii_uppercase()),
+            _ => false,
+        };
+        if self.is_kw("body") && written {
+            self.bump();
+            self.made(t, None)?;
+        } else if self.is_kw("body") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            self.bump();
+            t.whole = Some(self.ident()?);
+        }
+        if self.is_kw("as") {
+            let line = self.line();
+            self.bump();
+            if self.eat_kw("parts") {
+                t.parts = true;
+                return Ok(());
+            }
+            if self.eat_kw("json") {
+                if matches!(t.method.as_str(), "post" | "put" | "patch") {
+                    return Err(format!(
+                        "line {line}: tool `{}`: the inputs of a `{}` go as JSON by themselves: leave `as json` out",
+                        t.name, t.method
+                    ));
+                }
+                t.json = true;
+                return Ok(());
+            }
+            if self.is_kw("xml") {
+                self.bump();
+                if !matches!(self.peek(), Tok::Str(_)) {
+                    return self.stop(&format!(
+                        "tool `{}`: `as xml` is followed by the name of the element around what it sends: `as xml \"order\"`. A text that is XML already is sent with its type, `body {} as \"application/xml\"`",
+                        t.name,
+                        t.whole.as_deref().unwrap_or("document")
+                    ));
+                }
+                t.xml = Some(self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}"));
+                return Ok(());
+            }
+            if let Tok::Str(_) = self.peek() {
+                t.media = Some(self.string()?);
+                return Ok(());
+            }
+            if !self.eat_kw("form") {
+                return Err(format!(
+                    "line {line}: tool `{}`: a body is JSON unless the program says `as form` (`post \"/charges\" as form \"...\"`), the fields of a form, `as parts`, a form in parts, `as xml \"order\"`, one element of that name, or its media type, `as \"text/csv\"`",
+                    t.name
+                ));
+            }
+            t.form = Some(match self.eat_sym("[") {
+                true => {
+                    self.expect_sym("]")?;
+                    Repeats::Brackets
+                }
+                false => Repeats::Name,
+            });
+        }
+        Ok(())
+    }
+
+    /// What of a tool's request is worked out from its inputs.
+    fn made(&mut self, t: &mut ApiTool, header: Option<String>) -> PResult<()> {
+        let line = self.line();
+        let (expr, src) = self.expr_src()?;
+        let mut reads = vec![];
+        crate::expr::reads(&expr, &mut vec![], &mut reads);
+        t.made.push(WorkedOut {
+            header,
+            rule: String::new(),
+            src,
+            reads,
+            expr: Some(expr),
+            line,
+        });
+        Ok(())
+    }
+
+    /// `headers { "X-Run": "run-{id}" }`, of one tool: each is worked out
+    /// from what the tool takes.
+    fn made_headers(&mut self, t: &mut ApiTool, api: bool) -> PResult<bool> {
+        let open = matches!(self.peek_n(1), Tok::Sym("{"));
+        let one = self.is_kw("header") && (open || matches!(self.peek_n(1), Tok::Str(_)));
+        if !(self.is_kw("headers") && open || one) {
+            return Ok(false);
+        }
+        if one || !api {
+            let made = match api {
+                true => "headers of its request that are made of its inputs are `headers { \"X-Run\": \"run-{id}\" }`; ",
+                false => "",
+            };
+            return self.stop(&format!(
+                "tool `{}`: {made}a header that is one of its inputs as it is, `etag: Text as header \"If-Match\"`; and one that every tool sends stands beside the `url`, `headers {{ \"Accept-Language\": \"fr\" }}`",
+                t.name
+            ));
+        }
+        self.bump();
+        self.bump();
+        while !self.is_sym("}") {
+            if !matches!(self.peek(), Tok::Str(_)) {
+                return self.stop(
+                    "the name of a header is in quotes: `headers { \"X-Run\": \"run-{id}\" }`",
+                );
+            }
+            let name = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
+            self.expect_sym(":")?;
+            self.made(t, Some(name))?;
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(true)
+    }
+
     /// `once`, or `once by order`, in a tool's contract.
     fn once_word(&mut self, t: &mut ApiTool) -> PResult<()> {
         let line = self.line();
@@ -3221,7 +6292,19 @@ impl<'s> Parser<'s> {
         t.once = true;
         if self.is_kw("by") && matches!(self.peek_n(1), Tok::Ident(_)) {
             self.bump();
-            t.once_by = Some(self.ident()?);
+            let mut by = self.ident()?;
+            // `once by bill.number`: a field of what it is given.
+            while self.is_sym(".") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                self.bump();
+                by.push('.');
+                by.push_str(&self.ident()?);
+            }
+            if self.is_sym(",") {
+                return self.stop(&format!(
+                    "`once by {by}` names one input, or a field of one: what is done once for two things together takes them as one, a record (`once by place.id`) or a text made of both"
+                ));
+            }
+            t.once_by = Some(by);
         }
         Ok(())
     }
@@ -3265,11 +6348,23 @@ impl<'s> Parser<'s> {
     /// `fails 409 as ok`, `fails "quota exceeded" as quota`, in a tool's
     /// contract: how one of its failures is classed. Whether one was there.
     fn fails_clause(&mut self, t: &mut ApiTool) -> PResult<bool> {
-        if !(self.is_kw("fails") && matches!(self.peek_n(1), Tok::Int(_) | Tok::Str(_))) {
+        // (`4xx`, `500..599`: one status a line, said below.)
+        let range = matches!(self.peek_n(1), Tok::Dur(w) if w.len() == 3 && w.ends_with("xx"))
+            || matches!(
+                (self.peek_n(1), self.peek_n(2)),
+                (Tok::Int(_), Tok::Sym(".." | "," | "-"))
+            );
+        if !(self.is_kw("fails") && (range || matches!(self.peek_n(1), Tok::Int(_) | Tok::Str(_))))
+        {
             return Ok(false);
         }
         let line = self.line();
         self.bump();
+        if range {
+            return Err(format!(
+                "line {line}: `fails` takes one HTTP status a line: `fails 409 as ok`, then `fails 422 as ok`. To read every refusal of a service as an answer, have the tool give the whole reply: `-> HttpReply`"
+            ));
+        }
         let (status, text) = match self.bump() {
             Tok::Int(n) if (100..600).contains(&n) => (Some(n as u16), None),
             Tok::Str(s) if !s.trim().is_empty() => (None, Some(s)),
@@ -3316,10 +6411,7 @@ impl<'s> Parser<'s> {
         if self.eat_sym("(") {
             t.has_input = true;
             while !self.is_sym(")") {
-                let name = self.ident()?;
-                self.expect_sym(":")?;
-                t.inputs.push((name, self.ty()?));
-                self.eat_sym(",");
+                self.tool_input(&mut t, api)?;
             }
             self.expect_sym(")")?;
             if self.eat_sym("->") {
@@ -3328,26 +6420,61 @@ impl<'s> Parser<'s> {
             loop {
                 if self.is_kw("once") && !matches!(self.peek_n(1), Tok::Sym(":")) {
                     self.once_word(&mut t)?;
-                } else if self.contract_mark(&mut t)? || self.fails_clause(&mut t)? {
+                } else if self.contract_mark(&mut t)?
+                    || self.fails_clause(&mut t)?
+                    || self.made_headers(&mut t, api)?
+                {
                 } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":")) {
-                    let g = self.guard()?;
+                    let g = self.guard("a call", "a refund is at most 500.00")?;
                     t.guards.push(g);
                 } else if api
                     && t.method.is_empty()
-                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "get" | "post" | "put" | "patch" | "delete" | "sql"))
+                    && matches!(self.peek(), Tok::Ident(m) if named_method(m))
                     && matches!(self.peek_n(1), Tok::Str(_))
                 {
-                    t.method = self.ident()?;
-                    t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
+                    self.request_of(&mut t)?;
+                } else if api
+                    && t.method.is_empty()
+                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "operationId" | "operation_id" | "op" | "endpoint"))
+                    && matches!(self.peek_n(1), Tok::Str(_))
+                {
+                    return self.stop("a request is `get \"/path\"`, or `operation \"getOrder\"` in an `api` with the document of its service (`openapi: \"service.yaml\"`)");
+                } else if api
+                    && t.method.is_empty()
+                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.to_ascii_lowercase().as_str(), "propfind" | "proppatch" | "report" | "query" | "search" | "purge" | "copy" | "move" | "link" | "unlink" | "mkcol" | "lock" | "unlock" | "subscribe" | "notify" | "request" | "http"))
+                    && matches!(self.peek_n(1), Tok::Str(_))
+                {
+                    return self.stop("a method beside `get`, `post`, `put`, `patch`, `delete`, `head` and `options` is named: `method \"PROPFIND\" \"/path\"`");
+                } else if self.resource(&mut t, api)? || !api && self.whole_of_it(&mut t)? {
+                } else if api && self.is_kw("grpc") && matches!(self.peek_n(1), Tok::Str(_)) {
+                    return self.stop(habits::RPC.trim_end_matches(": "));
+                } else if api
+                    && t.method.is_empty()
+                    && matches!(self.peek(), Tok::Ident(w) if w != "header" && !named_method(w))
+                    && matches!(self.peek_n(1), Tok::Str(_))
+                {
+                    // `gett "/x"`: refused there, with what a request is.
+                    self.request_of(&mut t)?;
                 } else if t.describe.is_empty() && matches!(self.peek(), Tok::Str(_)) {
                     t.describe = self.label()?;
+                } else if api && self.is_kw("body") && !matches!(self.peek_n(1), Tok::Sym(":")) {
+                    return self.stop(&format!(
+                        "tool `{}`: a body stands right after the path of its request: `post \"/orders\" body {{ id: id }}`",
+                        t.name
+                    ));
                 } else {
                     break;
                 }
             }
+            if self.is_sym("{") && matches!(self.peek_n(1), Tok::Ident(w) if w == "fails") {
+                return self.stop(&format!(
+                    "what `fails` says stands right after the tool, with no braces: `tool {}(...) ... \"What it does.\" fails 409 as ok`",
+                    t.name
+                ));
+            }
             if self.is_sym("{") {
                 return Err(format!(
-                    "line {}: tool `{}` is written like a function: it has no `{{ ... }}` after it",
+                    "line {0}: tool `{1}` is written like a function, and has no `{{ ... }}` after it: what it does comes after its type, in quotes, with its marks (`tool {1}(id: Text) -> Text reads \"What it gives\"`)",
                     self.line(),
                     t.name
                 ));
@@ -3371,9 +6498,12 @@ impl<'s> Parser<'s> {
                 t.output = Some(self.ty()?);
             } else if self.is_kw("once") && !matches!(self.peek_n(1), Tok::Sym(":")) {
                 self.once_word(&mut t)?;
-            } else if self.contract_mark(&mut t)? || self.fails_clause(&mut t)? {
+            } else if self.contract_mark(&mut t)?
+                || self.fails_clause(&mut t)?
+                || self.made_headers(&mut t, api)?
+            {
             } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":")) {
-                let g = self.guard()?;
+                let g = self.guard("a call", "a refund is at most 500.00")?;
                 t.guards.push(g);
             } else if self.is_kw("input") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 if t.has_input {
@@ -3383,18 +6513,15 @@ impl<'s> Parser<'s> {
                 self.bump();
                 t.has_input = true;
                 while !self.is_sym("}") {
-                    let name = self.ident()?;
-                    self.expect_sym(":")?;
-                    t.inputs.push((name, self.ty()?));
-                    self.eat_sym(",");
+                    self.tool_input(&mut t, api)?;
                 }
                 self.expect_sym("}")?;
+            } else if self.resource(&mut t, api)? || !api && self.whole_of_it(&mut t)? {
             } else if api
                 && matches!(self.peek(), Tok::Ident(_))
                 && matches!(self.peek_n(1), Tok::Str(_))
             {
-                t.method = self.ident()?;
-                t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
+                self.request_of(&mut t)?;
             } else if api {
                 return Err(format!(
                     "line {}: a tool of an api holds its request (`get \"/path\"`), `describe: \"...\"`, `input {{ name: Type }}`, `output: Type`, `once`, `acts`, `reads`, `untrusted` and `require`",
@@ -3402,7 +6529,7 @@ impl<'s> Parser<'s> {
                 ));
             } else {
                 return Err(format!(
-                    "line {}: a tool of an MCP server holds `describe: \"...\"`, `input {{ name: Type }}`, `output: Type`, `once`, `acts`, `reads`, `untrusted` and `require`; its request is the server's",
+                    "line {}: a tool of an MCP server holds `describe: \"...\"`, `input {{ name: Type }}`, `output: Type`, `once`, `acts`, `reads`, `untrusted`, `require`, and `resource \"docs://{{name}}\"` when it reads one; its request is the server's",
                     self.line()
                 ));
             }
@@ -3410,6 +6537,90 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("}")?;
         Ok(t)
+    }
+
+    /// `body args`, of a tool of an MCP server: that input is all that the
+    /// server's tool is given, and not one thing among it.
+    fn whole_of_it(&mut self, t: &mut ApiTool) -> PResult<bool> {
+        if !(self.is_kw("body") && matches!(self.peek_n(1), Tok::Ident(_))) {
+            return Ok(false);
+        }
+        self.bump();
+        let name = self.ident()?;
+        if t.whole.replace(name).is_some() {
+            return self.err(&format!(
+                "tool `{}` has two `body`: one input is all that it sends",
+                t.name
+            ));
+        }
+        Ok(true)
+    }
+
+    /// `resource "docs://{name}"`: what an MCP server gives by its address,
+    /// and not through a tool of its own. An `api` has requests, and an MCP
+    /// server none: each is told which is which.
+    fn resource(&mut self, t: &mut ApiTool, api: bool) -> PResult<bool> {
+        if !matches!(self.peek_n(1), Tok::Str(_)) {
+            return Ok(false);
+        }
+        let word = match self.peek() {
+            Tok::Ident(w) => w.clone(),
+            _ => return Ok(false),
+        };
+        let line = self.line();
+        if matches!(word.as_str(), "resource" | "prompt" | "list") {
+            if api {
+                return Err(format!(
+                    "line {line}: tool `{}`: a `{word}` is an MCP server's, in a `tools` set; a tool of an `api` has a request, like `get \"/pages/{{id}}\"`",
+                    t.name
+                ));
+            }
+            if !t.method.is_empty() {
+                return Err(format!(
+                    "line {line}: tool `{}` has {}: it asks its server for one thing",
+                    t.name,
+                    match t.method == word {
+                        true => format!("two `{word}`"),
+                        false => format!("a `{}` already", t.method),
+                    }
+                ));
+            }
+            self.bump();
+            t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
+            if word == "list"
+                && !matches!(
+                    t.path.as_str(),
+                    "tools" | "prompts" | "resources" | "templates"
+                )
+            {
+                return Err(format!(
+                    "line {line}: tool `{}`: a server lists its \"tools\", its \"prompts\", its \"resources\", and the \"templates\" of their addresses, not \"{}\"",
+                    t.name, t.path
+                ));
+            }
+            t.method = word;
+            return Ok(true);
+        }
+        if !api
+            && matches!(
+                word.as_str(),
+                "get"
+                    | "post"
+                    | "put"
+                    | "patch"
+                    | "delete"
+                    | "head"
+                    | "options"
+                    | "rpc"
+                    | "operation"
+            )
+        {
+            return Err(format!(
+                "line {line}: tool `{}`: a request (`{word} \"/path\"`) is for a tool of an `api {{ url: ... }}`; this set is an MCP server, which has its own tools, and gives what it holds by its address (`resource \"docs://{{name}}\"`)",
+                t.name
+            ));
+        }
+        Ok(false)
     }
 
     /// `"notion-fetch" as notion_fetch` or `create_branch as gitlab_create_branch`:
@@ -3440,6 +6651,53 @@ impl<'s> Parser<'s> {
         Ok(Some(remote))
     }
 
+    /// One program of an `allow`, as (the tool, the program): `git`,
+    /// `redis-cli` (the tool `redis_cli`), `"clang++" as clang`.
+    fn machine_program(&mut self, set: &str) -> PResult<(String, String)> {
+        let line = self.line();
+        let program = match self.peek() {
+            Tok::Str(_) => self.string()?,
+            _ => {
+                let mut name = self.ident()?;
+                while self.eat_sym("-") {
+                    name.push('-');
+                    match self.peek().clone() {
+                        Tok::Int(n) => {
+                            self.bump();
+                            name.push_str(&n.to_string());
+                        }
+                        _ => name.push_str(&self.ident()?),
+                    }
+                }
+                name
+            }
+        };
+        // (A whole path, given a name, is one of an image: `in_an_image`.)
+        let whole = program.starts_with('/') && self.is_kw("as") && !program.contains("..");
+        let letter = |c: char| c.is_ascii_alphanumeric() || "-_.+".contains(c) || whole && c == '/';
+        if program.is_empty()
+            || program.starts_with(['-', '.'])
+            || !program.chars().all(letter)
+            || matches!(self.peek(), Tok::Sym("/"))
+        {
+            return Err(format!(
+                "line {line}: tools `{set}`: `allow` names programs on the PATH (`git`, `redis-cli`, `\"clang++\" as clang`), not a path nor a command line: \"{program}\""
+            ));
+        }
+        let tool = match self.eat_kw("as") {
+            true => self.ident()?,
+            // One that is a name already keeps it, capitals and all.
+            false
+                if !program.contains(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    && !program.starts_with(|c: char| c.is_ascii_digit()) =>
+            {
+                program.clone()
+            }
+            false => leash_name(&program),
+        };
+        Ok((tool, program))
+    }
+
     /// Records the server's name of a tool, once for each tool and each name.
     fn rename(e: &mut Endpoint, name: &str, remote: String, line: usize) -> PResult<()> {
         if let Some((n, _)) = e.remote.iter().find(|(n, r)| *r == remote && n != name) {
@@ -3467,6 +6725,7 @@ impl<'s> Parser<'s> {
         };
         let mut served = false;
         let mut short_line = 0;
+        let mut image = image::Said::new();
         e.name = self.ident()?;
         self.expect_sym("{")?;
         while !self.is_sym("}") {
@@ -3476,6 +6735,12 @@ impl<'s> Parser<'s> {
                 self.bump();
                 let remote = self.remote_tool(&e.name)?;
                 let t = self.tool_contract(line, false)?;
+                let named = |(_, place, _): &&(String, Place, String)| {
+                    *place == Place::Own && t.method != "prompt"
+                };
+                if let Some((input, ..)) = t.sent_as.iter().find(named) {
+                    return Err(Self::under_its_own(line, &t.name, input));
+                }
                 if let Some(remote) = remote {
                     Self::rename(&mut e, &t.name, remote, line)?;
                 }
@@ -3488,13 +6753,48 @@ impl<'s> Parser<'s> {
                 continue;
             }
             let key_line = self.line();
+            if !handlers && self.signs_in(&mut e)? {
+                self.eat_sym(",");
+                continue;
+            }
+            if !handlers && self.is_kw("x402") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                self.x402(&mut e)?;
+                self.eat_sym(",");
+                continue;
+            }
+            if self.is_kw("headers") && matches!(self.peek_n(1), Tok::Sym("{" | ":")) {
+                self.headers(&mut e.headers)?;
+                self.eat_sym(",");
+                continue;
+            }
+            if !handlers && self.is_kw("mandate") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                self.mandate(&mut e)?;
+                self.eat_sym(",");
+                continue;
+            }
             let key = self.ident()?;
             self.expect_sym(":")?;
             match key.as_str() {
+                k if !handlers && image::SAYS.contains(&k) => {
+                    self.image_setting(k, key_line, &mut image)?
+                }
                 "url" => {
                     served = true;
                     let what = format!("`{}`", e.name);
-                    (e.url, e.url_var) = self.address(&what)?;
+                    (e.url, e.url_var) = self.address_of(&what, !handlers, true)?;
+                }
+                "hosts" if !handlers => {
+                    let what = format!("tools `{}`", e.name);
+                    self.hosts(&what, key_line, &mut e.hosts)?
+                }
+                "ucp" if !handlers => {
+                    let p = self.string()?;
+                    if !(p.starts_with("https://") || p.starts_with("http://") && crate::net::is_local(&p)) {
+                        return Err(format!(
+                            "line {key_line}: `ucp` is the address of the profile that says who buys, on `https://`: shops read it (`ucp: \"https://example.com/ucp-profile.json\"`)"
+                        ));
+                    }
+                    e.ucp = Some(p);
                 }
                 // An MCP server that is a program of this machine.
                 "command" if !handlers => {
@@ -3516,6 +6816,7 @@ impl<'s> Parser<'s> {
                     }
                     self.expect_sym("]")?;
                 }
+                "env" if !handlers && self.is_sym("{") => self.env_set(&mut e.env_set)?,
                 "env" if !handlers => {
                     for v in self.ident_list()? {
                         if !e.env.contains(&v) {
@@ -3526,12 +6827,17 @@ impl<'s> Parser<'s> {
                 // Programs of this machine: each one a tool.
                 "allow" => {
                     e.cli = true;
-                    for program in self.ident_list()? {
-                        if e.contracts.iter().any(|c| c.name == program) {
+                    self.expect_sym("[")?;
+                    while !self.is_sym("]") {
+                        let line = self.line();
+                        let (tool, program) = self.machine_program(&e.name)?;
+                        self.eat_sym(",");
+                        Self::rename(&mut e, &tool, program.clone(), line)?;
+                        if e.contracts.iter().any(|c| c.name == tool) {
                             continue;
                         }
-                        e.names.push(program.clone());
-                        e.contracts.push(ApiTool {
+                        e.names.push(tool.clone());
+                        let mut c = ApiTool {
                             describe: format!(
                                 "Run the `{program}` program on this machine, with these arguments, in the directory it is given; answers what it printed. Paths are inside that directory."
                             ),
@@ -3539,10 +6845,13 @@ impl<'s> Parser<'s> {
                             has_input: true,
                             output: Some(Type::Text),
                             line: e.line,
-                            name: program,
+                            name: tool,
                             ..Default::default()
-                        });
+                        };
+                        crate::reply::add(&mut c, &[crate::reply::STDIN, crate::reply::ENV]);
+                        e.contracts.push(c);
                     }
+                    self.expect_sym("]")?;
                 }
                 "root" => {
                     let r = self.string()?;
@@ -3555,16 +6864,27 @@ impl<'s> Parser<'s> {
                     e.root = Some(r)
                 }
                 "key" => {
-                    e.key = Some(self.key_name()?);
-                    if self.is_kw("per") && self.is_kw_at(1, "tenant") {
-                        self.bump();
-                        self.bump();
-                        e.key_per_tenant = true;
+                    e.key = Some(self.key_or_the_runs()?);
+                    e.key_per_tenant = self.per_tenant();
+                }
+                // `use: all`: whatever the server lists when a run begins.
+                "use" if !handlers && self.is_kw("all") => {
+                    served = true;
+                    self.ident()?;
+                    e.all = true;
+                    if !e.names.iter().any(|n| n == EVERY) {
+                        e.names.push(EVERY.into());
                     }
+                }
+                "use" if !handlers && !self.is_sym("[") => {
+                    return self.err("the names of the server's tools, `[find, lend]`, or `all` (whatever it lists when a run begins)")
                 }
                 "use" => {
                     served = true;
                     self.expect_sym("[")?;
+                    if !handlers && self.is_sym("*") {
+                        return Err(format!("line {}: every tool the server lists is `use: all`", self.line()));
+                    }
                     while !self.is_sym("]") {
                         let line = self.line();
                         let n = match self.remote_tool(&e.name)? {
@@ -3583,7 +6903,10 @@ impl<'s> Parser<'s> {
                     self.expect_sym("]")?;
                 }
                 "reads" | "untrusted" if !handlers => {
-                    let list = self.ident_list()?;
+                    let list = match self.eat_kw("all") {
+                        true => vec![EVERY.to_string()],
+                        false => self.ident_list()?,
+                    };
                     let twice = match key.as_str() {
                         "reads" => e.reads.replace(list).is_some(),
                         _ => {
@@ -3607,15 +6930,19 @@ impl<'s> Parser<'s> {
                             e.name
                         ));
                     }
-                    // `once: [refund by order, send_reply]`
-                    self.expect_sym("[")?;
-                    while !self.is_sym("]") {
-                        let n = self.ident()?;
-                        let by = if self.eat_kw("by") { Some(self.ident()?) } else { None };
-                        e.once.push((n, by));
-                        self.eat_sym(",");
+                    // `once: [refund by order, send_reply]`, `once: all`
+                    if self.eat_kw("all") {
+                        e.once.push((EVERY.to_string(), None));
+                    } else {
+                        self.expect_sym("[")?;
+                        while !self.is_sym("]") {
+                            let n = self.ident()?;
+                            let by = if self.eat_kw("by") { Some(self.ident()?) } else { None };
+                            e.once.push((n, by));
+                            self.eat_sym(",");
+                        }
+                        self.expect_sym("]")?;
                     }
-                    self.expect_sym("]")?;
                     if e.once.is_empty() {
                         return Err(format!(
                             "line {key_line}: tools `{}`: `once: []` names no tool; leave it out",
@@ -3659,20 +6986,57 @@ impl<'s> Parser<'s> {
                         e.name
                     ));
                 }
-                "timeout" => match self.bump() {
-                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
-                        e.timeout = Some(d)
+                "timeout" => {
+                    e.timeout = Some(self.set_time("`timeout` takes a duration of 10ms or more: 30s, 2m", 10)?)
+                }
+                "quiet" if !handlers => e.quiet = Some(self.silence()?),
+                "tries" if !handlers => e.tries = Some(self.tries_of_a_call(key_line)?),
+                "metadata" => e.metadata = self.facts("metadata")?,
+                "client" if !handlers => {
+                    let (at, form) = (self.line(), "`client: { name: \"acme-desk\"  version: \"3.1\" }`: whom the server is told that it speaks with");
+                    let said = if self.is_sym("{") { self.facts("client")? } else { vec![] };
+                    let of = |k: &str| match said.iter().find(|(name, _)| name == k) {
+                        Some((_, Value::String(v))) if !v.trim().is_empty() => Some(v.clone()),
+                        _ => None,
+                    };
+                    e.speaks.client = match (of("name"), of("version"), said.len()) {
+                        (Some(name), Some(version), 2) => Some((name, version)),
+                        _ => return Err(format!("line {at}: tools `{}`: {form}", e.name)),
+                    };
+                }
+                "protocol" if !handlers => {
+                    let version = self.string()?;
+                    if let Some(why) = crate::mcp::unspoken(&version) {
+                        return Err(format!("line {key_line}: tools `{}`: {why}", e.name));
                     }
-                    _ => {
+                    e.speaks.protocol = Some(version);
+                }
+                "rest" if !handlers => e.rest = Some(self.rest_after()?),
+                "paths" if !handlers => match self.ident()?.as_str() {
+                    "any" => e.any_path = true,
+                    "inside" => e.any_path = false,
+                    other => {
                         return Err(format!(
-                            "line {}: `timeout` takes a duration of a second or more: 30s, 2m",
-                            self.line()
+                            "line {key_line}: tools `{}`: `paths` is `inside` (an argument that leads out of `root` is refused; so it is when nothing is said) or `any` (arguments are not read for paths: a query, a text), not `{other}`",
+                            e.name
                         ))
                     }
                 },
+                "proto" => {
+                    return Err(format!(
+                        "line {key_line}: a service that speaks gRPC is an `api`, not a set of `tools`: `api {} {{ url: ...  proto: \"orders.proto\"  tool get_order(id: Text) -> Order reads rpc \"shop.v1.Orders/GetOrder\" \"One order.\" }}`",
+                        e.name
+                    ))
+                }
+                "openapi" => {
+                    return Err(format!(
+                        "line {key_line}: a service that an OpenAPI document describes is an `api`, not a set of `tools`: `api {} {{ url: ...  openapi: \"service.yaml\"  tool get_order(id: Text) -> Order reads operation \"getOrder\" \"One order.\" }}`",
+                        e.name
+                    ))
+                }
                 _ => {
                     return Err(format!(
-                        "line {}: expected `url`, `command`, `args`, `env`, `key`, `use`, `reads`, `untrusted`, `once`, `timeout`, `allow`, `root` or a `tool`, not `{key}`",
+                        "line {}: expected `url`, `hosts`, `ucp`, `command`, `args`, `env`, `client`, `protocol`, `key`, `headers {{ ... }}`, `use`, `reads`, `untrusted`, `once`, `timeout`, `quiet`, `rest`, `tries`, `metadata`, `allow`, `root`, `paths`, `image` (and what is of its container: `volumes`, `ports`, `network`, `pull`, `container`, `cleanup`, `memory`, `options`) or a `tool`, not `{key}`",
                         self.line()
                     ))
                 }
@@ -3680,6 +7044,8 @@ impl<'s> Parser<'s> {
             self.eat_sym(",");
         }
         self.expect_sym("}")?;
+        let listed = e.cli;
+        self.in_an_image(&mut e, image, listed, served)?;
         // Programs of the machine are a set of their own: mixed with a
         // server's tools, a name of the server's would run as a program.
         if e.cli && served {
@@ -3694,9 +7060,30 @@ impl<'s> Parser<'s> {
                 e.line, e.name
             ));
         }
-        if e.command.is_none() && (!e.args.is_empty() || !e.env.is_empty()) {
+        if e.command.is_none()
+            && (!e.args.is_empty() || !(e.env.is_empty() && e.env_set.is_empty()) && !e.cli)
+        {
             return Err(format!(
-                "line {}: `tools {}` has `args` or `env` without `command`: they are for a server started on this machine",
+                "line {}: `tools {}` has `args` or `env` without `command`: they are for a server started on this machine (`env` for the programs of an `allow` too)",
+                e.line, e.name
+            ));
+        }
+        let mcp = e.command.is_some() || e.url.is_some() || e.url_var.is_some();
+        if (e.speaks.client.is_some() || e.speaks.protocol.is_some()) && !mcp {
+            return Err(format!(
+                "line {}: `tools {}`: `client` and `protocol` say how an MCP server is spoken to, and it has none: no `url` and no `command`",
+                e.line, e.name
+            ));
+        }
+        if e.any_path && !e.cli {
+            return Err(format!(
+                "line {}: `tools {}` has `paths` without `allow`: it is for the arguments of the machine's programs",
+                e.line, e.name
+            ));
+        }
+        if !e.headers.is_empty() && e.url.is_none() && e.url_var.is_none() {
+            return Err(format!(
+                "line {}: `tools {}` has `headers` and no `url`: they are said to a server reached at an address",
                 e.line, e.name
             ));
         }
@@ -3712,13 +7099,41 @@ impl<'s> Parser<'s> {
                 e.line, e.name
             ));
         }
-        if e.cli && (e.reads.is_some() || !e.untrusted.is_empty() || !e.once.is_empty()) {
+        if e.cli && (!e.once.is_empty() || !e.pending.is_empty()) {
             return Err(format!(
-                "line {short_line}: `tools {}` lists programs with `allow`: each one is described by the engine, not by `reads:`, `untrusted:` or `once:`",
+                "line {short_line}: `tools {}` lists programs with `allow`: `once:` and `pending:` are for the tools of a server; of a program, `reads: [...]` says that it only reads, and `untrusted: [...]` that it prints what others wrote",
                 e.name
             ));
         }
-        if e.reads.is_none() && !e.untrusted.is_empty() {
+        // A program may do anything, and is taken to act, unless the set says
+        // that it only reads.
+        if e.cli {
+            let (reads, untrusted) = (
+                e.reads.take().unwrap_or_default(),
+                std::mem::take(&mut e.untrusted),
+            );
+            for (key, list) in [("reads", &reads), ("untrusted", &untrusted)] {
+                if let Some(n) = list.iter().find(|n| *n != EVERY && !e.names.contains(n)) {
+                    let hint = e
+                        .remote
+                        .iter()
+                        .find(|(_, r)| r == n)
+                        .map(|(p, _)| format!(": it is called as `{p}` here"))
+                        .unwrap_or_else(|| ", which lists its programs in `allow: [...]`".into());
+                    return Err(format!(
+                        "line {short_line}: `{key}: [{n}]`: tools `{}` has no program `{n}`{hint}",
+                        e.name
+                    ));
+                }
+            }
+            let of = |list: &[String], n: &String| list.iter().any(|w| w == n || w == EVERY);
+            for c in &mut e.contracts {
+                c.reads = of(&reads, &c.name);
+                c.acts = !c.reads;
+                c.untrusted = of(&untrusted, &c.name);
+            }
+        }
+        if !e.cli && e.reads.is_none() && !e.untrusted.is_empty() {
             return Err(format!(
                 "line {short_line}: tools `{}` says which tools answer untrusted text, and not which only read: write `reads: [...]` beside it (`reads: []` when every tool acts)",
                 e.name
@@ -3728,8 +7143,12 @@ impl<'s> Parser<'s> {
         let once: Vec<String> = e.once.iter().map(|(n, _)| n.clone()).collect();
         for n in &once {
             if reads.contains(n) {
+                let what = match n == EVERY {
+                    true => "says `all`".to_string(),
+                    false => format!("names `{n}`"),
+                };
                 return Err(format!(
-                    "line {short_line}: tools `{}` names `{n}` in `reads:` and in `once:`: a tool done once acts, and is not one that only reads",
+                    "line {short_line}: tools `{}` {what} in `reads:` and in `once:`: a tool done once acts, and is not one that only reads",
                     e.name
                 ));
             }
@@ -3745,12 +7164,17 @@ impl<'s> Parser<'s> {
         }
         for (key, list) in [
             ("reads", &reads),
-            ("untrusted", &e.untrusted),
+            ("untrusted", &e.untrusted.clone()),
             ("once", &once),
             ("pending", &pending),
         ] {
             let mut seen = std::collections::HashSet::new();
-            for n in list {
+            for n in list.iter().filter(|n| *n != EVERY) {
+                // Of a set that is all its server lists: named here, it is
+                // one the program speaks of.
+                if e.all && !e.names.contains(n) {
+                    e.names.push(n.clone());
+                }
                 if !e.names.contains(n) {
                     let hint = e
                         .remote
@@ -3779,10 +7203,169 @@ impl<'s> Parser<'s> {
         Ok(e)
     }
 
+    /// A call a test looks for: `cancel_hotel`, `cancel_hotel(id: "h1")`.
+    fn seen(&mut self) -> PResult<CallSeen> {
+        Ok(CallSeen {
+            tool: self.dotted()?,
+            args: if self.is_sym("(") {
+                self.named_args()?
+            } else {
+                vec![]
+            },
+        })
+    }
+
+    /// `emitted paid(id: "A-1")`, by the fields of what the signal carries,
+    /// or `emitted incident("till")`, by the whole of it: under no name.
+    fn said_signal(&mut self) -> PResult<CallSeen> {
+        let at = self.pos;
+        let tool = self.dotted()?;
+        let named =
+            matches!(self.peek_n(1), Tok::Ident(_)) && matches!(self.peek_n(2), Tok::Sym(":"));
+        if !self.is_sym("(") || named || matches!(self.peek_n(1), Tok::Sym(")")) {
+            self.pos = at;
+            return self.seen();
+        }
+        self.bump();
+        let whole = self.expr()?;
+        self.expect_sym(")")?;
+        Ok(CallSeen {
+            tool,
+            args: vec![(String::new(), whole)],
+        })
+    }
+
+    /// `event lock.waiting in pay`, `begun reminder(id: 7)`, `emitted paid`,
+    /// `notified owner "not charged"`: in a test, at least one; `2 times`
+    /// after it, so many; `!` before it, none.
+    #[inline(never)]
+    fn counted(&mut self) -> PResult<Option<Expectation>> {
+        let none = self.is_sym("!");
+        let at = usize::from(none);
+        let text = |n: usize| matches!(self.peek_n(at + n), Tok::Str(_));
+        let said = self.is_kw_at(at, "said") && text(1);
+        let told = self.is_kw_at(at, "told") && text(2);
+        // Its name stands on its line: `expect !notified` says nobody's, and
+        // what comes below it is another line.
+        let there = |n: usize| self.toks.get(self.pos + n).map(|t| t.line);
+        let named = matches!(self.peek_n(at + 1), Tok::Ident(_)) && there(at) == there(at + 1);
+        // `cancelled account("ana")`, `told account("ana") "..."`: another run.
+        let to_run = matches!(self.peek_n(at + 2), Tok::Sym("("));
+        let of = ["event", "begun", "emitted", "notified", "loaded", "asked"]
+            .into_iter()
+            .chain(["read"].into_iter().filter(|_| text(2)))
+            .chain(["cancelled", "told"].into_iter().filter(|_| to_run))
+            .find(|w| named && self.is_kw_at(at, w))
+            .or(said.then_some("said"))
+            .or(told.then_some("told"));
+        let Some(of) = of else {
+            return Ok(None);
+        };
+        (0..=at).for_each(|_| {
+            self.bump();
+        });
+        let e = match of {
+            "event" => {
+                let kind = self.dotted()?;
+                let step = match self.eat_kw("in") {
+                    true => Some(self.ident()?),
+                    false => None,
+                };
+                Expectation::Event(kind, step)
+            }
+            "loaded" => Expectation::Loaded(self.ident()?),
+            "asked" => {
+                let agent = self.ident()?;
+                let task = match self.eat_kw("in") {
+                    true => Some(self.ident()?),
+                    false => None,
+                };
+                Expectation::Asked(agent, task)
+            }
+            "read" => {
+                let skill = self.ident()?;
+                Expectation::ReadSkill(skill, self.string()?)
+            }
+            "begun" => Expectation::Begun(self.seen()?),
+            "emitted" => Expectation::Emitted(self.said_signal()?),
+            "said" => Expectation::Said(self.string()?),
+            "told" if !to_run => {
+                let task = self.ident()?;
+                Expectation::Told(task, self.string()?)
+            }
+            "cancelled" | "told" => {
+                let workflow = self.ident()?;
+                let which = self.which_run(&format!("expect {of} {workflow}"))?;
+                let text = match self.peek() {
+                    Tok::Str(_) => Some(self.string()?),
+                    _ if of == "told" && !none => {
+                        return self.err("expected what it was told: a text")
+                    }
+                    _ => None,
+                };
+                Expectation::Reached {
+                    workflow,
+                    which,
+                    text,
+                    stopped: of == "cancelled",
+                }
+            }
+            _ => {
+                let role = self.ident()?;
+                let text = match self.peek() {
+                    Tok::Str(_) => Some(self.string()?),
+                    _ => None,
+                };
+                Expectation::Notified(role, text)
+            }
+        };
+        if none {
+            return Ok(Some(Expectation::Count(Box::new(e), 0)));
+        }
+        if let (Tok::Int(n), true) = (
+            self.peek().clone(),
+            self.is_kw_at(1, "times") || self.is_kw_at(1, "time"),
+        ) {
+            self.bump();
+            self.bump();
+            return match usize::try_from(n) {
+                Ok(n) => Ok(Some(Expectation::Count(Box::new(e), n))),
+                Err(_) => self.err("what a test counts is counted from 0"),
+            };
+        }
+        Ok(Some(e))
+    }
+
     fn named_args(&mut self) -> PResult<Vec<(String, Expr)>> {
+        // `call tell(what)`: the name of what is called stands before it.
+        let called = match (self.pos.checked_sub(1)).map(|p| &self.toks[p].tok) {
+            Some(Tok::Ident(n)) if self.is_sym("(") => n.clone(),
+            _ => "reply".into(),
+        };
         self.expect_sym("(")?;
         let mut args = vec![];
         while !self.is_sym(")") {
+            // `run back(1)`: a value with no name in front of it.
+            if !(matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_n(1), Tok::Sym(":"))) {
+                let how = match (self.peek(), self.peek_n(1)) {
+                    (Tok::Ident(v), Tok::Sym(")" | ",")) => {
+                        format!("`{called}({v}: {v})`, not `{called}({v})`")
+                    }
+                    // The names it has, where the workflow stands above.
+                    (Tok::Str(_) | Tok::Int(_), _) => {
+                        let name = self.first_input(&called).unwrap_or("name");
+                        let given = self.written();
+                        format!("`{called}({name}: {given})`, not `{called}({given})`")
+                    }
+                    _ => {
+                        let name = self.first_input(&called).unwrap_or("name");
+                        format!("`{called}({name}: ...)`, not `{called}(...)`")
+                    }
+                };
+                return self.stop(&format!(
+                    "each value is given by the name of its input: {how}"
+                ));
+            }
             let name = self.ident()?;
             self.expect_sym(":")?;
             args.push((name, self.expr()?));
@@ -3790,6 +7373,68 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym(")")?;
         Ok(args)
+    }
+
+    /// `given account("ana") running shows State { ... }`, `... done returns
+    /// ...`, `... failed "why"`: how a run of another workflow stands.
+    fn given_run(&mut self, steps: &mut Vec<TestStep>) -> PResult<bool> {
+        const STATES: [&str; 5] = ["running", "waiting", "done", "failed", "cancelled"];
+        if !matches!(self.peek(), Tok::Ident(_)) || !matches!(self.peek_n(1), Tok::Sym("(")) {
+            return Ok(false);
+        }
+        let mut depth = 0;
+        let end = self.toks[self.pos + 1..].iter().position(|t| {
+            match t.tok {
+                Tok::Sym("(") => depth += 1,
+                Tok::Sym(")") => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        });
+        let after = end
+            .and_then(|e| self.toks.get(self.pos + e + 2))
+            .map(|t| &t.tok);
+        if !matches!(after, Some(Tok::Ident(w)) if STATES.contains(&w.as_str())) {
+            return Ok(false);
+        }
+        let line = self.line();
+        let workflow = self.ident()?;
+        let which = self.which_run(&format!("given {workflow}"))?;
+        let mut g = GivenRun {
+            workflow,
+            which,
+            state: self.ident()?,
+            after: None,
+            shows: None,
+            returns: None,
+            why: None,
+            line,
+        };
+        if self.is_kw("after") {
+            self.bump();
+            g.after = Some(self.duration("`after`")?);
+        }
+        if matches!(g.state.as_str(), "failed" | "cancelled") && matches!(self.peek(), Tok::Str(_))
+        {
+            g.why = Some(self.expr()?);
+        }
+        loop {
+            if g.returns.is_none() && self.eat_kw("returns") {
+                if g.state != "done" {
+                    return Err(format!(
+                        "line {line}: only a run that is done has a result: `given {}(...) done returns ...`",
+                        g.workflow
+                    ));
+                }
+                g.returns = Some(self.expr()?);
+            } else if g.shows.is_none() && self.eat_kw("shows") {
+                g.shows = Some(self.expr()?);
+            } else {
+                break;
+            }
+        }
+        steps.push(TestStep::GivenRun(Box::new(g)));
+        Ok(true)
     }
 
     /// `account("A-17") held`, `deploy held shared for 5m`, after `given`;
@@ -3838,9 +7483,108 @@ impl<'s> Parser<'s> {
         } else {
             None
         };
-        let on = HoldOn { lock, args, shared };
+        let on = HoldOn {
+            lock,
+            args,
+            one: None,
+            shared,
+        };
         steps.push(TestStep::GivenHeld(on, time, line));
         Ok(true)
+    }
+
+    /// `fork before write with plan = "another", tries[1] = 3`.
+    #[inline(never)]
+    fn test_fork(&mut self, line: usize) -> PResult<ForkTest> {
+        let failed = self.eat_kw("failed");
+        let before = match self.eat_kw("before") {
+            true => Some(self.step_named()?),
+            false => None,
+        };
+        let mut set = vec![];
+        if self.eat_kw("with") {
+            loop {
+                let name = self.step_named()?;
+                self.expect_sym("=")?;
+                set.push((name, self.expr()?));
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+        }
+        if before.is_none() && set.is_empty() && !failed {
+            return self.err(
+                "a `fork` says where it goes back to, what it changes, or both: `fork before write with plan = \"another\"`; or that it goes on from what failed: `fork failed`",
+            );
+        }
+        Ok(ForkTest {
+            failed,
+            before,
+            set,
+            line,
+        })
+    }
+
+    /// A step as a person names it: `write`, `write[1]` in a loop, or its
+    /// path in quotes, `"main/write"`.
+    fn step_named(&mut self) -> PResult<String> {
+        if let Tok::Str(_) = self.peek() {
+            return self.string();
+        }
+        let mut name = self.ident()?;
+        if self.is_sym("[") {
+            if let Tok::Int(n) = self.peek_n(1) {
+                name.push_str(&format!("[{n}]"));
+                self.bump();
+                self.bump();
+                self.expect_sym("]")?;
+            }
+        }
+        Ok(name)
+    }
+
+    /// `webhook "/github" "issues" { action: "opened" }`, and `webhook
+    /// "/stripe" "calls/paid.json"`: what a test has a service send.
+    fn hook_call(&mut self, line: usize) -> PResult<HookCall> {
+        // `events shop "parcels/7" "com.carrier.parcel" { ... }`: a message
+        // that comes at a broker, on that topic.
+        let block = match self.eat_kw("events") {
+            true => Some(self.ident()?),
+            false => {
+                self.expect_kw("webhook")?;
+                None
+            }
+        };
+        let path = self.string()?;
+        // (A message is any value, after its event on the same line.)
+        let more = match self.toks.get(self.pos + 1) {
+            Some(t) if block.is_some() => {
+                t.line == self.toks[self.pos].line && !matches!(t.tok, Tok::Sym("}") | Tok::Eof)
+            }
+            Some(t) => matches!(t.tok, Tok::Str(_) | Tok::Sym("{")),
+            None => false,
+        };
+        let event = match matches!(self.peek(), Tok::Str(_)) && more {
+            true => self.string()?,
+            false => String::new(),
+        };
+        let body = match self.peek() {
+            _ if block.is_some() => HookBody::Said(self.expr()?),
+            Tok::Str(_) => HookBody::File(self.string()?),
+            Tok::Sym("{") => HookBody::Said(self.expr()?),
+            _ => {
+                return self.stop(&format!(
+                    "`webhook` in a test says what the service sends: the address, the event, then the call, or a file that holds one: `webhook \"{path}\" \"issues\" {{ action: \"opened\" }}`, `webhook \"{path}\" \"issues\" \"calls/issue.json\"`"
+                ))
+            }
+        };
+        Ok(HookCall {
+            path,
+            block,
+            event,
+            body,
+            line,
+        })
     }
 
     fn test(&mut self) -> PResult<TestDecl> {
@@ -3854,13 +7598,108 @@ impl<'s> Parser<'s> {
             args: vec![],
             role: String::new(),
             who: None,
+            hook: None,
+            said: None,
+            also: vec![],
             steps: vec![],
+            own: 0..0,
             line,
+            then: vec![],
         };
+        // The runs already read, when the test has several; and where in the
+        // steps of the one being read its `run` line stands.
+        let mut before: Vec<TestDecl> = vec![];
+        let mut ran_at = 0;
         while !self.is_sym("}") {
             let l = self.line();
-            if self.eat_kw("run") {
-                t.workflow = self.ident()?;
+            let forks = self.is_kw("fork");
+            if forks && t.workflow.is_empty() {
+                return self.err(
+                    "a `fork` goes back in the run above it: `run draft(...) as owner` first, and what is said of it",
+                );
+            }
+            if forks || self.is_kw("run") {
+                self.bump();
+                if !t.workflow.is_empty() {
+                    // What is `given` since the last `run` is what this one
+                    // finds, and so is a rule set once nothing more
+                    // happens in the last. Something `given` before an
+                    // `expect` of the last is what that one found.
+                    let said = t.steps.split_off(ran_at);
+                    let last = said.iter().rposition(TestStep::is_moment);
+                    let held = said.iter().rposition(|s| matches!(s, TestStep::Expect(..)));
+                    let mut given = vec![];
+                    for (i, s) in said.into_iter().enumerate() {
+                        let set = matches!(s, TestStep::RuleSet { .. }) && Some(i) > last;
+                        match s.is_given() && Some(i) > held || set {
+                            true => given.push(s),
+                            false => t.steps.push(s),
+                        }
+                    }
+                    let next = TestDecl {
+                        name: t.name.clone(),
+                        workflow: String::new(),
+                        args: vec![],
+                        role: String::new(),
+                        who: None,
+                        hook: None,
+                        said: None,
+                        also: vec![],
+                        steps: given,
+                        own: 0..0,
+                        line: l,
+                        then: vec![],
+                    };
+                    before.push(std::mem::replace(&mut t, next));
+                }
+                if before.is_empty() {
+                    for s in &mut t.steps {
+                        match s {
+                            TestStep::ItemHand(h) => h.early = true,
+                            TestStep::Away(a) => a.early = true,
+                            _ => {}
+                        }
+                    }
+                }
+                ran_at = t.steps.len();
+                if forks {
+                    let of = before.last().expect("a run above it");
+                    (t.workflow, t.role) = (of.workflow.clone(), of.role.clone());
+                    t.who = of.who.clone();
+                    let fork = self.test_fork(l)?;
+                    t.steps.push(TestStep::Fork(fork));
+                    continue;
+                }
+                t.workflow = self.workflow_name()?;
+                if self.is_kw("from")
+                    && self.is_kw_at(1, "signal")
+                    && matches!(self.peek_n(2), Tok::Ident(_))
+                {
+                    self.bump();
+                    t.said = Some(self.signal_said(l)?);
+                    while self.is_kw("and") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                        t.also.push(self.signal_said(l)?);
+                    }
+                    if self.is_kw("as") {
+                        return self.stop(
+                            "a run that a signal begins has the role that listens for it: leave the `as` out",
+                        );
+                    }
+                    continue;
+                }
+                if self.is_kw("from")
+                    && (self.is_kw_at(1, "webhook")
+                        || (self.is_kw_at(1, "events") && matches!(self.peek_n(3), Tok::Str(_))))
+                {
+                    self.bump();
+                    t.hook = Some(self.hook_call(l)?);
+                    if self.is_kw("as") {
+                        return self.stop(
+                            "a run that another service begins has the role that listens for the signal it says: leave the `as` out",
+                        );
+                    }
+                    continue;
+                }
                 t.args = self.named_args()?;
                 if self.eat_kw("as") {
                     t.role = self.ident()?;
@@ -3871,10 +7710,16 @@ impl<'s> Parser<'s> {
             } else if self.eat_kw("given") {
                 // `given queue fixes has [Fix { ... }, ...]`: what a queue
                 // holds before the run, as earlier runs left it.
-                if self.is_kw("queue")
-                    && matches!(self.peek_n(1), Tok::Ident(_))
-                    && matches!(self.peek_n(2), Tok::Ident(w) if w == "has")
-                {
+                if self.is_kw("queue") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                    if let (Tok::Ident(q), false) = (
+                        self.peek_n(1).clone(),
+                        matches!(self.peek_n(2), Tok::Ident(w) if w == "has"),
+                    ) {
+                        return Err(format!(
+                            "line {}: what a queue holds before the run is said `given queue {q} has [...]`",
+                            self.line()
+                        ));
+                    }
                     let line = self.line();
                     self.bump();
                     let q = self.ident()?;
@@ -3884,7 +7729,30 @@ impl<'s> Parser<'s> {
                 }
                 // `given account("A-17") held`, `given prices held shared for
                 // 5m`: a lock another run holds.
-                if self.given_held(&mut t.steps)? {
+                if self.given_held(&mut t.steps)? || self.given_run(&mut t.steps)? {
+                    continue;
+                }
+                // `given calendar for "u-7" not connected`: who has not
+                // signed in yet; everybody has, where a test says nothing.
+                let not = |n: usize| {
+                    matches!(self.peek_n(n), Tok::Ident(w) if w == "not")
+                        && matches!(self.peek_n(n + 1), Tok::Ident(w) if w == "connected")
+                };
+                let of_one = matches!(self.peek_n(1), Tok::Ident(w) if w == "for") && not(3);
+                if matches!(self.peek(), Tok::Ident(_)) && (not(1) || of_one) {
+                    let set = self.ident()?;
+                    let who = match self.eat_kw("for") {
+                        true => Some(self.person()?),
+                        false => None,
+                    };
+                    self.bump();
+                    self.bump();
+                    t.steps.push(TestStep::Signs(Box::new(SignsLine {
+                        set,
+                        who,
+                        is: false,
+                        line: l,
+                    })));
                     continue;
                 }
                 let mut n = self.ident()?;
@@ -3905,14 +7773,46 @@ impl<'s> Parser<'s> {
                 self.expect_sym("=")?;
                 t.steps.push(TestStep::Given(n, self.expr()?));
             } else if self.eat_kw("tool") {
-                let n = self.ident()?;
+                let n = self.tool_alone()?;
                 let when = if self.eat_kw("when") {
                     Some(self.expr()?)
                 } else {
                     None
                 };
-                self.expect_kw("returns")?;
-                t.steps.push(TestStep::Tool(n, self.expr()?, when));
+                let mut says = vec![];
+                loop {
+                    let takes = match (self.is_kw("takes"), self.peek_n(1).clone()) {
+                        (true, Tok::Dur(d)) => {
+                            self.bump();
+                            self.bump();
+                            Some(d)
+                        }
+                        (true, _) => {
+                            self.bump();
+                            return self
+                                .err("a tool takes a time: `tool fetch takes 5s returns ...`");
+                        }
+                        _ => None,
+                    };
+                    let said = if self.eat_kw("fails") {
+                        ToolSays::Fails(self.expr()?)
+                    } else if self.eat_kw("returns") {
+                        ToolSays::Returns(self.expr()?)
+                    } else {
+                        if matches!(self.peek(), Tok::Sym("(")) {
+                            return self.stop("which call it answers is said with `when`: `tool pay when sku == \"a\" returns \"ok\"`");
+                        }
+                        return self.err("expected `returns` or `fails`");
+                    };
+                    says.push(match takes {
+                        Some(d) => ToolSays::Takes(d, Box::new(said)),
+                        None => said,
+                    });
+                    if !self.eat_kw("then") {
+                        break;
+                    }
+                }
+                t.steps.push(TestStep::Tool(n, says, when));
             } else if self.eat_kw("judge") {
                 let n = self.ident()?;
                 let by = if self.eat_kw("by") {
@@ -3950,6 +7850,18 @@ impl<'s> Parser<'s> {
                     None
                 };
                 t.steps.push(TestStep::Judge(n, by, v, why, !unsure));
+            } else if self.is_kw("trial") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                // `trial shorter_letters takes shorter`
+                let at = self.line();
+                self.bump();
+                let name = self.ident()?;
+                if !self.eat_kw("takes") {
+                    return Err(format!(
+                        "line {at}: a test says which agent a trial gives its run: `trial {name} takes <agent>`"
+                    ));
+                }
+                let agent = self.ident()?;
+                t.steps.push(TestStep::Trial(name, agent, at));
             } else if self.eat_kw("trusted") {
                 let n = self.ident()?;
                 let since =
@@ -3975,14 +7887,59 @@ impl<'s> Parser<'s> {
                 loop {
                     let mut a = ScriptAttempt::default();
                     while self.eat_kw("calls") {
-                        let tool = self.ident()?;
+                        let tool = self.tool_alone()?;
                         a.calls.push((tool, self.named_args()?));
+                    }
+                    if self.eat_kw("takes") {
+                        a.takes = match self.bump() {
+                            Tok::Dur(d) if crate::expr::duration_ms(&d).is_some() => Some(d),
+                            _ => {
+                                return Err(format!(
+                                    "line {l}: `takes` says how long the answer takes to come: `task {n} takes 20m returns ...`"
+                                ))
+                            }
+                        };
+                    }
+                    if self.is_kw("so_far") {
+                        let at = self.pos;
+                        self.bump();
+                        a.so_far = Some(self.expr()?);
+                        // One that is neither stopped nor fails has written
+                        // it all.
+                        if a.takes.is_none() && !self.is_kw("fails") {
+                            self.pos = at;
+                            return self.stop(&format!(
+                                "`so_far` says what the model had written when it was stopped, or failed: `task {n} takes 10m so_far \"Once upon a\" returns ...`, `task {n} so_far \"Once upon a\" fails \"529 overloaded\"`"
+                            ));
+                        }
                     }
                     if self.eat_kw("returns") {
                         a.returns = Some(self.expr()?);
+                    } else if self.eat_kw("fails") {
+                        a.fails = Some(self.expr()?);
+                    } else if self.is_kw("hands")
+                        && matches!(self.peek_n(1), Tok::Ident(o) if o == "over")
+                    {
+                        self.bump();
+                        self.bump();
+                        self.expect_kw("to")?;
+                        let to = self.ident()?;
+                        a.hands = Some((to, self.expr()?));
+                    } else if self.eat_kw("says") {
+                        a.says = Some(self.expr()?);
                     }
+                    let answers = a.ends();
                     attempts.push(a);
-                    if !self.eat_kw("then") {
+                    let more = self.eat_kw("then");
+                    // `returns "a", "b"`, `returns "a" then "b"`.
+                    let begins = matches!(self.peek(), Tok::Str(_) | Tok::Int(_) | Tok::Sym("["))
+                        || matches!(self.peek(), Tok::Ident(k) if k.starts_with(char::is_uppercase));
+                    if answers && (self.is_sym(",") || more && begins) {
+                        return self.stop(&format!(
+                            "what the next attempt hands in is said with its own `returns`: `task {n} returns \"a\" then returns \"b\"`"
+                        ));
+                    }
+                    if !more {
                         break;
                     }
                 }
@@ -4015,12 +7972,36 @@ impl<'s> Parser<'s> {
                     t.steps.push(TestStep::AnswerQueued(tool, choice, edits, l));
                     continue;
                 }
+                // `answer ok when name == "bo" with approve`: of the times it
+                // is asked, those where this holds.
+                let when = if self.eat_kw("when") {
+                    Some(self.expr()?)
+                } else {
+                    None
+                };
                 self.expect_kw("with")?;
+                if matches!(self.peek(), Tok::Str(_) | Tok::Int(_)) {
+                    return self.stop(&format!(
+                        "what is answered in words or with a value is `provide`: `answer {n} with provide ...`"
+                    ));
+                }
                 let choice = self.ident()?;
+                if when.is_some() && self.is_kw("always") {
+                    return Err(format!(
+                        "line {l}: `always` says what it holds for after it: `answer {n} with {choice} always when ...`"
+                    ));
+                }
                 if self.eat_kw("always") {
                     if choice != "approve" && choice != "reject" {
                         return Err(format!(
                             "line {l}: `always` goes with `approve` or `reject`"
+                        ));
+                    }
+                    // `always this run`: for the rest of it, and no other.
+                    let this_run = self.eat_kw("this");
+                    if this_run && !self.eat_kw("run") {
+                        return Err(format!(
+                            "line {l}: `answer {n} with {choice} always this run`: `this` is followed by `run`"
                         ));
                     }
                     let when = if self.eat_kw("when") {
@@ -4028,30 +8009,35 @@ impl<'s> Parser<'s> {
                     } else {
                         None
                     };
-                    t.steps.push(TestStep::Always(n, choice, when, l));
+                    t.steps.push(TestStep::Always(n, choice, this_run, when, l));
                     continue;
                 }
-                if self.is_kw("as") || self.is_kw("who") {
-                    // `answer settle with approve as finance who dana`
-                    let role = if self.eat_kw("as") {
-                        Some(self.ident()?)
-                    } else {
-                        None
-                    };
-                    let who = if self.eat_kw("who") {
-                        self.person()?
-                    } else {
-                        role.clone().unwrap_or_default()
-                    };
-                    t.steps.push(TestStep::AnswerBy(n, choice, role, who));
-                    continue;
-                }
-                let value = if choice == "provide" {
-                    Some(self.expr()?)
-                } else {
-                    None
+                // `with reject "too early"`: a no, and why. `with note
+                // "..."`, `with pass "bo"`: what is said, and to whom.
+                let words = matches!(self.peek(), Tok::Str(_));
+                let value = match choice.as_str() {
+                    "provide" | "draft" => Some(self.expr()?),
+                    "share" if !words => return self.stop(&format!(
+                        "`answer {n} with share` is followed by a text: who helps, `with share \"cy\" as clerk who ana`"
+                    )),
+                    "pass" | "note" if !words => return self.stop(&format!(
+                        "`answer {n} with {choice}` is followed by a text: {}",
+                        match choice == "pass" {
+                            true => "who it is passed on to, `with pass \"bo\" as clerk who ana`",
+                            false =>
+                                "what is noted, `with note \"asked the bank\" as clerk who ana`",
+                        }
+                    )),
+                    "reject" | "pass" | "note" | "share" if words => Some(self.expr()?),
+                    // `with critic "Too long?"`: the one who speaks next, where
+                    // a person leads the talk, and what is wanted of them.
+                    c if words && !["approve", "retry", "abort"].contains(&c) => {
+                        Some(self.expr()?)
+                    }
+                    _ => None,
                 };
-                t.steps.push(TestStep::Answer(n, choice, value));
+                let by = self.by_whom(&choice)?;
+                t.steps.push(TestStep::Answer(n, choice, value, when, by));
             } else if self.is_kw("rule")
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Ident(w) if w == "set" || w == "reset")
@@ -4137,13 +8123,56 @@ impl<'s> Parser<'s> {
                     }
                     _ => return Err(format!("line {l}: `later` takes a duration: 30m, 49h, 2d")),
                 }
-            } else if self.is_kw("signal") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            } else if self.is_kw("events")
+                && matches!(self.peek_n(2), Tok::Ident(w) if w == "fails" || w == "sends")
+            {
                 self.bump();
-                let name = self.ident()?;
-                self.expect_sym("(")?;
-                let value = self.expr()?;
-                self.expect_sym(")")?;
-                t.steps.push(TestStep::Signal(name, value, l));
+                let block = self.ident()?;
+                let mut says = vec![];
+                loop {
+                    says.push(match self.eat_kw("sends") {
+                        true => None,
+                        false if self.eat_kw("fails") => Some(self.expr()?),
+                        false => {
+                            return self.err(
+                                "an `events` block of a test `sends` or `fails`: `events shop fails \"503\" then sends`",
+                            )
+                        }
+                    });
+                    if !self.eat_kw("then") {
+                        break;
+                    }
+                }
+                t.steps.push(TestStep::Sends(block, says, l));
+            } else if (self.is_kw("webhook") && matches!(self.peek_n(1), Tok::Str(_)))
+                || (self.is_kw("events") && matches!(self.peek_n(2), Tok::Str(_)))
+            {
+                let call = self.hook_call(l)?;
+                t.steps.push(TestStep::Webhook(call));
+            } else if self.is_kw("signal") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                let said = self.signal_said(l)?;
+                t.steps.push(TestStep::Signal(said));
+            } else if matches!(self.peek(), Tok::Ident(w) if crate::people::ON_ITEM.contains(&w.as_str()))
+                && matches!(self.peek_n(1), Tok::Ident(w) if w != "as")
+            {
+                t.steps.push(self.item_hand(l)?);
+            } else if (self.is_kw("away") || self.is_kw("back"))
+                && matches!(self.peek_n(1), Tok::Ident(_) | Tok::Str(_))
+            {
+                t.steps.push(self.away_line(l)?);
+            } else if self.is_kw("connect")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Ident(w) if w == "for")
+            {
+                self.bump();
+                let set = self.ident()?;
+                self.bump();
+                t.steps.push(TestStep::Signs(Box::new(SignsLine {
+                    set,
+                    who: Some(self.person()?),
+                    is: true,
+                    line: l,
+                })));
             } else if self.is_kw("cancel") && matches!(self.peek_n(1), Tok::Ident(w) if w == "as") {
                 self.bump();
                 self.bump();
@@ -4154,38 +8183,67 @@ impl<'s> Parser<'s> {
                 };
                 t.steps.push(TestStep::Cancel(role, why));
             } else if self.eat_kw("expect") {
-                let e = if self.is_kw("done")
-                    || self.is_kw("failed")
-                    || self.is_kw("waiting")
-                    || self.is_kw("cancelled")
-                    || self.is_kw("refused")
+                if let (Tok::Ident(no), Tok::Ident(what)) = (self.peek(), self.peek_n(1)) {
+                    let seen = [
+                        "said", "notified", "emitted", "begun", "called", "event", "asked", "told",
+                    ];
+                    if ["no", "not", "never"].contains(&no.as_str())
+                        && seen.contains(&what.as_str())
+                    {
+                        let why =
+                            format!("what did not happen is said with a `!`: `expect !{what} ...`");
+                        return self.stop(&why);
+                    }
+                }
+                // `expect refused.items.len == 1`: a queue, or a value, of
+                // that name.
+                let read = matches!(
+                    self.peek_n(1),
+                    Tok::Sym("." | "?" | "?." | "??" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "[")
+                );
+                let e = if !read
+                    && (self.is_kw("done")
+                        || self.is_kw("failed")
+                        || self.is_kw("waiting")
+                        || (self.is_kw("cancelled") && !matches!(self.peek_n(2), Tok::Sym("(")))
+                        || self.is_kw("refused"))
                 {
-                    Expectation::Outcome(self.ident()?)
+                    let state = self.ident()?;
+                    match self.peek() {
+                        Tok::Str(_) if matches!(state.as_str(), "failed" | "refused") => {
+                            Expectation::EndedFor(state, self.string()?)
+                        }
+                        _ => Expectation::Outcome(state),
+                    }
                 } else if self.eat_kw("called") {
-                    Expectation::Called(self.ident()?)
-                } else if self.is_kw("begun") && matches!(self.peek_n(1), Tok::Ident(_)) {
-                    self.bump();
-                    Expectation::Begun(self.ident()?)
-                } else if self.is_kw("loaded") && matches!(self.peek_n(1), Tok::Ident(_)) {
-                    self.bump();
-                    Expectation::Loaded(self.ident()?)
-                } else if self.is_kw("read")
-                    && matches!(self.peek_n(1), Tok::Ident(_))
-                    && matches!(self.peek_n(2), Tok::Str(_))
+                    let one = self.seen()?;
+                    if let (Tok::Int(n), true) = (
+                        self.peek().clone(),
+                        self.is_kw_at(1, "times") || self.is_kw_at(1, "time"),
+                    ) {
+                        self.bump();
+                        self.bump();
+                        match usize::try_from(n) {
+                            Ok(0) => Expectation::NotCalled(one),
+                            Ok(n) => Expectation::CalledTimes(one, n),
+                            Err(_) => return self.err("a call is counted from 0"),
+                        }
+                    } else {
+                        let mut all = vec![one];
+                        while self.eat_kw("then") {
+                            all.push(self.seen()?);
+                        }
+                        Expectation::Called(all)
+                    }
+                } else if let Some(e) = self.counted()? {
+                    e
+                } else if self.is_sym("!")
+                    && self.is_kw_at(1, "called")
+                    && matches!(self.peek_n(2), Tok::Ident(_))
                 {
                     self.bump();
-                    let skill = self.ident()?;
-                    Expectation::ReadSkill(skill, self.string()?)
-                } else if self.is_kw("told")
-                    && matches!(self.peek_n(1), Tok::Ident(_))
-                    && matches!(self.peek_n(2), Tok::Str(_))
-                {
                     self.bump();
-                    let task = self.ident()?;
-                    Expectation::Told(task, self.string()?)
-                } else if self.is_kw("emitted") && matches!(self.peek_n(1), Tok::Ident(_)) {
-                    self.bump();
-                    Expectation::Emitted(self.ident()?)
+                    Expectation::NotCalled(self.seen()?)
                 } else if self.is_kw("rule") && matches!(self.peek_n(1), Tok::Ident(_)) {
                     self.bump();
                     let name = self.ident()?;
@@ -4207,22 +8265,47 @@ impl<'s> Parser<'s> {
                         (Expr::Var("result".into()), "result".to_string())
                     };
                     Expectation::Snapshot { name, of, src }
-                } else if self.eat_kw("event") {
-                    let kind = self.dotted()?;
-                    let step = if self.eat_kw("in") {
-                        Some(self.ident()?)
-                    } else {
-                        None
-                    };
-                    Expectation::Event(kind, step)
                 } else {
+                    // `expect completed`, `expect began triage`.
+                    let next = self.peek_n(1).clone();
+                    if let Tok::Ident(w) = self.peek().clone() {
+                        let ends = !matches!(&next, Tok::Sym(s) if *s != "}");
+                        let well = [
+                            "completed",
+                            "complete",
+                            "success",
+                            "succeeded",
+                            "finished",
+                            "ended",
+                            "passed",
+                        ];
+                        if ends && well.contains(&w.as_str()) {
+                            return self.stop(&format!(
+                                "a run that ended well is `expect done`, not `{w}`; the others are `expect failed \"...\"`, `expect waiting`, `expect cancelled` and `expect refused`"
+                            ));
+                        }
+                        if let (Tok::Ident(n), "began" | "started" | "spawned") =
+                            (&next, w.as_str())
+                        {
+                            return self
+                                .stop(&format!("a workflow that was begun is `expect begun {n}`"));
+                        }
+                    }
                     let (e, src) = self.expr_src()?;
+                    // `expect result[1] == "x"`, `expect a and b`.
+                    if let Some(meant) = self.after_value() {
+                        return self.err(meant);
+                    }
                     Expectation::Expr(e, src)
                 };
                 t.steps.push(TestStep::Expect(e, l));
+            } else if self.is_kw("when") {
+                return self.err(
+                    "a test's `when` stands before the answer it is for: `task look when part == \"one\" returns \"good\"`, `tool take when n == 1 returns \"ok\"`",
+                );
             } else {
                 return self.err(
-                    "a test takes `run`, `given`, `tool`, `task`, `judge`, `trusted`, `answer`, `later`, `clock`, `tenant`, `signal`, `cancel as`, `rule` and `expect`",
+                    "a test takes `run`, `fork`, `given`, `tool`, `task`, `judge`, `trusted`, `answer`, `later`, `clock`, `tenant`, `signal`, `webhook`, `cancel as`, `away`, `back`, `connect`, `rule` and `expect`, and what a person does with an item of a queue: `take`, `begin`, `pass`, `share`, `draft`, `suspend`, `resume`, `release`, `note` and `close`",
                 );
             }
         }
@@ -4232,6 +8315,9 @@ impl<'s> Parser<'s> {
                 "line {line}: this test has no `run workflow(...) as role`"
             ));
         }
+        before.push(t);
+        let mut t = before.remove(0);
+        t.then = before;
         Ok(t)
     }
 
@@ -4261,6 +8347,75 @@ impl<'s> Parser<'s> {
         let mut ev = self.eval_body(line, &[], true)?;
         ev.name = name;
         Ok(ev)
+    }
+
+    /// `trial shorter_letters { agent: writer  tries: shorter 20%  by: customer }`
+    fn trial_decl(&mut self) -> PResult<Trial> {
+        let line = self.line();
+        self.bump();
+        let mut t = Trial {
+            name: self.ident()?,
+            agent: String::new(),
+            tries: vec![],
+            by: None,
+            by_src: None,
+            line,
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let l = self.line();
+            if self.setting("agent")? {
+                if !t.agent.is_empty() {
+                    return Err(format!("line {l}: trial `{}` is of one agent", t.name));
+                }
+                t.agent = self.ident()?;
+            } else if self.setting("tries")? {
+                loop {
+                    let agent = self.ident()?;
+                    let share = match self.bump() {
+                        Tok::Int(n) => Some(n as f64),
+                        Tok::Dec(d) => d.parse::<f64>().ok(),
+                        _ => None,
+                    };
+                    match (share, self.eat_sym("%")) {
+                        (Some(n), true) if n > 0.0 && n < 100.0 => t.tries.push((agent, n)),
+                        _ => {
+                            return Err(format!(
+                                "line {l}: `tries` says the share of the runs that have the other agent, above 0% and under 100%: `tries: {agent} 20%`"
+                            ))
+                        }
+                    }
+                    if !(self.is_sym(",")
+                        && matches!(self.peek_n(1), Tok::Ident(_))
+                        && matches!(self.peek_n(2), Tok::Int(_) | Tok::Dec(_)))
+                    {
+                        break;
+                    }
+                    self.bump();
+                }
+            } else if self.setting("by")? {
+                if t.by.is_some() {
+                    return Err(format!("line {l}: trial `{}` has two `by`", t.name));
+                }
+                let (by, src) = self.expr_src()?;
+                (t.by, t.by_src) = (Some(by), Some(src));
+            } else {
+                return self.err(
+                    "a `trial` takes `agent: <the agent of today>`, `tries: <another> 20%` and `by: <an input of the run>`",
+                );
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        if t.agent.is_empty() || t.tries.is_empty() {
+            return Err(format!(
+                "line {line}: trial `{}` says no {}: `trial {} {{ agent: writer  tries: shorter 20% }}`",
+                t.name,
+                if t.agent.is_empty() { "`agent`, the one whose place another takes" } else { "`tries`, the agent tried and its share" },
+                t.name
+            ));
+        }
+        Ok(t)
     }
 
     /// `eval live "tone" sample 10% { workflow support  judge referee
@@ -4390,6 +8545,7 @@ impl<'s> Parser<'s> {
             cases: EvalCases::List(Expr::List(vec![])),
             times: 1,
             answers: vec![],
+            measures: vec![],
             scores: vec![],
             made_of: None,
             cases_input: None,
@@ -4408,11 +8564,31 @@ impl<'s> Parser<'s> {
         while !self.is_sym("}") {
             let l = self.line();
             if self.eat_kw("run") {
-                ev.workflow = self.ident()?;
-                ev.args = self.named_args()?;
-                if self.eat_kw("as") {
-                    ev.role = self.ident()?;
+                let workflow = self.ident()?;
+                let args = self.named_args()?;
+                let role = match self.eat_kw("as") {
+                    true => Some(self.ident()?),
+                    false => None,
+                };
+                // `run closeness(answer: result) -> close`: said of each run.
+                if self.eat_sym("->") {
+                    ev.measures.push(Measure {
+                        name: self.ident()?,
+                        workflow,
+                        args,
+                        role,
+                        line: l,
+                    });
+                    continue;
                 }
+                if !ev.workflow.is_empty() {
+                    return Err(format!(
+                        "line {l}: an eval plays one workflow, `{}`: one that says something of each run gives it a name, `run {workflow}(...) -> said`, which the scores read",
+                        ev.workflow
+                    ));
+                }
+                (ev.workflow, ev.args) = (workflow, args);
+                ev.role = role.unwrap_or_default();
             } else if self.eat_kw("against") {
                 // `against brain: [care, qwen35]`: the input `brain` takes
                 // each agent in turn.
@@ -4432,7 +8608,32 @@ impl<'s> Parser<'s> {
                             ev.cases_input = Some(n);
                             EvalCases::File(String::new())
                         }
-                        None => EvalCases::File(self.string()?),
+                        // `cases from run labelled(kind: "refund")`: a
+                        // workflow of the program gives them.
+                        None if self.eat_kw("run") => {
+                            let workflow = self.ident()?;
+                            let args = self.named_args()?;
+                            let role = match self.eat_kw("as") {
+                                true => Some(self.ident()?),
+                                false => None,
+                            };
+                            EvalCases::Run(Measure {
+                                name: "cases".into(),
+                                workflow,
+                                args,
+                                role,
+                                line: l,
+                            })
+                        }
+                        None => {
+                            let at = self.string()?;
+                            if at.contains("://") {
+                                return Err(format!(
+                                    "line {l}: `cases from` names a file of the program, or a workflow of it that asks a service: `cases from \"evals/cases.json\"`, `cases from run labelled()`, and not an address (`{at}`)"
+                                ));
+                            }
+                            EvalCases::File(at)
+                        }
                     }
                 } else {
                     EvalCases::List(self.expr()?)
@@ -4461,32 +8662,46 @@ impl<'s> Parser<'s> {
                 let name = self.string()?;
                 self.expect_sym(":")?;
                 let (cond, src) = self.expr_src()?;
-                let at_least = if self.is_kw("at")
-                    && matches!(self.peek_n(1), Tok::Ident(w) if w == "least")
-                {
+                let side = |s: &Self| match s.peek_n(1) {
+                    Tok::Ident(w) if s.is_kw("at") && w == "least" => Some(false),
+                    Tok::Ident(w) if s.is_kw("at") && w == "most" => Some(true),
+                    _ => None,
+                };
+                let mut bar = None;
+                if let Some(most) = side(self) {
                     self.bump();
                     self.bump();
+                    let less = self.eat_sym("-");
                     let n = match self.bump() {
                         Tok::Int(n) => Some(n as f64),
                         Tok::Dec(d) => d.parse::<f64>().ok(),
                         _ => None,
                     };
-                    match (n, self.eat_sym("%")) {
-                        (Some(n), true) if (0.0..=100.0).contains(&n) => Some(n),
-                        _ => {
-                            return Err(format!(
-                                "line {l}: `at least` takes a share: `at least 90%`"
-                            ))
+                    let n = n.map(|n| if less { -n } else { n });
+                    let share = self.eat_sym("%");
+                    bar = match n {
+                        Some(n) if !share || (0.0..=100.0).contains(&n) => {
+                            Some(Bar { most, share, n })
                         }
-                    }
-                } else {
-                    None
+                        _ => {
+                            let side = if most { "most" } else { "least" };
+                            return Err(format!(
+                                "line {l}: `at {side}` takes the share of the runs a score holds on, `at {side} 90%`, or what one that is a number comes to on average, `at {side} 0.8`"
+                            ));
+                        }
+                    };
+                }
+                let because = match self.eat_kw("because") {
+                    true => Some(self.expr()?),
+                    false => None,
                 };
                 ev.scores.push(Score {
                     name,
                     cond,
                     src,
-                    at_least,
+                    bar,
+                    because,
+                    line: l,
                 });
             } else {
                 return self
@@ -4512,26 +8727,337 @@ impl<'s> Parser<'s> {
         Ok(ev)
     }
 
+    /// `{ quota: Int, region }`: what a run is given from outside, each with
+    /// its type or without.
+    fn context_block(&mut self, f: &mut File) -> PResult<()> {
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let line = self.line();
+            let name = self.ident()?;
+            if self.eat_sym(":") {
+                let ty = self.ty()?;
+                f.context_types.push((name.clone(), ty, line));
+            }
+            f.context.push(name);
+            if !self.eat_sym(",") && !self.is_sym("}") && self.line() == line {
+                return Err(format!(
+                    "line {line}: names stand apart by a comma or a new line: `use context {{ quota: Int, region: Text }}`"
+                ));
+            }
+        }
+        self.expect_sym("}")
+    }
+
     fn ident_block(&mut self) -> PResult<Vec<String>> {
         self.expect_sym("{")?;
-        let mut v = vec![];
-        while !self.is_sym("}") {
-            v.push(self.ident()?);
-            self.eat_sym(",");
-        }
-        self.expect_sym("}")?;
-        Ok(v)
+        self.idents_to("}")
     }
 
     fn ident_list(&mut self) -> PResult<Vec<String>> {
         self.expect_sym("[")?;
+        self.idents_to("]")
+    }
+
+    /// Names up to there, each apart from the next: a comma, or a new line.
+    fn idents_to(&mut self, end: &str) -> PResult<Vec<String>> {
         let mut v = vec![];
-        while !self.is_sym("]") {
+        while !self.is_sym(end) {
+            let line = self.toks[self.pos].line;
             v.push(self.ident()?);
+            if self.eat_sym(",") || self.is_sym(end) {
+                continue;
+            }
+            if self.toks[self.pos].line == line && matches!(self.peek(), Tok::Ident(_)) {
+                let last = v.last().map_or("", String::as_str);
+                if self.is_kw("per") && self.is_kw_at(1, "tenant") {
+                    return Err(format!(
+                        "line {line}: `{last} per tenant` cannot stand in this list: it names what is the same for every tenant. A tenant's own key is sent to a service, with `key: {last} per tenant` in an `api` or in the `tools` of an MCP server"
+                    ));
+                }
+                return self.stop(&format!(
+                    "expected `,` or `{end}` after `{last}`: names stand apart by a comma"
+                ));
+            }
+        }
+        self.expect_sym(end)?;
+        Ok(v)
+    }
+
+    /// A tool where it is named without its set: in a task, and in a test.
+    fn tool_alone(&mut self) -> PResult<String> {
+        let name = self.ident()?;
+        match (self.peek(), self.peek_n(1)) {
+            (Tok::Sym("."), Tok::Ident(tool)) => {
+                let tool = tool.clone();
+                self.err(&format!(
+                    "`{name}.{tool}`: a tool is named alone here, `{tool}` (a policy and a rule name it with its set)"
+                ))
+            }
+            _ => Ok(name),
+        }
+    }
+
+    /// Whether a role of the program is named here, and no agent.
+    fn is_role(&self) -> bool {
+        let Tok::Ident(n) = self.peek() else {
+            return false;
+        };
+        let all = self.all_tokens();
+        let role = ELSEWHERE.with(|e| e.borrow().roles.contains(n)) || roles_of(all).contains(n);
+        role && !toks_named(all, "agent").contains(n)
+    }
+
+    /// `handoffs: [billing, tech] up to 4`, `speakers: [critic, manager] up
+    /// to 10 led by owner timeout 1d`: whom a task may go to while it is done.
+    fn hands(&mut self) -> PResult<Hands> {
+        let line = self.line();
+        let word = self.ident()?;
+        self.expect_sym(":")?;
+        if !self.is_sym("[") {
+            return self.stop(&format!(
+                "`{word}` is a list of agents: `{word}: [billing, tech] up to 4`"
+            ));
+        }
+        self.expect_sym("[")?;
+        let led = word == "speakers";
+        let (mut to, mut people) = (vec![], vec![]);
+        let mut links: Vec<Link> = vec![];
+        let mut arrows = false;
+        while !self.is_sym("]") {
+            match self.is_role() {
+                true if !led => return self.stop(
+                    "`handoffs` goes from agent to agent, and this is a role: a person says their words in a task with `speakers: [...]`, and is given the whole of the work by a step of its own, `ask`",
+                ),
+                true => people.push(self.asked_role()?),
+                false => {
+                    let one = self.agent_ref()?;
+                    if self.is_sym("->") {
+                        if led {
+                            return self.stop("in a talk only the one who leads gives the floor, to any of the `speakers`: name them alone, `speakers: [critic, writer]`. Who may hand the task to whom is said among `handoffs`");
+                        }
+                        arrows = true;
+                        self.link(one, &mut to, &mut links)?;
+                    } else {
+                        let at = to.len();
+                        links.push(Link { from: None, to: at });
+                        to.push(one);
+                    }
+                }
+            }
             self.eat_sym(",");
         }
         self.expect_sym("]")?;
-        Ok(v)
+        if !arrows {
+            links.clear();
+        }
+        let mut most = crate::desks::MOST;
+        if self.is_kw("max") || self.is_kw("at") {
+            return self.stop(&format!(
+                "how often the task changes hands is said with `up to`: `{word}: [...] up to 4`"
+            ));
+        }
+        if self.eat_kw("up") {
+            self.expect_kw("to")?;
+            most = match self.bump() {
+                Tok::Int(n) if (1..=100).contains(&n) => n as u32,
+                _ => {
+                    return Err(format!(
+                        "line {line}: `{word}: [...] up to 4` says how many times the task changes hands at most, from 1 to 100"
+                    ))
+                }
+            };
+        }
+        let (mut leader, mut timeout) = (None, None);
+        loop {
+            if leader.is_none() && self.is_kw("led") {
+                self.bump();
+                self.expect_kw("by")?;
+                if !led {
+                    return self.err("nobody leads a task that goes from hand to hand (`handoffs`): `led by` is said of a talk, `speakers: [critic, writer] up to 10 led by manager`");
+                }
+                if !self.is_role() {
+                    return self.stop("`led by` names a role of the program (`use roles { manager }`), whose people say who speaks next. An agent leads as the one that does the task: `by: editor`");
+                }
+                leader = Some(self.asked_role()?);
+            } else if timeout.is_none()
+                && self.is_kw("timeout")
+                && matches!(self.peek_n(1), Tok::Dur(_))
+            {
+                self.bump();
+                timeout = Some(self.duration("timeout")?);
+                if self.is_kw("then") {
+                    return self.stop("nothing is said after the `timeout` of a talk: where a person has not answered by then, it goes on without them");
+                }
+            } else {
+                break;
+            }
+        }
+        Ok(Hands {
+            to,
+            links,
+            people,
+            leader,
+            timeout,
+            most,
+            led,
+            line,
+            floor: Default::default(),
+        })
+    }
+
+    /// `triage -> billing`, `triage -> [billing, tech]` among `handoffs`: who
+    /// may hand the task to whom.
+    fn link(
+        &mut self,
+        from: AgentRef,
+        to: &mut Vec<AgentRef>,
+        links: &mut Vec<Link>,
+    ) -> PResult<()> {
+        let by = from.spelled();
+        if !from.args.is_empty() {
+            return self.stop(&format!(
+                "what `{by}` is given is said where the task comes to it, `... -> {by}(...)`, or in `by:`; before an arrow it is named alone: `{by} -> ...`"
+            ));
+        }
+        self.expect_sym("->")?;
+        let several = self.eat_sym("[");
+        loop {
+            if several && self.eat_sym("]") {
+                break;
+            }
+            if self.is_role() {
+                return self.stop(
+                    "`handoffs` goes from agent to agent, and this is a role: a person is given the whole of the work by a step of its own, `ask`",
+                );
+            }
+            let one = self.agent_ref()?;
+            if self.is_sym("->") {
+                return self.stop(&format!(
+                    "one arrow says who may hand the task to whom: `{by} -> {0}, {0} -> ...`",
+                    one.spelled()
+                ));
+            }
+            let known = to.iter().position(|r| r.spelled() == one.spelled());
+            if known.is_some() && !one.args.is_empty() {
+                return self.stop(&format!(
+                    "what `{0}` is given is said once, where `{0}` is first named among these `handoffs`",
+                    one.spelled()
+                ));
+            }
+            links.push(Link {
+                from: Some(from.clone()),
+                to: known.unwrap_or(to.len()),
+            });
+            if known.is_none() {
+                to.push(one);
+            }
+            if !several {
+                break;
+            }
+            self.eat_sym(",");
+        }
+        Ok(())
+    }
+
+    /// `questions: reply`, `questions: reply(order: o)`: who answers what a
+    /// `remote` agent asks while it is at the task.
+    fn questions(&mut self, t: &mut Task) -> PResult<()> {
+        let line = self.line();
+        if t.questions.is_some() {
+            return self.err("a task says `questions:` once");
+        }
+        if !matches!(self.peek(), Tok::Ident(_)) {
+            return self.stop("`questions: reply` names the workflow of the program that is given what the agent asks, a `Text`, and returns the answer: `workflow reply(question: Text) -> Text { ... }`");
+        }
+        let name = self.tool_alone()?;
+        if self.is_sym("(") {
+            t.fixed.push(Fixed {
+                tool: name.clone(),
+                args: self.named_args()?,
+                line,
+            });
+        }
+        t.tools.push(name.clone());
+        t.questions = Some(name);
+        Ok(())
+    }
+
+    /// `[search, refund(customer: order.customer)]`: the tools of a task,
+    /// some with inputs the program gives them itself.
+    #[allow(clippy::type_complexity)]
+    fn offered_list(&mut self) -> PResult<(Vec<String>, Vec<Fixed>, Vec<Sometimes>)> {
+        self.expect_sym("[")?;
+        let (mut tools, mut fixed, mut sometimes) = (vec![], vec![], vec![]);
+        while !self.is_sym("]") {
+            let line = self.line();
+            // `notion.*`: every tool of the set.
+            let every = matches!(self.peek(), Tok::Ident(_))
+                && matches!(self.peek_n(1), Tok::Sym("."))
+                && matches!(self.peek_n(2), Tok::Sym("*"));
+            let tool = match every {
+                true => {
+                    let set = self.ident()?;
+                    self.bump();
+                    self.bump();
+                    format!("{set}.{EVERY}")
+                }
+                false => self.tool_alone()?,
+            };
+            if every && self.is_sym("(") {
+                return Err(format!(
+                    "line {line}: `{tool}` is every tool of the set, and they do not take the same inputs: name the one that is given some, beside it"
+                ));
+            }
+            if self.is_sym("(") {
+                let args = self.named_args()?;
+                if args.is_empty() {
+                    return Err(format!(
+                        "line {line}: `{tool}()` gives the tool nothing: name it alone, `{tool}`, or give it an input, `{tool}(name: value)`"
+                    ));
+                }
+                fixed.push(Fixed {
+                    tool: tool.clone(),
+                    args,
+                    line,
+                });
+            }
+            if self.eat_kw("when") {
+                sometimes.push(Sometimes {
+                    name: tool.clone(),
+                    when: Some(self.expr_src()?),
+                    line,
+                });
+            }
+            tools.push(tool);
+            self.eat_sym(",");
+        }
+        self.expect_sym("]")?;
+        Ok((tools, fixed, sometimes))
+    }
+
+    /// `[Handoff, "refunds" when desk == "refunds"]`: the forms of a result
+    /// left out, each always or under a condition.
+    fn left_out(&mut self) -> PResult<Vec<Sometimes>> {
+        self.expect_sym("[")?;
+        let mut out = vec![];
+        while !self.is_sym("]") {
+            let line = self.line();
+            let name = match self.peek() {
+                Tok::Str(_) => self.string()?,
+                _ => self.ident()?,
+            };
+            let when = match self.eat_kw("when") {
+                true => Some(self.expr_src()?),
+                false => None,
+            };
+            out.push(Sometimes { name, when, line });
+            self.eat_sym(",");
+        }
+        if out.is_empty() {
+            return self.err("`without: []` leaves nothing out: name a shape or a choice of the result, or take the line away");
+        }
+        self.expect_sym("]")?;
+        Ok(out)
     }
 
     fn type_decl(&mut self) -> PResult<TypeDecl> {
@@ -4547,11 +9073,43 @@ impl<'s> Parser<'s> {
                     "line {line}: `{name}` is one of a few texts: it takes no type"
                 ));
             }
+            match self.peek().clone() {
+                Tok::Sym("{") => {
+                    return self.stop(&format!(
+                        "a record is written with no `=`: `type {name} {{ ... }}`"
+                    ))
+                }
+                Tok::Ident(other) if matches!(self.peek_n(1), Tok::Sym("|" | "(")) => {
+                    return self.stop(&format!(
+                        "one of several shapes is an `enum`: `enum {name} {{ {other}(...)  ... }}`, and one of a few texts has them in quotes, `type {name} = \"a\" | \"b\"`"
+                    ))
+                }
+                Tok::Ident(other) => {
+                    let from = self.pos;
+                    let is = self.ty()?;
+                    if !self.is_sym("{") {
+                        self.pos = from;
+                        return self.stop(&format!(
+                            "a type has no second name: write `{other}` where `{name}` is meant. One that is held to more says to what, `type {name} = {} {{ require ... else \"...\" }}`, and one of a few texts has them in quotes, `type {name} = \"a\" | \"b\"`",
+                            crate::expr::type_name(&is)
+                        ));
+                    }
+                    return self.narrowed(name, is, line);
+                }
+                Tok::Sym("(") => {
+                    let is = self.ty()?;
+                    return self.narrowed(name, is, line);
+                }
+                _ => {}
+            }
             let mut choices = vec![self.string()?];
             while self.eat_sym("|") {
                 choices.push(self.string()?);
             }
             return Ok(TypeDecl {
+                held: Default::default(),
+                guards: vec![],
+                from: None,
                 name,
                 params: vec![],
                 origin: None,
@@ -4564,18 +9122,80 @@ impl<'s> Parser<'s> {
                 line,
             });
         }
+        // `type Pet from "schemas/pet.json"`: written out by the program's
+        // folder, which has the file.
+        let a_document = match self.peek_n(1) {
+            Tok::Str(_) => true,
+            Tok::Ident(v) => crate::ast::is_variable(v),
+            _ => false,
+        };
+        if self.is_kw("from") && a_document {
+            self.bump();
+            let from = self.document()?;
+            if self.is_kw("with") && self.is_kw_at(1, "defaults") {
+                self.bump();
+                self.bump();
+            }
+            if !params.is_empty() {
+                return Err(format!(
+                    "line {line}: `{name}` is read from {from:?}: it takes no type"
+                ));
+            }
+            return Ok(TypeDecl {
+                held: Default::default(),
+                guards: vec![],
+                from: Some(from),
+                name,
+                params: vec![],
+                origin: None,
+                fields: vec![],
+                docs: vec![],
+                untrusted: vec![],
+                labels: vec![],
+                choices: vec![],
+                variants: vec![],
+                line,
+            });
+        }
         self.expect_sym("{")?;
         self.type_params = params.clone();
         let mut fields = vec![];
+        let mut guards = vec![];
+        let mut held = Held::default();
         let mut untrusted = vec![];
         let mut said_labels: Vec<(String, Labels)> = vec![];
         let mut docs: Vec<(String, String)> = vec![];
         while !self.is_sym("}") {
             let mut said = self.docs_before();
-            let f = self.ident()?;
+            // A field may have that name: `require: Bool`.
+            if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":")) {
+                if !params.is_empty() {
+                    return self.stop(&format!("`{name}` takes types: what a value of it must hold to is said of a type that takes none"));
+                }
+                guards.push(self.guard("a value", "an age is no less than zero")?);
+                self.eat_sym(",");
+                continue;
+            }
+            let f = self.field_name()?;
             self.expect_sym(":")?;
             fields.push((f.clone(), self.ty()?));
+            if let (true, Tok::Str(name)) = (self.is_kw("as"), self.peek_n(1).clone()) {
+                return self.stop(&format!(
+                    "a field has one name, the one it is sent under, in quotes where it is none of the language's: `\"{name}\": {}`, read as `x.\"{name}\"`",
+                    crate::expr::type_name(&fields[fields.len() - 1].1)
+                ));
+            }
             let (marked, labels) = self.eat_marks()?;
+            if self.eat_sym("=") {
+                held.defaults.push((f.clone(), self.expr()?));
+                let mark = self.is_kw("untrusted") || self.is_kw("pii") || self.is_kw("secret");
+                if mark && !matches!(self.peek_n(1), Tok::Sym(":")) {
+                    return self.stop(&format!(
+                        "what is said of `{f}` stands before its default: `{f}: {} untrusted = ...`",
+                        crate::expr::type_name(&fields[fields.len() - 1].1)
+                    ));
+                }
+            }
             if marked {
                 untrusted.push(f.clone());
             }
@@ -4591,6 +9211,9 @@ impl<'s> Parser<'s> {
         self.type_params.clear();
         self.expect_sym("}")?;
         Ok(TypeDecl {
+            held,
+            guards,
+            from: None,
             name,
             params,
             origin: None,
@@ -4598,6 +9221,52 @@ impl<'s> Parser<'s> {
             docs,
             untrusted,
             labels: said_labels,
+            choices: vec![],
+            variants: vec![],
+            line,
+        })
+    }
+
+    /// `type Percent = Int { require it >= 0 && it <= 100 else "..." }`: a
+    /// type whose values are of another and held to more. `it` is the value.
+    fn narrowed(&mut self, name: String, is: Type, line: usize) -> PResult<TypeDecl> {
+        if let Type::Optional(of) = &is {
+            return Err(format!(
+                "line {line}: `{name}` says what a value is when there is one: `type {name} = {} {{ ... }}`, and `{name}?` where it may be none",
+                crate::expr::type_name(of)
+            ));
+        }
+        self.expect_sym("{")?;
+        let mut guards = vec![];
+        while !self.is_sym("}") {
+            if !self.is_kw("require") {
+                return self.stop(&format!(
+                    "`{name}` is {}, and within its braces stands what each is held to: `require it ... else \"...\"`",
+                    crate::expr::a_type(&is)
+                ));
+            }
+            if self.is_kw_at(1, "no") && self.is_kw_at(2, "other") {
+                return self
+                    .stop("`require no other field` is said of a type with fields of its own");
+            }
+            guards.push(self.guard("a value", "a percentage is from 0 to 100")?);
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(TypeDecl {
+            held: Held {
+                is: Some(is),
+                ..Default::default()
+            },
+            guards,
+            from: None,
+            name,
+            params: vec![],
+            origin: None,
+            fields: vec![],
+            docs: vec![],
+            untrusted: vec![],
+            labels: vec![],
             choices: vec![],
             variants: vec![],
             line,
@@ -4643,6 +9312,11 @@ impl<'s> Parser<'s> {
         let name = self.ident()?;
         let generics = self.generics(false)?;
         let params: Vec<String> = generics.into_iter().map(|g| g.name).collect();
+        if self.is_sym("=") {
+            return self.stop(&format!(
+                "an `enum` holds its shapes between braces: `enum Outcome {{ Won {{ at: Date }}, Lost }}`; one of a few texts is a `type`: `type {name} = \"new\" | \"known\"`"
+            ));
+        }
         self.expect_sym("{")?;
         self.type_params = params.clone();
         let mut variants = vec![];
@@ -4658,6 +9332,11 @@ impl<'s> Parser<'s> {
                 said.extend(self.doc_after());
                 while !self.is_sym(")") {
                     if !matches!(self.peek_n(1), Tok::Sym(":")) {
+                        if self.is_kw("untrusted") && !fields.is_empty() {
+                            return self.stop(&format!(
+                                "what a shape carries is not marked `untrusted` by itself: `{vname}(message: Message)`, with the mark on a field of the `type Message {{ words: Text untrusted }}`, or on the whole where it comes in (`(turn: {name} untrusted)`)"
+                            ));
+                        }
                         return Err(format!(
                             "line {}: what `{vname}` carries has a name: `{vname}(reason: Text)`",
                             self.line()
@@ -4667,6 +9346,12 @@ impl<'s> Parser<'s> {
                     let f = self.ident()?;
                     self.expect_sym(":")?;
                     fields.push((f.clone(), self.ty()?));
+                    if self.is_sym("=") {
+                        return Err(format!(
+                            "line {}: `{f}` of `{vname}` has no value of its own: what a shape carries is said where it is made. Where it may be missing, write `{f}: Text?`",
+                            self.line()
+                        ));
+                    }
                     self.eat_sym(",");
                     of_field.extend(self.doc_after());
                     if !of_field.is_empty() {
@@ -4701,6 +9386,9 @@ impl<'s> Parser<'s> {
             ));
         }
         Ok(TypeDecl {
+            held: Default::default(),
+            guards: vec![],
+            from: None,
             name,
             params,
             origin: None,
@@ -4822,6 +9510,7 @@ impl<'s> Parser<'s> {
                     default: None,
                     untrusted: false,
                     labels: Default::default(),
+                    doc: None,
                 });
             }
             (Some(_), false) => {
@@ -4845,6 +9534,12 @@ impl<'s> Parser<'s> {
         let out = self.ty()?;
         let mut written = true;
         let body = if self.eat_sym("=") {
+            // `= { let ... }`: a record has `name: value` between its braces.
+            let named = matches!(self.peek_n(2), Tok::Sym(":" | "," | "}"));
+            let a_record = named || matches!(self.peek_n(1), Tok::Sym("}" | "..."));
+            if self.is_sym("{") && !a_record {
+                return self.stop(&habits::a_body(&name));
+            }
             Block {
                 lets: vec![],
                 value: self.expr()?,
@@ -4953,7 +9648,7 @@ impl<'s> Parser<'s> {
         };
         // The type the methods are looked up under.
         let of = match &target {
-            Type::Text | Type::Int | Type::Bool | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => {
+            Type::Text | Type::Int | Type::Number | Type::Bool | Type::Url | Type::Money | Type::Duration | Type::Json | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => {
                 crate::expr::type_name(&target)
             }
             Type::Named(n) => match self.applied.get(n) {
@@ -5125,6 +9820,8 @@ impl<'s> Parser<'s> {
                 let name = self.binder("a value")?;
                 self.bump();
                 lets.push((name, self.expr()?));
+            } else if self.is_kw("let") && matches!(self.peek_n(2), Tok::Sym(":")) {
+                return self.stop(&habits::a_typed_let(self.peek_n(1), of));
             } else {
                 break;
             }
@@ -5141,6 +9838,13 @@ impl<'s> Parser<'s> {
             let Tok::Ident(k) = self.peek().clone() else {
                 unreachable!()
             };
+            // What other languages write on the last line of a function.
+            if k == "return" {
+                return Err(format!(
+                    "line {}: `return` is not written here: {of} gives the value it ends with, so write that value alone",
+                    self.line()
+                ));
+            }
             return Err(format!(
                 "line {}: `{k}` is a step, and {of} works a value out without one: steps go in a workflow (`name = if ... {{ ... yield ... }}`, `match ... {{ ... => {{ ... }} }}`)",
                 self.line()
@@ -5185,6 +9889,48 @@ impl<'s> Parser<'s> {
         self.is_sym("(") && self.pos > 0 && self.toks[self.pos].line == self.toks[self.pos - 1].line
     }
 
+    /// `((a, b)) => ...`, `(x: Int) => ...`: a lambda whose names are not
+    /// plain names, and what to write.
+    fn odd_lambda(&self) -> Option<String> {
+        if let (Tok::Sym("("), Tok::Ident(x), Tok::Sym(")"), Tok::Sym("=>")) =
+            (self.peek(), self.peek_n(1), self.peek_n(2), self.peek_n(3))
+        {
+            return Some(format!(
+                "a lambda given one value names it without brackets: `{x} => ...`"
+            ));
+        }
+        if !self.is_sym("(") || self.tuple_lambda_ahead() {
+            return None;
+        }
+        let (mut depth, mut k, mut inner, mut typed) = (0, 0, false, false);
+        loop {
+            match self.peek_n(k) {
+                Tok::Sym("(") => {
+                    depth += 1;
+                    inner |= depth > 1;
+                }
+                Tok::Sym(")") => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                Tok::Sym(":") => typed = true,
+                Tok::Ident(_) | Tok::Sym("," | "<" | ">" | "?") => {}
+                _ => return None,
+            }
+            k += 1;
+        }
+        if !matches!(self.peek_n(k + 1), Tok::Sym("=>")) {
+            return None;
+        }
+        Some(match (inner, typed) {
+            (_, true) => "a lambda says no type for what it is given, which is what the list holds: `x => ...`, `(a, b) => ...`".to_string(),
+            (true, _) => "a lambda takes one tuple apart, `(a, b) => ...`, and not one inside it: name it, and take it apart in a block, `(i, pair) => { let (a, b) = pair  a + b }`".to_string(),
+            _ => return None,
+        })
+    }
+
     fn tuple_names(&mut self) -> PResult<(String, Vec<Option<String>>)> {
         let line = self.line();
         self.expect_sym("(")?;
@@ -5220,7 +9966,7 @@ impl<'s> Parser<'s> {
     /// `if n > 10 { "many" } else { "few" }`, the `if` already read.
     fn if_expr(&mut self) -> PResult<Expr> {
         let line = self.line();
-        let cond = self.expr()?;
+        let cond = self.head(Self::expr)?;
         let then = self.block_expr("a branch of an `if`")?;
         if !self.eat_kw("else") {
             return Err(format!(
@@ -5230,7 +9976,7 @@ impl<'s> Parser<'s> {
         let els = if self.eat_kw("if") {
             Block {
                 lets: vec![],
-                value: self.if_expr()?,
+                value: self.inside(VALUE, VALUE_TOO_DEEP, Self::if_expr)?,
             }
         } else {
             self.block_expr("a branch of an `if`")?
@@ -5240,6 +9986,10 @@ impl<'s> Parser<'s> {
 
     /// One thing an arm of a `match` takes.
     fn pattern(&mut self) -> PResult<Pattern> {
+        self.inside(1, VALUE_TOO_DEEP, Self::pattern_whole)
+    }
+
+    fn pattern_whole(&mut self) -> PResult<Pattern> {
         let line = self.line();
         Ok(match self.peek().clone() {
             Tok::Str(raw) => {
@@ -5351,8 +10101,13 @@ impl<'s> Parser<'s> {
                 "line {line}: every side of a `|` gives the same names: the arm reads them whichever side took the value"
             ));
         }
+        let ends = guarded(&self.toks, self.pos);
         let guard = if self.eat_kw("if") {
-            Some(self.expr()?)
+            let was = self.arrow;
+            self.arrow = ends;
+            let read = self.expr();
+            self.arrow = was;
+            Some(read?)
         } else {
             None
         };
@@ -5369,7 +10124,7 @@ impl<'s> Parser<'s> {
     /// `match kind { "bug" => 2  _ => 1 }`, the `match` already read.
     fn match_expr(&mut self) -> PResult<Expr> {
         let line = self.line();
-        let of = self.expr()?;
+        let of = self.head(Self::expr)?;
         self.expect_sym("{")?;
         let mut arms = vec![];
         while !self.is_sym("}") {
@@ -5383,6 +10138,8 @@ impl<'s> Parser<'s> {
                         && matches!(self.peek_n(2), Tok::Sym(":"))));
             let body = if self.is_sym("{") && !record {
                 self.block_expr("an arm of a `match`")?
+            } else if self.a_step_begins() {
+                return self.stop(habits::AN_ARM);
             } else {
                 Block {
                     lets: vec![],
@@ -5413,7 +10170,7 @@ impl<'s> Parser<'s> {
         let line = self.line();
         let start = self.pos - if bind.is_some() { 2 } else { 0 };
         self.expect_kw("match")?;
-        let (of, of_src) = self.expr_src()?;
+        let (of, of_src) = self.head(Self::expr_src)?;
         let head = self.fingerprint(start);
         self.expect_sym("{")?;
         // The value looked at, under a name no program can write.
@@ -5691,7 +10448,12 @@ impl<'s> Parser<'s> {
     }
 
     fn ty(&mut self) -> PResult<Type> {
-        let t = self.ty_solid()?;
+        if self.is_kw("untrusted")
+            && matches!(self.peek_n(1), Tok::Ident(t) if t.starts_with(char::is_uppercase))
+        {
+            return self.stop("`untrusted` is said after the type: `body: Text untrusted`, `tool read(url: Url) -> Text untrusted get ...`");
+        }
+        let t = self.inside(1, TYPE_TOO_DEEP, Self::ty_solid)?;
         if self.is_sym("[") && matches!(self.peek_n(1), Tok::Sym("]")) {
             return self.stop("a list is written with the type of its items, `List<Int>`");
         }
@@ -5714,6 +10476,35 @@ impl<'s> Parser<'s> {
     }
 
     fn ty_solid(&mut self) -> PResult<Type> {
+        // `status: "open" | "closed"`: the choice, written where its name
+        // goes.
+        if let Tok::Str(first) = self.peek() {
+            let mut texts = vec![format!("{first:?}")];
+            let mut k = 1;
+            while let (Tok::Sym("|"), Tok::Str(s)) = (self.peek_n(k), self.peek_n(k + 1)) {
+                texts.push(format!("{s:?}"));
+                k += 2;
+            }
+            let of = |back: usize| self.pos.checked_sub(back).map(|i| &self.toks[i].tok);
+            let (field, name) = match (of(1), of(2)) {
+                (Some(Tok::Sym(":")), Some(Tok::Ident(f))) => {
+                    let big: String = f
+                        .split('_')
+                        .map(|w| {
+                            let mut c = w.chars();
+                            c.next()
+                                .map_or(String::new(), |a| a.to_uppercase().chain(c).collect())
+                        })
+                        .collect();
+                    (format!("{f}: "), big)
+                }
+                _ => (String::new(), "Kind".to_string()),
+            };
+            return self.stop(&format!(
+                "a choice has a name of its own: `type {name} = {}` on a line of its own, then `{field}{name}` here",
+                texts.join(" | ")
+            ));
+        }
         // `(Int, Text)`: a few values side by side.
         if self.is_sym("(") {
             let line = self.line();
@@ -5757,8 +10548,15 @@ impl<'s> Parser<'s> {
         Ok(match name.as_str() {
             "Text" => Type::Text,
             "Int" => Type::Int,
+            // A type the program declares by that name is its own.
+            "Number" if !self.own_number => Type::Number,
             "Bool" => Type::Bool,
             "Url" => Type::Url,
+            // A type the program declares by that name is its own.
+            "Money" if !self.own_money => Type::Money,
+            "Duration" if !self.own_duration => Type::Duration,
+            "Secret" if !self.own_secret => Type::Secret,
+            "Json" if !self.own_json => Type::Json,
             "Audio" => Type::Audio,
             "Image" => Type::Image,
             "Video" => Type::Video,
@@ -5813,6 +10611,19 @@ impl<'s> Parser<'s> {
                 }
                 apply(&name, args, &mut self.applied)
             }
+            // What `work(...)` gives, for a value that holds it.
+            crate::attributes::HOP
+            | crate::work::CALL
+            | crate::work::WORK
+            | crate::work::ANSWER
+            | crate::failure::FAILURE
+            | crate::failure::KIND
+            | crate::reply::REPLY
+            | crate::a2a::calls::TASK
+            | crate::a2a::calls::STATE => {
+                self.asked.borrow_mut().insert(name.clone());
+                Type::Named(name)
+            }
             _ => Type::Named(name),
         })
     }
@@ -5852,23 +10663,7 @@ impl<'s> Parser<'s> {
         let mut params = vec![];
         if self.eat_sym("(") {
             while !self.is_sym(")") {
-                let pname = self.binder("an input")?;
-                self.expect_sym(":")?;
-                let ty = self.ty()?;
-                let (untrusted, labels) = self.eat_marks()?;
-                let default = if self.eat_sym("=") {
-                    Some(self.expr()?)
-                } else {
-                    None
-                };
-                params.push(Param {
-                    name: pname,
-                    ty,
-                    default,
-                    untrusted,
-                    labels,
-                });
-                self.eat_sym(",");
+                params.push(self.input()?);
             }
             self.expect_sym(")")?;
         }
@@ -5904,7 +10699,16 @@ impl<'s> Parser<'s> {
         let outer = std::mem::replace(&mut self.blocks, 0);
         let returned = std::mem::replace(&mut self.returned, 0);
         self.out_types.push(out_type.clone());
+        self.inside.push((
+            name.clone(),
+            params.iter().map(|p| p.name.clone()).collect(),
+            top,
+        ));
+        if let Some(why) = self.another_of_that_name(&params) {
+            return self.stop(&why);
+        }
         let body = self.body();
+        self.inside.pop();
         self.out_types.pop();
         self.returned = returned;
         let body = body?;
@@ -5968,6 +10772,7 @@ impl<'s> Parser<'s> {
                 i += 1;
             }
         }
+        let mut closed = false;
         if !matches!(self.toks[i].tok, Tok::Sym("->")) {
             let arrow = Token {
                 tok: Tok::Sym("->"),
@@ -5996,6 +10801,7 @@ impl<'s> Parser<'s> {
                     j += 1;
                 }
                 if !returns && j < self.toks.len() && matches!(self.toks[j].tok, Tok::Sym("}")) {
+                    closed = true;
                     let at = self.toks[j].clone();
                     self.toks.insert(
                         j,
@@ -6014,7 +10820,13 @@ impl<'s> Parser<'s> {
                 }
             }
         }
-        self.workflow(true)
+        let mut main = self.workflow(true)?;
+        // `if new { return "a" } else { return "b" }`: it returns whatever
+        // is true, and needs no more.
+        if closed && crate::ast::ends(&main.body.steps[..main.body.steps.len().saturating_sub(1)]) {
+            main.body.steps.pop();
+        }
+        Ok(main)
     }
 
     /// `task welcome(name: Text, company: Text) -> note: Text { ... }`, at
@@ -6036,23 +10848,7 @@ impl<'s> Parser<'s> {
             let open = self.pos;
             self.expect_sym("(")?;
             while !self.is_sym(")") {
-                let pname = self.binder("an input")?;
-                self.expect_sym(":")?;
-                let ty = self.ty()?;
-                let (untrusted, labels) = self.eat_marks()?;
-                let default = if self.eat_sym("=") {
-                    Some(self.expr()?)
-                } else {
-                    None
-                };
-                params.push(Param {
-                    name: pname,
-                    ty,
-                    default,
-                    untrusted,
-                    labels,
-                });
-                self.eat_sym(",");
+                params.push(self.input()?);
             }
             self.expect_sym(")")?;
             let close = self.pos;
@@ -6061,6 +10857,7 @@ impl<'s> Parser<'s> {
         }
         let mut t = self.task()?;
         t.num = 1;
+        t.number_needs(&mut 1);
         let def = self.fingerprint(start);
         let out = t.out_name.clone();
         let out_type = t.out_type.clone();
@@ -6093,11 +10890,27 @@ impl<'s> Parser<'s> {
         let line = self.line();
         self.bump();
         let name = self.ident()?;
+        // As an `fn` is named: with a small letter.
+        let small = match name.chars().next().is_some_and(|c| c.is_uppercase()) {
+            true => name.to_lowercase(),
+            false => name.clone(),
+        };
+        if self.eat_sym(":") {
+            let ty = crate::expr::type_name(&self.ty()?);
+            return Err(format!(
+                "line {line}: a value every workflow reads is an `fn` that takes nothing: `fn {small}() -> {ty} = ...`, read as `{small}()`; `let` names a value inside a workflow"
+            ));
+        }
         self.expect_sym("=")?;
         self.eat_kw("await");
         if !self.at_hub() {
+            if let Some(ty) = self.plainly_a() {
+                return Err(format!(
+                    "line {line}: a value every workflow reads is an `fn` that takes nothing: `fn {small}() -> {ty} = ...`, read as `{small}()`; at the top of a file, `let` names a model (`let {small} = await hub::text::qwen_0_5b`)"
+                ));
+            }
             return Err(format!(
-                "line {line}: at the top of a file, `let` names a model: `let {name} = await hub::text::qwen_0_5b`, or `hub::text(\"owner/name\", \"q4_k_m\")` for any model of the hub; other values are named inside a workflow"
+                "line {line}: at the top of a file, `let` names a model: `let {name} = await hub::text::qwen_0_5b`, or `hub::text(\"owner/name\", \"q4_k_m\")` for any model of the hub; another value is named inside a workflow, or given to all of them by an `fn` that takes nothing: `fn {small}() -> Int = 3`, read as `{small}()`"
             ));
         }
         let m = self.hub_model()?;
@@ -6267,6 +11080,11 @@ impl<'s> Parser<'s> {
             args,
             out_name: "seen_now".into(),
             out_type: Type::List(Box::new(item_ty)),
+            on_fail: None,
+            within: None,
+            quiet: None,
+            shared: None,
+            metadata: None,
             line,
             num: next_num(&mut n),
             def: self.fingerprint(start),
@@ -6297,6 +11115,7 @@ impl<'s> Parser<'s> {
                 cond: None,
                 cond_src: String::new(),
                 spread: None,
+                late: None,
                 shift: None,
                 at_shift: false,
                 line,
@@ -6362,6 +11181,7 @@ impl<'s> Parser<'s> {
         let (mut shift, mut at_shift) = (None, false);
         let when = match self.ident()?.as_str() {
             "cron" => When::Cron(self.string()?),
+            "at" if self.eat_kw("start") => When::Start,
             "at" => When::At(self.string()?),
             "shift" => {
                 // The shift's own moments, written with it: put here once
@@ -6370,8 +11190,14 @@ impl<'s> Parser<'s> {
                 at_shift = true;
                 When::Cron(String::new())
             }
-            _ => match self.bump() {
-                Tok::Dur(d) => When::Every(d),
+            word => match (self.bump(), word) {
+                (Tok::Dur(d), "after") => When::After(d),
+                (Tok::Dur(d), _) => When::Every(d),
+                (_, "after") => {
+                    return Err(format!(
+                        "line {line}: `schedule after` takes a duration, how long after its last run has ended the next begins: 30s, 10m, 1d"
+                    ))
+                }
                 _ => {
                     return Err(format!(
                         "line {line}: `schedule every` takes a duration: 15m, 6h, 1d"
@@ -6381,12 +11207,19 @@ impl<'s> Parser<'s> {
         };
         let (mut zone, mut role, mut overlap) = (None, None, false);
         let (mut inputs, mut inputs_src) = (vec![], String::new());
-        let (mut cond, mut cond_src, mut spread) = (None, String::new(), None);
+        let (mut cond, mut cond_src) = (None, String::new());
+        let (mut spread, mut late) = (None, None);
         loop {
             if self.is_kw("spread") && matches!(self.peek_n(1), Tok::Dur(_)) && spread.is_none() {
                 self.bump();
                 if let Tok::Dur(d) = self.bump() {
                     spread = Some(d);
+                }
+            } else if self.is_kw("late") && matches!(self.peek_n(1), Tok::Dur(_)) && late.is_none()
+            {
+                self.bump();
+                if let Tok::Dur(d) = self.bump() {
+                    late = Some(d);
                 }
             } else if self.is_kw("when") && cond.is_none() {
                 // `when tenant.hired.contains("care")`: the last thing a
@@ -6398,6 +11231,9 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("zone") && matches!(self.peek_n(1), Tok::Str(_)) {
                 self.bump();
                 zone = Some(self.string()?);
+            } else if self.is_kw("zone") {
+                self.bump();
+                return self.err("a schedule's zone is written out, `zone \"Europe/Paris\"`: it is read before there is a run, and so before an input");
             } else if self.is_kw("as") && role.is_none() {
                 self.bump();
                 role = Some(self.ident()?);
@@ -6443,6 +11279,7 @@ impl<'s> Parser<'s> {
             cond,
             cond_src,
             spread,
+            late,
             shift,
             at_shift,
             line,
@@ -6454,12 +11291,62 @@ impl<'s> Parser<'s> {
     fn expose(&mut self) -> PResult<Expose> {
         let line = self.line();
         self.bump();
+        let path = self.string()?;
+        self.door("expose", path, line, None)
+    }
+
+    /// `route post "/orders/{id}" as visitor { open: yes  body: order }`, in a
+    /// workflow: a plain address of the web, answered by what the run returns.
+    fn plain_address(&mut self) -> PResult<Route> {
+        const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
+        let line = self.line();
+        self.bump();
+        let method = match self.peek() {
+            Tok::Ident(m) => m.to_string(),
+            _ => String::new(),
+        };
+        if !METHODS.contains(&method.as_str()) {
+            return Err(format!(
+                "line {line}: a route says how it is asked, `get`, `post`, `put`, `patch` or `delete`, then its path: `route get \"/orders/{{id}}\" as visitor {{ open: yes }}`"
+            ));
+        }
+        self.bump();
+        let path = self.string()?;
+        let mut r = Route {
+            path: path.clone(),
+            ..Default::default()
+        };
+        let named = format!("{} {path}", method.to_uppercase());
+        r.method = method;
+        let mut own = RouteOwn::default();
+        r.door = self.door("route", named, line, Some(&mut own))?;
+        (r.reply, r.body, r.headers, r.scripts) = own;
+        // Its own page may post a form back to it.
+        r.door.page = r.reply == Reply::Html;
+        Ok(r)
+    }
+
+    /// What follows the path of an endpoint, or of a route: who its callers
+    /// act as, and its settings.
+    fn door(
+        &mut self,
+        word: &str,
+        path: String,
+        line: usize,
+        mut route: Option<&mut RouteOwn>,
+    ) -> PResult<Expose> {
         let mut e = Expose {
-            path: self.string()?,
+            path,
             line,
             ..Default::default()
         };
         if !self.eat_kw("as") {
+            if let Some((m, p)) = e.path.split_once(' ').filter(|_| route.is_some()) {
+                return Err(format!(
+                    "line {line}: a route says who its callers act as: `{word} {} \"{p}\" as visitor {{ ... }}`",
+                    m.to_lowercase()
+                ));
+            }
             return Err(format!(
                 "line {line}: an endpoint says who its callers act as: `expose \"{}\" as visitor {{ ... }}`",
                 e.path
@@ -6467,6 +11354,12 @@ impl<'s> Parser<'s> {
         }
         e.role = self.ident()?;
         if !self.is_sym("{") {
+            if let Some((m, p)) = e.path.split_once(' ').filter(|_| route.is_some()) {
+                return Err(format!(
+                    "line {line}: a route says who may call it: `{word} {} \"{p}\" as {} {{ key: NAME_OF_A_VARIABLE }}`, or `{{ open: yes }}` for anyone",
+                    m.to_lowercase(), e.role
+                ));
+            }
             return Err(format!(
                 "line {line}: an endpoint says who may call it: `expose \"{}\" as {} {{ key: NAME_OF_A_VARIABLE }}`, or `{{ open: yes }}` for anyone",
                 e.path, e.role
@@ -6485,6 +11378,62 @@ impl<'s> Parser<'s> {
                     "no" => e.open = false,
                     _ => return Err(format!("line {l}: `open` is `yes` or `no`")),
                 },
+                "signed_in" => {
+                    const FORM: &str = "`signed_in: \"https://login.example.com\" for \"desk\"`";
+                    let told = |p: &mut Self| match p.peek() {
+                        Tok::Str(_) => Ok(Told::Text(p.string()?)),
+                        Tok::Ident(_) => Ok(Told::Var(p.key_name()?)),
+                        _ => Err(format!("line {l}: `signed_in` says where its callers sign in, and for whom their token is, each a text or the NAME of a variable: {FORM}")),
+                    };
+                    let issuer = told(self)?;
+                    if !self.eat_kw("for") {
+                        return Err(format!(
+                            "line {l}: `signed_in` says for whom the token is, as the sign-in knows this program (its audience): {FORM}"
+                        ));
+                    }
+                    let audience = told(self)?;
+                    let tenant = match self.eat_kw("tenant") {
+                        true => Some(self.string()?),
+                        false => None,
+                    };
+                    let had = e.signed_in.take().unwrap_or_default();
+                    e.signed_in = Some(SignedIn {
+                        issuer,
+                        audience,
+                        tenant,
+                        line: l,
+                        ..had
+                    });
+                }
+                "claims" => {
+                    self.expect_sym("{")?;
+                    let mut claims = vec![];
+                    while !self.is_sym("}") {
+                        let l = self.line();
+                        let name = self.ident()?;
+                        self.expect_sym(":")?;
+                        if self.eat_kw("bearer") {
+                            claims.push((name, crate::ast::SignedIn::BEARER.to_string()));
+                            self.eat_sym(",");
+                            continue;
+                        }
+                        let Tok::Str(_) = self.peek() else {
+                            return Err(format!(
+                                "line {l}: `claims` says which claim of the token an input is read from, its name in quotes: `claims: {{ {name}: \"sub\" }}`, or `{name}: bearer` for the token itself, where the input is a `Secret`"
+                            ));
+                        };
+                        claims.push((name, self.string()?));
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("}")?;
+                    e.signed_in.get_or_insert_with(Default::default).claims = claims;
+                }
+                "introspect" => {
+                    let i = self.introspect()?;
+                    e.signed_in
+                        .get_or_insert_with(Default::default)
+                        .introspect = Some(i);
+                }
                 "limit" => {
                     let Tok::Int(n) = self.bump() else {
                         return Err(format!(
@@ -6518,9 +11467,107 @@ impl<'s> Parser<'s> {
                         ))
                     }
                 },
+                "reply" if route.is_some() => {
+                    let how = match self.ident().unwrap_or_default().as_str() {
+                        "json" => Reply::Json,
+                        "html" => Reply::Html,
+                        "text" => Reply::Text,
+                        _ => return Err(format!(
+                            "line {l}: `reply` is `json`, `html` or `text`: how what the run returns is sent"
+                        )),
+                    };
+                    route.iter_mut().for_each(|r| r.0 = how);
+                }
+                "body" if route.is_some() => {
+                    let name = self.ident()?;
+                    route.iter_mut().for_each(|r| r.1 = Some(name.clone()));
+                }
+                "headers" if route.is_some() => {
+                    self.expect_sym("{")?;
+                    while !self.is_sym("}") {
+                        let l = self.line();
+                        let name = self.ident()?;
+                        self.expect_sym(":")?;
+                        let Tok::Str(_) = self.peek() else {
+                            return Err(format!(
+                                "line {l}: `headers` says from which header an input is read, its name in quotes: `headers: {{ {name}: \"User-Agent\" }}`"
+                            ));
+                        };
+                        let header = self.string()?;
+                        route.iter_mut().for_each(|r| r.2.push((name.clone(), header.clone())));
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("}")?;
+                }
+                "scripts" if route.is_some() => {
+                    let many = self.eat_sym("[");
+                    while !self.is_sym("]") {
+                        let name = self.ident()?;
+                        route.iter_mut().for_each(|r| r.3.push(name.clone()));
+                        if !many {
+                            break;
+                        }
+                        self.eat_sym(",");
+                    }
+                    if many {
+                        self.expect_sym("]")?;
+                    }
+                }
+                "streams" => {
+                    let many = self.eat_sym("[");
+                    while !self.is_sym("]") {
+                        let mut name = self.ident()?;
+                        if self.eat_sym(".") {
+                            name = format!("{name}.{}", self.ident()?);
+                        }
+                        e.streams.push(name);
+                        if !many {
+                            break;
+                        }
+                        self.eat_sym(",");
+                    }
+                    if many {
+                        self.expect_sym("]")?;
+                    }
+                }
+                other if route.is_some() => {
+                    return Err(format!(
+                        "line {l}: a route takes `describe`, `key`, `signed_in`, `claims`, `introspect`, `open`, `limit`, `origins`, `wait`, `reply`, `streams`, `body`, `headers` and `scripts`, not `{other}`"
+                    ))
+                }
+                "a2a" => e.a2a = self.yes_or_no("a2a", l)?,
+                "ag_ui" => e.ag_ui = self.yes_or_no("ag_ui", l)?,
+                "mcp" => e.mcp = self.yes_or_no("mcp", l)?,
+                "page" if self.is_kw("chat") => {
+                    self.bump();
+                    (e.page, e.chat) = (true, true);
+                    if self.is_sym("{") {
+                        e.opens = self.opens(true)?;
+                    }
+                }
+                "page" => {
+                    e.page = (self.yes_or_no("page", l))
+                        .map_err(|_| format!("line {l}: `page` is `yes`, `no` or `chat`"))?;
+                    if e.page && self.is_sym("{") {
+                        e.opens = self.opens(false)?;
+                    }
+                }
+                "files" => {
+                    let many = self.eat_sym("[");
+                    while !self.is_sym("]") {
+                        e.files.push(self.string()?);
+                        if !many {
+                            break;
+                        }
+                        self.eat_sym(",");
+                    }
+                    if many {
+                        self.expect_sym("]")?;
+                    }
+                }
                 other => {
                     return Err(format!(
-                        "line {l}: an endpoint takes `describe`, `key`, `open`, `limit`, `origins` and `wait`, not `{other}`"
+                        "line {l}: an endpoint takes `describe`, `key`, `signed_in`, `claims`, `introspect`, `open`, `limit`, `origins`, `wait`, `streams`, `a2a`, `ag_ui`, `mcp`, `page` and `files`, not `{other}`"
                     ))
                 }
             }
@@ -6530,14 +11577,649 @@ impl<'s> Parser<'s> {
         Ok(e)
     }
 
+    /// `introspect: { client: DESK_CLIENT  secret: DESK_SECRET  keep: 30s }`
+    fn introspect(&mut self) -> PResult<Introspect> {
+        const FORM: &str = "`introspect: { client: DESK_CLIENT  secret: DESK_SECRET }`";
+        let line = self.line();
+        let mut i = Introspect {
+            line,
+            ..Introspect::default()
+        };
+        if !self.is_sym("{") {
+            return Err(format!(
+                "line {line}: `introspect` says as whom the place that gave a token is asked about it: {FORM}"
+            ));
+        }
+        self.bump();
+        while !self.is_sym("}") {
+            let l = self.line();
+            let k = self.ident()?;
+            self.expect_sym(":")?;
+            let told = |p: &mut Self| match p.peek() {
+                Tok::Str(_) => p.string().map(Told::Text),
+                _ => p.key_name().map(Told::Var),
+            };
+            match k.as_str() {
+                "client" => i.client = told(self)?,
+                "at" => i.at = Some(told(self)?),
+                "secret" if matches!(self.peek(), Tok::Str(_)) => return Err(format!(
+                    "line {l}: `secret` is the NAME of the variable that holds it, without quotes (`secret: DESK_SECRET`): the secret itself is never written in a program"
+                )),
+                "secret" => i.secret = self.key_name()?,
+                "keep" => {
+                    i.keep = Some(match self.bump() {
+                        Tok::Dur(d) => d,
+                        _ => return Err(format!(
+                            "line {l}: `keep` is a duration, how long an answer about a token holds: `keep: 30s`, or `0s` to ask at each request"
+                        )),
+                    })
+                }
+                other => return Err(format!(
+                    "line {l}: `introspect` takes `client`, `secret`, `at` and `keep`, not `{other}`"
+                )),
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(i)
+    }
+
+    fn yes_or_no(&mut self, setting: &str, l: usize) -> PResult<bool> {
+        let said = self.ident().unwrap_or_default();
+        match said.as_str() {
+            "yes" => Ok(true),
+            "no" => Ok(false),
+            _ => Err(format!("line {l}: `{setting}` is `yes` or `no`")),
+        }
+    }
+
+    /// `webhook "/github" from github key GITHUB_SECRET as robot { on
+    /// "pull_request" p: PullEvent where p.action == "opened" emit
+    /// pr_opened(p.pull_request) }`, at the top of a file.
+    #[inline(never)]
+    fn webhook(&mut self) -> PResult<Webhook> {
+        const FORM: &str =
+            "`webhook \"/github\" from github key GITHUB_SECRET as robot { on \"issues\" i: IssueEvent emit issue_changed(i) }`";
+        let line = self.line();
+        self.bump();
+        let path = self.string()?;
+        let (mut from, mut header, mut key, mut role) = (None, String::new(), None, None);
+        while !self.is_sym("{") {
+            if self.is_kw("from") && from.is_none() {
+                self.bump();
+                let who = self.ident()?;
+                if matches!(who.as_str(), "header" | "token") {
+                    if !matches!(self.peek(), Tok::Str(_)) {
+                        return Err(format!(
+                            "line {}: {}",
+                            self.line(),
+                            match who.as_str() {
+                                "header" => "`from header` names the header the signature is in: `from header \"X-Acme-Signature\"`",
+                                _ => "`from token` names the header the key itself is in: `from token \"X-Gitlab-Token\"`",
+                            }
+                        ));
+                    }
+                    header = self.string()?;
+                }
+                from = Some(who);
+            } else if self.is_kw("key") && key.is_none() {
+                self.bump();
+                self.eat_sym(":");
+                key = Some(self.key_name()?);
+            } else if self.is_kw("as") && role.is_none() {
+                self.bump();
+                role = Some(self.ident()?);
+            } else {
+                return Err(format!(
+                    "line {}: a webhook says who calls, the variable that holds their key, and as whom the program hears it: {FORM}",
+                    self.line()
+                ));
+            }
+        }
+        let (Some(from), Some(key), Some(role)) = (from, key, role) else {
+            return Err(format!(
+                "line {line}: a webhook says who calls (`from`), the variable that holds their key (`key`), and as whom the program hears it (`as`): {FORM}"
+            ));
+        };
+        let mut h = Webhook {
+            path,
+            from,
+            header,
+            event: None,
+            id: None,
+            key,
+            role,
+            verify: None,
+            heard: None,
+            trail: false,
+            lines: vec![],
+            line,
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let l = self.line();
+            if self.is_kw("event") && h.event.is_none() {
+                self.bump();
+                self.expect_sym(":")?;
+                h.event = Some(self.string()?);
+            } else if self.is_kw("id") && h.id.is_none() {
+                self.bump();
+                self.expect_sym(":")?;
+                h.id = Some(self.string()?);
+            } else if self.is_kw("verify") && h.verify.is_none() {
+                self.bump();
+                self.expect_sym(":")?;
+                h.verify = Some(self.key_name()?);
+            } else if self.setting("trail")? {
+                h.trail = self.trail_shared(l, &format!("webhook \"{}\"", h.path))?;
+            } else if self.eat_kw("on") {
+                h.lines.push(self.heard(l)?);
+            } else {
+                return Err(format!(
+                    "line {l}: a webhook holds the events it hears: `on \"issues\" i: IssueEvent emit issue_changed(i)`"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(h)
+    }
+
+    /// `signal order_placed(Order { ... }) { source: "..." }`, in a test.
+    fn signal_said(&mut self, line: usize) -> PResult<Emit> {
+        self.bump();
+        let signal = self.ident()?;
+        let value = self.one_value(&format!("signal {signal}"))?;
+        let said = self.said_of_it(&signal)?;
+        Ok(Emit {
+            signal,
+            value,
+            said,
+            sent: None,
+            line,
+            num: 0,
+            def: 0,
+        })
+    }
+
+    /// `events shop { url: EVENTS_URL  key: EVENTS_KEY  source: "https://..."
+    /// send order_placed as "com.example.order.placed" }`.
+    fn events_out(&mut self) -> PResult<(EventsDecl, Vec<Webhook>)> {
+        fn fixed(what: &str, k: &str, said: &str, line: usize, else_: &str) -> PResult<()> {
+            match said.contains(['{', '}']) {
+                false => Ok(()),
+                true => Err(format!(
+                    "line {line}: {what}: the `{k}` of its events is \"{said}\", the same for each, and nothing is filled in: {else_}"
+                )),
+            }
+        }
+        const FORM: &str = "`events shop { url: EVENTS_URL  key: EVENTS_KEY  source: \"https://shop.example\"  send order_placed }`";
+        let line = self.line();
+        self.bump();
+        let name = self.ident()?;
+        let what = format!("events {name}");
+        let mut d = EventsDecl {
+            name,
+            url: None,
+            url_var: None,
+            key: None,
+            header: None,
+            door: None,
+            source: String::new(),
+            form: Form::Whole,
+            document: None,
+            own_ids: false,
+            trail: false,
+            group: None,
+            subscribe: vec![],
+            data: None,
+            registry: None,
+            registry_var: None,
+            sends: vec![],
+            hears: 0,
+            line,
+        };
+        let mut hears = vec![];
+        let mut operations = vec![];
+        let mut door = Endpoint {
+            name: format!("events {}", d.name),
+            line,
+            ..Default::default()
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let l = self.line();
+            if self.signs_in(&mut door)? {
+                if d.door.is_some() {
+                    return Err(format!(
+                        "line {l}: {what} signs in twice: it is signed in to in one way"
+                    ));
+                }
+                d.door = Some(Box::new(door.clone()));
+            } else if self.setting("url")? {
+                (d.url, d.url_var) = match self.peek() {
+                    // A broker's: `mqtt://`, `kafka://`.
+                    Tok::Str(s) if crate::broker::kind_of(s).is_some() => self.place(&what)?,
+                    Tok::Str(s)
+                        if s.contains("://")
+                            && !["http://", "https://"].iter().any(|h| s.starts_with(h)) =>
+                    {
+                        let of = s.split("://").next().unwrap_or("");
+                        return self.stop(&format!("{what}: `{of}://` is no address events are sent to: they go to a service over `https`, or to a message broker, by {}", crate::broker::NAMES));
+                    }
+                    _ => self.address(&what)?,
+                };
+            } else if self.setting("key")? {
+                if self.is_kw("per") && self.is_kw_at(1, "run") {
+                    return Err(format!(
+                        "line {l}: {what}: `key: per run`: what a run says is sent once the run went on, or is over, and its keys are gone by then. An `api` is asked with a key of the run: a `tool` of one can send it"
+                    ));
+                }
+                d.key = Some(self.key_name()?);
+            } else if self.setting("group")? {
+                d.group = Some(self.string()?);
+            } else if self.setting("subscribe")? {
+                let several = self.eat_sym("[");
+                while !(several && self.is_sym("]")) {
+                    let s = self.raw_string()?;
+                    if s.contains(['{', '}']) {
+                        return Err(format!(
+                            "line {l}: {what}: `subscribe` is said as it stands, and nothing is filled in. Between `r\"\"\"` and `\"\"\"`, braces and quotes are its own: `subscribe: r\"\"\"{{\"op\": \"subscribe\"}}\"\"\"`"
+                        ));
+                    }
+                    (d.subscribe).push(s.replace(OPEN, "{").replace(CLOSE, "}"));
+                    if !several {
+                        break;
+                    }
+                    self.eat_sym(",");
+                }
+                if several {
+                    self.expect_sym("]")?;
+                }
+            } else if self.setting("header")? {
+                d.header = Some(self.string()?);
+            } else if self.setting("registry")? {
+                (d.registry, d.registry_var) = self.address(&what)?;
+            } else if self.setting("data")? {
+                use crate::coded::Sort;
+                d.data = match self.ident()?.as_str() {
+                    "json" => None,
+                    "avro" => Some(Sort::Avro),
+                    "protobuf" => Some(Sort::Protobuf),
+                    other => {
+                        return Err(format!(
+                            "line {l}: {what}: `data` is `json`, `avro` or `protobuf`: what the value of a message is written in, not `{other}`"
+                        ))
+                    }
+                };
+            } else if self.setting("source")? {
+                d.source = self.string()?;
+                fixed(&what, "source", &d.source, l, "a signal says one of its own: `emit order_placed(o) { source: \"https://shop.example/tills/{o.till}\" }`")?;
+            } else if self.setting("ids")? {
+                d.own_ids = match self.ident()?.as_str() {
+                    "own" => true,
+                    "whole" => false,
+                    other => {
+                        return Err(format!(
+                            "line {l}: {what}: `ids` is `whole` (the signal's name before the id it was given: `order_placed/A-17`) or `own` (`A-17`, where no two signals of one source are given the same), not `{other}`"
+                        ))
+                    }
+                };
+            } else if self.setting("trail")? {
+                d.trail = self.trail_shared(l, &what)?;
+            } else if self.setting("form")? {
+                d.form = match self.ident()?.as_str() {
+                    "headers" => Form::Headers,
+                    "whole" => Form::Whole,
+                    "plain" => Form::Plain,
+                    other => {
+                        return Err(format!(
+                            "line {l}: {what}: `form` is `whole` (all of the event in the body), `headers` (its attributes as `ce-` headers, its value as the body) or `plain` (its value alone, no CloudEvent), not `{other}`"
+                        ))
+                    }
+                };
+            } else if self.setting("asyncapi")? {
+                if d.document.as_ref().is_some_and(|x| !x.path.is_empty()) {
+                    return Err(format!("line {l}: {what} has two `asyncapi`"));
+                }
+                let of = d.document.get_or_insert_with(Default::default);
+                of.path = self.document()?;
+                of.line = l;
+                if !crate::documents::is_address(&of.path) {
+                    fixed(
+                        &what,
+                        "asyncapi",
+                        &of.path,
+                        l,
+                        "it names a file of the program, or an address",
+                    )?;
+                }
+            } else if self.setting("server")? {
+                let name = self.string()?;
+                let mut vars = vec![];
+                if self.eat_sym("{") {
+                    while !self.is_sym("}") {
+                        let n = self.ident()?;
+                        self.expect_sym(":")?;
+                        vars.push((n, self.string()?));
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("}")?;
+                }
+                d.document.get_or_insert_with(Default::default).server = Some((name, vars));
+            } else if self.is_kw("send") {
+                self.bump();
+                loop {
+                    let l = self.line();
+                    let signal = self.ident()?;
+                    let bind = match (
+                        self.peek(),
+                        ["as", "to", "headers"].iter().any(|w| self.is_kw_at(1, w)),
+                    ) {
+                        (Tok::Ident(_), true) => Some(self.ident()?),
+                        _ => None,
+                    };
+                    let kind = match self.eat_kw("as") {
+                        true => Some(self.string()?),
+                        false => None,
+                    };
+                    if let Some(k) = &kind {
+                        fixed(&what, "type", k, l, "what differs from one to the next is of the value, or stands in the `subject` or the `attributes` of the signal")?;
+                    }
+                    let to = match self.eat_kw("to") {
+                        true if self.is_kw("operation") => {
+                            let at = crate::asyncapi::Line::Send(d.sends.len());
+                            let one = self.operation(at)?;
+                            operations.push(one);
+                            None
+                        }
+                        true if matches!(self.peek(), Tok::Str(_)) => {
+                            let to = self.expr()?;
+                            if !matches!(to, Expr::Lit(_) | Expr::Str(_)) {
+                                return Err(format!(
+                                    "line {l}: `to` is one text, with what differs in it: `to \"orders/{{o.id}}\"`"
+                                ));
+                            }
+                            Some(to)
+                        }
+                        true => {
+                            return self.stop(&format!(
+                                "`to` says the topic, the queue or the subject on the broker, between quotes: `send {signal} to \"orders/placed\"`"
+                            ))
+                        }
+                        false => None,
+                    };
+                    let mut headers = vec![];
+                    if self.is_kw("headers") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                        self.bump();
+                        self.bump();
+                        while !self.is_sym("}") {
+                            let n = self.string()?;
+                            self.expect_sym(":")?;
+                            headers.push((n, self.expr()?));
+                            self.eat_sym(",");
+                        }
+                        self.expect_sym("}")?;
+                    }
+                    d.sends.push(Sends {
+                        signal,
+                        bind,
+                        kind,
+                        to,
+                        headers,
+                        line: l,
+                    });
+                    if !self.eat_sym(",") {
+                        break;
+                    }
+                }
+            } else if self.is_kw("hear") {
+                let (h, of) = self.hear(&d.name, d.hears)?;
+                hears.push(h);
+                operations.extend(of);
+                d.hears += 1;
+            } else {
+                return Err(format!(
+                    "line {l}: {what} says where the program's signals go besides, and which: {FORM}; of a message broker, also what it hears: `hear \"parcels/#\" as carrier {{ on any p: Parcel emit parcel_arrived(p) }}`"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        if let Some(of) = d.document.as_ref().filter(|x| x.path.is_empty()) {
+            let name = of.server.as_ref().map_or("", |(n, _)| n);
+            return Err(format!("line {line}: {what}: `server: \"{name}\"` is one of an AsyncAPI document, and none is named: `asyncapi: \"shop.yaml\"`"));
+        }
+        if let Some(one) = operations.first().filter(|_| d.document.is_none()) {
+            return Err(format!("line {}: {what}: `operation \"{}\"` is one of an AsyncAPI document, and none is named: `asyncapi: \"shop.yaml\"`", one.line, one.name));
+        }
+        if let Some(of) = &mut d.document {
+            of.operations = operations;
+        }
+        if d.url.is_none() && d.url_var.is_none() && d.document.is_none() {
+            return Err(format!("line {line}: {what} says where they go: {FORM}"));
+        }
+        hears.iter_mut().for_each(|h| h.trail = d.trail);
+        Ok((d, hears))
+    }
+
+    /// `trail: shared`, once its name is read.
+    fn trail_shared(&mut self, l: usize, what: &str) -> PResult<bool> {
+        match self.ident()?.as_str() {
+            "shared" => Ok(true),
+            other => Err(format!(
+                "line {l}: {what}: `trail` is `shared` (an event says where its signal has been, `received(o).trail`, and one that comes goes on from there), or left out, not `{other}`"
+            )),
+        }
+    }
+
+    /// `hear "parcels/#" as carrier { on "com.carrier.parcel" p: Parcel emit
+    /// parcel_arrived(p) }`, in an `events` block.
+    fn hear(
+        &mut self,
+        block: &str,
+        count: usize,
+    ) -> PResult<(Webhook, Option<crate::asyncapi::Named>)> {
+        const FORM: &str =
+            "`hear \"parcels/#\" as carrier { on any p: Parcel emit parcel_arrived(p) }`";
+        let line = self.line();
+        self.bump();
+        let mut topics = vec![];
+        let operation = match self.is_kw("operation") {
+            true => Some(self.operation(crate::asyncapi::Line::Hear(count))?),
+            false => None,
+        };
+        while operation.is_none() {
+            if !matches!(self.peek(), Tok::Str(_)) {
+                return self.stop(&format!(
+                    "`hear` names the topic, the queue or the subject, between quotes, and as whom the program hears it: {FORM}"
+                ));
+            }
+            topics.push(self.string()?);
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        if let Some(t) = topics.iter().find(|t| t.contains(['{', '}'])) {
+            return Err(format!(
+                "line {line}: `hear \"{t}\"`: what is heard is the same for as long as the server runs, and nothing is filled in; a part that differs is `+` or `#` (MQTT), `*` or `>` (NATS), `*` or `#` (RabbitMQ)"
+            ));
+        }
+        if !self.eat_kw("as") {
+            return self.stop(&format!("`hear` says as whom the program hears it: {FORM}"));
+        }
+        let role = self.ident()?;
+        let named: Vec<String> = topics.iter().map(|t| format!("\"{t}\"")).collect();
+        let named = match &operation {
+            Some(o) => format!("operation \"{}\"", o.name),
+            None => named.join(", "),
+        };
+        let mut h = Webhook {
+            // (No address of the server begins so.)
+            path: format!("{block}, hear {named}"),
+            from: crate::webhook::BROKER.into(),
+            header: String::new(),
+            event: None,
+            id: None,
+            key: String::new(),
+            role,
+            verify: None,
+            trail: false,
+            heard: Some(Hears {
+                block: block.to_string(),
+                topics,
+            }),
+            lines: vec![],
+            line,
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let l = self.line();
+            if !self.eat_kw("on") {
+                return Err(format!(
+                    "line {l}: `hear` holds the events it hears: `on \"com.carrier.parcel\" p: Parcel emit parcel_arrived(p)`, or `on any`"
+                ));
+            }
+            h.lines.push(self.heard(l)?);
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok((h, operation))
+    }
+
+    /// `operation "placeOrder" { city: o.city }`: a place by what the document
+    /// of the broker calls it, and what fills in its address.
+    fn operation(&mut self, of: crate::asyncapi::Line) -> PResult<crate::asyncapi::Named> {
+        let line = self.line();
+        self.bump();
+        if !matches!(self.peek(), Tok::Str(_)) {
+            return self.stop("`operation` is named between quotes, as the AsyncAPI document of the block names it: `operation \"placeOrder\"`");
+        }
+        let name = self.string()?;
+        let hears = matches!(of, crate::asyncapi::Line::Hear(_));
+        let mut given: Vec<(String, Expr)> = vec![];
+        // (After `hear` it stands before `as`, and never before what is heard.)
+        if self.eat_sym("{") {
+            while !self.is_sym("}") {
+                let l = self.line();
+                let k = match self.peek() {
+                    Tok::Str(_) => self.string()?,
+                    _ => self.ident()?,
+                };
+                self.expect_sym(":")?;
+                let v = self.expr()?;
+                let v = crate::bus::fixed(&v).map_or(v, |s| Expr::Lit(Value::String(s)));
+                if hears && !matches!(v, Expr::Lit(_)) {
+                    return Err(format!("line {l}: `hear operation \"{name}\"`: `{k}` is a text between quotes: what is heard is the same for as long as the server runs"));
+                }
+                if given.iter().any(|(x, _)| *x == k) {
+                    return Err(format!(
+                        "line {l}: `operation \"{name}\"`: `{k}` is given twice"
+                    ));
+                }
+                given.push((k, v));
+                self.eat_sym(",");
+            }
+            self.expect_sym("}")?;
+        }
+        Ok(crate::asyncapi::Named {
+            name,
+            of,
+            given,
+            line,
+        })
+    }
+
+    /// One line of a `webhook`, after its `on`.
+    fn heard(&mut self, line: usize) -> PResult<Heard> {
+        let mut events = vec![];
+        if !self.eat_kw("any") {
+            loop {
+                if !matches!(self.peek(), Tok::Str(_)) {
+                    return Err(format!(
+                        "line {line}: `on` names the event as the service does, between quotes, or `any`: `on \"issues\" i: IssueEvent emit issue_changed(i)`"
+                    ));
+                }
+                events.push(self.string()?);
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+        }
+        let bind = self.ident()?;
+        self.expect_sym(":")?;
+        let ty = self.ty()?;
+        let cond = if self.eat_kw("where") {
+            Some(self.expr_src()?)
+        } else {
+            None
+        };
+        if !self.eat_kw("emit") {
+            return Err(format!(
+                "line {line}: a webhook says a signal for what it hears: `on \"issues\" {bind}: ... emit issue_changed({bind})`"
+            ));
+        }
+        let signal = self.ident()?;
+        self.expect_sym("(")?;
+        let value = self.expr()?;
+        self.expect_sym(")")?;
+        let said = self.said_of_it(&signal)?;
+        Ok(Heard {
+            events,
+            bind,
+            ty,
+            cond,
+            signal,
+            value,
+            said,
+            line,
+        })
+    }
+
     fn body(&mut self) -> PResult<Body> {
+        let around = self.persons.clone();
+        // What one workflow skips is no matter of the next one.
+        let gone = self.gone.clone();
+        let read = self.body_of();
+        self.persons = around;
+        self.gone = gone;
+        read
+    }
+
+    fn body_of(&mut self) -> PResult<Body> {
         let mut b = Body::default();
         let mut n = 0usize;
         let mut frame = String::new();
+        let mut held = None;
+        let began = self.line();
         while !self.is_sym("}") {
             let (at, steps_before) = (self.pos, b.steps.len());
             if self.setting("label")? {
                 b.label = Some(self.label()?);
+            } else if self.marks(&mut b.marks)? {
+                // `version: "2.0.0"  tags: ["eu"]  metadata: { team: "pay" }`
+            } else if self.is_kw("person") && matches!(self.peek_n(1), Tok::Sym(":")) {
+                // `person: clerk(handler)`: whom each `ask clerk` of it is
+                // for that names nobody.
+                let line = self.line();
+                self.bump();
+                self.bump();
+                let role = self.ident()?;
+                let people = self.asked_of(&role)?;
+                if people.is_empty() {
+                    return Err(format!(
+                        "line {line}: `person` says who, in brackets: `person: {role}(handler)`"
+                    ));
+                }
+                // One written in place has those of the one around it, but
+                // where it says so itself.
+                match self.persons.iter().position(|(r, ..)| *r == role) {
+                    Some(i) if self.persons[i].2 >= began => {
+                        return Err(format!("line {line}: `person: {role}(...)` is said twice"));
+                    }
+                    Some(i) => self.persons[i] = (role, people, line),
+                    None => self.persons.push((role, people, line)),
+                }
             } else if self.is_kw("agent") && matches!(self.peek_n(1), Tok::Sym(":")) {
                 let line = self.line();
                 self.bump();
@@ -6579,21 +12261,157 @@ impl<'s> Parser<'s> {
                 self.bump();
                 b.budget = Some(self.budget()?);
             } else if self.is_kw("schedule")
-                && matches!(self.peek_n(1), Tok::Ident(k) if matches!(k.as_str(), "cron" | "every" | "at" | "shift"))
+                && matches!(self.peek_n(1), Tok::Ident(k) if matches!(k.as_str(), "cron" | "every" | "after" | "at" | "shift"))
             {
                 b.schedules.push(self.schedule()?);
             } else if self.is_kw("notes") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 b.notes.extend(self.notes_block()?);
+            } else if self.setting("conversation")? {
+                let line = self.toks[self.pos - 2].line;
+                if b.conversation.is_some() {
+                    return Err(format!(
+                        "line {line}: a workflow shares one conversation: it says `conversation:` once"
+                    ));
+                }
+                b.conversation = Some(self.shares(line)?);
+            } else if self.is_kw("one") && self.is_kw_at(1, "per") {
+                let line = self.line();
+                self.bump();
+                self.bump();
+                let (on, src) = self.expr_src()?;
+                if b.one_per.is_some() {
+                    return Err(format!(
+                        "line {line}: a workflow says once what its runs are of: `one per {src}`"
+                    ));
+                }
+                b.one_per = Some(OnePer { on, src, line });
+            } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":" | "=")) {
+                let line = self.line();
+                if !b.steps.is_empty() {
+                    return Err(format!(
+                        "line {line}: a workflow's `require` stands above its steps, with its settings: it is looked at before a run begins. Within a run, `ensure n > 0 else \"...\"` holds it to a condition"
+                    ));
+                }
+                self.bump();
+                let (on, src) = self.expr_src()?;
+                if !self.eat_kw("else") {
+                    if let Some(why) = self.after_value() {
+                        return self.stop(why);
+                    }
+                    return Err(format!(
+                        "line {line}: a `require` says what is told to whoever gave inputs that do not meet it: `require {src} else \"...\"`"
+                    ));
+                }
+                let says = self.expr()?;
+                b.requires.push(Require {
+                    on,
+                    src,
+                    says,
+                    line,
+                });
+            } else if self.is_kw("holds") && matches!(self.peek_n(1), Tok::Sym(":")) {
+                self.bump();
+                return self.stop("what a workflow holds is said with no `:`, as a `hold` is: `holds account(id), prices shared within 10m`");
+            } else if self.is_kw("holds") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                // `holds account(id)`: a `hold` around all of its steps.
+                let line = self.line();
+                self.bump();
+                if held.is_some() {
+                    return Err(format!(
+                        "line {line}: a workflow says once what it holds: `holds account(id), prices shared`"
+                    ));
+                }
+                if !b.steps.is_empty() {
+                    return Err(format!(
+                        "line {line}: `holds` stands above the steps, which are all played while the lock is held; for some of them only, `hold account(id) {{ ... }}`"
+                    ));
+                }
+                let (on, within, who) = self.locks_asked(line)?;
+                if self.is_sym("{") {
+                    return self.stop("`holds account(id)` is for the whole workflow, and has no steps of its own; for some of its steps, `hold account(id) { ... }`");
+                }
+                if self.is_kw("else") {
+                    return self.stop("a workflow that `holds` a lock waits for it, or fails where `within` is over; to do something else then, `hold account(id) within 10m { ... } else { ... }` around its steps");
+                }
+                held = Some((at, next_num(&mut n), on, within, who, line));
+            } else if self.is_kw("depth")
+                && matches!(self.peek_n(1), Tok::Sym(":"))
+                && matches!(self.peek_n(2), Tok::Int(_))
+            {
+                let line = self.line();
+                self.bump();
+                self.bump();
+                let Tok::Int(n) = self.bump() else {
+                    unreachable!("looked at above")
+                };
+                if b.depth.is_some() {
+                    return Err(format!(
+                        "line {line}: a workflow says once how deep it goes"
+                    ));
+                }
+                let most = crate::deep::MOST;
+                if n < 2 || n > most as i64 {
+                    return Err(format!(
+                        "line {line}: `depth` is from 2 to {most}: how many of the workflow may stand inside one another, itself counted"
+                    ));
+                }
+                b.depth = Some((n as usize, line));
+            } else if self.is_kw("shows") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                let line = self.line();
+                self.bump();
+                let ty = self.ty()?;
+                if b.shows.is_some() {
+                    return Err(format!(
+                        "line {line}: a workflow says once what its runs show: `shows {}`",
+                        crate::expr::type_name(&ty)
+                    ));
+                }
+                b.shows = Some((ty, line));
             } else if self.is_kw("expose") && matches!(self.peek_n(1), Tok::Str(_)) {
                 b.exposes.push(self.expose()?);
+            } else if self.is_kw("route")
+                && (matches!(self.peek_n(1), Tok::Str(_))
+                    || matches!(self.peek_n(2), Tok::Str(_))
+                        && matches!(self.peek_n(1), Tok::Ident(_)))
+            {
+                b.routes.push(self.plain_address()?);
             } else if self.is_kw("access") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 b.access = Some(self.access()?);
+            } else if self.is_kw("calls") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                let line = self.line();
+                self.bump();
+                self.bump();
+                if b.calls.is_some() {
+                    return Err(format!("line {line}: a workflow has `calls` once"));
+                }
+                let (on_fail, within, quiet) = self.call_policy("calls", "", line, None)?;
+                if on_fail.as_deref().is_some_and(crate::failure::skips) {
+                    return Err(format!(
+                        "line {line}: `calls`: `skip` goes on without the answer, and each `call` says for itself whether it can (its type is `Text?` then): write it between that call's own braces"
+                    ));
+                }
+                b.calls = Some(Calls {
+                    on_fail,
+                    within,
+                    quiet,
+                    line,
+                });
             } else if self.is_kw("before") || self.is_kw("after") {
                 let before = self.bump() == Tok::Ident("before".into());
                 let target = match self.ident()?.as_str() {
                     "task" => Target::Task,
                     "workflow" => Target::Workflow,
-                    _ => return self.err("expected `task` or `workflow`"),
+                    other => {
+                        self.pos -= 1;
+                        let word = if before { "before" } else { "after" };
+                        let kind = match crate::around::KINDS.contains(&other) {
+                            true => other,
+                            false => "call",
+                        };
+                        return self.stop(&format!(
+                            "`{word}` is said of a `task` or of the `workflow`, and tells of it (`{word} task {{ log started }}`). Steps of your own, {word} each step of a kind, stand in an `around`: `around {kind} {{ run told(step.name)  proceed }}`"
+                        ));
+                    }
                 };
                 let acts = self.actions_block()?;
                 b.hooks.push(if before {
@@ -6601,11 +12419,23 @@ impl<'s> Parser<'s> {
                 } else {
                     Hook::After(target, acts)
                 });
-            } else if self.is_kw("on") {
+            } else if self.arounds(0) {
+                b.arounds.push(self.around()?);
+            } else if self.is_kw("when") && !matches!(self.peek_n(1), Tok::Sym(":" | "=")) {
                 let line = self.line();
                 self.bump();
+                let l = self.when_listen(true, line)?;
+                b.when_listens.push(l);
+            } else if self.is_kw("on") {
+                let line = self.line();
+                if self.is_kw_at(1, "fail") {
+                    if let Some(meant) = self.of_that_step(b.steps.last()) {
+                        return self.stop(&meant);
+                    }
+                }
+                self.bump();
                 if self.eat_kw("fail") {
-                    let (kinds, acts) = self.fail_block()?;
+                    let said = self.fail_block()?;
                     // One list holds a workflow's whole `on fail`: the kinds
                     // join the hook already there. A second plain block is a
                     // hook of its own, as it always was.
@@ -6613,16 +12443,15 @@ impl<'s> Parser<'s> {
                         Hook::OnFail(l, _) => Some(l),
                         _ => None,
                     });
-                    match (last, kinds) {
-                        (Some(list), kinds)
-                            if kinds.is_some() || crate::failure::plain(list).is_empty() =>
-                        {
-                            crate::failure::merge(list, kinds, acts)
+                    let one_more = matches!(said, FailSection::One(None, _));
+                    match last {
+                        Some(list) if !one_more || crate::failure::plain(list).is_empty() => {
+                            crate::failure::join(list, said)
                                 .map_err(|m| format!("line {line}: this workflow has {m}"))?
                         }
-                        (_, kinds) => {
+                        _ => {
                             let mut list = vec![];
-                            crate::failure::merge(&mut list, kinds, acts)
+                            crate::failure::join(&mut list, said)
                                 .map_err(|m| format!("line {line}: {m}"))?;
                             b.hooks.push(Hook::OnFail(list, line));
                         }
@@ -6633,28 +12462,80 @@ impl<'s> Parser<'s> {
                     b.hooks.push(Hook::OnCancel(self.actions_block()?));
                 } else if self.eat_kw("finalize") {
                     b.hooks.push(Hook::OnFinalize(self.actions_block()?));
+                } else if self.eat_kw("change") {
+                    let l = self.when_listen(false, line)?;
+                    b.when_listens.push(l);
                 } else if self.eat_kw("ready") {
                     let queue = self.ident()?;
                     self.expect_kw("as")?;
+                    let role = self.ident()?;
+                    let (mut ahead, mut skip) = (false, None);
+                    loop {
+                        if !ahead && self.eat_kw("ahead") {
+                            ahead = true;
+                        } else if skip.is_none() && self.eat_kw("skip") {
+                            let name = self.ident()?;
+                            self.expect_kw("when")?;
+                            let (e, src) = self.expr_src()?;
+                            skip = Some((name, e, src));
+                        } else if self.is_kw("where") {
+                            return self.stop(&format!(
+                                "`on ready {queue} as {role}` says which items it does not begin for: `on ready {queue} as {role} skip x when x.kind != \"letter\"`"
+                            ));
+                        } else {
+                            break;
+                        }
+                    }
                     b.ready_listens.push(ReadyListen {
                         queue,
-                        role: self.ident()?,
-                        ahead: self.eat_kw("ahead"),
+                        role,
+                        skip,
+                        ahead,
                         line,
                     });
                 } else if self.eat_kw("signal") {
                     let signal = self.ident()?;
+                    // `and order_paid where p.order == o.id within 3d`: one run
+                    // for one of each.
+                    let (mut and, mut joins, mut within) = (vec![], None, None);
+                    while self.eat_kw("and") {
+                        and.push(self.ident()?);
+                    }
+                    loop {
+                        if self.is_kw("where") && joins.is_none() && !and.is_empty() {
+                            self.bump();
+                            joins = Some(self.expr_src()?);
+                        } else if self.is_kw("within")
+                            && matches!(self.peek_n(1), Tok::Dur(_))
+                            && within.is_none()
+                            && !and.is_empty()
+                        {
+                            self.bump();
+                            let Tok::Dur(d) = self.bump() else {
+                                continue;
+                            };
+                            within = Some(d);
+                        } else {
+                            break;
+                        }
+                    }
+                    if !self.is_kw("as") {
+                        return self.stop(&format!(
+                            "`on signal {signal}` says as whom the run is begun, and what it does not hear: `on signal {signal} as owner skip s when s.amount < 10`"
+                        ));
+                    }
                     self.expect_kw("as")?;
                     let role = self.ident()?;
                     let (mut gather, mut cap, mut skip, mut urgent) = (None, None, None, None);
-                    // `gather 2m`, `at most 6 per hour`, `skip r when ...`,
+                    let mut enough = None;
+                    // `gather 2m until rs.len >= 9`, `at most 6 per hour`, `skip r when ...`,
                     // `urgent r when ...`, in any order, each once.
                     loop {
                         if self.is_kw("gather") && gather.is_none() {
                             self.bump();
                             let Tok::Dur(d) = self.bump() else {
                                 return Err(format!(
-                                    "line {line}: `gather` takes a duration: `gather 2m`"
+                                    "line {line}: `gather` takes a duration, and may say what is enough before it is over: `gather 2m`, `gather 1d until all.len >= 100`"
                                 ));
                             };
                             if !crate::expr::duration_ms(&d)
@@ -6665,6 +12546,9 @@ impl<'s> Parser<'s> {
                                 ));
                             }
                             gather = Some(d);
+                            if self.eat_kw("until") {
+                                enough = Some(self.expr_src()?);
+                            }
                         } else if self.is_kw("at")
                             && matches!(self.peek_n(1), Tok::Ident(k) if k == "most")
                             && cap.is_none()
@@ -6699,8 +12583,12 @@ impl<'s> Parser<'s> {
                     }
                     b.listens.push(Listen {
                         signal,
+                        and,
+                        joins,
+                        within,
                         role,
                         gather,
+                        enough,
                         cap,
                         skip,
                         urgent,
@@ -6721,15 +12609,47 @@ impl<'s> Parser<'s> {
                 b.hooks.push(Hook::Gate(pattern, e, src));
             } else {
                 b.steps.push(self.step(&mut n)?);
+                puts_back(&mut b.steps)?;
                 b.steps.append(&mut self.queued);
             }
-            // Whatever was just read and is not a step frames the steps.
-            if b.steps.len() == steps_before {
+            // Whatever was just read and is not a step frames the steps,
+            // but for what is said of the workflow and changes nothing.
+            let aside = self.aside.last().is_some_and(|r| r.start == at);
+            if b.steps.len() == steps_before && !aside {
                 frame.push_str(&self.fingerprint_range(at, self.pos).to_string());
                 frame.push(' ');
             }
         }
         b.frame = crate::journal::key_of(&[&frame]);
+        if let Some((at, num, on, within, who, line)) = held {
+            if b.steps.is_empty() {
+                return Err(format!(
+                    "line {line}: `holds {}` and no step to play while it is held",
+                    on[0].lock
+                ));
+            }
+            b.steps = vec![Step::Hold(Hold {
+                bind: None,
+                whole: false,
+                on,
+                within,
+                who,
+                steps: std::mem::take(&mut b.steps),
+                els: None,
+                line,
+                else_line: 0,
+                num,
+                def: self.fingerprint(at),
+            })];
+        }
+        if let Some(calls) = &b.calls {
+            if !calls.give(&mut b.steps) {
+                return Err(format!(
+                    "line {}: {CALLS_NONE} (a tool an agent calls is given its time where it is declared, `within`, and a task tried again by its `on fail`)",
+                    calls.line
+                ));
+            }
+        }
         Ok(b)
     }
 
@@ -6767,14 +12687,52 @@ impl<'s> Parser<'s> {
         self.bump();
         self.expect_sym("{")?;
         while !self.is_sym("}") {
+            let at = self.pos;
             let key = self.ident()?;
+            let known = ["run", "watch", "decide"].contains(&key.as_str())
+                || Access::OWN.contains(&key.as_str());
+            if !known {
+                self.pos = at;
+                let all = ["run", "watch", "decide"].into_iter().chain(Access::OWN);
+                let hint = crate::check::near(&key, all);
+                return self.stop(&format!(
+                    "`access` says nothing of `{key}`{hint}: it takes `run`, `watch` and `decide`, and by itself each of `{}`",
+                    Access::OWN.join("`, `")
+                ));
+            }
+            // `answer finalise: [director]`: of that question alone.
+            let key = match self.peek() {
+                Tok::Ident(q) if Access::OF_A_QUESTION.contains(&key.as_str()) => {
+                    format!("{key} {q}")
+                }
+                Tok::Ident(q) => {
+                    return self.stop(&format!(
+                        "`{key}` is of the whole run, and cannot be said of `{q}` alone: `{key}: [...]`. Of one question are `{}`",
+                        Access::OF_A_QUESTION.join("`, `")
+                    ))
+                }
+                _ => key,
+            };
+            if key.contains(' ') {
+                self.bump();
+            }
+            let twice = match key.as_str() {
+                "run" => !a.run.is_empty(),
+                "watch" => !a.watch.is_empty(),
+                "decide" => !a.decide.is_empty(),
+                own => a.own(own).is_some(),
+            };
+            if twice {
+                self.pos = at;
+                return self.stop(&format!("`access` says `{key}` twice: one list of roles"));
+            }
             self.expect_sym(":")?;
             let roles = self.ident_list()?;
             match key.as_str() {
                 "run" => a.run = roles,
                 "watch" => a.watch = roles,
                 "decide" => a.decide = roles,
-                _ => return self.err("access takes `run`, `watch` and `decide`"),
+                _ => a.own.push((key, roles)),
             }
             self.eat_sym(",");
         }
@@ -6826,6 +12784,7 @@ impl<'s> Parser<'s> {
         bool,
         Option<(String, Expr, String)>,
         Option<String>,
+        bool,
     )> {
         let (mut window, mut run, mut key, mut agent) = (None, false, None, None);
         loop {
@@ -6835,7 +12794,7 @@ impl<'s> Parser<'s> {
                         self.bump();
                         if crate::expr::duration_ms(&d).is_none_or(|ms| ms < 60_000) {
                             return Err(format!(
-                                "line {line}: a window is a minute or more: `per hour`, `per 30d`"
+                                "line {line}: a slice of the clock is a minute or more (`per hour`, `per 30d`); a shorter window is one that slides: `per sliding 10s`"
                             ));
                         }
                         if window.replace(Window::Span(d)).is_some() {
@@ -6863,9 +12822,9 @@ impl<'s> Parser<'s> {
                         self.bump();
                         let len = match self.peek().clone() {
                             Tok::Dur(d) => {
-                                if crate::expr::duration_ms(&d).is_none_or(|ms| ms < 60_000) {
+                                if crate::expr::duration_ms(&d).is_none_or(|ms| ms < 1_000) {
                                     return Err(format!(
-                                        "line {line}: a window is a minute or more: `per sliding hour`, `per sliding 30m`"
+                                        "line {line}: a sliding window is a second or more: `per sliding 1s`, `per sliding hour`, `per sliding 30m`"
                                     ));
                                 }
                                 d
@@ -6912,19 +12871,35 @@ impl<'s> Parser<'s> {
                 break;
             }
         }
-        Ok((window, run, key, agent))
+        // `limit turns 60 per 1m else wait`
+        let wait = self.is_kw("else");
+        if wait {
+            self.bump();
+            if !self.eat_kw("wait") {
+                return Err(format!(
+                    "line {line}: what goes over a limit is refused, or waits for room: `limit turns 60 per 1m else wait`"
+                ));
+            }
+            if window.is_none() {
+                return Err(format!(
+                    "line {line}: `else wait` waits for the next window, and this limit is over the whole run: say `per hour`, or another window, before it"
+                ));
+            }
+        }
+        Ok((window, run, key, agent, wait))
     }
 
     /// A limit of the policy, after `limit`: the plain ones as ever, and
     /// those over a window, a key or an agent.
     fn limit_line(&mut self, line: usize, scope: Option<&str>) -> PResult<Policy> {
-        let counted = |what: Counting, most: i64, (window, _run, key, agent): LimitScope| {
+        let counted = |what: Counting, most: i64, (window, _run, key, agent, wait): LimitScope| {
             Policy::Counted(Box::new(Counted {
                 what,
                 most,
                 window,
                 key,
                 agent: agent.or(scope.map(String::from)),
+                wait,
                 line,
             }))
         };
@@ -6942,15 +12917,17 @@ impl<'s> Parser<'s> {
             // `limit total shop.refund.cents to 100000 per 30d per customer(id)`
             let path = self.dotted()?;
             self.expect_kw("to")?;
-            let most = self.int()?;
+            let (most, money) = self.most()?;
             let tail = self.limit_tail(line)?;
-            let Policy::LimitTotal(tool, input, _, _) = Self::total(&path, most, line)? else {
+            let Policy::LimitTotal(tool, input, _, _, money) =
+                Self::total(&path, most, money, line)?
+            else {
                 unreachable!()
             };
             if tail.0.is_none() && tail.2.is_none() && tail.3.is_none() && scope.is_none() {
-                return Ok(Policy::LimitTotal(tool, input, most, line));
+                return Ok(Policy::LimitTotal(tool, input, most, line, money));
             }
-            return Ok(counted(Counting::Total(tool, input), most, tail));
+            return Ok(counted(Counting::Total(tool, input, money), most, tail));
         }
         if self.eat_kw("turns") {
             let n = self.int()?;
@@ -6975,7 +12952,14 @@ impl<'s> Parser<'s> {
             } else {
                 TokenSide::Both
             };
-            return Ok(Policy::LimitTokens(side, self.int()?, line));
+            let n = self.int()?;
+            let tail = self.limit_tail(line)?;
+            if tail.0.is_some() || tail.2.is_some() || tail.3.is_some() || tail.4 {
+                return Err(format!(
+                    "line {line}: tokens are counted for one run (`limit tokens 250000`): over a window, for an agent or for a key, what is limited is `turns` or `money`"
+                ));
+            }
+            return Ok(Policy::LimitTokens(side, n, line));
         }
         if let Some(which) = self.run_limit_word() {
             // `limit steps 50000000`, `limit rounds unlimited`.
@@ -7009,7 +12993,7 @@ impl<'s> Parser<'s> {
             let plain = tail.3.is_none() && scope.is_none();
             match (&tail.0, plain) {
                 (None, true) => return Ok(Policy::LimitMoney(micros, currency, text, false, line)),
-                (Some(Window::Day), true) => {
+                (Some(Window::Day), true) if !tail.4 => {
                     return Ok(Policy::LimitMoney(micros, currency, text, true, line))
                 }
                 _ => {}
@@ -7017,7 +13001,7 @@ impl<'s> Parser<'s> {
             return Ok(counted(Counting::Money(currency, text), micros, tail));
         }
         Err(format!(
-            "line {line}: a limit is on `tool_call set.tool to N`, `total set.tool.input to N`, `turns N`, `steps N`, `depth N`, `rounds N` or `money \"2.00\" USD`, and may go on with `per hour`, `per customer(input)` or `for agent`"
+            "line {line}: a limit is on `tool_call set.tool to N`, `total set.tool.input to N`, `turns N`, `tokens N`, `steps N`, `depth N`, `rounds N` or `money \"2.00\" USD`, and may go on with `per hour`, `per customer(input)` or `for agent`"
         ))
     }
 
@@ -7032,6 +13016,7 @@ impl<'s> Parser<'s> {
         }
         let (mut not_starter, mut quorum, mut limit) = (false, None, None);
         let (mut backup, mut skip, mut queued, mut as_asked) = (None, None, false, false);
+        let mut refused = None;
         loop {
             let comma = self.eat_sym(",");
             if self.is_kw("else") && backup.is_none() {
@@ -7096,9 +13081,11 @@ impl<'s> Parser<'s> {
                     // `timeout 24h fail`: what it is without a word, said.
                     let _ = self.eat_kw("fail");
                 }
+            } else if self.is_kw("refused") && refused.is_none() {
+                refused = self.refused_skip(line)?;
             } else if self.is_kw("skip") {
                 return Err(format!(
-                    "line {line}: `skip` is what happens once the `timeout` has passed: `timeout 24h skip \"...\"`"
+                    "line {line}: `skip` says of what: `timeout 24h skip \"...\"` once the time has passed, `refused skip` on a person's no"
                 ));
             } else if self.is_kw("queued") && !queued {
                 // `queued`: the call is handed to a run of its own that asks
@@ -7110,6 +13097,17 @@ impl<'s> Parser<'s> {
                 let _ = comma;
                 break;
             }
+        }
+        if self.is_kw("when") {
+            let who = role.as_deref().unwrap_or("owner");
+            let name = pattern
+                .rsplit('.')
+                .next()
+                .unwrap_or("")
+                .replace('*', "calls");
+            return Err(format!(
+                "line {line}: `approve` asks a person of every call. To ask of some, write a rule, here in the `policy`: `rule {name} for {pattern} {{ ask {who} when ...  auto otherwise }}`"
+            ));
         }
         let role = match (&role, &quorum) {
             (Some(r), _) => r.clone(),
@@ -7126,19 +13124,56 @@ impl<'s> Parser<'s> {
                 "line {line}: `skip` is what happens once the `timeout` has passed: `timeout 24h skip \"...\"`"
             ));
         }
-        if not_starter || quorum.is_some() || backup.is_some() || skip.is_some() || queued {
+        Self::queued_or_refused(line, queued, &refused)?;
+        if not_starter
+            || quorum.is_some()
+            || backup.is_some()
+            || skip.is_some()
+            || refused.is_some()
+            || queued
+        {
             out.push(Policy::Duty(Box::new(Duty {
                 pattern,
                 not_starter,
                 quorum,
                 backup,
                 skip,
+                refused,
                 queued,
                 as_asked,
                 line,
             })));
         }
         Ok(out)
+    }
+
+    /// `refused skip`, `refused skip "write to them another way"`, `refused
+    /// fail`: what a person's no does to the task of the agent that asked.
+    fn refused_skip(&mut self, line: usize) -> PResult<Option<String>> {
+        self.expect_kw("refused")?;
+        // What it is without a word, said.
+        if self.eat_kw("fail") {
+            return Ok(None);
+        }
+        if !self.eat_kw("skip") {
+            return Err(format!(
+                "line {line}: `refused` says what a no does: `refused skip` (the call is not made; the agent hears the no, with its reason, and goes on), or `refused fail` (the task fails there, as it does when nothing is said)"
+            ));
+        }
+        Ok(Some(match self.peek() {
+            Tok::Str(_) => plain(&self.raw_string()?),
+            _ => String::new(),
+        }))
+    }
+
+    /// A queued call holds nobody up: a no to it is told to nobody's task.
+    fn queued_or_refused(line: usize, queued: bool, refused: &Option<String>) -> PResult<()> {
+        if queued && refused.is_some() {
+            return Err(format!(
+                "line {line}: `queued` and `refused skip` are two ways to go on: with `queued` the agent does not wait for the answer at all, with `refused skip` it waits, and hears a no. Write one"
+            ));
+        }
+        Ok(())
     }
 
     /// `as asked`, right after `queued`: the call is approved with the inputs
@@ -7425,6 +13460,45 @@ impl<'s> Parser<'s> {
         Ok(s)
     }
 
+    /// After the list of a `worked(team, `: `of: "claim.paid"`, one step, and
+    /// `within: 90d`, no longer ago; each `null` where it is not said.
+    fn worked_of(&mut self) -> PResult<[Expr; 2]> {
+        let mut both = [Expr::Lit(Value::Null), Expr::Lit(Value::Null)];
+        while !self.is_sym(")") {
+            let line = self.line();
+            let said = ["of", "within"].iter().position(|w| self.is_kw(w));
+            let Some(nth) = said.filter(|_| matches!(self.peek_n(1), Tok::Sym(":"))) else {
+                return Err(format!(
+                    "line {line}: after the list, `worked` takes `of: \"claim.paid\"`, one step, and `within: 90d`, how far back"
+                ));
+            };
+            self.bump();
+            self.bump();
+            both[nth] = match nth {
+                0 => self.expr()?,
+                _ => {
+                    let day = 86_400_000;
+                    let days = |d: &str| crate::expr::duration_ms(d).filter(|ms| ms % day == 0);
+                    let most = crate::staff::WITHIN_DAYS as i64;
+                    match self.bump() {
+                        Tok::Dur(d) if days(&d).is_some_and(|n| (1..=most).contains(&(n / day))) => {
+                            Expr::Lit(Value::from(days(&d).unwrap_or(day) / day))
+                        }
+                        _ => {
+                            return Err(format!(
+                                "line {line}: `within` is a number of whole days, of 1d to {most}d: what each did is kept by the day"
+                            ))
+                        }
+                    }
+                }
+            };
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        Ok(both)
+    }
+
     /// A duration of a second or more: `2s`, `10m`, `1h`.
     fn duration(&mut self, what: &str) -> PResult<String> {
         let line = self.line();
@@ -7437,39 +13511,286 @@ impl<'s> Parser<'s> {
     }
 
     /// What follows `on fail`: nothing (the plain block), or the kinds it is
-    /// for, `auth` or `quota, transient`. Then the block.
+    /// for, `auth` or `quota, transient`, and a condition, `when ...`. Then
+    /// the block.
     fn fail_block(&mut self) -> PResult<FailSection> {
         let line = self.line();
+        if self.is_kw("as") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            self.bump();
+            let name = self.ident()?;
+            return Ok(FailSection::As(self.failures_named(&name, line)?));
+        }
         let mut kinds = vec![];
-        while matches!(self.peek(), Tok::Ident(_)) {
+        while matches!(self.peek(), Tok::Ident(_)) && !self.is_kw("when") {
             let name = self.ident()?;
             match crate::failure::FailKind::parse(&name) {
                 Some(k) if !kinds.contains(&k) => kinds.push(k),
                 Some(_) => return Err(format!("line {line}: `on fail` names `{name}` twice")),
-                None => {
-                    let hint = crate::check::near(
-                        &name,
-                        crate::failure::FailKind::ALL.iter().map(|k| k.name()),
-                    );
+                None if ["skip", "retry", "abort", "notify", "escalate"]
+                    .contains(&name.as_str()) =>
+                {
                     return Err(format!(
-                        "line {line}: `{name}` is not a kind of failure{hint} (the kinds: {})",
+                        "line {line}: what is done when it fails stands in brackets: `on fail {{ {name} ... }}`; before them, the kinds of failure it is for ({})",
                         crate::failure::FailKind::names()
                     ));
                 }
+                None => return Err(crate::failure::no_kind(&name, line)),
             }
             if !self.eat_sym(",") {
                 break;
             }
         }
+        let when = match self.eat_kw("when") {
+            false => None,
+            true => {
+                let (cond, src) = self.expr_src()?;
+                Some(Only { cond, src })
+            }
+        };
         let acts = self.actions_block()?;
-        Ok(((!kinds.is_empty()).then_some((kinds, line)), acts))
+        let head = (!kinds.is_empty() || when.is_some()).then_some((kinds, line, when));
+        Ok(FailSection::One(head, acts))
+    }
+
+    /// `failures patient { on fail transient { ... }  on fail { ... } }`.
+    #[inline(never)]
+    /// Whether an `around call { ... }` begins at the n-th token from here.
+    fn arounds(&self, n: usize) -> bool {
+        self.is_kw_at(n, "around") && matches!(self.peek_n(n + 1), Tok::Ident(_) | Tok::Sym("{"))
+    }
+
+    /// `around call, run when step.name != "clock.now" { ... proceed ... }`
+    fn around(&mut self) -> PResult<Around> {
+        let line = self.line();
+        self.bump();
+        let known = crate::around::KINDS;
+        let mut kinds: Vec<String> = vec![];
+        loop {
+            let Tok::Ident(kind) = self.peek().clone() else {
+                return self.stop(&format!(
+                    "`around` says which steps, by their kind, or `step` for all of them: `{AROUND}`"
+                ));
+            };
+            if kind != "step" && !known.contains(&kind.as_str()) {
+                let near = crate::check::near(&kind, known.iter().copied());
+                return self.stop(&format!(
+                    "`around {kind}`: no kind of step is called so{near}. There are `step`, for all of them, and `{}`",
+                    known.join("`, `")
+                ));
+            }
+            self.bump();
+            kinds.push(kind);
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        let when = match self.eat_kw("when") {
+            true => Some(self.expr_src()?),
+            false => None,
+        };
+        self.expect_sym("{")?;
+        let (mut before, mut after) = (vec![], None::<Vec<Step>>);
+        // They are numbered where they are written in.
+        let mut n = 0;
+        while !self.is_sym("}") {
+            if self.is_kw("proceed") && !matches!(self.peek_n(1), Tok::Sym("(" | "=" | ".")) {
+                if after.is_some() {
+                    return self.stop("`proceed` stands once in an `around`: it is the step itself, which is played there");
+                }
+                self.bump();
+                after = Some(vec![]);
+                continue;
+            }
+            let at = self.pos;
+            let mut its = vec![self.step(&mut n)?];
+            puts_back(&mut its)?;
+            its.append(&mut self.queued);
+            for s in &its {
+                if let Err(what) = crate::around::stands(s) {
+                    self.pos = at;
+                    return self.stop(&format!(
+                        "`{what}` does not stand in an `around`, whose steps are written once for each step it is around: write it in a workflow of its own, and `run` that. A `call`, a `let`, a `say`, an `emit`, an `if` and a `try` stand here too"
+                    ));
+                }
+            }
+            after.as_mut().unwrap_or(&mut before).append(&mut its);
+        }
+        let Some(after) = after else {
+            return self.stop(&format!(
+                "an `around` says where the step itself is played, with `proceed`: `{AROUND}`"
+            ));
+        };
+        self.expect_sym("}")?;
+        if before.is_empty() && after.is_empty() {
+            return Err(format!(
+                "line {line}: nothing stands before `proceed`, nor after it: `{AROUND}`"
+            ));
+        }
+        Ok(Around {
+            kinds,
+            when,
+            before,
+            after,
+            line,
+        })
+    }
+
+    fn failures(&mut self) -> PResult<NamedFailures> {
+        let line = self.line();
+        self.expect_kw("failures")?;
+        let name = self.ident()?;
+        self.expect_sym("{")?;
+        let mut acts = None;
+        while !self.eat_sym("}") {
+            if !(self.is_kw("on") && self.is_kw_at(1, "fail")) {
+                return self.err(&format!(
+                    "`failures {name} {{ ... }}` holds what is done when something fails, as it is written after a step: `failures {name} {{ on fail transient {{ retry 3 backoff 2s }} }}`"
+                ));
+            }
+            self.bump();
+            self.bump();
+            if self.is_kw("as") {
+                return self.err(&format!(
+                    "`failures {name}` says itself what is done: it does not go on with another by name"
+                ));
+            }
+            self.fail_into(&mut acts, &format!("`failures {name}`"), line)?;
+        }
+        let Some(acts) = acts else {
+            return Err(format!(
+                "line {line}: `failures {name}` is empty: say what is done when something fails, `failures {name} {{ on fail transient {{ retry 3 backoff 2s }} }}`"
+            ));
+        };
+        Ok(NamedFailures { name, acts, line })
+    }
+
+    /// What `failures <name> { ... }` says, wherever in the program it stands.
+    #[inline(never)]
+    fn failures_named(&mut self, name: &str, line: usize) -> PResult<Vec<Action>> {
+        let is = |t: &Tok, w: &str| matches!(t, Tok::Ident(k) if k == w);
+        let toks = self.all_tokens();
+        let here = toks.windows(3).position(|w| {
+            is(&w[0].tok, "failures") && is(&w[1].tok, name) && w[2].tok == Tok::Sym("{")
+        });
+        if let Some(at) = here {
+            // Read where it stands, whether that is further up or down.
+            let mut its: Vec<Token> = toks[at..].to_vec();
+            let mut deep = 0;
+            let closed = its.iter().position(|t| {
+                deep += i32::from(t.tok == Tok::Sym("{")) - i32::from(t.tok == Tok::Sym("}"));
+                deep == 0 && t.tok == Tok::Sym("}")
+            });
+            let last = closed.unwrap_or(its.len() - 1);
+            let end = Token {
+                tok: Tok::Eof,
+                ..its[last].clone()
+            };
+            its.truncate(last + 1);
+            its.push(end);
+            let kept = (self.pos, self.value_end, self.str_at);
+            let around = std::mem::replace(&mut self.toks, its);
+            self.pos = 0;
+            let said = self.failures();
+            self.toks = around;
+            (self.pos, self.value_end, self.str_at) = kept;
+            self.used_failures.insert(name.to_string());
+            return Ok(said?.acts);
+        }
+        let known = ELSEWHERE.with(|e| {
+            let e = e.borrow();
+            let acts = e.failures.get(name).cloned().flatten();
+            let own = name.rsplit("::").next().unwrap_or(name);
+            let named = e.failures.contains_key(own);
+            // Read for what it declares alone: its names are looked up later.
+            (acts, named && self.resolve.is_none())
+        });
+        match known {
+            (Some(acts), _) => {
+                self.used_failures.insert(name.to_string());
+                Ok(acts)
+            }
+            (None, true) => Ok(vec![Action::Skip]),
+            (None, false) => {
+                let all: Vec<String> = ELSEWHERE.with(|e| {
+                    let here = toks_named(self.all_tokens(), "failures");
+                    here.into_iter()
+                        .chain(e.borrow().failures.keys().cloned())
+                        .collect()
+                });
+                let deeper = all.iter().find(|n| n.ends_with(&format!("::{name}")));
+                let hint = match deeper {
+                    Some(n) => format!(" (there is `{n}`)"),
+                    None => crate::check::near(name, all.iter().map(String::as_str)),
+                };
+                Err(format!(
+                    "line {line}: `on fail as {name}`: the program has no `failures {name}`{hint}: declare it at the top of a file, `failures {name} {{ on fail transient {{ retry 3 backoff 2s }}  on fail {{ abort }} }}`"
+                ))
+            }
+        }
     }
 
     /// One `on fail` block of a task or an agent, joined to the others.
     fn fail_into(&mut self, into: &mut Option<Vec<Action>>, who: &str, line: usize) -> PResult<()> {
-        let (kinds, acts) = self.fail_block()?;
+        let said = self.fail_block()?;
         let list = into.get_or_insert_with(Vec::new);
-        crate::failure::merge(list, kinds, acts).map_err(|m| format!("line {line}: {who} has {m}"))
+        crate::failure::join(list, said).map_err(|m| format!("line {line}: {who} has {m}"))
+    }
+
+    /// `call pay(id: id) -> r: Text { within: 10s  on fail transient { retry 3 } }`:
+    /// how long a try of the call may take, and what it does when its tool
+    /// fails. `calls { ... }` holds the same, for every call of a workflow.
+    /// `what` is what the braces belong to, and `rest` what stands before them.
+    #[allow(clippy::type_complexity)]
+    fn call_policy(
+        &mut self,
+        what: &str,
+        rest: &str,
+        line: usize,
+        facts: Option<&mut crate::ast::Facts>,
+    ) -> PResult<(Option<Vec<Action>>, Option<Within>, Option<Within>)> {
+        let (mut held, mut within, mut quiet) = (None, None, None);
+        let (open, mut own) = (self.pos - 1, None);
+        while !self.eat_sym("}") {
+            if self.eat_sym(",") {
+                continue;
+            }
+            if facts.is_some() && self.step_facts(&mut own, what)? {
+                continue;
+            }
+            let silence = self.setting("quiet")?;
+            if silence || self.setting("within")? {
+                let (word, limit) = match silence {
+                    true => ("quiet", &mut quiet),
+                    false => ("within", &mut within),
+                };
+                if limit.is_some() {
+                    return self.err(&format!("`{what}` says `{word}:` once"));
+                }
+                *limit = Some(self.within(word)?);
+                continue;
+            }
+            if !(self.is_kw("on") && self.is_kw_at(1, "fail")) {
+                return self.err(&format!(
+                    "between the braces of `{what}` stands how long a call may take, and what it does when the tool fails: `{what}{rest} {{ within: 20s  on fail transient {{ retry 3 backoff 2s }} }}`"
+                ));
+            }
+            self.bump();
+            self.bump();
+            self.fail_into(&mut held, &format!("`{what}`"), line)?;
+        }
+        let bare = held.is_none() && within.is_none() && quiet.is_none();
+        if let (Some(facts), Some(_)) = (facts, &own) {
+            // Braces that hold nothing else are no more than it is.
+            if bare {
+                self.aside.push(open..self.pos);
+            }
+            *facts = own;
+        } else if bare {
+            return Err(format!(
+                "line {line}: `{what}`: nothing stands between its braces: leave them out, or say how long a call may take (`within: 20s`) and what it does when the tool fails (`on fail transient {{ retry 3 backoff 2s }}`)"
+            ));
+        }
+        Ok((held, within, quiet))
     }
 
     fn actions_block(&mut self) -> PResult<Vec<Action>> {
@@ -7479,16 +13800,178 @@ impl<'s> Parser<'s> {
         Ok(v)
     }
 
+    /// Whether a time stands next, in a policy: a duration, or one worked
+    /// out, and not the word of what the policy does then.
+    fn time_ahead(&self) -> bool {
+        const THEN: &[&str] = &[
+            "then", "notify", "ask", "skip", "abort", "escalate", "log", "call", "emit", "retry",
+            "backoff", "wait", "on", "to", "up", "by", "plus", "jitter",
+        ];
+        match self.peek() {
+            Tok::Dur(_) | Tok::Int(_) | Tok::Sym("(") => true,
+            Tok::Ident(w) => {
+                !THEN.contains(&w.as_str()) && !matches!(self.peek_n(1), Tok::Sym(":"))
+            }
+            _ => false,
+        }
+    }
+
+    /// A time of a policy: `2s`, `n * 1s`, `patience`.
+    fn pause(&mut self, word: &str, least: i64, takes: &str) -> PResult<Pause> {
+        let line = self.line();
+        if !self.time_ahead() {
+            return Err(format!("line {line}: `{word}` takes {takes}"));
+        }
+        let from = self.toks[self.pos].start;
+        let how = self.lasts(word, line, least..=PARKED_MS, takes)?;
+        let said = self.src[from..self.toks[self.pos - 1].end].to_string();
+        Ok(Pause { said, how })
+    }
+
+    /// `2s`, `2s up to 30s`, `n * 1s jitter`: what follows `backoff`.
+    fn backoff(&mut self) -> PResult<Action> {
+        let line = self.line();
+        // Of two written out, which is the longer; of others, a run says.
+        let less = |a: &Pause, b: &Pause| {
+            let ms = |p: &Pause| match p.how {
+                Lasts::Fixed => crate::expr::fine_ms(&p.said),
+                _ => None,
+            };
+            ms(a).zip(ms(b)).is_some_and(|(a, b)| a < b)
+        };
+        let first = self.pause("backoff", 10, "a duration of 10ms or more: `backoff 2s`, `backoff 200ms by 3 up to 1m`, `backoff n * 1s`, `backoff 1s plus 2s jitter`")?;
+        // `plus 5s`: each five seconds longer than the one before it.
+        let plus = match self.eat_kw("plus") {
+            false => None,
+            true => {
+                let word = format!("backoff {first} plus");
+                let takes =
+                    format!("how much longer each wait is than the one before it: `{word} 5s`");
+                Some(self.pause(&word, 10, &takes)?)
+            }
+        };
+        let both = "a backoff grows by a factor (`backoff 2s by 3`) or by a time (`backoff 2s plus 5s`), not by both";
+        if plus.is_some() && self.is_kw("by") {
+            return self.err(both);
+        }
+        // `by 3`: each three times the one before it.
+        let by = match self.eat_kw("by") {
+            false => None,
+            true => {
+                let said = match self.bump() {
+                    Tok::Int(n) => n.to_string(),
+                    Tok::Dec(d) => d,
+                    _ => String::new(),
+                };
+                let part = said.split_once('.').map_or("", |(_, p)| p);
+                let hundredths = said.parse::<f64>().map(|n| (n * 100.0).round());
+                match hundredths {
+                    Ok(n) if (100.0..=1000.0).contains(&n) && part.len() <= 2 => Some(n as u32),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `backoff {first} by` takes how many times longer each wait is than the one before it, from 1 (always the same) to 10: `backoff {first} by 3`, `backoff {first} by 1.5`"
+                        ))
+                    }
+                }
+            }
+        };
+        if by.is_some() && self.is_kw("plus") {
+            return self.err(both);
+        }
+        let most = match self.is_kw("up") && self.is_kw_at(1, "to") {
+            false => None,
+            true => {
+                self.bump();
+                self.bump();
+                let word = format!("backoff {first} up to");
+                let takes =
+                    format!("the longest wait, a duration no shorter than the first: `{word} 1m`");
+                let most = self.pause(&word, 0, &takes)?;
+                if less(&most, &first) {
+                    return Err(format!("line {line}: `{word}` takes {takes}"));
+                }
+                Some(most)
+            }
+        };
+        // `jitter full`, and not a time that has this name: `jitter full to x`.
+        let how = |p: &Self| match (p.peek(), p.peek_n(1)) {
+            (_, Tok::Sym("." | "*" | "+" | "-" | "/" | "(")) => None,
+            (_, Tok::Ident(w)) if w == "to" => None,
+            (Tok::Ident(w), _) if w == "full" => Some(Jitter::Full),
+            (Tok::Ident(w), _) if w == "decorrelated" => Some(Jitter::Loose),
+            (Tok::Ident(w), _) if w == "equal" => Some(Jitter::Half),
+            _ => None,
+        };
+        let jitter = match self.eat_kw("jitter") {
+            false => Jitter::None,
+            true if how(self).is_some() => {
+                let how = how(self).unwrap_or_default();
+                if matches!(how, Jitter::Loose) && plus.is_some() {
+                    return self.err("`jitter decorrelated` is reckoned from the wait before, `by` times as long at the most: it has no `plus`");
+                }
+                self.bump();
+                how
+            }
+            // `jitter 1s to 5s`: so much more, from one to the other.
+            true if self.time_ahead() => {
+                let least = self.pause(
+                    "jitter",
+                    0,
+                    "the least it adds, and the most: `jitter 1s to 5s`",
+                )?;
+                let takes = format!(
+                    "line {line}: `jitter {least}` goes on with the most it adds, a duration no shorter than the least: `jitter {least} to 5s`; `jitter` alone takes up to half off each wait, `jitter full` up to the whole of it"
+                );
+                if !self.eat_kw("to") || !self.time_ahead() {
+                    return Err(takes);
+                }
+                let most = self.pause(
+                    "jitter",
+                    0,
+                    "the least it adds, and the most: `jitter 1s to 5s`",
+                )?;
+                if less(&most, &least) {
+                    return Err(takes);
+                }
+                Jitter::Between(Box::new(least), Box::new(most))
+            }
+            true => Jitter::Half,
+        };
+        Ok(Action::Backoff(Box::new(Backoff {
+            first,
+            by,
+            plus,
+            most,
+            jitter,
+        })))
+    }
+
     /// Actions up to the closing brace, which is left for the caller.
     fn actions(&mut self) -> PResult<Vec<Action>> {
+        self.actions_up_to(&[])
+    }
+
+    /// The same, where the settings of what they stand in may follow.
+    fn actions_up_to(&mut self, settings: &[&str]) -> PResult<Vec<Action>> {
         let mut v = vec![];
         while !self.is_sym("}") {
+            if !v.is_empty() && settings.iter().any(|w| self.is_kw(w)) {
+                break;
+            }
             if self.eat_kw("then") {
                 continue;
             }
             let line = self.line();
             if self.eat_kw("log") {
-                v.push(Action::Log(self.ident()?));
+                if matches!(self.peek(), Tok::Str(_)) {
+                    return self.stop(habits::A_LOG);
+                }
+                let word = self.ident()?;
+                // `log warn "x"`, as a logger of another language has it.
+                if matches!(self.peek(), Tok::Str(_)) {
+                    return self.stop(habits::A_LOG);
+                }
+                v.push(Action::Log(word));
             } else if self.eat_kw("notify") {
                 let role = self.ident()?;
                 let msg = if matches!(self.peek(), Tok::Str(_)) {
@@ -7501,21 +13984,38 @@ impl<'s> Parser<'s> {
             } else if self.eat_kw("retry") {
                 // `retry 3`, or `retry` alone for one; `retry 3 backoff 2s`
                 // waits 2s before the first retry, 4s before the second...
-                let n = if matches!(self.peek(), Tok::Int(_)) {
-                    self.int()? as u32
-                } else {
-                    1
+                let n = match self.peek().clone() {
+                    // A count, up to a million; more is no count any more.
+                    Tok::Int(n) if (0..i64::from(UNLIMITED)).contains(&n) => self.int()? as u32,
+                    Tok::Int(_) => {
+                        return self.stop("so many tries are no count any more: `retry unlimited backoff 2s up to 5m` goes on until it works")
+                    }
+                    _ if self.eat_kw("unlimited") => UNLIMITED,
+                    // `retry for 10m backoff 5s`: as often as that takes.
+                    _ if self.is_kw("for") => UNLIMITED,
+                    _ => 1,
                 };
                 v.push(Action::Retry(n));
+                if self.is_kw("in") && self.is_kw_at(1, "place") {
+                    self.bump();
+                    self.bump();
+                    v.push(Action::InPlace);
+                }
+                if self.eat_kw("for") {
+                    let takes =
+                        "how long it is tried again, a second or more: `retry for 10m backoff 5s`";
+                    v.push(Action::For(self.pause("retry for", 1_000, takes)?));
+                }
                 if self.eat_kw("backoff") {
-                    v.push(Action::Backoff(self.duration("`backoff`")?));
+                    v.push(self.backoff()?);
                 }
             } else if self.eat_kw("backoff") {
-                v.push(Action::Backoff(self.duration("`backoff`")?));
+                v.push(self.backoff()?);
             } else if self.eat_kw("wait") {
                 // `wait 1h`; alone, as long as the service said to wait.
-                if matches!(self.peek(), Tok::Dur(_)) {
-                    v.push(Action::Wait(Some(self.duration("`wait`")?)));
+                if self.time_ahead() {
+                    let takes = "a duration of a second or more: 2s, 10m, 1h, `n * 1s`";
+                    v.push(Action::Wait(Some(self.pause("wait", 1_000, takes)?)));
                 } else {
                     v.push(Action::Wait(None));
                 }
@@ -7551,13 +14051,44 @@ impl<'s> Parser<'s> {
                 }
                 self.expect_sym("}")?;
                 v.push(Action::Ask(role, msg, choices));
+            } else if self.is_kw("emit") {
+                let line = self.line();
+                match self.step_emit(&mut 0, line)? {
+                    Step::Emit(e) if e.sent.is_some() => return Err(format!(
+                        "line {line}: what is done when something fails does not wait until a signal is sent: `emit {}(...)` alone, or a step of the workflow",
+                        e.signal
+                    )),
+                    Step::Emit(e) => v.push(Action::Emit(e)),
+                    _ => unreachable!(),
+                }
             } else if self.eat_kw("abort") {
                 v.push(Action::Abort);
+            } else if self.eat_kw("skip") {
+                v.push(Action::Skip);
             } else if self.eat_kw("call") {
-                v.push(Action::Call(self.ident()?));
+                let tool = self.ident()?;
+                if self.is_sym("(") {
+                    return self.stop(&format!(
+                        "a hook's `call` names a handler, with nothing after it: `handlers app {{ url: APP_URL  use: [{tool}] }}` sends your application the hook, the step, the reason and the values the run holds. To undo with a tool what this run did, write after the step that did it: `undo {{ call {tool}(...) -> done: Text }}`, which is played when the run fails or is cancelled; and write the same `call` where the run ends well. What each step of a kind has before it or after it is written once in an `around`: `{AROUND}`"
+                    ));
+                }
+                v.push(Action::Call(tool));
+            } else if matches!(self.peek(), Tok::Ident(w) if habits::STEPS.contains(&w.as_str())) {
+                let w = self.written().to_string();
+                return self.stop(&format!(
+                    "`{w}` is a step, and here stand actions: `log`, `notify`, `emit`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask`, `skip` or `abort`. What is to be done step by step is written in the workflow, before or after the task; before or after each step of a kind, once, in an `around`: `{AROUND}`; when steps fail, around them: `try {{ ... }} on fail {{ ... }}`"
+                ));
+            } else if matches!(v.last(), Some(Action::Retry(1)))
+                && matches!(self.peek(), Tok::Ident(_))
+                && matches!(&self.toks[self.pos - 1].tok, Tok::Ident(w) if w == "retry")
+            {
+                let w = self.written().to_string();
+                return self.stop(&format!(
+                    "how many tries is written out (`retry 3`), and is not worked out in the run: `{w}` cannot say it. How long it is tried can be: `retry for (minutes * 1m) backoff 5s`"
+                ));
             } else {
                 return self.err(
-                    "expected `log`, `notify`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask` or `abort`",
+                    "expected `log`, `notify`, `emit`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask`, `skip` or `abort`",
                 );
             }
         }
@@ -7567,7 +14098,18 @@ impl<'s> Parser<'s> {
     // ---- steps ----
 
     fn step(&mut self, n: &mut usize) -> PResult<Step> {
+        let blocks = self.in_blocks.get();
+        self.in_blocks.set(blocks + STEP);
+        let step = self.inside(STEP, STEP_TOO_DEEP, |p| p.step_whole(n));
+        self.in_blocks.set(blocks);
+        step
+    }
+
+    fn step_whole(&mut self, n: &mut usize) -> PResult<Step> {
         let line = self.line();
+        if self.is_kw("with") && matches!(self.peek_n(1), Tok::Ident(w) if w == "metadata") {
+            return self.step_noted(n, line);
+        }
         self.short_task();
         // `note: Text = task draft { ... }`: the result first, as for any
         // name that is given a value.
@@ -7585,9 +14127,7 @@ impl<'s> Parser<'s> {
             ) {
                 k += 1;
             }
-            if matches!(self.peek_n(k), Tok::Sym("="))
-                && matches!(self.peek_n(k + 1), Tok::Ident(w) if w == "task")
-            {
+            if matches!(self.peek_n(k), Tok::Sym("=")) && self.task_written(k + 1) {
                 self.named_at = Some(self.pos);
                 let name = self.ident()?;
                 self.expect_sym(":")?;
@@ -7599,97 +14139,33 @@ impl<'s> Parser<'s> {
         if self.is_kw("task") {
             self.step_task(n, line)
         } else if self.is_kw("workflow") {
-            let mut w = self.workflow(false)?;
-            w.num = next_num(n);
-            Ok(Step::Workflow(w))
+            self.step_workflow(n)
         } else if self.is_kw("run")
             || (self.is_kw("spawn") && matches!(self.peek_n(1), Tok::Ident(_)))
         {
-            // `spawn wf(args) -> id`: a run of its own, in the background.
-            let background = self.is_kw("spawn");
-            self.bump();
-            let target = self.ident()?;
-            let (args, names) = self.given(&target)?;
-            self.expect_sym("->")?;
-            let out_name = self.ident()?;
-            Ok(Step::Run(Run {
-                target,
-                args,
-                names,
-                agents: vec![],
-                out_name,
-                line,
-                num: next_num(n),
-                background,
-            }))
+            self.step_run(n, line)
+        } else if self.is_kw("begin") && matches!(self.peek_n(1), Tok::Ident(w) if w == "again") {
+            self.begin_again(n, line)
         } else if self.is_kw("call")
             && matches!(self.peek_n(1), Tok::Ident(_))
             && matches!(self.peek_n(2), Tok::Sym("("))
         {
-            let start = self.pos;
-            self.bump();
-            let tool = self.ident()?;
-            let args = self.named_args()?;
-            self.expect_sym("->")?;
-            let out_name = self.ident()?;
-            self.expect_sym(":")?;
-            let out_type = self.ty()?;
-            Ok(Step::Call(CallStep {
-                tool,
-                args,
-                out_name,
-                out_type,
-                line,
-                num: next_num(n),
-                def: self.fingerprint(start),
-            }))
+            self.step_call(n, line)
         } else if self.is_kw("let") && matches!(self.peek_n(1), Tok::Sym("(")) {
-            // `let (lead, score) = best(leads)`: each part under its name.
-            self.bump();
-            let (whole, names) = self.tuple_names()?;
-            self.expect_sym("=")?;
-            let value = self.expr()?;
-            for (i, name) in names.into_iter().enumerate() {
-                if let Some(name) = name {
-                    self.queued.push(Step::Let(
-                        name,
-                        Expr::Field(Box::new(Expr::Var(whole.clone())), i.to_string()),
-                        line,
-                        None,
-                    ));
-                }
-            }
-            Ok(Step::Let(whole, value, line, None))
+            self.step_parts(line)
         } else if self.is_kw("let")
             && matches!(self.peek_n(1), Tok::Ident(_))
             && matches!(self.peek_n(2), Tok::Sym("=") | Tok::Sym(":"))
         {
             self.step_let(n, line)
-        } else if self.is_kw("say")
-            && !matches!(self.peek_n(1), Tok::Sym("=" | ":" | "." | "(" | "->"))
+        } else if (self.is_kw("say")
+            && (!matches!(self.peek_n(1), Tok::Sym("=" | ":" | "." | "(" | "->"))
+                || self.said_of_brackets()))
+            || (self.is_kw("notify")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Str(_)))
         {
-            let start = self.pos;
-            self.bump();
-            // A text with values written into it, or any value. A text
-            // followed on its line by a method or an operator (`say
-            // "x".upper`, `say "a" + b`) is the start of a value.
-            let goes_on = self.pos + 1 < self.toks.len()
-                && self.toks[self.pos + 1].line == self.toks[self.pos].line
-                && matches!(self.peek_n(1), Tok::Sym(s) if matches!(*s,
-                    "." | "?." | "+" | "-" | "*" | "/" | "%" | "??" | "==" | "!="
-                    | "<" | ">" | "<=" | ">=" | "&&" | "||"));
-            let text = if matches!(self.peek(), Tok::Str(_)) && !goes_on {
-                let raw = self.raw_string()?;
-                self.parts(&raw, line)?
-            } else {
-                vec![Part::Expr(self.expr()?)]
-            };
-            Ok(Step::Say(Say {
-                text,
-                line,
-                num: next_num(n),
-                def: self.fingerprint(start),
-            }))
+            self.step_say(n, line)
         } else if self.is_kw("wait")
             && matches!(self.peek_n(1), Tok::Ident(k) if k == "for")
             && matches!(self.peek_n(2), Tok::Ident(k) if k == "signal")
@@ -7700,77 +14176,64 @@ impl<'s> Parser<'s> {
             && matches!(self.peek_n(2), Tok::Sym("("))
         {
             self.step_follow(n, line)
-        } else if self.is_kw("wait") && matches!(self.peek_n(1), Tok::Dur(_)) {
-            let start = self.pos;
-            self.bump();
-            let Tok::Dur(time) = self.bump() else {
-                unreachable!("checked just above")
-            };
-            // Up to an hour a process sleeps through it. Longer, the run is
-            // parked on the journal until the moment comes (`wait 3d`), and
-            // whoever plays runs again (`leash serve`, `leash run`) picks it up.
-            if !crate::expr::duration_ms(&time)
-                .is_some_and(|ms| (0..=90 * 86_400_000).contains(&ms))
-            {
-                return Err(format!(
-                    "line {line}: `wait` takes up to 90 days (30s, 5m, 1h, 3d); for something that recurs, give the workflow a `schedule`"
-                ));
-            }
-            Ok(Step::Wait(Wait {
-                time,
-                line,
-                num: next_num(n),
-                def: self.fingerprint(start),
-            }))
-        } else if self.is_kw("fail") && matches!(self.peek_n(1), Tok::Str(_)) {
-            self.bump();
-            let raw = self.raw_string()?;
-            Ok(Step::Fail(self.parts(&raw, line)?, line))
+        } else if self.is_kw("connect")
+            && matches!(self.peek_n(1), Tok::Ident(_))
+            && matches!(self.peek_n(2), Tok::Ident(k) if k == "for")
+        {
+            self.step_connect(n, line)
+        } else if self.is_kw("connect")
+            && matches!(self.peek_n(1), Tok::Ident(_))
+            && matches!(self.peek_n(2), Tok::Ident(k) if k == "with")
+        {
+            self.step_connect_with(line)
+        } else if self.is_kw("wait") && self.waits() {
+            self.step_nap(n, line)
+        } else if self.is_kw("fail") && matches!(self.peek_n(1), Tok::Str(_) | Tok::Ident(_)) {
+            self.step_fail(line)
         } else if self.is_kw("emit") && matches!(self.peek_n(1), Tok::Ident(_)) {
-            let start = self.pos;
-            self.bump();
-            let signal = self.ident()?;
-            self.expect_sym("(")?;
-            let value = self.expr()?;
-            self.expect_sym(")")?;
-            Ok(Step::Emit(Emit {
-                signal,
-                value,
-                line,
-                num: next_num(n),
-                def: self.fingerprint(start),
-            }))
+            self.step_emit(n, line)
         } else if self.is_kw("post") && matches!(self.peek_n(1), Tok::Ident(_)) {
-            let start = self.pos;
-            self.bump();
-            let metric = self.ident()?;
-            let add = if self.eat_sym("+=") {
-                true
-            } else {
-                self.expect_sym("=")?;
-                false
-            };
-            let value = self.expr()?;
-            Ok(Step::Post(Post {
-                metric,
-                add,
-                value,
-                line,
-                num: next_num(n),
-                def: self.fingerprint(start),
-            }))
+            self.step_post(n, line)
         } else if self.is_kw("hold") && matches!(self.peek_n(1), Tok::Ident(_)) {
             self.step_hold(None, n, line)
+        } else if self.is_kw("together") && matches!(self.peek_n(1), Tok::Sym("{")) {
+            self.step_together(n, line)
+        } else if self.is_kw("stop") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            self.step_stop(n, line)
+        } else if self.is_kw("undo")
+            && (!matches!(self.peek_n(1), Tok::Sym(s) if !matches!(*s, "{" | "}"))
+                || self.toks[self.pos + 1].line != line)
+        {
+            self.step_undo(n, line)
         } else if self.is_kw("propose") && matches!(self.peek_n(1), Tok::Ident(w) if w == "rule") {
             self.step_propose(n, line)
         } else if self.is_kw("note")
             && matches!(self.peek_n(1), Tok::Ident(_))
-            && (matches!(self.peek_n(2), Tok::Sym("=" | "+="))
+            && (self.is_written(2)
                 || (matches!(self.peek_n(2), Tok::Sym("."))
                     && matches!(self.peek_n(3), Tok::Ident(_))
-                    && matches!(self.peek_n(4), Tok::Sym("=" | "+="))))
+                    && self.is_written(4)))
         {
             self.step_note(n, line)
+        } else if self.is_kw("show")
+            && !matches!(
+                self.peek_n(1),
+                Tok::Sym("=" | ":" | "." | "->" | "," | "+=") | Tok::Eof
+            )
+        {
+            self.step_show(n, line)
+        } else if self.is_memory_step() {
+            self.step_memory(n, line)
+        } else if (self.is_kw("cancel") || self.is_kw("tell"))
+            && matches!(self.peek_n(1), Tok::Ident(_))
+            && matches!(self.peek_n(2), Tok::Sym("("))
+            || self.is_kw("cancel")
+                && matches!(self.peek_n(1), Tok::Ident(w) if w == "every")
+                && matches!(self.peek_n(2), Tok::Ident(_))
+        {
+            self.step_reach(n, line)
+        } else if let Some(how) = self.moving() {
+            self.step_move(n, line, how)
         } else if matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "mark" | "refuse"))
             && matches!(self.peek_n(1), Tok::Ident(q) if self.is_queue(q))
         {
@@ -7788,16 +14251,14 @@ impl<'s> Parser<'s> {
             self.step_start(n, line)
         } else if self.is_kw("await") && matches!(self.peek_n(1), Tok::Ident(_)) {
             Err(format!(
-                "line {line}: `await` with nothing started: `start name(...) -> job` comes first, in the same block"
+                "line {line}: {AWAITS_NONE}: `start name(...) -> job` comes first, in the same block"
             ))
         } else if self.is_kw("ask") {
-            let mut a = self.ask_step()?;
-            a.num = next_num(n);
-            Ok(Step::Ask(a))
+            self.step_ask(n)
         } else if self.is_kw("for") {
             self.for_loop(None, n)
         } else if self.is_kw("if") {
-            Ok(Step::If(self.if_step(None, n)?))
+            self.step_if(None, n)
         } else if self.is_kw("match")
             && matches!(
                 self.peek_n(1),
@@ -7806,53 +14267,33 @@ impl<'s> Parser<'s> {
         {
             self.match_step(None, n)
         } else if self.is_kw("repeat") {
-            Ok(Step::Repeat(self.repeat(None, n)?))
-        } else if self.is_kw("parallel") && matches!(self.peek_n(1), Tok::Sym("{")) {
-            self.bump();
-            let steps = self.block(n)?;
-            if let Some(odd) = steps.iter().find(|s| {
-                !matches!(
-                    s,
-                    Step::Task(_) | Step::Workflow(_) | Step::Run(_) | Step::Ask(_)
-                )
-            }) {
-                let _ = odd;
-                return Err(format!(
-                    "line {line}: a `parallel` block holds steps that stand on their own: `task`, `workflow`, `run`, `ask`"
-                ));
-            }
-            Ok(Step::Parallel(steps, line))
+            self.step_repeat(None, n)
+        } else if self.races(self.pos) {
+            self.race(None, n)
+        } else if self.listens(self.pos) {
+            self.listen(None, n)
+        } else if self.staged(self.pos) {
+            self.stages(None, n)
+        } else if self.is_kw("go") && matches!(self.peek_n(1), Tok::Ident(k) if k == "to") {
+            self.step_go(line)
+        } else if self.tries(self.pos) {
+            self.step_try(None, n)
+        } else if self.is_kw("parallel") && self.a_branch_follows() {
+            self.step_parallel(n, line)
         } else if matches!(self.peek(), Tok::Ident(_))
             && matches!(self.peek_n(1), Tok::Sym("="))
             && (matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "if" || k == "repeat" || k == "match")
-                || matches!((self.peek_n(2), self.peek_n(3)), (Tok::Ident(k), Tok::Ident(_)) if k == "hold"))
+                || matches!((self.peek_n(2), self.peek_n(3)), (Tok::Ident(k), Tok::Ident(_)) if k == "hold")
+                || self.races(self.pos + 2)
+                || self.listens(self.pos + 2)
+                || self.staged(self.pos + 2)
+                || self.tries(self.pos + 2))
         {
-            let bind = self.ident()?;
-            self.bump();
-            if self.is_kw("hold") {
-                return self.step_hold(Some(bind), n, line);
-            }
-            if (self.is_kw("if") || self.is_kw("match")) && !self.holds_steps(self.pos) {
-                return Ok(Step::Let(bind, self.expr()?, line, None));
-            }
-            if self.is_kw("match") {
-                return self.match_step(Some(bind), n);
-            }
-            if self.is_kw("for") {
-                self.for_loop(Some(bind), n)
-            } else if self.is_kw("if") {
-                Ok(Step::If(self.if_step(Some(bind), n)?))
-            } else {
-                Ok(Step::Repeat(self.repeat(Some(bind), n)?))
-            }
+            self.step_bound(n, line)
         } else if self.is_kw("ensure") {
-            let (seq, at) = (self.next_block(), self.pos);
-            let en = self.ensure()?;
-            Ok(Step::Ensure(en, line, seq, self.fingerprint(at)))
-        } else if self.eat_kw("return") {
-            Ok(Step::Return(self.expr()?, line))
-        } else if self.eat_kw("yield") {
-            Ok(Step::Yield(self.expr()?, line))
+            self.step_ensure(line)
+        } else if self.is_kw("return") || self.is_kw("yield") {
+            self.step_gives(line)
         } else if self.eat_kw("break") {
             Ok(Step::Break(line))
         } else if self.eat_kw("continue") {
@@ -7862,6 +14303,671 @@ impl<'s> Parser<'s> {
         }
     }
 
+    // The arms of `step_whole` that make a step, each out of line: a step is
+    // large, and a frame with room for one of each overflows a small stack in
+    // a debug build.
+
+    /// `with metadata { desk: "refunds" } STEP`: what the step says of itself,
+    /// and what stands inside it. No part of the plan, as any `metadata` is.
+    #[inline(never)]
+    fn step_noted(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        self.bump();
+        if !self.is_sym("{") {
+            return self.stop("`with metadata` is followed by what the step says of itself, and then by the step: `with metadata { desk: \"refunds\" } wait 2d`");
+        }
+        let facts: serde_json::Map<_, _> = self.facts("metadata")?.into_iter().collect();
+        self.aside.push(start..self.pos);
+        if matches!(self.peek(), Tok::Eof | Tok::Sym("}")) {
+            return self.stop(
+                "`with metadata { … }` stands before the step it is said of, and none follows",
+            );
+        }
+        if self.is_sym("{") {
+            return self.stop("`with metadata { … }` is said of one step: write it before each, or before a step that holds others (a `for`, an `if`, a `try`, a workflow)");
+        }
+        let mut step = self.step(n)?;
+        for s in &mut self.queued {
+            crate::noted::give(s, &facts);
+        }
+        if crate::noted::give(&mut step, &facts) {
+            return Ok(step);
+        }
+        self.noted += 1;
+        let note = crate::noted::Noted {
+            metadata: facts,
+            step: step.label(),
+            of: step.num(),
+            num: self.noted,
+            line,
+        };
+        self.queued.insert(0, step);
+        Ok(Step::Noted(Box::new(note)))
+    }
+
+    #[inline(never)]
+    fn step_workflow(&mut self, n: &mut usize) -> PResult<Step> {
+        let mut w = self.workflow(false)?;
+        w.num = next_num(n);
+        Ok(Step::Workflow(w))
+    }
+
+    #[inline(never)]
+    fn step_fail(&mut self, line: usize) -> PResult<Step> {
+        self.bump();
+        if !matches!(self.peek(), Tok::Str(_)) {
+            if matches!(self.peek(), Tok::Eof | Tok::Sym("}")) {
+                return self.stop("`fail` says why: `fail \"no stock of {sku}\"`");
+            }
+            let why = Why::Failure(self.expr()?);
+            return Ok(Step::Fail(Fail { why, line }));
+        }
+        let raw = self.raw_string()?;
+        let words = self.parts(&raw, line)?;
+        // `as validation`: the kind of failure it is, for whoever deals
+        // with it; `code "out-of-stock"`: which one, in a word of its own.
+        let kind = match self.eat_kw("as") {
+            false => None,
+            true => {
+                let name = self.ident()?;
+                match crate::failure::FailKind::parse(&name) {
+                    Some(k) => Some(k),
+                    None => return Err(crate::failure::no_kind(&name, line)),
+                }
+            }
+        };
+        let mut named = crate::ast::Named::default();
+        for (word, said) in [("code", &mut named.code), ("title", &mut named.title)] {
+            if self.is_kw(word) && matches!(self.peek_n(1), Tok::Str(_)) {
+                self.bump();
+                let raw = self.raw_string()?;
+                *said = Some(self.parts(&raw, line)?);
+            }
+        }
+        let why = Why::Words(words, kind, named);
+        Ok(Step::Fail(Fail { why, line }))
+    }
+
+    #[inline(never)]
+    fn step_show(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        let value = self.expr()?;
+        Ok(Step::Keep(Keep {
+            was: false,
+            op: KeepOp::Show { value },
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
+    #[inline(never)]
+    fn step_ask(&mut self, n: &mut usize) -> PResult<Step> {
+        let mut a = self.ask_step()?;
+        a.num = next_num(n);
+        Ok(Step::Ask(a))
+    }
+
+    #[inline(never)]
+    fn step_if(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Step> {
+        Ok(Step::If(self.if_step(bind, n)?))
+    }
+
+    #[inline(never)]
+    fn step_repeat(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Step> {
+        Ok(Step::Repeat(self.repeat(bind, n)?))
+    }
+
+    #[inline(never)]
+    fn step_ensure(&mut self, line: usize) -> PResult<Step> {
+        let (seq, at) = (self.next_block(), self.pos);
+        let en = self.ensure()?;
+        Ok(Step::Ensure(en, line, seq, self.fingerprint(at)))
+    }
+
+    /// `return x`, `yield x`.
+    #[inline(never)]
+    fn step_gives(&mut self, line: usize) -> PResult<Step> {
+        if self.eat_kw("return") {
+            self.a_name_first("return", "returned")?;
+            return Ok(Step::Return(self.expr()?, line));
+        }
+        self.bump();
+        self.a_name_first("yield", "yielded")?;
+        Ok(Step::Yield(self.expr()?, line))
+    }
+
+    /// `left = hold ...`, `x = for ...`: a name for what a block hands out.
+    #[inline(never)]
+    fn step_bound(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let bind = self.ident()?;
+        self.bump();
+        if self.is_kw("race") {
+            return self.race(Some(bind), n);
+        }
+        if self.is_kw("listen") {
+            return self.listen(Some(bind), n);
+        }
+        if self.is_kw("stages") {
+            return self.stages(Some(bind), n);
+        }
+        if self.is_kw("try") {
+            return self.step_try(Some(bind), n);
+        }
+        if self.is_kw("hold") {
+            return self.step_hold(Some(bind), n, line);
+        }
+        if (self.is_kw("if") || self.is_kw("match")) && !self.holds_steps(self.pos) {
+            return Ok(Step::Let(bind, self.expr()?, line, None));
+        }
+        if self.is_kw("match") {
+            return self.match_step(Some(bind), n);
+        }
+        if self.is_kw("for") {
+            self.for_loop(Some(bind), n)
+        } else if self.is_kw("if") {
+            self.step_if(Some(bind), n)
+        } else {
+            self.step_repeat(Some(bind), n)
+        }
+    }
+
+    /// A branch of `step`, out of line: each arm inlined there made the
+    /// one frame of `step` large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn step_run(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        // `spawn wf(args) -> id`: a run of its own, in the background.
+        let background = self.is_kw("spawn");
+        self.bump();
+        let target = self.workflow_name()?;
+        let (args, names) = self.given(&target)?;
+        let num = next_num(n);
+        // Nobody asks for what it gives: it has a name no program can write.
+        let out_name = match self.eat_sym("->") {
+            true => self.ident()?,
+            false => format!("\u{b7}given{num}"),
+        };
+        if matches!(self.peek(), Tok::Sym(":")) {
+            return self.err(&format!(
+                "`{target}` says what type it gives: here its result has a name and no type, `-> {}`",
+                if out_name.starts_with('\u{b7}') { "result" } else { &out_name }
+            ));
+        }
+        let run = Run {
+            target,
+            args,
+            names,
+            agents: vec![],
+            out_name,
+            line,
+            num,
+            background,
+            again: false,
+            deeper: false,
+            whom: self.whom(),
+            metadata: None,
+        };
+        match self.is_sym("{") && !background {
+            true => self.run_held(run, n),
+            false => Ok(Step::Run(run)),
+        }
+    }
+
+    /// `run review(x) -> r { on fail { ... } }`: what is done here when the
+    /// workflow it runs fails. All of it is played again, or this one goes on
+    /// with `r` none, or ends as it would have.
+    fn run_held(&mut self, mut run: Run, n: &mut usize) -> PResult<Step> {
+        let (line, start) = (run.line, self.pos);
+        let what = format!("run {}", run.target);
+        self.bump();
+        let (mut acts, mut limit) = (None, None);
+        while !self.eat_sym("}") {
+            if self.step_facts(&mut run.metadata, &what)? {
+                continue;
+            }
+            if self.is_kw("within") {
+                if limit.is_some() {
+                    return self.err(&format!("`{what}`: `within` is said twice"));
+                }
+                self.bump();
+                self.expect_sym(":")?;
+                limit = Some(self.limit("within", line)?);
+                self.eat_sym(",");
+                continue;
+            }
+            if !(self.is_kw("on") && self.is_kw_at(1, "fail")) {
+                return self.err(&format!(
+                    "between the braces of `{what}` stands how long it may take, and what is done when it fails: `{what}(...){} {{ within: 20m  on fail {{ retry 2  skip }} }}`",
+                    match run.out_name.starts_with('\u{b7}') {
+                        true => String::new(),
+                        false => format!(" -> {}", run.out_name),
+                    }
+                ));
+            }
+            self.bump();
+            self.bump();
+            self.fail_into(&mut acts, &format!("`{what}`"), line)?;
+        }
+        // Braces that hold nothing but what it says of itself.
+        if acts.is_none() && limit.is_none() && run.metadata.is_some() {
+            self.aside.push(start..self.pos);
+            return Ok(Step::Run(run));
+        }
+        let Some(acts) = acts else {
+            return Err(format!(
+                "line {line}: `{what}`: {} say what is done when it fails: `on fail {{ retry 2  skip }}`, or `on fail {{ abort }}` for this workflow to fail with it",
+                match limit {
+                    Some(_) => "beside how long it may take,",
+                    None => "nothing stands between its braces: leave them out, or",
+                }
+            ));
+        };
+        let out = run.out_name.clone();
+        let one = format!("_{out}_here");
+        run.out_name = one.clone();
+        let mut steps = vec![Step::Run(run), Step::Yield(Expr::Var(one), line)];
+        if let Some(limit) = limit {
+            steps = self.timed(steps, limit, n, line);
+        }
+        let def = self.fingerprint(start);
+        Ok(self.piece(steps, acts, Some(out), line, def))
+    }
+
+    /// `try { ... } on fail transient { retry 3 } on fail { skip }`: steps
+    /// that are one piece of work, and what is done when it fails.
+    #[inline(never)]
+    fn step_try(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Step> {
+        let line = self.line();
+        let start = self.pos - if bind.is_some() { 2 } else { 0 };
+        self.bump();
+        let limit = match self.eat_kw("within") {
+            true => Some(self.limit("within", line)?),
+            false => None,
+        };
+        let mut steps = self.block(n)?;
+        if let Some(limit) = limit {
+            steps = self.timed(steps, limit, n, line);
+        }
+        let mut acts = None;
+        while self.is_kw("on") && self.is_kw_at(1, "fail") {
+            self.bump();
+            self.bump();
+            self.fail_into(&mut acts, "this `try`", line)?;
+        }
+        let Some(acts) = acts else {
+            for w in ["catch", "except", "rescue", "finally"] {
+                if self.is_kw(w) {
+                    return self.stop(&format!("there is no `{w}`: a `try` is followed by `on fail {{ skip }}`, and the steps after it look at how it went: `paid = try {{ ... yield receipt }} on fail {{ skip }}`, then `if paid == none {{ ... }}`, where `work(paid).failure` is what failed. What is done whether it fails or not is a step after it"));
+                }
+            }
+            return Err(format!(
+                "line {line}: a `try` is followed by what is done when one of its steps fails: `try {{ ... }} on fail transient {{ retry 3 backoff 2s }} on fail {{ skip }}`"
+            ));
+        };
+        let def = self.fingerprint(start);
+        Ok(self.piece(steps, acts, bind, line, def))
+    }
+
+    /// How long several steps may take together, with where it is written.
+    fn limit(&mut self, word: &str, line: usize) -> PResult<(Within, u32)> {
+        let (at, from) = (self.pos, self.toks[self.pos].start);
+        if self.is_sym("{") {
+            return self.stop("`within` says how long the steps may take together: `try within 20m { ... } on fail { ... }`");
+        }
+        let how = self.lasts(word, line, 10..=PARKED_MS, "10ms to 10 years, how long its steps may take together (`within 20m`, `within n * 1m`)")?;
+        let time = self.src[from..self.toks[self.pos - 1].end].to_string();
+        Ok((Within { time, how }, self.fingerprint(at)))
+    }
+
+    /// Steps held to a time: they are played against a wait, which ends in a
+    /// failure if it comes in first.
+    fn timed(
+        &mut self,
+        steps: Vec<Step>,
+        (limit, def): (Within, u32),
+        n: &mut usize,
+        line: usize,
+    ) -> Vec<Step> {
+        let mut why = vec![Part::Lit(crate::ast::NOT_WITHIN.into())];
+        match &limit.how {
+            // A duration says itself how long it is.
+            Lasts::Times(Expr::Call(e, ms, _), _) if ms == crate::span::MS => {
+                why.push(Part::Expr((**e).clone()));
+            }
+            Lasts::Times(e, unit) => {
+                why.push(Part::Expr(e.clone()));
+                why.push(Part::Lit(format!(" * {unit}")));
+            }
+            _ => why.push(Part::Lit(limit.time.clone())),
+        }
+        let late = Why::Words(
+            why,
+            Some(crate::failure::FailKind::Transient),
+            crate::ast::Named {
+                code: Some(vec![Part::Lit(crate::failure::TIMED_OUT.into())]),
+                title: None,
+            },
+        );
+        let wait = Step::Wait(Wait {
+            time: limit.time.clone(),
+            how: limit.how,
+            limit: true,
+            line,
+            num: next_num(n),
+            def,
+        });
+        vec![Step::Race(Race {
+            bind: None,
+            ways: vec![steps, vec![wait, Step::Fail(Fail { why: late, line })]],
+            lines: vec![line, line],
+            isolated: None,
+            isolated_with: Lost::Why,
+            limit: Some(limit.time),
+            line,
+            seq: self.next_block(),
+            def,
+        })]
+    }
+
+    fn piece(
+        &mut self,
+        steps: Vec<Step>,
+        acts: Vec<Action>,
+        bind: Option<String>,
+        line: usize,
+        def: u32,
+    ) -> Step {
+        let named = bind.clone().filter(|b| !b.starts_with('\u{b7}'));
+        if let Some(b) = &named {
+            self.gone.insert(b.clone());
+        }
+        Step::For(For {
+            bind,
+            var: "_".to_string(),
+            iter: Expr::List(vec![Expr::Lit(Value::from(1))]),
+            parallel: None,
+            isolated: None,
+            isolated_with: Lost::Why,
+            again: Some(Again {
+                acts,
+                work: named.as_deref().map(crate::ast::work_name),
+            }),
+            trip: vec![],
+            first: None,
+            first_src: String::new(),
+            coming: false,
+            more: None,
+            counted: false,
+            steps,
+            line,
+            seq: self.next_block(),
+            def,
+        })
+    }
+
+    /// Whether a `try { ... }` begins here.
+    fn tries(&self, at: usize) -> bool {
+        matches!((self.toks.get(at), self.toks.get(at + 1)), (Some(t), Some(b))
+            if matches!(&t.tok, Tok::Ident(k) if k == "try")
+                && (matches!(b.tok, Tok::Sym("{")) || matches!(&b.tok, Tok::Ident(k) if k == "within")))
+    }
+
+    /// A branch of `step`, out of line: each arm inlined there made the
+    /// one frame of `step` large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn step_call(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        let tool = self.ident()?;
+        let args = self.named_args()?;
+        let num = next_num(n);
+        // Nobody reads what it answers: a name no program can write.
+        let (out_name, out_type) = match self.eat_sym("->") {
+            true => {
+                let name = self.ident()?;
+                if !self.is_sym(":") {
+                    return Err(match name.as_str() {
+                        "_" => format!("line {line}: nobody reads what comes back: write `call {tool}(...)` alone, with no `->`"),
+                        _ => format!("line {line}: a `call` says what comes back: `call {tool}(...) -> {name}: Text` (or, where nobody reads it, `call {tool}(...)` alone)"),
+                    });
+                }
+                self.bump();
+                (name, self.ty()?)
+            }
+            false => {
+                let last = tool.rsplit(['.', ':']).next().unwrap_or(&tool);
+                (format!("{last}\u{b7}{num}"), Type::Json)
+            }
+        };
+        // What is done when it fails is no part of what it is: a run
+        // under way keeps a call it made under another policy.
+        let def = self.fingerprint(start);
+        let mut metadata = None;
+        let (on_fail, within, quiet) = match self.eat_sym("{") {
+            true => self.call_policy(
+                &format!("call {tool}"),
+                "(...) -> x: Text",
+                line,
+                Some(&mut metadata),
+            )?,
+            false => (None, None, None),
+        };
+        Ok(Step::Call(CallStep {
+            tool,
+            args,
+            out_name,
+            out_type,
+            on_fail,
+            within,
+            quiet,
+            shared: None,
+            metadata,
+            line,
+            num,
+            def,
+        }))
+    }
+
+    /// A branch of `step`, out of line: each arm inlined there made the
+    /// one frame of `step` large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn step_parts(&mut self, line: usize) -> PResult<Step> {
+        // `let (lead, score) = best(leads)`: each part under its name.
+        self.bump();
+        let (whole, names) = self.tuple_names()?;
+        self.expect_sym("=")?;
+        let value = self.expr()?;
+        for (i, name) in names.into_iter().enumerate() {
+            if let Some(name) = name {
+                self.queued.push(Step::Let(
+                    name,
+                    Expr::Field(Box::new(Expr::Var(whole.clone())), i.to_string()),
+                    line,
+                    None,
+                ));
+            }
+        }
+        Ok(Step::Let(whole, value, line, None))
+    }
+
+    /// A branch of `step`, out of line: each arm inlined there made the
+    /// one frame of `step` large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn step_say(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        let to = match self.is_kw("notify") {
+            true => {
+                self.bump();
+                Some(self.ident()?)
+            }
+            false => {
+                self.bump();
+                None
+            }
+        };
+        // `say plan: value`: a value under a name, for a program.
+        let name = match (self.peek(), self.peek_n(1)) {
+            (Tok::Ident(n), Tok::Sym(":")) if to.is_none() => Some(n.clone()),
+            _ => None,
+        };
+        if let Some(name) = &name {
+            if crate::aloud::EVENTS.contains(&name.as_str()) {
+                return Err(format!(
+                    "line {line}: `say {name}: …`: `{name}` is what a caller is told of every run. Give the value another name"
+                ));
+            }
+            self.pos += 2;
+        }
+        // A text with values written into it, or any value. A text
+        // followed on its line by a method or an operator (`say
+        // "x".upper`, `say "a" + b`) is the start of a value.
+        let goes_on = self.pos + 1 < self.toks.len()
+            && self.toks[self.pos + 1].line == self.toks[self.pos].line
+            && matches!(self.peek_n(1), Tok::Sym(s) if matches!(*s,
+                "." | "?." | "+" | "-" | "*" | "/" | "%" | "??" | "==" | "!="
+                | "<" | ">" | "<=" | ">=" | "&&" | "||"));
+        let text = if matches!(self.peek(), Tok::Str(_)) && !goes_on && name.is_none() {
+            let raw = self.raw_string()?;
+            self.parts(&raw, line)?
+        } else {
+            vec![Part::Expr(self.expr()?)]
+        };
+        Ok(Step::Say(Say {
+            to,
+            name,
+            text,
+            talks: false,
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// A branch of `step`, out of line: each arm inlined there made the
+    /// one frame of `step` large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn step_emit(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        let signal = self.ident()?;
+        let value = self.one_value(&format!("emit {signal}"))?;
+        let said = self.said_of_it(&signal)?;
+        let mut sent = None;
+        if self.is_kw("sent") && self.is_kw_at(1, "within") {
+            self.bump();
+            self.bump();
+            sent = Some(Box::new(self.within("sent within")?));
+        }
+        Ok(Step::Emit(Emit {
+            signal,
+            value,
+            said,
+            sent,
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// `{ id: order.id  subject: order.customer  expires: 30m }` after an
+    /// `emit`: what the signal says beside its value.
+    fn said_of_it(&mut self, signal: &str) -> PResult<Option<Box<crate::attributes::Said>>> {
+        use crate::attributes::{Said, NAMES};
+        if !self.is_sym("{") {
+            return Ok(None);
+        }
+        self.bump();
+        let mut said = Said::default();
+        while !self.eat_sym("}") {
+            let (line, name) = (self.line(), self.ident()?);
+            let known = format!("`{}`", NAMES.join("`, `"));
+            if !NAMES.contains(&name.as_str()) {
+                let hint = crate::check::near(&name, NAMES.into_iter());
+                return Err(format!(
+                    "line {line}: a signal says of itself {known}, and no `{name}`{hint}: what else is to be known of it is in its value, of the type `signal {signal}` is declared with"
+                ));
+            }
+            self.expect_sym(":")?;
+            let twice =
+                said.exprs().any(|(n, _)| n == name) || name == "expires" && said.expires.is_some();
+            if twice {
+                return Err(format!(
+                    "line {line}: `{name}` stands twice in `emit {signal}`"
+                ));
+            }
+            if name == "expires" {
+                said.expires = Some(match self.time_from_now("expires")? {
+                    Some(d) => d,
+                    None => Due::At(self.moment_said()?),
+                });
+            } else {
+                let e = match name.as_str() {
+                    "time" => self.moment_said()?,
+                    _ => self.expr()?,
+                };
+                *match name.as_str() {
+                    "id" => &mut said.id,
+                    "type" => &mut said.kind,
+                    "subject" => &mut said.subject,
+                    "source" => &mut said.source,
+                    "attributes" => &mut said.attributes,
+                    _ => &mut said.time,
+                } = Some(e);
+            }
+            self.eat_sym(",");
+        }
+        Ok(Some(Box::new(said)))
+    }
+
+    /// A date as it is written, or a text that is one or a moment.
+    fn moment_said(&mut self) -> PResult<Expr> {
+        match self.date_lit() {
+            Some(d) => Ok(Expr::Lit(serde_json::json!(d))),
+            None => self.expr(),
+        }
+    }
+
+    /// Whether `+=` or `-=` stands at the token `n` from here, or `=`.
+    fn is_written(&self, n: usize) -> bool {
+        matches!(self.peek_n(n), Tok::Sym("=" | "+="))
+            || (matches!(self.peek_n(n), Tok::Sym("-"))
+                && matches!(self.peek_n(n + 1), Tok::Sym("=")))
+    }
+
+    /// What a note or a figure becomes: `= 3`, or `+= 1` and `-= 1` on what is
+    /// there when it is written. Answers whether it is added.
+    fn new_value(&mut self) -> PResult<(bool, Expr)> {
+        if self.eat_sym("+=") {
+            return Ok((true, self.expr()?));
+        }
+        if self.eat_sym("-") {
+            self.expect_sym("=")?;
+            return Ok((true, Expr::Neg(Box::new(self.expr()?))));
+        }
+        self.expect_sym("=")?;
+        Ok((false, self.expr()?))
+    }
+
+    /// A branch of `step`, out of line: each arm inlined there made the
+    /// one frame of `step` large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn step_post(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        let metric = self.ident()?;
+        let (add, value) = self.new_value()?;
+        Ok(Step::Post(Post {
+            metric,
+            add,
+            value,
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
     /// A branch of `step`, out of line: each arm inlined there made the
     /// one frame of `step` large enough to overflow a small stack in a debug build.
     #[inline(never)]
@@ -7869,6 +14975,13 @@ impl<'s> Parser<'s> {
         self.explore = (None, None);
         let mut t = self.task()?;
         t.num = next_num(n);
+        t.number_needs(n);
+        if self.explore != (None, None) && !(t.needs.is_empty() && t.unless.is_empty()) {
+            return Err(format!(
+                "line {line}: task `{}` is open (`explore`) and has a `require`: each candidate would ask it. Ask it above the task: `ensure ... else \"...\"`, `if ... {{ }}` or `wait until ... timeout 3d`",
+                t.name
+            ));
+        }
         match std::mem::take(&mut self.explore) {
             (None, None) => Ok(Step::Task(t)),
             (Some(_), _) | (_, Some(_)) if t.best.is_some() => Err(format!(
@@ -7912,7 +15025,10 @@ impl<'s> Parser<'s> {
             && (matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "repeat")
                 || (matches!(self.peek_n(2), Tok::Ident(k) if k == "if" || k == "match")
                     && self.holds_steps(self.pos + 2))
-                || self.holds_a_lock(self.pos + 2))
+                || self.holds_a_lock(self.pos + 2)
+                || self.listens(self.pos + 2)
+                || self.staged(self.pos + 2)
+                || self.races(self.pos + 2))
         {
             return self.step(n);
         }
@@ -7924,6 +15040,12 @@ impl<'s> Parser<'s> {
             None
         };
         self.expect_sym("=")?;
+        if self.is_kw("parallel") && matches!(self.peek_n(1), Tok::Ident(w) if w == "for") {
+            return self.stop(habits::PARALLEL);
+        }
+        if ty.is_some() && self.races(self.pos) {
+            return self.stop(&habits::untyped(&name, "race"));
+        }
         if let Some(made) = self.let_made(&name, &ty, start, n, line)? {
             return Ok(*made);
         }
@@ -7964,6 +15086,11 @@ impl<'s> Parser<'s> {
                 ],
                 out_name: name,
                 out_type: ty.clone().unwrap_or(Type::Text),
+                on_fail: None,
+                within: None,
+                quiet: None,
+                shared: None,
+                metadata: None,
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -7990,25 +15117,333 @@ impl<'s> Parser<'s> {
                 args: vec![("repo".into(), repo), ("file".into(), file)],
                 out_name: name,
                 out_type: ty.clone().unwrap_or(Type::Text),
+                on_fail: None,
+                within: None,
+                quiet: None,
+                shared: None,
+                metadata: None,
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
             }));
         }
-        // `let id = uuid()`: made once, and read back like any other step;
-        // unless the program has a `uuid` of its own.
-        if matches!(ty, None | Some(Type::Text))
-            && self.is_kw("uuid")
+        // `let id = uuid(4)`: of a version that is asked for by its number.
+        if self.is_kw("uuid")
             && matches!(self.peek_n(1), Tok::Sym("("))
-            && matches!(self.peek_n(2), Tok::Sym(")"))
-            && !self.goes_on(3)
+            && !matches!(self.peek_n(2), Tok::Sym(")"))
             && !self.has_fn("uuid")
         {
+            let of = match self.peek_n(2) {
+                Tok::Int(n @ (4 | 7)) => *n,
+                _ => {
+                    return Err(format!(
+                        "line {line}: `uuid()` gives an id of version 7, which begins with the time; `uuid(4)` one that is chance alone.. It takes nothing else"
+                    ))
+                }
+            };
+            if !matches!(self.peek_n(3), Tok::Sym(")"))
+                || self.goes_on(4)
+                || ty.as_ref().is_some_and(|t| *t != Type::Text)
+            {
+                return Err(format!(
+                    "line {line}: `uuid({of})` is a step of its own, and what it gives is a Text kept with the run: `let {name} = uuid({of})`; what is made of it is on the next line"
+                ));
+            }
+            for _ in 0..4 {
+                self.bump();
+            }
+            return some(Step::Made(Made {
+                name,
+                what: Making::Id,
+                args: match of {
+                    4 => vec![Expr::Lit(Value::from(4))],
+                    _ => vec![],
+                },
+                keys: vec![],
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
+        // `let at = now("ms")`: the moment, to the millisecond.
+        let fine = |t: &Tok| matches!(t, Tok::Str(s) if s == "ms");
+        if self.is_kw("now")
+            && matches!(self.peek_n(1), Tok::Sym("("))
+            && matches!(self.peek_n(2), Tok::Str(_))
+            && !self.has_fn("now")
+        {
+            if !fine(self.peek_n(2))
+                || !matches!(self.peek_n(3), Tok::Sym(")"))
+                || self.goes_on(4)
+                || ty.as_ref().is_some_and(|t| *t != Type::Text)
+            {
+                return Err(format!(
+                    "line {line}: the moment to the millisecond is a step of its own: `let {name} = now(\"ms\")`; what is made of it is on the next line"
+                ));
+            }
+            for _ in 0..4 {
+                self.bump();
+            }
+            return some(Step::Made(Made {
+                name,
+                what: Making::Moment,
+                args: vec![Expr::Lit(Value::from("ms"))],
+                keys: vec![],
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
+        // `let id = uuid()`, `let at = now()`: made once, and read back like
+        // any other step; unless the program has a function of that name.
+        let drawn = [
+            Making::Chance,
+            Making::Turn,
+            Making::Least,
+            Making::Worked,
+            Making::Present,
+        ];
+        let drawn = drawn.into_iter().find(|w| {
+            self.is_kw(w.word())
+                && matches!(self.peek_n(1), Tok::Sym("("))
+                && !self.has_fn(w.word())
+        });
+        if let Some(what) = drawn {
+            self.bump();
+            self.bump();
+            let mut args = vec![];
+            let mut seed = None;
+            while !self.is_sym(")") {
+                let sown = seed.is_none()
+                    && what == Making::Chance
+                    && self.is_kw("seed")
+                    && matches!(self.peek_n(1), Tok::Sym(":"));
+                if sown {
+                    self.bump();
+                    self.bump();
+                    seed = Some(self.expr()?);
+                    if !self.eat_sym(",") {
+                        break;
+                    }
+                    continue;
+                }
+                if what == Making::Worked && args.len() == 1 {
+                    args.extend(self.worked_of()?);
+                    break;
+                }
+                args.push(self.expr()?);
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+            self.expect_sym(")")?;
+            let whole =
+                (args.len() == 1 || what == Making::Worked && args.len() == 3) && ty.is_none();
+            let number = what == Making::Chance
+                && args.len() == 2
+                && ty.as_ref().is_none_or(|t| *t == Type::Int);
+            if self.goes_on(0) || !(whole || number) {
+                return Err(match what {
+                    Making::Least => format!(
+                        "line {line}: `least_busy` gives one of a list of people, the one who has the least open now, and is a step of its own: `let {name} = least_busy(team)`; what is made of it is on the next line"
+                    ),
+                    Making::Worked => format!(
+                        "line {line}: `worked` gives how much each of a list of people has open and has done, and is a step of its own: `let {name} = worked(team)`; what is made of it is on the next line, `{name}.sort_by(p => p.open)`"
+                    ),
+                    Making::Present => format!(
+                        "line {line}: `present` gives those of a list of people who are not away, and is a step of its own: `let {name} = present(team)`; what is made of it is on the next line, `if {name}.len == 0 {{ ... }}`"
+                    ),
+                    Making::Turn => format!(
+                        "line {line}: `in_turn` gives one of a list, the one it gave longest ago, and is a step of its own: `let {name} = in_turn(team)`; what is made of it is on the next line"
+                    ),
+                    _ => format!(
+                        "line {line}: `random` draws one whole number between two, both included, or one of a list, and is a step of its own: `let {name} = random(1, 6)`, `let {name} = random(team)`; what is made of it is on the next line"
+                    ),
+                });
+            }
+            if matches!(what, Making::Least | Making::Worked) {
+                let its = crate::staff::WORKED.to_string();
+                self.asked.borrow_mut().insert(its);
+            }
+            if what == Making::Worked {
+                let its = crate::staff::AGENTS_TOO.to_string();
+                self.asked.borrow_mut().insert(its);
+            }
+            let what = match seed {
+                Some(seed) => {
+                    args.insert(0, seed);
+                    Making::Seeded
+                }
+                None => what,
+            };
+            return some(Step::Made(Made {
+                name,
+                what,
+                args,
+                keys: vec![],
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
+        // `let s = seal(text, key: BOX_KEY)`: made with a key.
+        let with_a_key = crate::ast::WITH_A_KEY.into_iter().find(|w| {
+            self.is_kw(w.word())
+                && matches!(self.peek_n(1), Tok::Sym("("))
+                && !self.has_fn(w.word())
+        });
+        if let Some(what) = with_a_key {
+            let word = what.word();
+            self.bump();
+            self.bump();
+            let named = |p: &Self| p.is_kw("key") && matches!(p.peek_n(1), Tok::Sym(":"));
+            let mut args = vec![];
+            while !self.is_sym(")") && !named(self) {
+                args.push(self.expr()?);
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+            let mut keys = vec![];
+            if named(self) {
+                self.bump();
+                self.bump();
+                match self.eat_sym("[") {
+                    false => keys.push(self.key_var()?),
+                    true => {
+                        while !self.eat_sym("]") {
+                            keys.push(self.key_var()?);
+                            if !self.eat_sym(",") {
+                                self.expect_sym("]")?;
+                                break;
+                            }
+                        }
+                    }
+                }
+                self.eat_sym(",");
+            }
+            let closed = self.eat_sym(")");
+            let (wants, form) = match what {
+                Making::Seal => (1, format!("let {name} = seal(text, key: BOX_KEY)")),
+                Making::Unseal => (1, format!("let {name} = unseal(sealed, key: BOX_KEY)")),
+                Making::Sign => (1, format!("let {name} = sign(text, key: BOX_KEY)")),
+                _ => (2, format!("let {name} = signed(text, mark, key: BOX_KEY)")),
+            };
+            if !closed
+                || args.len() != wants
+                || keys.is_empty()
+                || self.goes_on(0)
+                || ty.as_ref().is_some_and(|t| *t != what.ty())
+            {
+                return Err(format!(
+                    "line {line}: `{word}` is a step of its own, and names the variable of the machine that holds the key: `{form}`; what is made of it is on the next line"
+                ));
+            }
+            if let Some(k) = keys.iter().find(|k| !crate::ast::is_variable(&k.var)) {
+                return Err(format!(
+                    "line {line}: `key: {}`: a variable of the machine is written in capitals, digits and `_` (BOX_KEY). The key itself is never in a program",
+                    k.var
+                ));
+            }
+            if keys.len() > 1 && matches!(what, Making::Seal | Making::Sign) {
+                return Err(format!(
+                    "line {line}: `{word}` makes one, with one key: `{form}`. Several keys are for reading, while one is changed for another: `unseal(sealed, key: [NEW_KEY, OLD_KEY])`"
+                ));
+            }
+            return some(Step::Made(Made {
+                name,
+                what,
+                args,
+                keys,
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
+        // `let b = env("BUCKET", "claims")`: a setting of the machine.
+        if self.is_kw("env") && matches!(self.peek_n(1), Tok::Sym("(")) && !self.has_fn("env") {
+            self.bump();
+            self.bump();
+            let var = match self.peek() {
+                Tok::Str(v) => v.clone(),
+                _ => String::new(),
+            };
+            let mut args = vec![];
+            while !self.is_sym(")") {
+                args.push(self.expr()?);
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+            self.expect_sym(")")?;
+            if let Some(first) = args.first_mut() {
+                *first = Expr::Lit(Value::from(var.clone()));
+            }
+            if var.is_empty()
+                || args.len() > 2
+                || self.goes_on(0)
+                || ty.as_ref().is_some_and(|t| *t != Type::Text)
+            {
+                return Err(format!(
+                    "line {line}: `env` reads a variable of the machine, named in the program, as a Text, and is a step of its own: `let {name} = env(\"CLAIMS_BUCKET\")`, or `env(\"CLAIMS_BUCKET\", \"claims\")` with what stands for it where it is not set; what is made of it is on the next line"
+                ));
+            }
+            if !crate::ast::is_variable(&var) {
+                return Err(format!(
+                    "line {line}: `env(\"{var}\")`: a variable of the machine is written in capitals, digits and `_` (\"CLAIMS_BUCKET\")"
+                ));
+            }
+            let secret = [
+                "KEY",
+                "TOKEN",
+                "SECRET",
+                "PASSWORD",
+                "PASSWD",
+                "CREDENTIALS",
+            ];
+            if secret.iter().any(|w| var.ends_with(w)) {
+                return Err(format!(
+                    "line {line}: `env(\"{var}\")`: what a workflow reads stands on its record, where a key must not be. A key is named where it is used and read by nobody else: `key: {var}` in an `api`, an `agent` or a `tools` set, or in `seal(text, key: {var})` and `sign(text, key: {var})`"
+                ));
+            }
+            return some(Step::Made(Made {
+                name,
+                what: Making::Setting,
+                args,
+                keys: vec![],
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
+        let what = [
+            Making::Id,
+            Making::Moment,
+            Making::Length,
+            Making::Run,
+            Making::Version,
+            Making::This,
+        ]
+        .into_iter()
+        .find(|w| self.is_kw(w.word()) && !self.has_fn(w.word()));
+        if let Some(what) = what.filter(|w| {
+            ty.as_ref().is_none_or(|t| *t == w.ty())
+                && matches!(self.peek_n(1), Tok::Sym("("))
+                && matches!(self.peek_n(2), Tok::Sym(")"))
+                && !self.goes_on(3)
+        }) {
             for _ in 0..3 {
                 self.bump();
             }
-            return some(Step::Uuid(Uuid {
+            if what == Making::This {
+                let its = crate::marks::THIS.to_string();
+                self.asked.borrow_mut().insert(its);
+            }
+            return some(Step::Made(Made {
                 name,
+                what,
+                args: vec![],
+                keys: vec![],
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -8027,6 +15462,7 @@ impl<'s> Parser<'s> {
                 self.bump();
             }
             return some(Step::Keep(Keep {
+                was: false,
                 op: KeepOp::Count { queue, bind: name },
                 line,
                 num: next_num(n),
@@ -8047,6 +15483,7 @@ impl<'s> Parser<'s> {
             let key = self.expr()?;
             self.expect_sym(")")?;
             return some(Step::Keep(Keep {
+                was: false,
                 op: KeepOp::Look {
                     queue,
                     key,
@@ -8057,7 +15494,132 @@ impl<'s> Parser<'s> {
                 def: self.fingerprint(start),
             }));
         }
+        // `let a = account.status(user)`: how a run of that workflow stands.
+        if ty.is_none()
+            && matches!(self.peek(), Tok::Ident(_))
+            && matches!(self.peek_n(1), Tok::Sym("."))
+            && self.is_kw_at(2, "status")
+            && matches!(self.peek_n(3), Tok::Sym("("))
+            && !self.has_fn("status")
+        {
+            let workflow = self.ident()?;
+            self.bump();
+            self.bump();
+            let which = self.which_run(&format!("{workflow}.status"))?;
+            return some(Step::Keep(Keep {
+                was: false,
+                op: KeepOp::Stand {
+                    workflow,
+                    which,
+                    bind: name,
+                },
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
         Ok(None)
+    }
+
+    /// `recall users...`, `remember users(...)`, `forget users(...)`.
+    fn is_memory_step(&self) -> bool {
+        let verb = matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "recall" | "remember" | "forget"));
+        let kept = matches!(self.peek_n(1), Tok::Ident(_));
+        verb && kept
+            && match self.peek_n(2) {
+                Tok::Sym("(" | "->") => true,
+                Tok::Ident(w) => matches!(w.as_str(), "similar" | "top" | "where"),
+                _ => false,
+            }
+    }
+
+    /// `(Order { id: "o-1" })`: what a signal carries, which is one value and
+    /// not inputs by name.
+    fn one_value(&mut self, what: &str) -> PResult<Expr> {
+        self.expect_sym("(")?;
+        if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_n(1), Tok::Sym(":")) {
+            let (line, field) = (self.line(), self.ident()?);
+            return Err(format!(
+                "line {line}: a signal carries one value, of the type it is declared with, and not inputs by name: `{what}(Order {{ {field}: ... }})`, where `Order` is that type"
+            ));
+        }
+        let value = self.expr()?;
+        self.expect_sym(")")?;
+        Ok(value)
+    }
+
+    /// `(user)`: which run of a workflow is meant, by its id, or by what the
+    /// workflow is `one per` of.
+    fn which_run(&mut self, what: &str) -> PResult<Expr> {
+        let line = self.line();
+        self.expect_sym("(")?;
+        if self.is_sym(")") {
+            return Err(format!(
+                "line {line}: `{what}(...)` says which run: the id `spawn` gave, or, for a workflow that is `one per` something, that"
+            ));
+        }
+        let which = self.expr()?;
+        self.eat_sym(",");
+        self.expect_sym(")")?;
+        Ok(which)
+    }
+
+    /// `cancel account(user) "why" -> stopped`, `tell account(user) "..." ->
+    /// heard`: what a run says to another.
+    #[inline(never)]
+    fn step_reach(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        let verb = self.ident()?;
+        let every = !matches!(self.peek_n(1), Tok::Sym("(")) && self.eat_kw("every");
+        let workflow = self.ident()?;
+        let which = match every {
+            true => Expr::Lit(Value::Null),
+            false => self.which_run(&format!("{verb} {workflow}"))?,
+        };
+        // What is said is on the same line: the next one may begin with a text.
+        let said = matches!(self.peek(), Tok::Str(_)) || {
+            let here = self.toks[self.pos - 1].line;
+            self.line() == here && matches!(self.peek(), Tok::Ident(_))
+        };
+        let words = if said { Some(self.expr()?) } else { None };
+        let bind = if self.eat_sym("->") {
+            Some(self.ident()?)
+        } else {
+            None
+        };
+        let op = if every {
+            KeepOp::StopEvery {
+                workflow,
+                reason: words,
+                bind,
+            }
+        } else if verb == "cancel" {
+            KeepOp::Stop {
+                workflow,
+                which,
+                reason: words,
+                bind,
+            }
+        } else {
+            let Some(text) = words else {
+                return Err(format!(
+                    "line {line}: `tell {workflow}(...)` says something to the agents at work in that run: `tell {workflow}(...) \"Look in France only\"`"
+                ));
+            };
+            KeepOp::Tell {
+                workflow,
+                which,
+                text,
+                bind,
+            }
+        };
+        Ok(Step::Keep(Keep {
+            was: false,
+            op,
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
     }
 
     /// A branch of `step`, out of line: each arm inlined there made the
@@ -8069,45 +15631,257 @@ impl<'s> Parser<'s> {
         self.bump();
         self.bump();
         let signal = self.ident()?;
+        let mut more = vec![];
+        while self.is_kw("and") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            self.bump();
+            more.push(self.ident()?);
+        }
+        if let (true, Tok::Ident(other)) = (self.is_kw("or"), self.peek_n(1).clone()) {
+            return self.stop(&format!(
+                "the first of several signals is a `race`: `race {{ wait for signal {signal} -> a ... }} or {{ wait for signal {other} -> b ... }}`; each of them as it comes, a `listen`: `listen timeout 3d {{ on {signal} -> a {{ ... }} on {other} -> b {{ ... }} }}`"
+            ));
+        }
         let (cond, cond_src) = if self.eat_kw("where") {
             let (e, src) = self.expr_src()?;
             (Some(e), src)
         } else {
             (None, String::new())
         };
-        let timeout = if self.eat_kw("timeout") {
-            match self.bump() {
-                Tok::Dur(d) => d,
-                _ => {
-                    return Err(format!(
-                        "line {line}: `timeout` takes a duration: `timeout 3d`"
-                    ))
-                }
-            }
-        } else {
+        let fresh = self.is_kw("from") && matches!(self.peek_n(1), Tok::Ident(k) if k == "now");
+        if fresh {
+            self.bump();
+            self.bump();
+        }
+        let Some((long, timeout, open)) = self.waits_at_most(line)? else {
             return Err(format!(
                 "line {line}: a wait for a signal has an end, so that the run is never left waiting for ever: `wait for signal {signal} timeout 3d -> reply`"
             ));
         };
-        if !crate::expr::duration_ms(&timeout)
-            .is_some_and(|ms| (1_000..=90 * 86_400_000).contains(&ms))
-        {
-            return Err(format!(
-                "line {line}: `timeout` takes from 1s to 90 days (30s, 5m, 1h, 3d)"
-            ));
-        }
         self.expect_sym("->")?;
         let out_name = self.ident()?;
+        let mut and = vec![];
+        for other in more {
+            if !self.eat_sym(",") {
+                return self.stop(&format!(
+                    "each signal it waits for has a name, in the order they are named: `wait for signal {signal} and {other} ... -> a, b`"
+                ));
+            }
+            and.push((other, self.ident()?));
+        }
         Ok(Step::WaitSignal(WaitSignal {
             signal,
             cond,
             cond_src,
             timeout,
+            long,
+            open,
+            fresh,
             out_name,
+            and,
             line,
             num: next_num(n),
             def: self.fingerprint(start),
         }))
+    }
+
+    /// `timeout 3d` of a wait: how long, and as written. In a way of a
+    /// `race` it may be left out, and the others end it (`true`), or in a
+    /// branch with a name, which another may stop; nowhere else (none).
+    fn waits_at_most(&mut self, line: usize) -> PResult<Option<(Lasts, String, bool)>> {
+        if !self.eat_kw("timeout") {
+            let open = self.racing > 0;
+            return Ok(open.then(|| (Lasts::Fixed, crate::inbox::NO_END.to_string(), true)));
+        }
+        let from = self.toks[self.pos].start;
+        let takes = "from 1s to 10 years (30s, 5m, 1h, 3d)";
+        let long = self.lasts("timeout", line, 1_000..=PARKED_MS, takes)?;
+        let said = self.src[from..self.toks[self.pos - 1].end].to_string();
+        Ok(Some((long, said, false)))
+    }
+
+    /// Takes `fixes.status(id)`, `fixes.figures()` and `loans(id)` out of a
+    /// condition, and puts a name in the place of each. `each`: the names a
+    /// lambda gives.
+    fn queue_reads(
+        &self,
+        e: &mut Expr,
+        each: &[String],
+        out: &mut Vec<QueueRead>,
+    ) -> Result<(), String> {
+        let of = match &*e {
+            Expr::Call(o, how, args) => match (&**o, how.as_str(), args.as_slice()) {
+                (Expr::Var(q), "status", [Arg::Expr(key)]) if self.is_queue(q) => {
+                    Some((q.clone(), Some(key.clone())))
+                }
+                (Expr::Var(q), "figures", []) if self.is_queue(q) => Some((q.clone(), None)),
+                _ => None,
+            },
+            Expr::Rule(m, args) => match args.as_slice() {
+                [key] if self.is_memory(m) => Some((m.clone(), Some(key.clone()))),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((queue, key)) = of {
+            let mut read = vec![];
+            if let Some(k) = &key {
+                crate::expr::reads(k, &mut vec![], &mut read);
+            }
+            let one = read.iter().find(|n| each.contains(n));
+            if let Some(x) = one.filter(|_| self.is_memory(&queue)) {
+                return Err(format!(
+                    "`{queue}(...)` is read once each time this is asked, so its key cannot be `{x}`, one of a list: wait for each, `for {x} in ... parallel 10 {{ wait until {queue}({x}) != none timeout 3d }}`"
+                ));
+            }
+            if let Some(x) = one {
+                return Err(format!(
+                    "`{queue}.status(...)` is read once each time this is asked, so its key cannot be `{x}`, one of a list: wait for each, `for {x} in ... parallel 10 {{ wait until {queue}.status({x}).state == \"done\" timeout 3d }}`, or for all of the queue, `{queue}.figures().open == 0`"
+                ));
+            }
+            let same =
+                |l: &&QueueRead| l.queue == queue && format!("{:?}", l.key) == format!("{key:?}");
+            let bind = match out.iter().find(same) {
+                Some(l) => l.bind.clone(),
+                None => {
+                    let bind = format!("{queue}\u{b7}{}", out.len());
+                    out.push(QueueRead {
+                        queue,
+                        key,
+                        bind: bind.clone(),
+                    });
+                    bind
+                }
+            };
+            *e = Expr::Var(bind);
+            return Ok(());
+        }
+        for (inner, named) in e.inner_mut() {
+            let each: Vec<String> = each.iter().cloned().chain(named).collect();
+            self.queue_reads(inner, &each, out)?;
+        }
+        Ok(())
+    }
+
+    /// What follows `when` or `on change`, in a workflow.
+    #[inline(never)]
+    fn when_listen(&mut self, holds: bool, line: usize) -> PResult<WhenListen> {
+        let word = if holds { "when" } else { "on change" };
+        let (mut on, src) = self.expr_src()?;
+        let mut looks = vec![];
+        self.queue_reads(&mut on, &[], &mut looks)
+            .map_err(|m| format!("line {line}: `{word} {src}`: {m}"))?;
+        if !self.is_kw("as") {
+            return self.stop(&format!(
+                "`{word} {src}` says as whom the run is begun: `{word} {src} as owner`"
+            ));
+        }
+        self.bump();
+        Ok(WhenListen {
+            holds,
+            on,
+            src,
+            looks,
+            role: self.ident()?,
+            line,
+        })
+    }
+
+    /// `connect shop with token`: from here on, to the end of the block, the
+    /// calls of `shop` carry this secret. Held as a value of the block, under
+    /// a name that no program can write.
+    #[inline(never)]
+    fn step_connect_with(&mut self, line: usize) -> PResult<Step> {
+        self.bump();
+        let set = self.ident()?;
+        self.bump();
+        let (with, _) = self.expr_src()?;
+        let name = crate::accounts::key(&set);
+        Ok(Step::Let(name, with, line, Some(Type::Secret)))
+    }
+
+    /// `connect calendar for user "To put the meeting in your calendar."
+    /// timeout 2d -> connected`: until that person is signed in there.
+    #[inline(never)]
+    fn step_connect(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        let set = self.ident()?;
+        self.bump();
+        let (who, src) = self.expr_src()?;
+        let said = format!("connect {set} for {src}");
+        let why = match matches!(self.peek(), Tok::Str(_)) {
+            true => {
+                let raw = self.raw_string()?;
+                Some(self.parts(&raw, line)?)
+            }
+            false => None,
+        };
+        let Some((long, timeout, open)) = self.waits_at_most(line)? else {
+            return Err(format!(
+                "line {line}: a person signs in when they get to it, or never: `{said}` says how long the run waits for them, `{said} \"What it is for.\" timeout 2d -> connected`"
+            ));
+        };
+        let out_name = match self.eat_sym("->") {
+            true => Some(self.ident()?),
+            false => None,
+        };
+        let bind = format!("{set}\u{b7}0");
+        Ok(Step::WaitHeld(Box::new(WaitHeld {
+            cond: Expr::Var(bind.clone()),
+            cond_src: said,
+            connect: Some(Connect {
+                set: set.clone(),
+                why,
+            }),
+            looks: vec![QueueRead {
+                queue: set,
+                key: Some(who),
+                bind,
+            }],
+            timeout,
+            long,
+            open,
+            out_name,
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        })))
+    }
+
+    /// `wait until desk.free > 0 timeout 3d -> held`, its condition read.
+    #[inline(never)]
+    fn step_wait_held(
+        &mut self,
+        n: &mut usize,
+        line: usize,
+        start: usize,
+        (mut cond, cond_src): (Expr, String),
+    ) -> PResult<Step> {
+        let mut looks = vec![];
+        self.queue_reads(&mut cond, &[], &mut looks)
+            .map_err(|m| format!("line {line}: `wait until {cond_src}`: {m}"))?;
+        let Some((long, timeout, open)) = self.waits_at_most(line)? else {
+            return Err(format!(
+                "line {line}: a wait until something holds has an end, so that the run is never left waiting for ever: `wait until {cond_src} timeout 3d -> held`"
+            ));
+        };
+        let out_name = match self.eat_sym("->") {
+            true => Some(self.ident()?),
+            false => None,
+        };
+        Ok(Step::WaitHeld(Box::new(WaitHeld {
+            cond,
+            cond_src,
+            connect: None,
+            looks,
+            timeout,
+            long,
+            open,
+            out_name,
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        })))
     }
 
     /// A branch of `step`, out of line: each arm inlined there made the
@@ -8127,6 +15901,11 @@ impl<'s> Parser<'s> {
             args,
             out_name,
             out_type,
+            on_fail: None,
+            within: None,
+            quiet: None,
+            shared: None,
+            metadata: None,
             line,
             num: next_num(n),
             def: self.fingerprint(start),
@@ -8182,11 +15961,9 @@ impl<'s> Parser<'s> {
             ));
         };
         for (what, d) in [("every", &every), ("for", &within)] {
-            if !crate::expr::duration_ms(d)
-                .is_some_and(|ms| (1_000..=90 * 86_400_000).contains(&ms))
-            {
+            if !crate::expr::duration_ms(d).is_some_and(|ms| (1_000..=PARKED_MS).contains(&ms)) {
                 return Err(format!(
-                    "line {line}: `{what}` takes from 1s to 90 days (30m, 6h, 2d)"
+                    "line {line}: `{what}` takes from 1s to 10 years (30m, 6h, 2d)"
                 ));
             }
         }
@@ -8238,13 +16015,63 @@ impl<'s> Parser<'s> {
             }
             most = Some(n);
         }
+        let mut guards = vec![];
+        if self.is_kw("guards") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            self.bump();
+            loop {
+                guards.push(self.ident()?);
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+        }
         f.locks.push(LockDecl {
             name,
             params,
             most,
+            guards,
+            public: false,
+            of: None,
             line,
         });
         Ok(())
+    }
+
+    /// `together { close jobs j done  add bills b  emit billed(b) }`.
+    #[inline(never)]
+    fn step_together(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        let num = next_num(n);
+        let steps = self.block(n)?;
+        if steps.is_empty() {
+            return Err(format!("line {line}: `together {{ }}` has no step"));
+        }
+        if let Some(Step::Emit(e)) =
+            (steps.iter()).find(|s| matches!(s, Step::Emit(e) if e.sent.is_some()))
+        {
+            return Err(format!(
+                "line {}: a signal of a `together` is said once all of it is kept, and nothing of it fails after that: `emit {}(...) sent within ...` stands after the block",
+                e.line, e.signal
+            ));
+        }
+        let beside = self.pos > 0 && self.toks[self.pos - 1].line == self.line();
+        if beside && self.is_kw("on") && self.is_kw_at(1, "fail") {
+            return self.err("what is done when a `together` fails is said of a `try` around it: `try { together { ... } } on fail { retry 2 backoff 5s }`");
+        }
+        Ok(Step::Hold(Hold {
+            bind: None,
+            whole: true,
+            on: vec![],
+            within: None,
+            who: None,
+            steps,
+            els: None,
+            line,
+            else_line: 0,
+            num,
+            def: self.fingerprint(start),
+        }))
     }
 
     /// Whether a `hold` begins here, and not a value named `hold` with the next
@@ -8256,19 +16083,65 @@ impl<'s> Parser<'s> {
                 && h.line == l.line)
     }
 
-    /// `hold account(id), prices shared within 10m { ... } else { ... }`.
+    /// `undo { call cancel(id: booking.id) }`.
     #[inline(never)]
-    fn step_hold(&mut self, bind: Option<String>, n: &mut usize, line: usize) -> PResult<Step> {
-        // `name = hold`: the name is part of what the step is.
-        let start = self.pos - if bind.is_some() { 2 } else { 0 };
+    fn step_undo(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
         self.bump();
         let num = next_num(n);
+        // Alone, it is of the step above it (`puts_back`).
+        let steps = match self.is_sym("{") {
+            true => self.block(n)?,
+            false => vec![],
+        };
+        let alone = self.pos == start + 1;
+        let mut words = std::collections::BTreeSet::new();
+        for t in &self.toks[start..self.pos] {
+            match &t.tok {
+                Tok::Ident(w) => {
+                    words.insert(w.clone());
+                }
+                // What is read between the braces of a text.
+                Tok::Str(s) if s.contains('{') => words.extend(
+                    s.split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .filter(|w| !w.is_empty())
+                        .map(String::from),
+                ),
+                _ => {}
+            }
+        }
+        Ok(Step::Undo(Undo {
+            steps,
+            back: if alone { vec![num] } else { vec![] },
+            words: words.into_iter().collect(),
+            line,
+            num,
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// What a `hold` asks for, and how long it waits: `account(id) shared,
+    /// till within 10m`, `desk(one of team) -> who`.
+    #[inline(never)]
+    #[allow(clippy::type_complexity)]
+    fn locks_asked(
+        &mut self,
+        line: usize,
+    ) -> PResult<(Vec<HoldOn>, Option<Within>, Option<String>)> {
         let mut on = vec![];
         loop {
             let lock = self.ident()?;
-            let mut args = vec![];
+            let (mut args, mut one) = (vec![], None);
             if self.eat_sym("(") {
                 while !self.is_sym(")") {
+                    // `desk(one of team)`: whichever has the least to do.
+                    if self.is_kw("one") && matches!(self.peek_n(1), Tok::Ident(w) if w == "of") {
+                        if one.replace(args.len()).is_some() {
+                            return Err(format!("line {line}: `{lock}` is held for one of one list: `one of` stands once"));
+                        }
+                        self.bump();
+                        self.bump();
+                    }
                     args.push(self.expr()?);
                     if !self.eat_sym(",") {
                         break;
@@ -8277,23 +16150,68 @@ impl<'s> Parser<'s> {
                 self.expect_sym(")")?;
             }
             let shared = self.eat_kw("shared");
-            on.push(HoldOn { lock, args, shared });
+            on.push(HoldOn {
+                lock,
+                args,
+                one,
+                shared,
+            });
             if !self.eat_sym(",") {
                 break;
             }
         }
         let within = if self.eat_kw("within") {
-            match self.bump() {
-                Tok::Dur(d) => Some(d),
-                _ => {
-                    return Err(format!(
-                        "line {line}: `within` says how long to wait for the lock: `within 30s`, `within 10m`, or `within 0s` to go on at once"
-                    ))
-                }
+            if self.is_sym("{") {
+                return Err(format!(
+                    "line {line}: `within` says how long to wait for the lock: `within 30s`, `within n * 1s`, or `within 0s` to go on at once"
+                ));
             }
+            let from = self.toks[self.pos].start;
+            let how = self.lasts("within", line, 0..=PARKED_MS, "up to 10 years, how long to wait for the lock (`within 30s`, `within n * 1s`, or `within 0s` to go on at once)")?;
+            let end = self.toks[self.pos - 1].end;
+            Some(Within {
+                time: self.src[from..end].to_string(),
+                how,
+            })
         } else {
             None
         };
+        let any = on.iter().any(|o| o.one.is_some());
+        if any && on.len() > 1 {
+            return Err(format!(
+                "line {line}: `hold {}` with a `one of`: it asks for one lock. Another is held around it, or inside it: `hold {} {{ hold {}(one of ...) -> who {{ ... }} }}`",
+                on.iter().map(|o| o.lock.as_str()).collect::<Vec<_>>().join(", "),
+                on.iter().find(|o| o.one.is_none()).map_or("other", |o| o.lock.as_str()),
+                on.iter().find(|o| o.one.is_some()).map_or("desk", |o| o.lock.as_str()),
+            ));
+        }
+        let who = match self.eat_sym("->") {
+            true => Some(self.ident()?),
+            false => None,
+        };
+        match (any, &who) {
+            (true, None) => {
+                return self.stop("which of them it was is said by name: `hold desk(one of team) -> who { ... }`")
+            }
+            (false, Some(who)) => {
+                return Err(format!(
+                    "line {line}: `-> {who}` names which one of several was had: `hold desk(one of team) -> {who} {{ ... }}`. What the steps of a `hold` hand out is named before it: `{who} = hold {} {{ ... yield x }}`",
+                    on[0].lock
+                ))
+            }
+            _ => {}
+        }
+        Ok((on, within, who))
+    }
+
+    /// `hold account(id), prices shared within 10m { ... } else { ... }`.
+    #[inline(never)]
+    fn step_hold(&mut self, bind: Option<String>, n: &mut usize, line: usize) -> PResult<Step> {
+        // `name = hold`: the name is part of what the step is.
+        let start = self.pos - if bind.is_some() { 2 } else { 0 };
+        self.bump();
+        let num = next_num(n);
+        let (on, within, who) = self.locks_asked(line)?;
         if !self.is_sym("{") {
             return self.expected("expected `{` and the steps played while the lock is held (`hold account(id) { ... }`, `hold prices shared { ... }`, `hold deploy within 10m { ... }`)");
         }
@@ -8306,8 +16224,10 @@ impl<'s> Parser<'s> {
         };
         Ok(Step::Hold(Hold {
             bind,
+            whole: false,
             on,
             within,
+            who,
             steps,
             els,
             line,
@@ -8342,6 +16262,7 @@ impl<'s> Parser<'s> {
         }
         let because = self.expr()?;
         Ok(Step::Keep(Keep {
+            was: false,
             op: KeepOp::Propose {
                 name: format!("propose_{rule}"),
                 rule,
@@ -8368,13 +16289,10 @@ impl<'s> Parser<'s> {
         } else {
             (None, first)
         };
-        let add = self.eat_sym("+=");
-        if !add {
-            self.expect_sym("=")?;
-        }
-        let value = self.expr()?;
+        let (add, value) = self.new_value()?;
         let anyway = self.eat_kw("anyway");
         Ok(Step::Keep(Keep {
+            was: false,
             op: KeepOp::Note {
                 set,
                 name,
@@ -8386,6 +16304,95 @@ impl<'s> Parser<'s> {
             num: next_num(n),
             def: self.fingerprint(start),
         }))
+    }
+
+    /// Whether the step moves work that people have: `release fine`, `pass
+    /// fixes f to "ben"`, all of it on one line.
+    fn moving(&self) -> Option<Moving> {
+        let Tok::Ident(word) = self.peek() else {
+            return None;
+        };
+        let (_, how) = Moving::ALL.into_iter().find(|(w, _)| w == word)?;
+        let named = matches!(self.peek_n(1), Tok::Ident(_));
+        let here = self.toks.get(self.pos + 1).map(|t| t.line);
+        (named && here == Some(self.line())).then_some(how)
+    }
+
+    /// `release fine "the case has changed" -> moved`, `pass fine to "ben"
+    /// fresh`, `restart fixes f`.
+    #[inline(never)]
+    fn step_move(&mut self, n: &mut usize, line: usize, how: Moving) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        let word = how.word();
+        let name = self.ident()?;
+        let of = match self.is_queue(&name) {
+            true => Moved::Item {
+                queue: name.clone(),
+                item: self.expr()?,
+            },
+            false => Moved::Ask(name.clone()),
+        };
+        let what = match &of {
+            Moved::Item { .. } => format!("{word} {name} item"),
+            Moved::Ask(_) => format!("{word} {name}"),
+        };
+        let to = match (how, self.eat_kw("to")) {
+            (Moving::Pass, true) => Some(self.move_to()?),
+            (Moving::Pass, false) => {
+                return self.err(&format!(
+                    "`{word}` says to whom: `{what} to \"ben\"`, or `{what} to manager` for a role"
+                ))
+            }
+            (_, true) => {
+                return self.stop(&format!(
+                "`{word}` goes to nobody in particular: `pass {} to ...` names whoever is to do it",
+                &what[word.len() + 1..]
+            ))
+            }
+            _ => None,
+        };
+        if how == Moving::Restart && self.is_kw("fresh") {
+            return self.stop(&format!(
+                "what is begun again is always `fresh`: `{what} \"why\"`"
+            ));
+        }
+        let fresh = self.eat_kw("fresh");
+        let reason = match self.peek() {
+            Tok::Str(_) => Some(self.expr()?),
+            _ => None,
+        };
+        let bind = match self.eat_sym("->") {
+            true => Some(self.ident()?),
+            false => None,
+        };
+        Ok(Step::Keep(Keep {
+            was: false,
+            op: KeepOp::Move(Box::new(Moves {
+                how,
+                of,
+                to,
+                fresh,
+                reason,
+                bind,
+                aims: vec![],
+            })),
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// Whom work is passed on to: a person, or a role and perhaps who of it.
+    fn move_to(&mut self) -> PResult<MoveTo> {
+        if let (Tok::Ident(w), Tok::Sym("(")) = (self.peek().clone(), self.peek_n(1)) {
+            if crate::math::function(&w).is_none() {
+                self.bump();
+                let people = self.asked_of(&w)?;
+                return Ok(MoveTo::Role(w, people));
+            }
+        }
+        Ok(MoveTo::One(self.expr()?))
     }
 
     /// A branch of `step`, out of line: each arm inlined there made the
@@ -8406,7 +16413,11 @@ impl<'s> Parser<'s> {
                     "line {line}: `mark {queue} ...` says what changes: `priority high`, `due in 2d`, `assign \"ana\"`, `stage \"waiting for approval\"`, `next \"...\"`, `evidence ...` or `comment \"...\"`"
                 ));
             }
-            KeepOp::Mark { queue, item, work }
+            KeepOp::Mark {
+                queue,
+                item,
+                work: Box::new(work),
+            }
         } else {
             if !matches!(self.peek(), Tok::Str(_)) {
                 return Err(format!(
@@ -8420,6 +16431,7 @@ impl<'s> Parser<'s> {
             }
         };
         Ok(Step::Keep(Keep {
+            was: false,
             op,
             line,
             num: next_num(n),
@@ -8458,7 +16470,7 @@ impl<'s> Parser<'s> {
                 )),
             }
         };
-        let (mut accept, mut finish, mut notify) = (None, None, None);
+        let (mut accept, mut finish, mut late) = (None, None, None);
         loop {
             if self.is_kw("within") && accept.is_none() {
                 self.bump();
@@ -8470,36 +16482,29 @@ impl<'s> Parser<'s> {
                 self.bump();
                 self.bump();
                 finish = Some(dur(self, "done within")?);
-            } else if self.is_kw("else") && notify.is_none() {
-                self.bump();
-                if !self.eat_kw("notify") {
-                    return Err(format!(
-                        "line {line}: when a time passes, someone is told: `else notify owner \"pricing has not taken it\"`"
-                    ));
-                }
-                let role = self.ident()?;
-                let msg = self.expr()?;
-                notify = Some((role, msg));
+            } else if self.is_kw("else") && late.is_none() {
+                late = Some(self.late(line)?);
             } else {
                 break;
             }
         }
-        if accept.is_none() && finish.is_none() && notify.is_some() {
+        if accept.is_none() && finish.is_none() && late.is_some() {
             return Err(format!(
-                "line {line}: `else notify` is for a time that passes: say it, `within 1d` (to take it) or `done within 3d`"
+                "line {line}: `else ...` is for a time that passes: say it, `within 1d` (to take it) or `done within 3d`"
             ));
         }
         let (reason, work) = self.work(line, true)?;
         Ok(Step::Keep(Keep {
+            was: false,
             op: KeepOp::Hand {
                 from,
                 queue,
                 item,
                 accept,
                 finish,
-                notify,
+                late,
                 reason,
-                work,
+                work: Box::new(work),
             },
             line,
             num: next_num(n),
@@ -8511,32 +16516,110 @@ impl<'s> Parser<'s> {
     /// one frame of `step` large enough to overflow a small stack in a debug build.
     #[inline(never)]
     fn step_add(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let step = self.step_added(n, line)?;
+        if let Step::Keep(Keep { op, .. }) = &step {
+            let said = match op {
+                KeepOp::Put { reason, .. } | KeepOp::Close { reason, .. } => reason.is_some(),
+                _ => true,
+            };
+            self.why_is_a_text(said)?;
+        }
+        Ok(step)
+    }
+
+    /// `return race { ... }`: what a block of steps gives has a name first,
+    /// and what a step gives.
+    fn a_name_first(&self, gives: &str, given: &str) -> PResult<()> {
+        let beside = self.pos > 0 && self.line() == self.toks[self.pos - 1].line;
+        match (self.peek(), self.peek_n(1)) {
+            (Tok::Ident(w), Tok::Sym("{") | Tok::Ident(_)) if beside && w == "try" => {
+                self.stop(&format!("what a `try` gives has a name first, and the name is {given}: `done = try {{ ... }} on fail {{ ... }}`, then `{gives} done`"))
+            }
+            (Tok::Ident(w), Tok::Ident(_)) if beside && w == "for" => {
+                self.stop(&format!("what a loop gives has a name first, and the name is {given}: `done = for x in xs {{ ... yield x }}`, then `{gives} done`"))
+            }
+            (Tok::Ident(w), Tok::Ident(_)) if beside && matches!(w.as_str(), "ask" | "task" | "call" | "run") => {
+                let how = match w.as_str() {
+                    "ask" => "ask owner -> said: Text { label: \"...\" }",
+                    "task" => "task write -> said: Text { ... }",
+                    "call" => "call look(id: 1) -> said: Text",
+                    _ => "run part(id: 1) -> said",
+                };
+                self.stop(&format!(
+                    "`{w}` is a step of its own, and what it gives has a name: `{how}`, then `{gives} said`"
+                ))
+            }
+            (Tok::Ident(w), Tok::Sym("{")) if matches!(w.as_str(), "race" | "parallel" | "repeat" | "listen" | "stages") => {
+                self.stop(&format!(
+                    "what a `{w}` gives has a name first, and the name is {given}: `done = {w} {{ ... }}`, then `{gives} done`"
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// `close fixes f done how`: a word left on the line of a step that
+    /// takes a reason, where none was read.
+    fn why_is_a_text(&self, said: bool) -> PResult<()> {
+        let here = self.pos.checked_sub(1).map(|i| self.toks[i].line);
+        match self.peek() {
+            Tok::Ident(w)
+                if !said
+                    && here == Some(self.line())
+                    && !habits::STEPS.contains(&w.as_str())
+                    && !matches!(self.peek_n(1), Tok::Sym("="))
+                    && !habits::KEPT.contains(&w.as_str()) =>
+            {
+                if matches!(self.peek_n(1), Tok::Sym("(")) {
+                    let takes = match w.as_str() {
+                        "expires" | "due" => "a time that is worked out has a name first",
+                        _ => "what is worked out has a name first",
+                    };
+                    return self.stop(&format!(
+                        "{takes}: `let when = ...` on the line above, and `{w} when` here"
+                    ));
+                }
+                self.stop(&format!(
+                    "the reason is a text, in quotes: `\"{{{w}}}\"` for the one that `{w}` holds"
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    #[inline(never)]
+    fn step_added(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
         let start = self.pos;
         let Tok::Ident(verb) = self.bump() else {
             unreachable!()
         };
         let queue = self.ident()?;
         let item = self.expr()?;
+        let mut replacing = verb != "close" && self.eat_kw("replacing");
         let op = match verb.as_str() {
             "add" => {
                 let (reason, work) = self.work(line, true)?;
+                replacing |= self.eat_kw("replacing");
                 KeepOp::Put {
                     queue,
                     item,
                     until: None,
                     reason,
-                    work,
+                    work: Box::new(work),
+                    replacing,
                 }
             }
             "defer" => {
                 let until = self.until(line)?;
                 let (reason, work) = self.work(line, true)?;
+                replacing |= self.eat_kw("replacing");
                 KeepOp::Put {
                     queue,
                     item,
                     until: Some(until),
                     reason,
-                    work,
+                    work: Box::new(work),
+                    replacing,
                 }
             }
             _ => {
@@ -8555,21 +16638,79 @@ impl<'s> Parser<'s> {
                         "line {line}: an item closed `blocked` says why, for whoever looks at it: `close {queue} item blocked \"the store never connected\"`"
                     ));
                 }
+                let anyway = self.eat_kw("anyway");
                 KeepOp::Close {
                     queue,
                     item,
                     done,
                     reason,
-                    work,
+                    work: Box::new(work),
+                    anyway,
                 }
             }
         };
         Ok(Step::Keep(Keep {
+            was: false,
             op,
             line,
             num: next_num(n),
             def: self.fingerprint(start),
         }))
+    }
+
+    /// `parallel { a  b  c }`: each step begins at once. `parallel { ... } and
+    /// { ... }`: so does each block, whose own steps follow one another.
+    #[inline(never)]
+    fn step_parallel(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        if self.is_sym("{") && matches!(self.peek_n(1), Tok::Sym("{")) {
+            self.bump();
+            return self.stop("steps that follow one another beside others are a block of their own: `parallel { a  b } and { c }`; `parallel { a  c }` begins each step at once");
+        }
+        let (mut list, headed) = self.branches(n, line)?;
+        if headed && list.len() < 2 {
+            return Err(format!(
+                "line {line}: this `parallel` has one branch, and nothing goes on beside it: `parallel {} {{ ... }} and {{ ... }}`",
+                list[0].head(&list)
+            ));
+        }
+        if headed {
+            let whole = self.branched(list, line, start);
+            if let (Step::Branches(b), 0) = (&whole, self.racing) {
+                branches::end_some_day(b)?;
+            }
+            return Ok(whole);
+        }
+        if list.len() > 1 {
+            let list = list.into_iter().map(|b| Step::Seq(b.steps)).collect();
+            return Ok(self.side_by_side(list, line, start));
+        }
+        let first = std::mem::take(&mut list[0].steps);
+        if self.is_kw("or") && matches!(self.peek_n(1), Tok::Sym("{")) {
+            return Err(format!(
+                "line {}: the branches of a `parallel` are joined by `and`, for all of them are waited for: `parallel {{ ... }} and {{ ... }}`; `race {{ ... }} or {{ ... }}` goes on with the first to end",
+                self.line()
+            ));
+        }
+        for s in &first {
+            let word = match s {
+                Step::Let(..) => "let",
+                Step::Ensure(..) => "ensure",
+                Step::Fail(..) => "fail",
+                Step::Return(..) => "return",
+                Step::Yield(..) => "yield",
+                Step::Break(_) => "break",
+                Step::Continue(_) => "continue",
+                _ => continue,
+            };
+            return Err(format!(
+                "line {}: each step of a `parallel` block begins at once, so {} `{word}` there follows nothing: steps that follow one another are a branch, `parallel {{ ... }} and {{ ... }}`",
+                s.line(),
+                if word == "ensure" { "an" } else { "a" }
+            ));
+        }
+        Ok(self.side_by_side(first, line, start))
     }
 
     /// A branch of `step`, out of line: each arm inlined there made the
@@ -8580,7 +16721,15 @@ impl<'s> Parser<'s> {
         // begins now and what is written up to its `await` goes on beside
         // it. It is a `parallel` of the two, so nothing new can be lost:
         // a start with no await does not compile.
+        let start = self.pos;
         self.bump();
+        if let (Tok::Ident(run), Tok::Ident(wf)) = (self.peek(), self.peek_n(1)) {
+            if run == "run" {
+                return self.stop(&format!(
+                    "`start` begins a workflow by its name: `start {wf}(...) -> job`, and `await job -> name` takes what it gives"
+                ));
+            }
+        }
         let target = self.ident()?;
         let (args, names) = self.given(&target)?;
         self.expect_sym("->")?;
@@ -8590,27 +16739,32 @@ impl<'s> Parser<'s> {
         loop {
             if self.is_sym("}") || matches!(self.peek(), Tok::Eof) {
                 return Err(format!(
-                    "line {line}: `start {target}(...) -> {job}` is never awaited: write `await {job} -> name` in the same block, so that nothing started is left behind"
+                    "line {line}: `start {target}(...) -> {job}` is not awaited: write `await {job} -> name` in the same block, so that nothing started is left behind"
                 ));
             }
             if self.is_kw("await") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 let at = self.line();
+                self.awaited_first(&job);
                 self.bump();
                 let name = self.ident()?;
                 if name != job {
                     return Err(format!(
-                        "line {at}: `await {name}`: `{job}` was started after it and is still open; what is started last is awaited first"
+                        "line {at}: `await {name}`: `{job}` was started after it and is still open: awaits that follow each other are in any order, and before anything else is done, what is started last is awaited first"
                     ));
                 }
                 break;
             }
             let step = self.step(n)?;
-            if matches!(step, Step::Return(..) | Step::Yield(..)) {
+            if matches!(step, Step::Return(..) | Step::Yield(..))
+                || matches!(&step, Step::Run(r) if r.again)
+            {
                 return Err(format!(
                     "line {line}: `start {target}(...) -> {job}` is never awaited before the block hands something out: write `await {job} -> name` first"
                 ));
             }
             between.push(step);
+            puts_back(&mut between)?;
+            between.append(&mut self.queued);
         }
         self.expect_sym("->")?;
         let out_name = self.ident()?;
@@ -8623,8 +16777,94 @@ impl<'s> Parser<'s> {
             line,
             num,
             background: false,
+            again: false,
+            deeper: false,
+            whom: self.whom(),
+            metadata: None,
         });
-        Ok(Step::Parallel(vec![run, Step::Seq(between)], line))
+        Ok(self.side_by_side(vec![run, Step::Seq(between)], line, start))
+    }
+
+    /// `await first -> a  await second -> b`: awaits that follow each other
+    /// all wait for the same thing, that all of it is done. The one for `job`
+    /// is read first, wherever it stands among them.
+    fn awaited_first(&mut self, job: &str) {
+        let word = |i: usize| match self.toks.get(i).map(|t| &t.tok) {
+            Some(Tok::Ident(w)) => Some(w.as_str()),
+            _ => None,
+        };
+        let mut at = self.pos;
+        while word(at) == Some("await")
+            && word(at + 1).is_some()
+            && matches!(self.toks.get(at + 2), Some(t) if t.tok == Tok::Sym("->"))
+            && word(at + 3).is_some()
+        {
+            if word(at + 1) == Some(job) {
+                self.toks[self.pos..at + 4].rotate_right(4);
+                return;
+            }
+            at += 4;
+        }
+    }
+
+    /// `begin again(state: next)`: the run ends, and another of the same
+    /// workflow goes on in its place. An input that is not named goes on
+    /// with the value this run has.
+    fn begin_again(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        self.bump();
+        self.bump();
+        let Some((target, inputs, top)) = self.inside.last().cloned() else {
+            return Err(format!(
+                "line {line}: `begin again` stands in a workflow: it ends the run, and begins another of the same workflow"
+            ));
+        };
+        if !top {
+            return Err(format!(
+                "line {line}: `{target}` is written inside another workflow, and is a step of its run: `begin again` ends a whole run, and stands in the workflow the run is of"
+            ));
+        }
+        let given = if self.is_sym("(") {
+            self.named_args()?
+        } else if inputs.is_empty() {
+            vec![]
+        } else {
+            return Err(format!(
+                "line {line}: `begin again` says what the next run is given: `begin again({}: ...)`; an input left out goes on with the value it has",
+                inputs[0]
+            ));
+        };
+        if matches!(self.peek(), Tok::Sym("->")) {
+            return Err(format!(
+                "line {line}: `begin again(...)` gives nothing back: this run has ended where it stands"
+            ));
+        }
+        let mut names: Vec<Option<String>> = vec![];
+        let mut args = vec![];
+        for (name, value) in given {
+            names.push(Some(name));
+            args.push(value);
+        }
+        for i in inputs {
+            if !names.iter().any(|n| n.as_deref() == Some(i.as_str())) {
+                names.push(Some(i.clone()));
+                args.push(Expr::Var(i));
+            }
+        }
+        let num = next_num(n);
+        Ok(Step::Run(Run {
+            target,
+            args,
+            names,
+            agents: vec![],
+            out_name: format!("\u{b7}again{num}"),
+            line,
+            num,
+            background: true,
+            again: true,
+            deeper: false,
+            whom: vec![],
+            metadata: None,
+        }))
     }
 
     /// A task written as a call, read as the task it stands for:
@@ -8663,7 +16903,7 @@ impl<'s> Parser<'s> {
         if !(self.is_kw("let") && matches!(self.peek_n(1), Tok::Ident(_))) {
             return;
         }
-        if matches!(self.peek_n(2), Tok::Sym("=")) && is_task(self.peek_n(3)) {
+        if matches!(self.peek_n(2), Tok::Sym("=")) && self.task_written(3) {
             let here = self.toks[at + 1].clone();
             self.toks.remove(at);
             for (k, tok) in [Tok::Sym(":"), Tok::Ident("Text".into())]
@@ -8693,32 +16933,40 @@ impl<'s> Parser<'s> {
             {
                 k += 1;
             }
-            if matches!(self.peek_n(k), Tok::Sym("=")) && is_task(self.peek_n(k + 1)) {
+            if matches!(self.peek_n(k), Tok::Sym("=")) && self.task_written(k + 1) {
                 self.toks.remove(at);
             }
         }
     }
 
+    /// Whether a task is written `n` tokens on, and not a value named `task`
+    /// (`let first = task`): what a task is comes after the word, on its line
+    /// or between quotes or braces. (`task say { ... }` is one named `say`,
+    /// and in `let first = task say "..."` the next step begins.)
+    fn task_written(&self, n: usize) -> bool {
+        let of = self.pos + n;
+        self.is_kw_at(n, "task")
+            && match self.peek_n(n + 1) {
+                Tok::Str(_) | Tok::Sym("{") => true,
+                Tok::Ident(w) => {
+                    self.toks[of].line == self.toks[of + 1].line
+                        && (!habits::STEPS.contains(&w.as_str())
+                            || matches!(self.peek_n(n + 2), Tok::Sym("{" | "->")))
+                }
+                _ => false,
+            }
+    }
+
     /// The words from token `start` to the one just read, as a number. Words,
     /// not characters: a comment or a new layout changes nothing.
     fn fingerprint(&self, start: usize) -> u32 {
-        let words: Vec<String> = self.toks[start..self.pos]
-            .iter()
-            .map(|t| match &t.tok {
-                Tok::Ident(s) | Tok::Dur(s) | Tok::Dec(s) => s.clone(),
-                Tok::Str(s) => format!("{s:?}"),
-                Tok::Int(n) => n.to_string(),
-                Tok::Sym(s) => s.to_string(),
-                Tok::Eof => String::new(),
-            })
-            .collect();
-        crate::journal::key_of(&[&words.join(" ")])
+        self.fingerprint_range(start, self.pos)
     }
 
     fn fingerprint_range(&self, start: usize, end: usize) -> u32 {
-        let words: Vec<String> = self.toks[start..end]
-            .iter()
-            .map(|t| match &t.tok {
+        let words: Vec<String> = (self.toks[start..end].iter().enumerate())
+            .filter(|(i, _)| !self.aside.iter().any(|r| r.contains(&(start + i))))
+            .map(|(_, t)| match &t.tok {
                 Tok::Ident(s) | Tok::Dur(s) | Tok::Dec(s) => s.clone(),
                 Tok::Str(s) => format!("{s:?}"),
                 Tok::Int(n) => n.to_string(),
@@ -8739,6 +16987,7 @@ impl<'s> Parser<'s> {
         let mut steps = vec![];
         while !self.is_sym("}") {
             steps.push(self.step(n)?);
+            puts_back(&mut steps)?;
             steps.append(&mut self.queued);
         }
         self.expect_sym("}")?;
@@ -8753,7 +17002,7 @@ impl<'s> Parser<'s> {
         let start = self.pos - if bind.is_some() { 2 } else { 0 };
         let seq = self.next_block();
         self.expect_kw("if")?;
-        let (cond, src) = self.expr_src()?;
+        let (cond, src) = self.head(Self::expr_src)?;
         let head = self.fingerprint(start);
         let then_at = self.pos;
         let then = self.block(n)?;
@@ -8768,11 +17017,14 @@ impl<'s> Parser<'s> {
                         let inner = format!("{name}\u{b7}else");
                         let l = self.line();
                         self.chained = Some(inner.clone());
-                        let mut nested = self.if_step(None, n)?;
+                        let mut nested =
+                            self.inside(VALUE, STEP_TOO_DEEP, |p| p.if_step(None, n))?;
                         nested.bind = Some(inner.clone());
                         vec![Step::If(nested), Step::Yield(Expr::Var(inner), l)]
                     }
-                    None => vec![Step::If(self.if_step(None, n)?)],
+                    None => vec![Step::If(
+                        self.inside(VALUE, STEP_TOO_DEEP, |p| p.if_step(None, n))?,
+                    )],
                 }
             } else {
                 self.block(n)?
@@ -8822,14 +17074,35 @@ impl<'s> Parser<'s> {
         // condition holds, and the policy's `limit rounds` stands over it.
         let unbounded = !self.is_kw("up");
         let max = if unbounded {
-            0
+            Width::Fixed(0)
         } else {
             self.expect_kw("up")?;
             self.expect_kw("to")?;
-            self.int()?
+            match (self.peek().clone(), self.peek_n(1)) {
+                (Tok::Int(n), next) if !matches!(next, Tok::Sym(s) if *s != "{") => {
+                    self.bump();
+                    Width::Fixed(n)
+                }
+                // Worked out as the loop begins: `repeat up to rounds until ...`.
+                _ if self.is_kw("until") || self.is_sym("{") => {
+                    return self.err("`up to` is followed by the most rounds the loop takes: `repeat up to 3 until ...`")
+                }
+                _ => {
+                    let (e, src) = self.head(Self::expr_src)?;
+                    Width::Of(e, src)
+                }
+            }
         };
-        self.expect_kw("until")?;
-        let (until, src) = self.expr_src()?;
+        self.most_rounds()?;
+        if !self.eat_kw("until") {
+            return self.no_end();
+        }
+        let (until, src) = self.head(Self::expr_src)?;
+        self.most_rounds()?;
+        let untold = self.eat_kw("untold");
+        if self.is_sym("->") {
+            return self.name_first();
+        }
         let steps = self.block(n)?;
         // The whole of it: once a round has been played, its body is history.
         let def = self.fingerprint(start);
@@ -8839,6 +17112,7 @@ impl<'s> Parser<'s> {
             unbounded,
             until,
             src,
+            untold,
             steps,
             line,
             seq,
@@ -8846,10 +17120,397 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// The most rounds of a loop, said in another way or in another place.
+    fn most_rounds(&mut self) -> PResult<()> {
+        let another = ["max", "limit", "most", "times", "at", "up"];
+        if !another.iter().any(|k| self.is_kw(k)) {
+            return Ok(());
+        }
+        self.stop("the most rounds a loop makes are said first: `repeat up to 3 until <condition> { ... }`")
+    }
+
+    /// Whether a `race` begins here, and not a value of that name.
+    fn races(&self, at: usize) -> bool {
+        matches!((self.toks.get(at), self.toks.get(at + 1)), (Some(r), Some(next))
+            if matches!(&r.tok, Tok::Ident(k) if k == "race")
+                && (matches!(next.tok, Tok::Sym("{"))
+                    || (matches!(&next.tok, Tok::Ident(k) if k == "isolated") && r.line == next.line)))
+    }
+
+    /// `race { ... } or { ... }`, `race isolated as lost { ... } or { ... }`.
+    #[inline(never)]
+    fn race(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Step> {
+        let line = self.line();
+        // `name = race`: the name is part of what the block is.
+        let start = self.pos - if bind.is_some() { 2 } else { 0 };
+        let seq = self.next_block();
+        self.expect_kw("race")?;
+        let (isolated, isolated_with) = self.isolated(line, "the ways that fail")?;
+        let (mut ways, mut lines) = (vec![], vec![]);
+        loop {
+            lines.push(self.line());
+            self.racing += 1;
+            let way = self.block(n);
+            self.racing -= 1;
+            ways.push(way?);
+            if self.is_kw("and") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                return Err(format!(
+                    "line {}: the ways of a `race` are joined by `or`, for the first of them counts: `race {{ ... }} or {{ ... }}`; `parallel {{ ... }} and {{ ... }}` waits for both",
+                    self.line()
+                ));
+            }
+            if !self.eat_kw("or") {
+                break;
+            }
+        }
+        if ways.len() < 2 {
+            return Err(format!(
+                "line {line}: a `race` is run by two ways or more: `race {{ ... }} or {{ ... }}`"
+            ));
+        }
+        let open: Vec<_> = ways
+            .iter()
+            .filter_map(|w| w.iter().find_map(Step::waits_open))
+            .collect();
+        if open.len() == ways.len() {
+            return Err(format!(
+                "line {}: every way of this `race` waits for what may never come: give one of them an end, `{}`",
+                open[0].0, open[0].1
+            ));
+        }
+        Ok(Step::Race(Race {
+            bind,
+            ways,
+            lines,
+            isolated,
+            isolated_with,
+            limit: None,
+            line,
+            seq,
+            // The whole of it: once a way has won, the race is history.
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// Whether a `listen` begins here, and not a value of that name.
+    fn listens(&self, at: usize) -> bool {
+        matches!((self.toks.get(at), self.toks.get(at + 1)), (Some(l), Some(next))
+            if matches!(&l.tok, Tok::Ident(k) if k == "listen")
+                && (matches!(next.tok, Tok::Sym("{"))
+                    || (matches!(&next.tok, Tok::Ident(k) if matches!(k.as_str(), "from" | "timeout" | "quiet")) && l.line == next.line)))
+    }
+
+    /// `listen timeout 7d quiet 1h { on order where ... -> o { ... }  until
+    /// signal closed -> c  until heard.len >= 3 }`.
+    #[inline(never)]
+    fn listen(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Step> {
+        let line = self.line();
+        let start = self.pos - if bind.is_some() { 2 } else { 0 };
+        let seq = self.next_block();
+        self.expect_kw("listen")?;
+        let (mut timeout, mut quiet) = (None, None);
+        let fresh = self.is_kw("from") && matches!(self.peek_n(1), Tok::Ident(k) if k == "now");
+        if fresh {
+            self.bump();
+            self.bump();
+        }
+        while self.is_kw("timeout") || self.is_kw("quiet") {
+            let word = self.ident()?;
+            let said = match word.as_str() {
+                "timeout" => &mut timeout,
+                _ => &mut quiet,
+            };
+            if said.is_some() {
+                return self.err(&format!("`listen`: `{word}` is said twice"));
+            }
+            let from = self.toks[self.pos].start;
+            let takes = "from 1s to 10 years (30s, 5m, 1h, 3d)";
+            let long = self.head(|p| p.lasts(&word, line, 1_000..=PARKED_MS, takes))?;
+            *said = Some((
+                long,
+                self.src[from..self.toks[self.pos - 1].end].to_string(),
+            ));
+        }
+        let def = self.fingerprint(start);
+        if !self.is_sym("{") {
+            return self.stop(&format!(
+                "what a `listen` hears stands between braces: `{LISTEN}`"
+            ));
+        }
+        self.bump();
+        let (mut ears, mut until) = (vec![], None);
+        while !self.eat_sym("}") {
+            let here = self.line();
+            if self.eat_kw("on") {
+                ears.push(self.ear(false, n)?);
+            } else if self.is_kw("until")
+                && matches!(self.peek_n(1), Tok::Ident(k) if k == "signal")
+                && matches!(self.peek_n(2), Tok::Ident(_))
+            {
+                self.bump();
+                ears.push(self.ear(true, n)?);
+            } else if self.eat_kw("until") {
+                if until.is_some() {
+                    return Err(format!(
+                        "line {here}: a `listen` has one condition: join the two with `||`"
+                    ));
+                }
+                until = Some(self.head(Self::expr_src)?);
+            } else {
+                return self.stop(&format!(
+                    "between the braces of a `listen` stands what it hears, and what ends it: `{LISTEN}`"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        if !ears.iter().any(|e: &Ear| !e.ends) {
+            return Err(format!(
+                "line {line}: a `listen` hears something: `{LISTEN}`; for one signal and no more, `wait for signal closed timeout 3d -> c`"
+            ));
+        }
+        if timeout.is_none() && quiet.is_none() && self.racing == 0 {
+            return Err(format!(
+                "line {line}: a `listen` has an end, so that the run is never left waiting for ever, whatever does not come: `listen timeout 7d {{ ... }}`, or `listen quiet 1h {{ ... }}`, over once nothing has come for so long"
+            ));
+        }
+        Ok(Step::Listen(Box::new(Hearing {
+            bind,
+            ears,
+            until,
+            timeout,
+            quiet,
+            fresh,
+            line,
+            seq,
+            def,
+        })))
+    }
+
+    /// `order where o.shop == shop -> o { ... }`: one kind of signal, and
+    /// what is done with each; or (`ends`) one that is the last.
+    fn ear(&mut self, ends: bool, n: &mut usize) -> PResult<Ear> {
+        let (line, start) = (self.line(), self.pos);
+        if self.is_kw("signal") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            self.bump();
+        }
+        let signal = self.ident()?;
+        let mut more = vec![];
+        while self.is_kw("and") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            self.bump();
+            more.push(self.ident()?);
+        }
+        let word = if ends { "until signal" } else { "on" };
+        if let (true, Tok::Ident(other)) = (self.is_kw("or"), self.peek_n(1).clone()) {
+            let does = if ends { "" } else { " { ... }" };
+            return self.stop(&format!(
+                "each has a line of its own: `{word} {signal}{does}` and `{word} {other}{does}`"
+            ));
+        }
+        let (cond, cond_src) = match self.eat_kw("where") {
+            true => {
+                let (e, src) = self.head(Self::expr_src)?;
+                (Some(e), src)
+            }
+            false => (None, String::new()),
+        };
+        if self.is_kw("as") {
+            return self.stop(&format!(
+                "the name of what came stands after `->`, as in a wait: `{word} {signal} -> it`"
+            ));
+        }
+        let num = next_num(n);
+        let named = self.eat_sym("->");
+        let out_name = match named {
+            true => self.binder("what came")?,
+            false => format!("\u{b7}came{num}"),
+        };
+        let mut and = vec![];
+        for (k, other) in more.into_iter().enumerate() {
+            let name = match named {
+                false => format!("\u{b7}came{num}.{}", k + 1),
+                true if self.eat_sym(",") => self.binder("what came")?,
+                true => {
+                    return self.stop(&format!(
+                        "each signal has a name, in the order they are named, or none has: `{word} {signal} and {other} ... -> a, b`"
+                    ))
+                }
+            };
+            and.push((other, name));
+        }
+        let def = self.fingerprint(start);
+        let mut steps = vec![Step::WaitSignal(WaitSignal {
+            signal: signal.clone(),
+            cond,
+            cond_src,
+            timeout: crate::inbox::NO_END.to_string(),
+            long: Lasts::Fixed,
+            open: true,
+            fresh: false,
+            out_name,
+            and,
+            line,
+            num,
+            def,
+        })];
+        if self.is_sym("{") {
+            steps.extend(self.block(n)?);
+        } else if !ends {
+            return self.stop(&format!(
+                "what is done with each `{signal}` stands between braces: `on {signal} -> it {{ ... }}`"
+            ));
+        }
+        Ok(Ear { steps, ends })
+    }
+
+    /// Whether `stages` begin here, and not a value of that name.
+    fn staged(&self, at: usize) -> bool {
+        matches!((self.toks.get(at), self.toks.get(at + 1)), (Some(s), Some(next))
+            if matches!(&s.tok, Tok::Ident(k) if k == "stages")
+                && (matches!(next.tok, Tok::Sym("{"))
+                    || (matches!(&next.tok, Tok::Ident(k) if matches!(k.as_str(), "from" | "at")) && s.line == next.line)))
+    }
+
+    /// `stages from review(text: given) at most 12 { draft(notes: Text = "")
+    /// { ... }  review(text: Text) { ... } }`.
+    #[inline(never)]
+    fn stages(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Step> {
+        let line = self.line();
+        let start = self.pos - if bind.is_some() { 2 } else { 0 };
+        let seq = self.next_block();
+        self.expect_kw("stages")?;
+        let (mut from, mut args, mut most) = (None, vec![], None);
+        loop {
+            if from.is_none() && self.eat_kw("from") {
+                from = Some(self.ident()?);
+                if self.is_sym("(") {
+                    args = self.named_args()?;
+                }
+            } else if most.is_none()
+                && self.is_kw("at")
+                && matches!(self.peek_n(1), Tok::Ident(k) if k == "most")
+            {
+                self.bump();
+                self.bump();
+                most = Some(self.head(Self::expr_src)?);
+            } else {
+                break;
+            }
+        }
+        let def = self.fingerprint(start);
+        if !self.is_sym("{") {
+            return self.stop(&format!(
+                "`stages` are written between braces, each under its name: `{STAGES}`; before the braces may stand where it begins, `from review(text: given)`, and how many are played in all, `at most 12`"
+            ));
+        }
+        self.bump();
+        let mut list = vec![];
+        while !self.eat_sym("}") {
+            list.push(self.stage(n)?);
+            self.eat_sym(",");
+        }
+        if list.is_empty() {
+            return Err(format!("line {line}: `stages` with none in it: `{STAGES}`"));
+        }
+        Ok(Step::Stages(Box::new(Stages {
+            bind,
+            list,
+            from,
+            args,
+            most,
+            line,
+            seq,
+            def,
+        })))
+    }
+
+    /// `review(text: Text, tries: Int = 0) { ... }`.
+    fn stage(&mut self, n: &mut usize) -> PResult<Stage> {
+        let line = self.line();
+        let named =
+            matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_n(1), Tok::Sym("(" | "{"));
+        if !named {
+            return self.stop(&format!(
+                "a stage is its name, what it is given, and its steps: `{STAGES}`"
+            ));
+        }
+        let name = self.ident()?;
+        let mut params = vec![];
+        if self.eat_sym("(") {
+            while !self.is_sym(")") {
+                let p = self.input()?;
+                if p.untrusted || !p.labels.is_empty() {
+                    return Err(format!(
+                        "line {line}: stage `{name}`: `{}` is as trusted as what `go to {name}(...)` gives it: a mark stands where a text comes in, on an input of the workflow or on a tool",
+                        p.name
+                    ));
+                }
+                params.push(p);
+            }
+            self.expect_sym(")")?;
+        }
+        if !self.is_sym("{") {
+            return self.stop(&format!(
+                "the steps of stage `{name}` stand between braces: `{name} {{ ... }}`"
+            ));
+        }
+        let steps = self.block(n)?;
+        Ok(Stage {
+            name,
+            params,
+            steps,
+            line,
+        })
+    }
+
+    /// `go to review(text: text)`.
+    fn step_go(&mut self, line: usize) -> PResult<Step> {
+        self.bump();
+        self.bump();
+        let to = self.ident()?;
+        let args = match self.is_sym("(") {
+            true => self.named_args()?,
+            false => vec![],
+        };
+        Ok(Step::Go(Go { to, args, line }))
+    }
+
+    /// `isolated as lost`, `isolated as lost with kind`: what fails is set
+    /// aside, under the name written here.
+    fn isolated(&mut self, line: usize, what: &str) -> PResult<(Option<String>, Lost)> {
+        if !self.eat_kw("isolated") {
+            return Ok((None, Lost::Why));
+        }
+        if !self.eat_kw("as") {
+            return Err(format!(
+                "line {line}: `isolated` says where {what} go: `isolated as skipped`"
+            ));
+        }
+        let name = self.ident()?;
+        // `with kind`: and the kind of each failure; `with failure`: all
+        // that is known of it.
+        let with = match self.eat_kw("with") {
+            false => Lost::Why,
+            true if self.eat_kw("failure") => {
+                self.asked
+                    .borrow_mut()
+                    .insert(crate::failure::ASKED.to_string());
+                Lost::Failure
+            }
+            true => {
+                self.expect_kw("kind")?;
+                Lost::Kind
+            }
+        };
+        Ok((Some(name), with))
+    }
+
     fn for_loop(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Step> {
         let line = self.line();
         let start = self.pos - if bind.is_some() { 2 } else { 0 };
         let seq = self.next_block();
+        if let Some(meant) = self.a_step_as_a_value() {
+            return self.stop(&meant);
+        }
         self.expect_kw("for")?;
         // `for (lead, score) in ranked`: each part of an item under its name.
         let (var, parts) = if self.is_sym("(") {
@@ -8858,7 +17519,7 @@ impl<'s> Parser<'s> {
             (self.binder("the item of a loop")?, vec![])
         };
         self.expect_kw("in")?;
-        let mut iter = self.expr()?;
+        let mut iter = self.head(Self::expr)?;
         // `for f in fixes.ready`: what is ready is taken (and so is no
         // longer ready for another run) before the loop begins.
         let mut take = None;
@@ -8872,17 +17533,44 @@ impl<'s> Parser<'s> {
         if let Some(q) = &ready_of {
             {
                 if self.is_queue(q) {
-                    let limit = if self.eat_kw("limit") {
-                        Some(self.int()?)
-                    } else {
-                        None
-                    };
+                    // `where j.kind == "letter"`, `limit 20`, in any order.
+                    let (mut limit, mut fit) = (None, None);
+                    loop {
+                        if limit.is_none() && self.eat_kw("limit") {
+                            limit = Some(match (self.peek().clone(), self.peek_n(1)) {
+                                (Tok::Int(n), next) if !matches!(next, Tok::Sym(s) if *s != "{") => {
+                                    self.bump();
+                                    Width::Fixed(n)
+                                }
+                                (Tok::Sym("{"), _) => return self.err(
+                                    "`limit` is followed by how many items are taken: `limit 20`",
+                                ),
+                                _ => {
+                                    let (e, src) = self.head(Self::expr_src)?;
+                                    Width::Of(e, src)
+                                }
+                            });
+                        } else if fit.is_none() && self.eat_kw("where") {
+                            let (cond, src) = self.head(Self::expr_src)?;
+                            fit = Some(Fit {
+                                name: var.clone(),
+                                cond,
+                                src,
+                            });
+                        } else if self.is_kw("where") {
+                            return self.stop("one `where` says which items are taken: join its conditions with `&&`");
+                        } else {
+                            break;
+                        }
+                    }
                     let name = format!("{}\u{b7}ready{}", q, n);
                     take = Some(Step::Keep(Keep {
+                        was: false,
                         op: KeepOp::Take {
                             queue: q.clone(),
                             bind: name.clone(),
                             limit,
+                            fit,
                         },
                         line,
                         num: next_num(n),
@@ -8892,53 +17580,51 @@ impl<'s> Parser<'s> {
                 }
             }
         }
-        let parallel = if self.eat_kw("parallel") {
-            Some(self.int()?)
+        if self.is_kw("limit") {
+            return self.stop(&format!(
+                "`limit` says how many items are taken from a queue (`for {var} in fixes.ready limit 20`); of a list, the first are a list of their own: `for {var} in items.take(20)`"
+            ));
+        }
+        let more = self.more_items(&var, n)?;
+        let coming = self.as_it_comes()?;
+        let parallel =
+            if self.eat_kw("parallel") {
+                // A number alone is what it always was; anything else is worked
+                // out as the loop begins.
+                Some(match (self.peek().clone(), self.peek_n(1)) {
+                    (Tok::Int(n), next) if !matches!(next, Tok::Sym(s) if *s != "{") => {
+                        self.bump();
+                        Width::Fixed(n)
+                    }
+                    (Tok::Sym("{"), _) => return self.err(
+                        "`parallel` is followed by how many items are played at once: `parallel 5`",
+                    ),
+                    _ => {
+                        let (e, src) = self.expr_src()?;
+                        Width::Of(e, src)
+                    }
+                })
+            } else {
+                None
+            };
+        // `first 3`: it ends once so many have yielded something.
+        let (first, first_src) = if self.eat_kw("first") {
+            let (e, src) = self.expr_src()?;
+            (Some(e), src)
         } else {
-            None
+            (None, String::new())
         };
-        // `isolated as skipped`: an item that fails is set aside, and the
-        // loop says which, under the name written here.
-        let isolated = if self.eat_kw("isolated") {
-            if !self.eat_kw("as") {
-                return Err(format!(
-                    "line {line}: `isolated` says where the failed items go: `isolated as skipped`"
-                ));
-            }
-            Some(self.ident()?)
-        } else {
-            None
-        };
-        // `isolated as lost with kind`: and the kind of each failure.
-        let isolated_kind = isolated.is_some() && self.eat_kw("with") && {
-            self.expect_kw("kind")?;
-            true
-        };
+        let (isolated, isolated_with) = self.isolated(line, "the failed items")?;
         // `trip 5`, `trip 50%`, `trip never`: when the failures are taken for
         // the loop's and not an item's.
         let trip = if isolated.is_some() && self.eat_kw("trip") {
-            if self.eat_kw("never") {
-                Trip::Never
-            } else {
-                let n = self.int()?;
-                if self.eat_sym("%") {
-                    if !(1..=100).contains(&n) {
-                        return Err(format!(
-                            "line {line}: `trip {n}%` is a share of the items, from 1% to 100%"
-                        ));
-                    }
-                    Trip::Share(n as u8)
-                } else if n >= 1 {
-                    Trip::InARow(n as usize)
-                } else {
-                    return Err(format!(
-                        "line {line}: `trip {n}` is how many failures in a row stop the loop, 1 or more (`trip never` for none)"
-                    ));
-                }
-            }
+            self.trips(line)?
         } else {
-            TRIP_DEFAULT
+            vec![]
         };
+        if self.is_sym("->") {
+            return self.name_first();
+        }
         let mut steps = self.block(n)?;
         let apart: Vec<Step> = parts
             .into_iter()
@@ -8960,27 +17646,72 @@ impl<'s> Parser<'s> {
             iter,
             parallel,
             isolated,
-            isolated_kind,
+            isolated_with,
+            again: None,
             trip,
+            first,
+            first_src,
+            coming,
+            more,
+            counted: false,
             steps,
             line,
             seq,
             def,
         });
-        Ok(match take {
+        let lp = match take {
             Some(t) => Step::Seq(vec![t, lp]),
             None => lp,
-        })
+        };
+        self.once(lp, n, start)
+    }
+
+    /// `as it comes`, after what a loop goes through: it begins while the
+    /// answer is still being written.
+    fn as_it_comes(&mut self) -> PResult<bool> {
+        let word = |k, w: &str| matches!(self.peek_n(k), Tok::Ident(x) if x == w);
+        if !self.is_kw("as") {
+            return Ok(false);
+        }
+        let known = ["comes", "arrives", "streams", "goes"];
+        if !(word(1, "it") && known.iter().any(|w| word(2, w))) {
+            return self.err("a loop over an answer that is still being written says `as it comes`: `for s in answer.sentences as it comes { ... }`");
+        }
+        if !word(2, "comes") {
+            return self.err(
+                "this is written `as it comes`: `for s in answer.sentences as it comes { ... }`",
+            );
+        }
+        for _ in 0..3 {
+            self.bump();
+        }
+        if let Some(w) = ["parallel", "first", "isolated"]
+            .iter()
+            .find(|w| self.is_kw(w))
+        {
+            return self.err(&format!(
+                "the pieces of `as it comes` are played one after the other, in the order they come: it takes no `{w}`"
+            ));
+        }
+        Ok(true)
     }
 
     /// Whether `name` is declared a queue anywhere in the file being read.
     fn is_queue(&self, name: &str) -> bool {
-        ELSEWHERE.with(|e| e.borrow().0.contains(name))
-            || self.toks.windows(3).any(|w| {
-                matches!(&w[0].tok, Tok::Ident(k) if k == "queue")
-                    && matches!(&w[1].tok, Tok::Ident(q) if q == name)
-                    && w[2].tok == Tok::Sym(":")
-            })
+        ELSEWHERE.with(|e| e.borrow().queues.contains(name)) || self.declares("queue", name)
+    }
+
+    /// Whether `name` is what the program remembers.
+    fn is_memory(&self, name: &str) -> bool {
+        ELSEWHERE.with(|e| e.borrow().memories.contains(name)) || self.declares("memory", name)
+    }
+
+    fn declares(&self, word: &str, name: &str) -> bool {
+        self.all_tokens().windows(3).any(|w| {
+            matches!(&w[0].tok, Tok::Ident(k) if k == word)
+                && matches!(&w[1].tok, Tok::Ident(q) if q == name)
+                && w[2].tok == Tok::Sym(":")
+        })
     }
 
     /// Whether the token `k` further on, on the line of the one before it,
@@ -8997,27 +17728,154 @@ impl<'s> Parser<'s> {
     /// one it takes from another (`use ids { uuid }`).
     fn has_fn(&self, name: &str) -> bool {
         let is = |t: &Tok, w: &str| matches!(t, Tok::Ident(k) if k == w);
-        self.toks
-            .windows(2)
+        let toks = self.all_tokens();
+        toks.windows(2)
             .any(|w| is(&w[0].tok, "fn") && is(&w[1].tok, name))
-            || self.toks.iter().enumerate().any(|(i, t)| {
+            || toks.iter().enumerate().any(|(i, t)| {
                 is(&t.tok, "use")
-                    && matches!(self.toks.get(i + 2), Some(b) if b.tok == Tok::Sym("{"))
-                    && self.toks[i + 2..]
+                    && matches!(toks.get(i + 2), Some(b) if b.tok == Tok::Sym("{"))
+                    && toks[i + 2..]
                         .iter()
                         .take_while(|t| t.tok != Tok::Sym("}"))
                         .any(|t| is(&t.tok, name))
             })
     }
 
+    /// Whether the program has a `work(...)` of its own.
+    fn has_own_work(&self) -> bool {
+        *self.own_work.get_or_init(|| self.has_own("work"))
+    }
+
+    /// Whether the program has a `received(...)` of its own.
+    fn has_own_received(&self) -> bool {
+        *self
+            .own_received
+            .get_or_init(|| self.has_own(crate::attributes::RECEIVED))
+    }
+
+    /// Whether something the program has is called as a function of this name.
+    fn has_own(&self, name: &str) -> bool {
+        let agent = |w: &[Token]| matches!((&w[0].tok, &w[1].tok), (Tok::Ident(k), Tok::Ident(n)) if k == "agent" && n == name);
+        self.has_fn(name)
+            || self.is_rule(name)
+            || self.resolve.is_some_and(|r| r(name, 0).is_some())
+            || self.all_tokens().windows(2).any(agent)
+    }
+
     /// Whether `name` is declared a rule anywhere in the file being read.
     fn is_rule(&self, name: &str) -> bool {
-        ELSEWHERE.with(|e| e.borrow().1.contains(name))
-            || self.toks.windows(3).any(|w| {
+        ELSEWHERE.with(|e| e.borrow().rules.contains(name))
+            || self.all_tokens().windows(3).any(|w| {
                 matches!(&w[0].tok, Tok::Ident(k) if k == "rule")
                     && matches!(&w[1].tok, Tok::Ident(q) if q == name)
                     && w[2].tok == Tok::Sym("(")
             })
+    }
+
+    /// `late(f)`, after `emit`: a signal said later, with its value.
+    fn said_later(&mut self) -> PResult<(String, Expr)> {
+        let signal = self.ident()?;
+        self.expect_sym("(")?;
+        let value = self.expr()?;
+        self.expect_sym(")")?;
+        Ok((signal, value))
+    }
+
+    /// `else notify owner "..." emit late(f)`: what happens when a time that
+    /// stands on an item passes.
+    fn late(&mut self, line: usize) -> PResult<Late> {
+        self.bump();
+        let mut late = Late::default();
+        loop {
+            if late.notify.is_none() && self.eat_kw("notify") {
+                late.notify = Some((self.ident()?, self.expr()?));
+            } else if late.emit.is_none() && self.eat_kw("emit") {
+                late.emit = Some(self.said_later()?);
+            } else {
+                break;
+            }
+        }
+        if late.notify.is_none() && late.emit.is_none() {
+            return Err(format!(
+                "line {line}: when a time passes, someone is told or a signal is said: `else notify owner \"pricing has not taken it\"`, `else emit late(f)`, or both, one after the other"
+            ));
+        }
+        Ok(late)
+    }
+
+    /// `priority high`, `due in 2d`, `due order.day`: whether one of them,
+    /// not said yet, stood here.
+    fn pressing(&mut self, w: &mut Work) -> PResult<bool> {
+        if self.is_kw("priority") && w.priority.is_none() {
+            self.bump();
+            w.priority = Some(match self.peek().clone() {
+                Tok::Ident(p) if crate::ast::PRIORITIES.contains(&p.as_str()) => {
+                    self.bump();
+                    Expr::Lit(serde_json::json!(p))
+                }
+                _ => self.expr()?,
+            });
+            return Ok(true);
+        }
+        if !self.is_kw("due") || w.due.is_some() {
+            return Ok(false);
+        }
+        w.due = Some(self.a_time("due")?);
+        Ok(true)
+    }
+
+    /// A duration that begins here, or a number times one; nothing where
+    /// something else stands.
+    fn time_from_now(&mut self, word: &str) -> PResult<Option<Due>> {
+        let line = self.line();
+        let fixed = match self.peek().clone() {
+            Tok::Dur(d) if crate::expr::duration_ms(&d).is_none_or(|ms| ms <= 0) => {
+                return Ok(None)
+            }
+            Tok::Dur(d) => Some(d),
+            _ if self.nap_star(self.pos).is_none() => return Ok(None),
+            _ => None,
+        };
+        let takes = "a duration of up to 10 years, or a number times one (`2d`, `n * 1h`)";
+        Ok(Some(
+            match (self.lasts(word, line, 0..=PARKED_MS, takes)?, fixed) {
+                (Lasts::Times(e, unit), _) => Due::Times(e, unit),
+                (_, Some(d)) => Due::In(d),
+                _ => return Ok(None),
+            },
+        ))
+    }
+
+    /// `due in 2d`, `due by friday`, `expires 2027-01-04`, the word not read
+    /// yet.
+    fn a_time(&mut self, word: &str) -> PResult<Due> {
+        self.bump();
+        Ok(if self.eat_kw("in") {
+            match self.time_from_now(&format!("{word} in"))? {
+                Some(d) => d,
+                None => {
+                    let begins = self.pos;
+                    match self.a_duration(begins) {
+                        Ok(Lasts::Times(e, unit)) if self.pos > begins => Due::Times(e, unit),
+                        _ => {
+                            self.pos = begins;
+                            return self.stop(&format!("`{word} in` takes a duration, or a number times one: `{word} in 2d`, `{word} in n * 1h`"));
+                        }
+                    }
+                }
+            }
+        } else if self.is_kw("by") && !matches!(self.peek_n(1), Tok::Sym("." | "(" | "?")) {
+            self.bump();
+            let date = self.date_lit().map(|d| Expr::Lit(serde_json::json!(d)));
+            Due::At(match date {
+                Some(date) => date,
+                None => self.expr()?,
+            })
+        } else if let Some(date) = self.date_lit() {
+            Due::At(Expr::Lit(serde_json::json!(date)))
+        } else {
+            Due::At(self.expr()?)
+        })
     }
 
     /// A reason written after a step that keeps something: a text.
@@ -9040,35 +17898,13 @@ impl<'s> Parser<'s> {
             match self.peek().clone() {
                 Tok::Str(_) if reason && why.is_none() => why = Some(self.expr()?),
                 Tok::Ident(k) if !not_clause => match k.as_str() {
-                    "priority" if w.priority.is_none() => {
-                        self.bump();
-                        w.priority = Some(match self.peek().clone() {
-                            Tok::Ident(p) if crate::ast::PRIORITIES.contains(&p.as_str()) => {
-                                self.bump();
-                                Expr::Lit(serde_json::json!(p))
-                            }
-                            _ => self.expr()?,
-                        });
-                    }
-                    "due" if w.due.is_none() => {
-                        self.bump();
-                        if self.eat_kw("in") {
-                            w.due = Some(match self.bump() {
-                                Tok::Dur(d)
-                                    if crate::expr::duration_ms(&d).is_some_and(|ms| ms > 0) =>
-                                {
-                                    Due::In(d)
-                                }
-                                _ => {
-                                    return Err(format!(
-                                        "line {line}: `due in` takes a duration: `due in 2d`"
-                                    ))
-                                }
-                            });
-                        } else if let Some(date) = self.date_lit() {
-                            w.due = Some(Due::At(Expr::Lit(serde_json::json!(date))));
-                        } else {
-                            w.due = Some(Due::At(self.expr()?));
+                    "priority" | "due" if self.pressing(&mut w)? => {}
+                    "expires" if w.expires.is_none() => {
+                        w.expires = Some(self.a_time("expires")?);
+                        // Its own `else`, on the line of the step still.
+                        let here = self.toks[self.pos].line == self.toks[self.pos - 1].line;
+                        if here && self.is_kw("else") {
+                            w.gone = Some(self.late(line)?);
                         }
                     }
                     "assign" if w.assign.is_none() => {
@@ -9082,6 +17918,7 @@ impl<'s> Parser<'s> {
                         w.assign = Some(match self.peek().clone() {
                             Tok::Ident(n) if word => {
                                 self.bump();
+                                w.assign_word = true;
                                 Expr::Lit(serde_json::json!(n))
                             }
                             _ => self.expr()?,
@@ -9103,12 +17940,241 @@ impl<'s> Parser<'s> {
                         self.bump();
                         w.comment = Some(self.expr()?);
                     }
+                    "else" if w.late.is_none() => {
+                        if w.due.is_none() {
+                            return Err(format!(
+                                "line {line}: `else ...` is for a time that passes: say it before, `due in 2d else notify owner \"...\"`"
+                            ));
+                        }
+                        w.late = Some(self.late(line)?);
+                    }
+                    "then"
+                        if w.then.is_none()
+                            && matches!(self.peek_n(1), Tok::Ident(e) if e == "emit") =>
+                    {
+                        self.bump();
+                        self.bump();
+                        w.then = Some(self.said_later()?);
+                    }
                     _ => break,
                 },
                 _ => break,
             }
         }
         Ok((why, w))
+    }
+
+    /// Whether what follows `wait` is a time: `30s`, `n * 30s`, `until day`,
+    /// or a number that lacks its unit, which `step_nap` says.
+    fn waits(&self) -> bool {
+        let line = self.toks[self.pos].line;
+        if self.toks.get(self.pos + 1).is_none_or(|t| t.line != line) {
+            return false;
+        }
+        match self.peek_n(1) {
+            Tok::Dur(_) | Tok::Int(_) | Tok::Dec(_) => true,
+            Tok::Ident(k) if k == "until" => !matches!(self.peek_n(2), Tok::Sym("=")),
+            Tok::Ident(k) if k == "for" => false,
+            Tok::Ident(_) => true,
+            Tok::Sym("(") => self.nap_star(self.pos + 1).is_some(),
+            _ => false,
+        }
+    }
+
+    /// Where the `*` of `n * 30s` stands, outside any bracket, on the line
+    /// of the token at `from`.
+    fn nap_star(&self, from: usize) -> Option<usize> {
+        let line = self.toks[from].line;
+        let mut deep = 0i32;
+        for (i, t) in self.toks.iter().enumerate().skip(from) {
+            if t.line != line {
+                break;
+            }
+            match t.tok {
+                Tok::Sym("(" | "[" | "{") => deep += 1,
+                Tok::Sym(")" | "]" | "}") => deep -= 1,
+                Tok::Dur(_) if deep == 0 && self.toks[i - 1].tok == Tok::Sym("*") => {
+                    return Some(i - 1)
+                }
+                _ => {}
+            }
+            if deep < 0 {
+                break;
+            }
+        }
+        None
+    }
+
+    /// `wait 30s`, `wait n * 30s`, `wait until started.add_hours(2)`.
+    ///
+    /// Up to an hour a process sleeps through it. Longer, the run is parked
+    /// on the journal until the moment comes (`wait 3d`), and whoever plays
+    /// runs again (`leash serve`, `leash run`) picks it up.
+    fn step_nap(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        let from = self.toks[self.pos].start;
+        let how = if self.eat_kw("until") {
+            Lasts::Until(match self.date_lit() {
+                Some(d) => Expr::Lit(Value::from(d)),
+                None => {
+                    let (e, src) = self.expr_src()?;
+                    // A comparison is no date, whatever it says after it.
+                    let compares = matches!(&e, Expr::Not(_))
+                        || matches!(&e, Expr::Binary(_, op, _) if !matches!(*op, "+" | "-" | "*" | "/" | "%" | "??"));
+                    if compares || self.is_kw("timeout") || self.holds_or_not(&e) {
+                        return self.step_wait_held(n, line, start, (e, src));
+                    }
+                    e
+                }
+            })
+        } else {
+            self.lasts("wait", line, 0..=PARKED_MS, "up to 10 years (30s, 5m, 1h, 3d, 180d); for something that recurs, give the workflow a `schedule`")?
+        };
+        let end = self.toks[self.pos - 1].end;
+        Ok(Step::Wait(Wait {
+            time: self.src[from..end].to_string(),
+            how,
+            limit: false,
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// Whether `name(...)` is a `rule` of this file, or an `fn` of it that
+    /// gives a `Bool`.
+    fn answers_yes(&self, name: &str) -> bool {
+        let all = self.all_tokens();
+        let named = |w: &[Token], word: &str| {
+            w[0].tok == Tok::Ident(word.into()) && w[1].tok == Tok::Ident(name.into())
+        };
+        if all.windows(2).any(|w| named(w, "rule")) {
+            return true;
+        }
+        let Some(at) = all.windows(2).position(|w| named(w, "fn")) else {
+            return false;
+        };
+        let mut depth = 0;
+        let mut rest = all[at + 2..].iter().skip_while(|t| {
+            match t.tok {
+                Tok::Sym("(") => depth += 1,
+                Tok::Sym(")") => depth -= 1,
+                _ => {}
+            }
+            depth > 0
+        });
+        let gives = [rest.next(), rest.next(), rest.next()].map(|t| t.map(|t| &t.tok));
+        matches!(gives, [Some(Tok::Sym(")")), Some(Tok::Sym("->")), Some(Tok::Ident(b))] if b == "Bool")
+    }
+
+    /// Whether what `wait until` names is seen to be true or false, before any
+    /// type is known: a rule, a question asked of a list, or a name the file
+    /// declares as a `Bool` and nothing else.
+    fn holds_or_not(&self, e: &Expr) -> bool {
+        const ASKS: [&str; 7] = [
+            "any",
+            "all",
+            "has",
+            "contains",
+            "starts_with",
+            "ends_with",
+            "exists",
+        ];
+        let bools = |name: &str| {
+            let of =
+                |w: &&[Token]| w[0].tok == Tok::Ident(name.into()) && w[1].tok == Tok::Sym(":");
+            let said = self.all_tokens().windows(3).filter(of);
+            let mut all = said
+                .map(|w| w[2].tok == Tok::Ident("Bool".into()))
+                .peekable();
+            all.peek().is_some() && all.all(|is| is)
+        };
+        match e {
+            Expr::Rule(name, _) => self.answers_yes(name),
+            Expr::Call(_, name, _) => ASKS.contains(&name.as_str()),
+            Expr::Field(_, name) => name == "exists" || bools(name),
+            Expr::Var(name) => bools(name),
+            _ => false,
+        }
+    }
+
+    /// `within: 2m` or `quiet: 20s` of a task or a call, its word read.
+    fn within(&mut self, word: &str) -> PResult<Within> {
+        let line = self.line();
+        let from = self.toks[self.pos].start;
+        let how = self.lasts(
+            &format!("{word}:"),
+            line,
+            10..=86_400_000,
+            &format!("10ms to 1 day (`{word}: 2m`, `{word}: n * 1s`)"),
+        )?;
+        let end = self.toks[self.pos - 1].end;
+        Ok(Within {
+            time: self.src[from..end].to_string(),
+            how,
+        })
+    }
+
+    /// `30s`, `30s * n`, `n * 30s`, or a value that is a duration, after
+    /// `word`. `takes`: which are taken, in words.
+    fn lasts(
+        &mut self,
+        word: &str,
+        line: usize,
+        allowed: std::ops::RangeInclusive<i64>,
+        takes: &str,
+    ) -> PResult<Lasts> {
+        let (from, begins) = (self.toks[self.pos].start, self.pos);
+        // One part of a product may be small: the whole is looked at when it
+        // is worked out.
+        let unit = |d: String, least: i64| match crate::expr::fine_ms(&d) {
+            Some(ms) if (least..=*allowed.end()).contains(&ms) => Ok(d),
+            _ => Err(format!("line {line}: `{word}` takes {takes}")),
+        };
+        let how = if let Tok::Dur(d) = self.peek().clone() {
+            self.bump();
+            // `wait 30s * n` is `wait n * 30s`.
+            if self.eat_sym("*") {
+                Lasts::Times(self.mul()?, unit(d, 0)?)
+            } else {
+                unit(d, *allowed.start())?;
+                Lasts::Fixed
+            }
+        } else {
+            self.nap_unit = self.nap_star(self.pos);
+            let times = self.mul();
+            self.nap_unit = None;
+            let times = times?;
+            let said = self.src[from..self.toks[self.pos - 1].end].to_string();
+            if !self.is_sym("*") || !matches!(self.peek_n(1), Tok::Dur(_)) {
+                if said.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(format!(
+                        "line {line}: `{word} {said}` lacks a unit: `{word} {said}s`, `{word} {said}m`, `{word} {said}h` or `{word} {said}d`"
+                    ));
+                }
+                // One that has a name, or is worked out: `wait patience`.
+                return self.a_duration(begins);
+            }
+            self.bump();
+            match self.bump() {
+                Tok::Dur(d) => Lasts::Times(times, unit(d, 0)?),
+                _ => unreachable!("`mul` stops only at a `*` before a duration"),
+            }
+        };
+        if matches!(self.peek(), Tok::Sym("+" | "-" | "/" | "%" | "*")) {
+            return self.a_duration(begins);
+        }
+        Ok(how)
+    }
+
+    /// A duration as a value, from the token at `begins`: the milliseconds
+    /// it is. The types hold it to be one.
+    fn a_duration(&mut self, begins: usize) -> PResult<Lasts> {
+        self.pos = begins;
+        let e = self.expr()?;
+        let ms = Expr::Call(Box::new(e), crate::span::MS.into(), vec![]);
+        Ok(Lasts::Times(ms, "1ms".into()))
     }
 
     /// A date written as one, `2027-01-04`, as its text; nothing is read
@@ -9236,6 +18302,7 @@ impl<'s> Parser<'s> {
             format!("{out}_choice"),
         );
         let mut candidate = t.clone();
+        candidate.talks = Talks::Reads;
         candidate.goal.push(Part::Lit(
             // In brackets and addressed to the agent: a small model handed
             // this as a plain sentence gave the sentence back as its answer.
@@ -9250,10 +18317,16 @@ impl<'s> Parser<'s> {
             bind: Some(list.clone()),
             var: index,
             iter: Expr::List((1..=count).map(|i| Expr::Lit(Value::from(i))).collect()),
-            parallel: Some(count),
+            parallel: Some(Width::Fixed(count)),
             isolated: None,
-            isolated_kind: false,
-            trip: TRIP_DEFAULT,
+            isolated_with: Lost::Why,
+            again: None,
+            trip: vec![],
+            first: None,
+            first_src: String::new(),
+            coming: false,
+            more: None,
+            counted: false,
             steps: vec![
                 Step::Task(candidate),
                 Step::Yield(Expr::Var(out.clone()), line),
@@ -9290,17 +18363,34 @@ impl<'s> Parser<'s> {
             by: t.by.clone(),
             system: t.system.clone(),
             goal,
+            history: t.history.clone(),
+            tools_when: vec![],
+            without: vec![],
             tools: vec![],
+            theirs: vec![],
+            both: vec![],
+            hands: None,
             reads: vec![list.clone()],
+            fixed: vec![],
             requires: vec![],
+            needs: vec![],
+            unless: vec![],
             answer_from: vec![],
+            questions: None,
+            conversation: t.conversation.clone().filter(|_| crate::talk::apart(&t)),
+            talks: Talks::Picks(list.clone()),
             delegates: vec![],
             makes: None,
             autonomy: t.autonomy,
             fixes: vec![],
             example: None,
             allow_empty: false,
+            untraced: false,
+            metadata: vec![],
+            exact: false,
             unchecked_ok: false,
+            reuse: None,
+            reuse_most: None,
             ensures: vec![Ensure::Expr(
                 within,
                 format!("{choice} >= 1 && {choice} <= {count}"),
@@ -9308,6 +18398,8 @@ impl<'s> Parser<'s> {
             )],
             best: None,
             on_fail: t.on_fail.clone(),
+            within: None,
+            quiet: None,
             house: true,
             kept: Default::default(),
             line,
@@ -9358,6 +18450,11 @@ impl<'s> Parser<'s> {
             }
             _ => self.ident()?,
         };
+        if self.is_sym("(") {
+            return self.stop(&format!(
+                "a task written among the steps takes no inputs: it reads what stands above it (`let half = length / 2`, then `{{half}}` in its goal). One with inputs is declared at the top of a file, `task {name}(length: Int) -> ...`, and played by `run {name}(8) -> x`"
+            ));
+        }
         let (out_name, out_type) = match self.named.take() {
             Some(said) => {
                 if self.is_sym("->") {
@@ -9368,6 +18465,9 @@ impl<'s> Parser<'s> {
                 said
             }
             None => {
+                if self.is_sym("{") || self.is_sym(":") {
+                    return self.stop("a task says what it hands in, and its type: `task draft -> reply: Text { goal: \"...\" }`");
+                }
                 self.expect_sym("->")?;
                 let out_name = self.ident()?;
                 self.expect_sym(":")?;
@@ -9381,6 +18481,9 @@ impl<'s> Parser<'s> {
         } else {
             None
         };
+        if self.is_kw("by") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            return self.stop(habits::BY_WHOM);
+        }
         // Written short, a task may stop at its goal.
         let open = !short || self.is_sym("{");
         if open {
@@ -9392,19 +18495,38 @@ impl<'s> Parser<'s> {
             out_type,
             label: None,
             goal: vec![],
+            history: None,
+            tools_when: vec![],
+            without: vec![],
             by: None,
             system: None,
             tools: vec![],
+            theirs: vec![],
+            both: vec![],
+            hands: None,
             reads: vec![],
+            fixed: vec![],
             requires: vec![],
+            needs: vec![],
+            unless: vec![],
             answer_from: vec![],
+            questions: None,
+            conversation: None,
+            talks: Default::default(),
             delegates: vec![],
             makes: None,
             autonomy: None,
             fixes: vec![],
+            within: None,
+            quiet: None,
             example: None,
             allow_empty: false,
+            untraced: false,
+            metadata: vec![],
+            exact: false,
             unchecked_ok: false,
+            reuse: None,
+            reuse_most: None,
             ensures: vec![],
             best: None,
             on_fail: None,
@@ -9419,7 +18541,10 @@ impl<'s> Parser<'s> {
         }
         while open && !self.is_sym("}") {
             let l = self.line();
-            if short && self.is_kw("goal") && matches!(self.peek_n(1), Tok::Sym(":")) {
+            if short
+                && (self.is_kw("goal") || self.is_kw("prompt"))
+                && matches!(self.peek_n(1), Tok::Sym(":"))
+            {
                 return self.err(
                     "this task's goal is written before its braces: it is not said again inside",
                 );
@@ -9438,17 +18563,78 @@ impl<'s> Parser<'s> {
                     return self.err("`empty: ok` is the one thing to say of an empty result");
                 }
                 t.allow_empty = true;
+            } else if self.is_kw("metadata") && matches!(self.peek_n(1), Tok::Sym(":")) {
+                let mut marks = Marks {
+                    metadata: std::mem::take(&mut t.metadata),
+                    ..Default::default()
+                };
+                self.marks(&mut marks)?;
+                t.metadata = marks.metadata;
+            } else if self.setting("trace")? {
+                if self.ident()? != "no" {
+                    return self.err(
+                        "`trace: no` leaves a task out of the run's trace; every other is in it",
+                    );
+                }
+                t.untraced = true;
             } else if self.setting("unchecked")? {
                 if self.ident()? != "ok" {
                     return self
                         .err("`unchecked: ok` is the one thing to say of a result no check reads");
                 }
                 t.unchecked_ok = true;
+            } else if self.setting("reuse")? {
+                if t.reuse.is_some() {
+                    return self.err("a task says `reuse:` once");
+                }
+                t.reuse = Some(self.duration("`reuse`")?);
+                if self.is_kw("at") && self.is_kw_at(1, "most") {
+                    let line = self.line();
+                    self.bump();
+                    self.bump();
+                    let most = match self.bump() {
+                        Tok::Int(n) => usize::try_from(n).ok(),
+                        _ => None,
+                    };
+                    let most = most.filter(|n| (1..=crate::reuse::LIMIT).contains(n));
+                    let Some(most) = most else {
+                        return Err(format!(
+                            "line {line}: `reuse: ... at most` is how many results of the task are kept, from 1 to {}, the last ones: `reuse: 30d at most 200`",
+                            crate::reuse::LIMIT
+                        ));
+                    };
+                    t.reuse_most = Some(most);
+                }
+            } else if self.setting("within")? {
+                if t.within.is_some() {
+                    return self.err("a task says `within:` once");
+                }
+                t.within = Some(self.within("within")?);
+            } else if self.setting("quiet")? {
+                if t.quiet.is_some() {
+                    return self.err("a task says `quiet:` once");
+                }
+                t.quiet = Some(self.within("quiet")?);
             } else if self.setting("by")? {
                 t.by = Some(self.agent_ref()?);
             } else if self.setting("system")? {
                 t.system = Some(self.system_text(l)?);
-            } else if self.setting("goal")? {
+            } else if (self.is_kw("goal") || self.is_kw("prompt"))
+                && matches!(self.peek_n(1), Tok::Sym(":"))
+            {
+                let exact = self.is_kw("prompt");
+                if !t.goal.is_empty() {
+                    return self.err(if exact != t.exact {
+                        "a task says what is asked once: by its `goal`, which the engine puts to the model with what it can read and the checks, or by a `prompt`, sent as it is written"
+                    } else if exact {
+                        "a task says `prompt:` once"
+                    } else {
+                        "a task says `goal:` once"
+                    });
+                }
+                self.bump();
+                self.bump();
+                t.exact = exact;
                 // Written here, or a value: a text kept in a file and given
                 // what it reads (`goal: brief(ticket, team)`).
                 if matches!(self.peek(), Tok::Str(_)) {
@@ -9457,8 +18643,33 @@ impl<'s> Parser<'s> {
                 } else {
                     t.goal = vec![Part::Expr(self.expr()?)];
                 }
+            } else if self.setting("history")? {
+                if t.history.is_some() {
+                    return self.err("a task says `history:` once");
+                }
+                t.history = Some(self.expr_src()?);
             } else if self.setting("tools")? {
-                t.tools = self.ident_list()?;
+                let (tools, fixed, sometimes) = self.offered_list()?;
+                t.tools.splice(0..0, tools);
+                t.fixed.extend(fixed);
+                t.tools_when = sometimes;
+            } else if self.setting("questions")? {
+                self.questions(&mut t)?;
+            } else if self.setting("conversation")? {
+                if t.conversation.is_some() {
+                    return self.err("a task says `conversation:` once");
+                }
+                t.conversation = Some(self.expr_src()?);
+            } else if self.is_kw("handoffs") || self.is_kw("speakers") {
+                if t.hands.is_some() {
+                    return self.err("a task says whom it may go to once: `handoffs: [billing, tech] up to 4`, or `speakers: [critic, writer] up to 10`");
+                }
+                t.hands = Some(self.hands()?);
+            } else if self.setting("without")? {
+                if !t.without.is_empty() {
+                    return self.err("a task says `without:` once");
+                }
+                t.without = self.left_out()?;
             } else if self.setting("reads")? {
                 t.reads = self.reads_list(&mut t.kept)?;
             } else if self.setting("remembers")? {
@@ -9475,6 +18686,8 @@ impl<'s> Parser<'s> {
             } else if self.setting("learns")? {
                 let who = t.name.clone();
                 self.learns(&who, &mut t.kept)?;
+            } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":" | "=")) {
+                self.task_needs(&mut t)?;
             } else if self.setting("requires")? {
                 t.requires = self.ident_list()?;
             } else if self.setting("answer")? {
@@ -9546,6 +18759,9 @@ impl<'s> Parser<'s> {
                 self.fail_into(&mut held, &who, line)?;
                 t.on_fail = held;
             } else {
+                if let Some(meant) = self.a_setting_meant() {
+                    return self.stop(&meant);
+                }
                 let hint = match self.peek() {
                     Tok::Ident(k) => crate::check::near(
                         k,
@@ -9554,8 +18770,15 @@ impl<'s> Parser<'s> {
                             "by",
                             "system",
                             "goal",
+                            "prompt",
+                            "history",
                             "tools",
+                            "without",
                             "requires",
+                            "questions",
+                            "conversation",
+                            "handoffs",
+                            "speakers",
                             "delegates",
                             "makes",
                             "reads",
@@ -9567,6 +18790,9 @@ impl<'s> Parser<'s> {
                             "example",
                             "empty",
                             "unchecked",
+                            "reuse",
+                            "within",
+                            "quiet",
                             "best",
                             "ensure",
                             "should",
@@ -9576,8 +18802,41 @@ impl<'s> Parser<'s> {
                     ),
                     _ => String::new(),
                 };
+                let of = |back: usize| self.pos.checked_sub(back).map(|i| &self.toks[i].tok);
+                if self.is_sym("(")
+                    && matches!(of(2), Some(Tok::Sym(":")))
+                    && matches!(of(3), Some(Tok::Ident(k)) if k == "system")
+                {
+                    return self.stop("the `system` of a task is a text in quotes: `system: \"{expert()}\"` for one worked out");
+                }
+                if matches!(self.peek(), Tok::Ident(w) if ["let", "call", "say", "if", "for"].contains(&w.as_str()))
+                {
+                    let w = self.written();
+                    return self.stop(&format!(
+                        "`{w}` is a step, and a task holds none: it stands before the task, or after it (a task that is always played with such steps is a workflow that holds them all, played by `run`)"
+                    ));
+                }
+                if let Some(why) = self.no_colon(&[
+                    "label",
+                    "by",
+                    "system",
+                    "goal",
+                    "prompt",
+                    "history",
+                    "tools",
+                    "without",
+                    "requires",
+                    "delegates",
+                    "makes",
+                    "reads",
+                    "remembers",
+                    "knows",
+                    "learns",
+                ]) {
+                    return self.stop(&why);
+                }
                 return self.err(&format!(
-                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `best of`, `ensure`, `should` and `on fail`{}",
+                    "a task takes `label`, `by`, `system`, `goal` (or `prompt`), `history`, `answer`, `tools`, `without`, `requires`, `questions`, `conversation`, `handoffs`, `speakers`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `require`, `autonomy`, `explore`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `reuse`, `within`, `quiet`, `trace`, `best of`, `ensure`, `should` and `on fail`{}",
                     hint
                 ));
             }
@@ -9599,25 +18858,256 @@ impl<'s> Parser<'s> {
         Ok(t)
     }
 
+    /// `as finance who dana`, in a test: who does it.
+    fn by_whom(&mut self, what: &str) -> PResult<Option<By>> {
+        let fresh = self.is_kw("fresh");
+        if fresh && !crate::people::FRESH.contains(&what) {
+            return self.stop(&crate::people::not_fresh(what));
+        }
+        self.eat_kw("fresh");
+        if !self.is_kw("as") && !self.is_kw("who") && !self.is_kw("refused") {
+            if fresh {
+                return self.stop("say who does it, after `fresh`: `answer paid with pass \"bo\" fresh as clerk who ana`");
+            }
+            return Ok(None);
+        }
+        let role = match self.eat_kw("as") {
+            true => Some(self.ident()?),
+            false => None,
+        };
+        let who = match self.eat_kw("who") {
+            true => self.person()?,
+            false => role.clone().unwrap_or_default(),
+        };
+        let refused = match (self.eat_kw("refused"), self.peek().clone()) {
+            (true, Tok::Str(_)) => Some(self.string()?),
+            (said, _) => said.then(String::new),
+        };
+        Ok(Some(By {
+            role,
+            who,
+            refused,
+            fresh,
+        }))
+    }
+
+    /// `take fixes "A-17" as clerk who ana`, in a test: a person works an
+    /// item of a queue. `pass fixes "A-17" to "bo"`, `release fixes "A-17"`,
+    /// `note fixes "A-17" "..."`, `close fixes "A-17" done "..."`.
+    fn item_hand(&mut self, line: usize) -> PResult<TestStep> {
+        let what = self.ident()?;
+        let queue = self.ident()?;
+        let id = self.expr()?;
+        let (mut said, mut blocked, mut evidence) = (None, false, None);
+        match what.as_str() {
+            "pass" => {
+                self.expect_kw("to")?;
+                said = Some(self.expr()?);
+            }
+            "share" => {
+                self.expect_kw("with")?;
+                said = Some(self.expr()?);
+            }
+            "note" | "draft" => said = Some(self.expr()?),
+            "close" => {
+                blocked = self.eat_kw("blocked");
+                if !blocked && !self.eat_kw("done") {
+                    return self.stop(&format!(
+                        "an item is closed `done` or `blocked`: `close {queue} \"A-17\" done as clerk who ana`"
+                    ));
+                }
+                if !self.is_kw("as") && !self.is_kw("evidence") {
+                    said = Some(self.expr()?);
+                }
+                if self.eat_kw("evidence") {
+                    evidence = Some(self.expr()?);
+                }
+            }
+            _ => {}
+        }
+        let Some(by) = self.by_whom(&what)? else {
+            return self.stop(&format!(
+                "say who does it: `{what} {queue} ... as clerk who ana`"
+            ));
+        };
+        Ok(TestStep::ItemHand(Box::new(ItemHand {
+            queue,
+            what,
+            id,
+            said,
+            blocked,
+            evidence,
+            by,
+            early: false,
+            line,
+        })))
+    }
+
+    /// `away "ana" until "2027-01-05" cover "ben" as manager who max`, in a
+    /// test, or `back "ana"`.
+    fn away_line(&mut self, line: usize) -> PResult<TestStep> {
+        let back = self.ident()? == "back";
+        let mut a = AwayLine {
+            who: self.person()?,
+            until: None,
+            long: None,
+            cover: None,
+            fresh: false,
+            back,
+            by: None,
+            early: false,
+            line,
+        };
+        loop {
+            if back {
+                break;
+            } else if a.until.is_none() && self.eat_kw("until") {
+                a.until = Some(self.string()?);
+            } else if a.long.is_none() && self.eat_kw("for") {
+                match self.bump() {
+                    Tok::Dur(d) => a.long = Some(d),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `for` says how long they are away: `away \"{}\" for 3d`",
+                            a.who
+                        ))
+                    }
+                }
+            } else if a.cover.is_none() && self.eat_kw("cover") {
+                a.cover = Some(self.person()?);
+            } else if !a.fresh && self.eat_kw("fresh") {
+                a.fresh = true;
+            } else {
+                break;
+            }
+        }
+        a.by = self.by_whom("away")?;
+        Ok(TestStep::Away(Box::new(a)))
+    }
+
+    /// `(case.handler, not starter)`, after the role that is asked: which of
+    /// its people.
+    fn asked_of(&mut self, role: &str) -> PResult<Vec<AskedOf>> {
+        let mut people = vec![];
+        if !self.eat_sym("(") {
+            return Ok(people);
+        }
+        while !self.is_sym(")") {
+            let at = self.toks[self.pos].start;
+            let not = self.eat_kw("not");
+            let alone = matches!(self.peek_n(1), Tok::Sym("," | ")"));
+            let who = match self.is_kw("starter") && alone {
+                true => {
+                    self.bump();
+                    None
+                }
+                false => Some(self.expr()?),
+            };
+            let end = self.toks[self.pos - 1].end;
+            people.push(AskedOf {
+                not,
+                who,
+                src: self.src[at..end].to_string(),
+            });
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        self.expect_sym(")")?;
+        if people.is_empty() {
+            return self.err(&format!(
+                "`ask {role}(...)` names people of the role: `ask {role}(case.handler)`, `ask {role}(not starter)`; `ask {role}` asks any of them"
+            ));
+        }
+        Ok(people)
+    }
+
+    /// Where a workflow written in place takes an input called as one that
+    /// `person:` around it reads, its questions would go to somebody else.
+    fn another_of_that_name(&self, params: &[Param]) -> Option<String> {
+        self.persons.iter().find_map(|(role, people, _)| {
+            let mut read = vec![];
+            for e in people.iter().filter_map(|p| p.who.as_ref()) {
+                crate::expr::reads(e, &mut vec![], &mut read);
+            }
+            let n = read.iter().find(|n| params.iter().any(|p| p.name == **n))?;
+            Some(format!(
+                "`person: {role}(...)` of the workflow around reads `{n}`, and this one has an input of that name: give the input another name"
+            ))
+        })
+    }
+
+    /// Whom `person:` says a question to a role is for, here.
+    fn whom(&self) -> crate::ast::Whom {
+        let all = self.persons.iter();
+        all.map(|(role, people, _)| (role.clone(), people.clone()))
+            .collect()
+    }
+
+    /// One of the roles a question is put to: `clerk(case.handler)`.
+    fn asked_role(&mut self) -> PResult<(String, Vec<AskedOf>)> {
+        let role = self.ident()?;
+        let people = self.asked_of(&role)?;
+        let whom = self.persons.iter().find(|p| p.0 == role);
+        let people = match whom.filter(|_| people.is_empty()) {
+            Some((_, whom, _)) => whom.clone(),
+            None => people,
+        };
+        Ok((role, people))
+    }
+
     fn ask_step(&mut self) -> PResult<AskStep> {
         let line = self.line();
         let start = self.pos;
         self.expect_kw("ask")?;
-        let role = self.ident()?;
+        if matches!(self.peek(), Tok::Str(_)) {
+            return self.stop(&self.a_question("owner"));
+        }
+        let (role, people) = self.asked_role()?;
+        let mut also = vec![];
+        while self.eat_sym(",") {
+            let more = self.asked_role()?;
+            if more.0 == role || also.iter().any(|(r, _)| *r == more.0) {
+                return self.stop(&format!(
+                    "`{0}` is asked twice here: name its people once, `ask {0}(ana, handler)`",
+                    more.0
+                ));
+            }
+            also.push(more);
+        }
+        if matches!(self.peek(), Tok::Str(_) | Tok::Sym(":" | "{")) {
+            return self.stop(&self.a_question(&role));
+        }
         self.expect_sym("->")?;
         let out_name = self.ident()?;
+        if self.is_sym("{") {
+            return self.stop(&format!(
+                "an answer has a type: `ask {role} -> {out_name}: Text {{ ... }}`, or `{out_name}: Approval` for a yes or a no"
+            ));
+        }
         self.expect_sym(":")?;
         let out_type = self.ty()?;
         self.expect_sym("{")?;
         let mut a = AskStep {
             role,
+            people,
+            also,
             out_name,
             out_type,
             label: None,
             show: None,
             timeout: None,
             backup: None,
+            moves: vec![],
+            release: None,
+            suspend: None,
+            at_once: false,
+            early: false,
+            press: Work::default(),
             teaches: None,
+            talks: false,
+            apart: None,
+            ensures: vec![],
             line,
             num: 0,
             def: 0,
@@ -9627,35 +19117,140 @@ impl<'s> Parser<'s> {
                 a.label = Some(self.label()?);
             } else if self.setting("show")? {
                 a.show = Some(self.expr()?);
+            } else if self.is_kw("ensure") {
+                let l = self.line();
+                let en = self.ensure()?;
+                a.ensures.push((en, l));
             } else if self.setting("teaches")? {
                 let l = self.line();
                 a.teaches = Some((self.ident()?, l));
+            } else if self.setting("conversation")? {
+                let l = self.line();
+                if !self.eat_kw("none") {
+                    return self.stop("a question is of the conversation its workflow shares by itself: `conversation: none` keeps one out of it");
+                }
+                a.apart = Some(l);
+            } else if self.setting("early")? {
+                let l = self.line();
+                a.early = self.yes_or_no("early", l)?;
             } else if self.eat_kw("timeout") {
+                if self.is_sym(":") {
+                    return self.stop("a question's `timeout` is written with no `:`, and says what is done then: `timeout 24h then abort`");
+                }
                 let d = match self.bump() {
                     Tok::Dur(d) => d,
                     _ => return self.err("expected a duration after `timeout`"),
                 };
-                a.timeout = Some((d, self.actions()?));
+                self.eat_kw("then");
+                if !["notify", "abort", "log", "call", "skip"]
+                    .iter()
+                    .any(|w| self.is_kw(w))
+                {
+                    let word = match self.peek() {
+                        Tok::Ident(w) => w.clone(),
+                        _ => String::new(),
+                    };
+                    return self.stop(&habits::nobody_answered(&word, &d));
+                }
+                const SETTINGS: [&str; 14] = [
+                    "label",
+                    "show",
+                    "ensure",
+                    "teaches",
+                    "conversation",
+                    "early",
+                    "priority",
+                    "due",
+                    "timeout",
+                    "else",
+                    "pass",
+                    "release",
+                    "suspend",
+                    "begin",
+                ];
+                a.timeout = Some((d, self.actions_up_to(&SETTINGS)?));
             } else if self.is_kw("else") && a.backup.is_none() {
                 // `else admin after 4h`: who else is asked, once that time passed.
                 self.bump();
                 let role = self.ident()?;
-                self.expect_kw("after")?;
-                let d = match self.bump() {
-                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => d,
-                    _ => {
-                        return self
-                            .err("`after` takes a duration of a minute or more: 30m, 4h, 1d")
-                    }
-                };
-                a.backup = Some((role, d));
+                a.backup = Some((role, self.after_so_long()?));
+            } else if self.is_kw("pass") {
+                self.bump();
+                self.expect_kw("to")?;
+                let role = self.ident()?;
+                let people = self.asked_of(&role)?;
+                let fresh = self.eat_kw("fresh");
+                let after = self.after_so_long()?;
+                let ms = |d: &str| crate::expr::duration_ms(d);
+                if a.moves.last().is_some_and(|m| ms(&m.after) >= ms(&after)) {
+                    return self.stop(&format!(
+                        "each `pass to` is later than the one before it, counted from when the question was put: `pass to {role} after ...` more than {}",
+                        a.moves.last().map_or("", |m| m.after.as_str())
+                    ));
+                }
+                a.moves.push(AskMove {
+                    role,
+                    people,
+                    after,
+                    fresh,
+                });
+            } else if self.is_kw("release") && a.release.is_none() {
+                a.release = Some(self.lapse()?);
+            } else if self.is_kw("begin") && !a.at_once {
+                self.begin_at_once()?;
+                a.at_once = true;
+            } else if self.is_kw("suspend") && a.suspend.is_none() {
+                self.bump();
+                if !(self.eat_kw("up") && self.eat_kw("to")) {
+                    return self.stop("a question whose time may stand still says for how long at most: `suspend up to 5d`");
+                }
+                a.suspend = Some(self.so_long("`suspend up to`")?);
+            } else if self.pressing(&mut a.press)? {
             } else {
-                return self.err("an ask takes `label`, `show`, `teaches`, `timeout` and `else <role> after <duration>`");
+                if let Some(why) = self.no_colon(&["label", "show", "teaches", "early"]) {
+                    return self.stop(&why);
+                }
+                return self.err("an ask takes `label`, `show`, `ensure`, `teaches`, `conversation: none`, `early`, `priority`, `due`, `timeout`, `else <role> after <duration>`, `pass to <role> after <duration>`, `release after <duration>`, `suspend up to <duration>` (a minute or more) and `begin at once`");
             }
         }
         self.expect_sym("}")?;
         a.def = self.fingerprint(start);
         Ok(a)
+    }
+
+    /// `begin at once`: whoever has the work is at it.
+    fn begin_at_once(&mut self) -> PResult<()> {
+        self.bump();
+        if self.eat_kw("at") && self.eat_kw("once") {
+            return Ok(());
+        }
+        self.stop("work that is begun as soon as somebody has it says so with `begin at once`")
+    }
+
+    /// `release after 2h`, `release fresh after 2h`.
+    fn lapse(&mut self) -> PResult<Lapse> {
+        self.bump();
+        let fresh = self.eat_kw("fresh");
+        let after = self.after_so_long()?;
+        Ok(Lapse { after, fresh })
+    }
+
+    /// `after 4h`, of a question that is still open then.
+    fn after_so_long(&mut self) -> PResult<String> {
+        self.expect_kw("after")?;
+        self.so_long("`after`")
+    }
+
+    fn so_long(&mut self, what: &str) -> PResult<String> {
+        match self.peek().clone() {
+            Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => {
+                self.bump();
+                Ok(d)
+            }
+            _ => self.err(&format!(
+                "{what} takes a duration of a minute or more: 30m, 4h, 1d"
+            )),
+        }
     }
 
     /// `10%`, `every 10`, then `after N` (judged runs in a row that passed
@@ -9700,6 +19295,52 @@ impl<'s> Parser<'s> {
             after,
             window,
         })
+    }
+
+    /// `require note != none else "..."`, in a task: what holds before the
+    /// task begins, and what is done when it does not. Said with words, the
+    /// step fails; with `skip`, the run goes on without the task; with
+    /// `wait timeout 3d`, the run waits until it holds.
+    #[inline(never)]
+    fn task_needs(&mut self, t: &mut Task) -> PResult<()> {
+        let (line, start) = (self.line(), self.pos);
+        self.bump();
+        let (on, src) = self.expr_src()?;
+        if !self.eat_kw("else") {
+            if let Some(why) = self.after_value() {
+                return self.stop(why);
+            }
+            return Err(format!(
+                "line {line}: a task's `require` says what is done when it does not hold: `require {src} else \"...\"` fails the step, `else skip` goes on without the task, and `else wait timeout 3d` waits until it holds"
+            ));
+        }
+        if self.eat_kw("skip") {
+            let after = t.needs.len();
+            t.unless.push(Unless {
+                on,
+                src,
+                after,
+                line,
+            });
+        } else if self.eat_kw("wait") {
+            let step = self.step_wait_held(&mut 0, line, start, (on, src))?;
+            if matches!(&step, Step::WaitHeld(w) if w.out_name.is_some()) {
+                return Err(format!(
+                    "line {line}: what a task waits for has no name of its own: not held in time, the step fails. `wait until ... timeout 3d -> held` above the task says whether it did"
+                ));
+            }
+            t.needs.push(step);
+        } else if matches!(self.peek(), Tok::Str(_)) {
+            let raw = self.raw_string()?;
+            let says = self.parts(&raw, line)?;
+            let seq = self.next_block();
+            let en = Ensure::Expr(on, src, Some(says));
+            let def = self.fingerprint(start);
+            t.needs.push(Step::Ensure(en, line, seq, def));
+        } else {
+            return self.err("a task's `require` is followed, after `else`, by the words the step fails with, by `skip`, or by `wait timeout 3d`");
+        }
+        Ok(())
     }
 
     fn ensure(&mut self) -> PResult<Ensure> {
@@ -9769,6 +19410,14 @@ impl<'s> Parser<'s> {
                         })
                     }
                 }
+                // `rubric brand_voice with [evidence]`: each criterion is
+                // judged with these in view.
+                if self.eat_kw("with") {
+                    let shown = self.expr_src()?;
+                    if let Some(j) = judge.as_mut() {
+                        j.with = Some(shown);
+                    }
+                }
                 let says = if self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_)) {
                     self.bump();
                     let raw = self.raw_string()?;
@@ -9807,26 +19456,32 @@ impl<'s> Parser<'s> {
             }
             // What the agent that wrote the result is told besides the
             // judge's own reason.
-            let says = if self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_)) {
-                self.bump();
-                let raw = self.raw_string()?;
-                Some(self.parts(&raw, line)?)
-            } else {
-                None
-            };
+            let says = self.ensure_says("ensure", line)?;
             return Ok(Ensure::Judge(self.parts(&s, line)?, plain(&s), judge, says));
         }
         let (e, src) = self.expr_src()?;
         // In plain words, for the agent that must meet it and the person
         // who reads why it failed.
-        let says = if self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_)) {
+        let says = self.ensure_says("ensure", line)?;
+        Ok(Ensure::Expr(e, src, says))
+    }
+
+    /// `else "at most 400 words"`: why it is asked for, for whoever has to
+    /// meet it or reads that it was not.
+    fn ensure_says(&mut self, what: &str, line: usize) -> PResult<Option<Vec<Part>>> {
+        let (els, at) = (self.is_kw("else"), self.line());
+        let why = |t: &Tok| matches!(t, Tok::Str(_));
+        if els && why(self.peek_n(1)) {
             self.bump();
             let raw = self.raw_string()?;
-            Some(self.parts(&raw, line)?)
-        } else {
-            None
-        };
-        Ok(Ensure::Expr(e, src, says))
+            return Ok(Some(self.parts(&raw, line)?));
+        }
+        // `ensure ok "why"`, `ensure ok, "why"`, `ensure ok else fail "why"`.
+        let comma = self.is_sym(",") && why(self.peek_n(1));
+        if els || at == line && (why(self.peek()) || comma) {
+            return self.stop(&format!("`{what}` says why with `else`, and a text: `{what} <condition> else \"why it does not do\"`. Where the condition does not hold, that is what is said, with no `fail`"));
+        }
+        Ok(None)
     }
 
     /// `should note.words <= 400 else "at most 400 words"`: asked for, once
@@ -9842,29 +19497,123 @@ impl<'s> Parser<'s> {
             return self.err("a `should` of a task is a condition the engine works out (`should note.words <= 400`): what a judge would rather see is a `should` of a `rubric`");
         }
         let (e, src) = self.expr_src()?;
-        let says = if self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_)) {
-            self.bump();
-            let raw = self.raw_string()?;
-            Some(self.parts(&raw, line)?)
-        } else {
-            None
-        };
+        let says = self.ensure_says("should", line)?;
         Ok(Ensure::Should(e, src, says))
     }
 
     // ---- expressions ----
 
+    /// `trip 5`, `trip n in all or 40%`, `trip 10% of all`, `trip over 20% of all`,
+    /// `trip never`.
+    fn trips(&mut self, line: usize) -> PResult<Vec<Trip>> {
+        if self.eat_kw("never") {
+            return Ok(vec![]);
+        }
+        let mut all: Vec<Trip> = vec![];
+        loop {
+            // (Unless that is the name of a value: `trip over in all`.)
+            let over = self.is_kw("over")
+                && match self.peek_n(1) {
+                    Tok::Int(_) | Tok::Sym("(") => true,
+                    Tok::Ident(w) => !matches!(w.as_str(), "in" | "or"),
+                    _ => false,
+                };
+            if over {
+                self.bump();
+            }
+            let n = match self.peek().clone() {
+                Tok::Int(n) => {
+                    self.bump();
+                    Width::Fixed(n)
+                }
+                Tok::Sym("{") => return self.err(
+                    "`trip` is followed by how many failures stop the loop: `trip 5` in a row, `trip 5 in all`, `trip 40%` of those that ended",
+                ),
+                // No sum without its brackets: `%` stands after it.
+                _ => {
+                    let start = self.toks[self.pos].start;
+                    let e = self.postfix()?;
+                    let end = self.toks[self.pos - 1].end;
+                    Width::Of(e, self.src[start..end].to_string())
+                }
+            };
+            if let Tok::Sym(sign @ ("+" | "-" | "*" | "/")) = self.peek() {
+                return self.stop(&format!(
+                    "a number worked out stands in brackets after `trip`: `trip (n {sign} 1) in all`"
+                ));
+            }
+            let share = self.eat_sym("%");
+            let whole = self.eat_kw(if share { "of" } else { "in" });
+            if whole {
+                self.expect_kw("all")?;
+            }
+            let at = match (share, whole) {
+                (false, false) => TripAt::InARow,
+                (false, true) => TripAt::InAll,
+                (true, false) => TripAt::Share,
+                (true, true) => TripAt::ShareOfAll,
+            };
+            match n.fixed() {
+                Some(n) if over && (n < 0 || share && n > 100) => {
+                    return Err(format!(
+                        "line {line}: `trip over {}` is {} that may fail before the loop stops",
+                        at.said(&n),
+                        if share { "the share, from 0% to 100%," } else { "how many" }
+                    ))
+                }
+                Some(_) if over => {}
+                Some(n) if share && !(1..=100).contains(&n) => {
+                    return Err(format!(
+                        "line {line}: `trip {n}%` is a share of the items, from 1% to 100%"
+                    ))
+                }
+                Some(n) if n < 1 => {
+                    return Err(format!(
+                        "line {line}: `trip {}` is how many failures {} stop the loop, 1 or more (`trip never` for none)",
+                        at.said(&n),
+                        if whole { "in all" } else { "in a row" }
+                    ))
+                }
+                _ => {}
+            }
+            if let Some(t) = all.iter().find(|t| t.at == at) {
+                let now = Trip { at, over, n };
+                return Err(format!(
+                    "line {line}: `trip {} or {}` counts the same twice: the smaller of them stops the loop",
+                    t.said(&t.n),
+                    now.said(&now.n)
+                ));
+            }
+            all.push(Trip { at, over, n });
+            if !self.eat_kw("or") {
+                return Ok(all);
+            }
+        }
+    }
+
     fn expr_src(&mut self) -> PResult<(Expr, String)> {
         let start = self.toks[self.pos].start;
         let e = self.expr()?;
         let end = self.toks[self.pos - 1].end;
+        // `where a == 1 and b == 2`
+        for (w, sign) in [("and", "&&"), ("or", "||")] {
+            if self.is_kw(w) && !matches!(self.peek_n(1), Tok::Sym("{")) {
+                return self.stop(&format!(
+                    "two conditions are joined by `{sign}`, not `{w}`: `a == 1 {sign} b == 2`"
+                ));
+            }
+        }
         Ok((e, self.src[start..end].to_string()))
     }
 
     pub fn expr(&mut self) -> PResult<Expr> {
+        self.inside(VALUE, VALUE_TOO_DEEP, Self::or)
+    }
+
+    fn or(&mut self) -> PResult<Expr> {
         let mut left = self.and()?;
         while self.eat_sym("||") {
-            left = Expr::Binary(Box::new(left), "||", Box::new(self.and()?));
+            left = Expr::Binary(Box::new(left), "||", self.right(Self::and)?);
         }
         self.value_end = self.pos;
         Ok(left)
@@ -9873,7 +19622,7 @@ impl<'s> Parser<'s> {
     fn and(&mut self) -> PResult<Expr> {
         let mut left = self.cmp()?;
         while self.eat_sym("&&") {
-            left = Expr::Binary(Box::new(left), "&&", Box::new(self.cmp()?));
+            left = Expr::Binary(Box::new(left), "&&", self.right(Self::cmp)?);
         }
         Ok(left)
     }
@@ -9882,7 +19631,7 @@ impl<'s> Parser<'s> {
         let left = self.or_else()?;
         for op in ["==", "!=", ">=", "<=", ">", "<"] {
             if self.eat_sym(op) {
-                return Ok(Expr::Binary(Box::new(left), op, Box::new(self.or_else()?)));
+                return Ok(Expr::Binary(Box::new(left), op, self.right(Self::or_else)?));
             }
         }
         Ok(left)
@@ -9893,7 +19642,7 @@ impl<'s> Parser<'s> {
     fn or_else(&mut self) -> PResult<Expr> {
         let left = self.add()?;
         if self.eat_sym("??") {
-            let right = self.or_else()?;
+            let right = self.inside(1, VALUE_TOO_DEEP, Self::or_else)?;
             return Ok(Expr::Binary(Box::new(left), "??", Box::new(right)));
         }
         Ok(left)
@@ -9908,7 +19657,7 @@ impl<'s> Parser<'s> {
             let next_arm = self.is_sym("-")
                 && matches!(self.peek_n(1), Tok::Int(_))
                 && (matches!(self.peek_n(2), Tok::Sym("=>") | Tok::Sym("|"))
-                    || guarded(&self.toks, self.pos + 2));
+                    || guarded(&self.toks, self.pos + 2).is_some());
             let op = if next_arm {
                 return Ok(left);
             } else if self.eat_sym("+") {
@@ -9918,13 +19667,17 @@ impl<'s> Parser<'s> {
             } else {
                 return Ok(left);
             };
-            left = Expr::Binary(Box::new(left), op, Box::new(self.mul()?));
+            left = Expr::Binary(Box::new(left), op, self.right(Self::mul)?);
         }
     }
 
     fn mul(&mut self) -> PResult<Expr> {
         let mut left = self.unary()?;
         loop {
+            // `wait n * 30s`: what is ahead of the `*` is how many times.
+            if self.nap_unit == Some(self.pos) {
+                return Ok(left);
+            }
             let op = if self.eat_sym("*") {
                 "*"
             } else if self.eat_sym("/") {
@@ -9934,23 +19687,53 @@ impl<'s> Parser<'s> {
             } else {
                 return Ok(left);
             };
-            left = Expr::Binary(Box::new(left), op, Box::new(self.unary()?));
+            left = Expr::Binary(Box::new(left), op, self.right(Self::unary)?);
         }
+    }
+
+    /// `0.87`: a number that is not whole. Written `3.0` it is one too: it
+    /// is divided as they are.
+    fn decimal(&mut self, d: &str) -> PResult<Expr> {
+        let digits = d.split(['e', 'E']).next().unwrap_or(d);
+        let digits = digits.trim_start_matches(['0', '.']).replace('.', "");
+        if digits.trim_end_matches('0').len() > 15 {
+            return self.stop(&format!("`{d}`: a Number keeps 15 digits"));
+        }
+        let Some(n) = crate::number::Num::parse(d) else {
+            return self.stop(&format!("`{d}`: a Number is under 1.8e308"));
+        };
+        self.bump();
+        let held = n.number().as_f64().unwrap_or(0.0);
+        Ok(Expr::Lit(Value::from(held)))
     }
 
     fn unary(&mut self) -> PResult<Expr> {
         if self.eat_sym("!") {
-            return Ok(Expr::Not(Box::new(self.unary()?)));
+            let e = self.inside(1, VALUE_TOO_DEEP, Self::unary)?;
+            return Ok(Expr::Not(Box::new(e)));
         }
         if self.eat_sym("-") {
             // `-5.abs` is 5: a number written with its sign is one value,
             // and what follows the `.` is asked of it.
+            if self.money_ahead() {
+                let e = Expr::Neg(Box::new(Expr::Lit(self.money()?.value())));
+                return self.postfix_on(e);
+            }
             if let Tok::Int(n) = self.peek().clone() {
                 self.bump();
                 let e = Expr::Neg(Box::new(Expr::Lit(Value::from(n))));
                 return self.postfix_on(e);
             }
-            return Ok(Expr::Neg(Box::new(self.unary()?)));
+            if let Tok::Dec(d) = self.peek().clone() {
+                let e = Expr::Neg(Box::new(self.decimal(&d)?));
+                return self.postfix_on(e);
+            }
+            if let Tok::Dur(d) = self.peek().clone() {
+                self.bump();
+                return self.postfix_on(crate::span::written(&format!("-{d}")));
+            }
+            let e = self.inside(1, VALUE_TOO_DEEP, Self::unary)?;
+            return Ok(Expr::Neg(Box::new(e)));
         }
         self.postfix()
     }
@@ -9960,14 +19743,40 @@ impl<'s> Parser<'s> {
         self.postfix_on(e)
     }
 
+    /// `received(p).attributes.get("x-status")`, just read: no attribute has
+    /// such a name, and what comes under it has another.
+    fn no_attribute(&self, method: &str) -> Option<String> {
+        if !matches!(method, "get" | "has") || self.has_own_received() {
+            return None;
+        }
+        let first = self.pos.checked_sub(11)?;
+        let said: Vec<&Tok> = self.toks[first..self.pos].iter().map(|t| &t.tok).collect();
+        let [Tok::Ident(of), Tok::Sym("("), Tok::Ident(_), Tok::Sym(")"), Tok::Sym(_), Tok::Ident(field), Tok::Sym(_), Tok::Ident(_), Tok::Sym("("), Tok::Str(name), Tok::Sym(")")] =
+            said[..]
+        else {
+            return None;
+        };
+        if of != crate::attributes::RECEIVED || field != "attributes" {
+            return None;
+        }
+        let known = crate::webhook::attribute(name)?;
+        (known != *name).then(|| {
+            format!("an attribute's name is small letters and digits, so none is called `{name}`: a header of a message is there without its `-`, `_`, `.` and capitals, `.{method}(\"{known}\")`")
+        })
+    }
+
     fn postfix_on(&mut self, mut e: Expr) -> PResult<Expr> {
         loop {
             // `lead?.company`: the field when there is a lead, none when
             // there is not.
             let maybe = self.eat_sym("?.");
+            if !maybe && self.is_sym(".") && matches!(self.peek_n(1), Tok::Sym(".")) {
+                return self.stop(habits::A_RANGE);
+            }
             if !maybe && !self.eat_sym(".") {
                 break;
             }
+            self.under()?;
             let whole = if maybe {
                 Some(std::mem::replace(&mut e, Expr::Var(MAYBE.into())))
             } else {
@@ -9982,6 +19791,12 @@ impl<'s> Parser<'s> {
                         .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) =>
                 {
                     Some(d.split('.').map(String::from).collect())
+                }
+                // `person."first-name"`: a field by its name in quotes.
+                Tok::Str(_) => {
+                    let name = self.quoted_name()?;
+                    self.pos -= 1;
+                    Some(vec![name])
                 }
                 _ => None,
             };
@@ -10023,7 +19838,7 @@ impl<'s> Parser<'s> {
             let name = self.ident()?;
             if self.opens_call() {
                 self.bump();
-                let mut args = vec![];
+                let (mut args, mut named) = (vec![], vec![]);
                 while !self.is_sym(")") {
                     if matches!(self.peek(), Tok::Ident(_))
                         && matches!(self.peek_n(1), Tok::Sym("=>"))
@@ -10040,10 +19855,31 @@ impl<'s> Parser<'s> {
                             self.pos -= 1;
                             return self.no_lambda("lambda");
                         }
+                        // `order.jq(r"map(select(.qty > $least))", least: 3)`
+                        if crate::json::JQ.contains(&name.as_str()) {
+                            let of = Expr::Lit(Value::from(self.ident()?));
+                            self.bump();
+                            named.push(Expr::Tuple(vec![of, self.expr()?]));
+                            self.eat_sym(",");
+                            continue;
+                        }
+                        // `order.with(qty: 5)`: a record made of another.
+                        if name == "with" {
+                            let field = match self.peek() {
+                                Tok::Ident(n) => n.clone(),
+                                _ => "field".to_string(),
+                            };
+                            return Err(format!(
+                                "line {}: `.with(...)` is of a map, `m.with(key, value)`: a record like another, with one field changed, is written `Order {{ ...order, {field}: ... }}`, with the name of its type",
+                                self.line()
+                            ));
+                        }
                         return Err(format!(
                             "line {}: `.{name}(...)` is given its values in order, without their names: `.{name}(3)`",
                             self.line()
                         ));
+                    } else if let Some(why) = self.odd_lambda() {
+                        return self.stop(&why);
                     } else if self.tuple_lambda_ahead() {
                         // `pairs.map((lead, score) => ...)`: each item taken
                         // apart, as an arm of a `match` would.
@@ -10072,11 +19908,32 @@ impl<'s> Parser<'s> {
                     } else {
                         args.push(Arg::Expr(self.expr()?));
                     }
+                    if matches!(args.last(), Some(Arg::Lambda(..))) {
+                        // `x => x with { a: 2 }`, `x => x.a and x.b`
+                        if let Some(why) = self.after_value() {
+                            return self.stop(why);
+                        }
+                    }
                     self.eat_sym(",");
                 }
                 self.expect_sym(")")?;
+                if !named.is_empty() {
+                    args.push(Arg::Expr(Expr::List(named)));
+                }
+                if let Some(why) = self.no_attribute(&name) {
+                    self.pos -= 2;
+                    return self.stop(&why);
+                }
                 e = Expr::Call(Box::new(e), name, args);
             } else {
+                if crate::attributes::OF_THE_SENDER.contains(&name.as_str()) {
+                    let said = crate::attributes::READS_SAID.to_string();
+                    self.asked.borrow_mut().insert(said);
+                }
+                if name == "trail" {
+                    let its = crate::attributes::READS_TRAIL.to_string();
+                    self.asked.borrow_mut().insert(its);
+                }
                 e = Expr::Field(Box::new(e), name);
             }
             if let Some(of) = whole {
@@ -10100,195 +19957,321 @@ impl<'s> Parser<'s> {
                 );
             }
         }
+        // `tone(people[0])`: commas may be left out, but a bracket that
+        // touches a value is an index, not the next value.
+        if self.is_sym("[") && self.toks[self.pos - 1].end == self.toks[self.pos].start {
+            return self.stop(match self.peek_n(1) {
+                Tok::Str(_) => habits::A_KEY,
+                _ => habits::AN_INDEX,
+            });
+        }
         Ok(e)
     }
 
+    /// One value and what is written in it. The parts are functions of their
+    /// own: values are read inside one another, and each level takes the room
+    /// of what it reads alone.
     fn primary(&mut self) -> PResult<Expr> {
         let line = self.line();
         self.a_value_can_begin()?;
+        if self.money_ahead() {
+            return Ok(Expr::Lit(self.money()?.value()));
+        }
         match self.peek().clone() {
             Tok::Int(n) => {
                 self.bump();
                 Ok(Expr::Lit(Value::from(n)))
             }
+            Tok::Dec(d) => self.decimal(&d),
+            Tok::Dur(d) if crate::span::own(&d).is_some() => {
+                self.bump();
+                Ok(crate::span::written(&d))
+            }
             Tok::Str(s) => {
                 self.bump();
                 Ok(Expr::Str(self.parts(&s, line)?))
             }
-            Tok::Sym("(") => {
-                self.bump();
-                let e = self.expr()?;
-                // `(lead, 3)`: with a comma, a few values side by side.
-                if self.is_sym(",") {
-                    let mut items = vec![e];
-                    while self.eat_sym(",") {
-                        if self.is_sym(")") {
-                            break;
-                        }
-                        items.push(self.expr()?);
-                    }
-                    self.expect_sym(")")?;
-                    if items.len() < 2 {
-                        return Err(format!(
-                            "line {line}: a tuple holds two values or more: `(lead, 3)`"
-                        ));
-                    }
-                    return Ok(Expr::Tuple(items));
-                }
-                self.expect_sym(")")?;
-                Ok(e)
-            }
+            Tok::Sym("(") => self.in_brackets(line),
             // `{ week: 120 }`: a value with no declared type.
-            Tok::Sym("{") => {
-                self.bump();
-                let mut items = vec![];
-                while !self.is_sym("}") {
-                    // `{ ...doc, file: f }`: every field of a value, then more.
-                    if self.eat_sym("...") {
-                        items.push(StructItem::Spread(self.expr()?));
-                        self.eat_sym(",");
-                        continue;
-                    }
-                    let f = self.field_name()?;
-                    // `{ rule, detail }`: a field and the name it is read from.
-                    let v = if self.eat_sym(":") {
-                        self.expr()?
-                    } else {
-                        Expr::Var(f.clone())
-                    };
-                    items.push(StructItem::Field(f, v));
-                    self.eat_sym(",");
-                }
-                self.expect_sym("}")?;
-                Ok(Expr::Struct(String::new(), items))
-            }
-            Tok::Dec(d) => self.stop(&format!(
-                "`{d}`: decimal numbers are not part of the language: use whole numbers"
-            )),
-            Tok::Sym("[") => {
-                self.bump();
-                let mut items = vec![];
-                while !self.is_sym("]") {
-                    items.push(self.expr()?);
-                    self.eat_sym(",");
-                }
-                self.expect_sym("]")?;
-                Ok(Expr::List(items))
-            }
+            Tok::Sym("{") => Ok(Expr::Struct(String::new(), self.fields_written()?)),
+            Tok::Sym("[") => self.list_written(),
             Tok::Ident(name) => {
                 self.bump();
-                match name.as_str() {
-                    "true" => return Ok(Expr::Lit(Value::Bool(true))),
-                    "false" => return Ok(Expr::Lit(Value::Bool(false))),
-                    "if" if self.value_follows() => return self.if_expr(),
-                    "match" if self.value_follows() => return self.match_expr(),
-                    "check" if matches!(self.peek(), Tok::Ident(_)) => {
-                        let tool = self.ident()?;
-                        return Ok(Expr::Check(tool, self.named_args()?));
-                    }
-                    "business_hours" if self.opens_call() => return self.business_hours(line),
-                    _ => {}
-                }
-                // `name(a, b)`: a rule of the file, asked about these values.
-                if self.opens_call() {
-                    let (args, names) = self.given(&name)?;
-                    // Given a value by name, it is an agent handed to a
-                    // workflow: `review(text, checker: senior(effort: "high"))`.
-                    if !names.is_empty() {
-                        return Ok(Expr::Agent(AgentRef {
-                            name,
-                            args,
-                            names,
-                            handed: false,
-                            path: vec![],
-                            line,
-                        }));
-                    }
-                    return Ok(Expr::Rule(name, args));
-                }
-                // A capitalised name followed by `{` builds a value of that type.
-                // (By the last of its path: in a module `Lead` is
-                // `model::Lead`.)
-                let upper = name
-                    .rsplit("::")
-                    .next()
-                    .and_then(|n| n.chars().next())
-                    .is_some_and(|c| c.is_uppercase());
-                // `OrderLine.from_csv(text)`, `Rates.from_json(text)`: values of
-                // a type read out of a file's text, field by field.
-                if upper
-                    && self.is_sym(".")
-                    && matches!(self.peek_n(1), Tok::Ident(m) if m == "from_csv" || m == "from_json")
-                    && matches!(self.peek_n(2), Tok::Sym("("))
-                {
-                    self.bump();
-                    let Tok::Ident(how) = self.bump() else {
-                        unreachable!()
-                    };
-                    self.expect_sym("(")?;
-                    let text = self.expr()?;
-                    self.expect_sym(")")?;
-                    return Ok(Expr::Rule(how, vec![Expr::Lit(Value::String(name)), text]));
-                }
-                // `Map { "nord": 3, "{name}": 4 }`: values under texts,
-                // in the order they are written. Read as the list of its
-                // pairs made a map: `[("nord", 3), (name, 4)].to_map`.
-                if name == "Map" && self.is_sym("{") {
-                    self.bump();
-                    let mut pairs = vec![];
-                    while !self.is_sym("}") {
-                        let at = self.line();
-                        let key = match self.peek().clone() {
-                            Tok::Str(s) => {
-                                self.bump();
-                                Expr::Str(self.parts(&s, at)?)
-                            }
-                            _ => {
-                                return Err(format!(
-                                    "line {at}: a key of a map is a text in quotes: `Map {{ \"nord\": 3 }}`, or `Map {{ \"{{name}}\": 3 }}` for the value of a name"
-                                ))
-                            }
-                        };
-                        if !self.eat_sym(":") {
-                            return Err(format!(
-                                "line {at}: a key of a map is followed by `:` and its value: `Map {{ \"nord\": 3 }}`"
-                            ));
-                        }
-                        let value = self.expr()?;
-                        pairs.push(Expr::Tuple(vec![key, value]));
-                        self.eat_sym(",");
-                    }
-                    self.expect_sym("}")?;
-                    return Ok(Expr::Call(
-                        Box::new(Expr::List(pairs)),
-                        "to_map".into(),
-                        vec![],
-                    ));
-                }
-                if upper && self.is_sym("{") {
-                    self.bump();
-                    let mut items = vec![];
-                    while !self.is_sym("}") {
-                        if self.eat_sym("...") {
-                            items.push(StructItem::Spread(self.expr()?));
-                        } else {
-                            let f = self.field_name()?;
-                            let v = if self.eat_sym(":") {
-                                self.expr()?
-                            } else {
-                                Expr::Var(f.clone())
-                            };
-                            items.push(StructItem::Field(f, v));
-                        }
-                        self.eat_sym(",");
-                    }
-                    self.expect_sym("}")?;
-                    return Ok(Expr::Struct(name, items));
-                }
-                Ok(Expr::Var(name))
+                self.a_name(name, line)
             }
             _ => self.no_value(),
         }
+    }
+
+    /// `(a + b)`, and with a comma, a few values side by side: `(lead, 3)`.
+    fn in_brackets(&mut self, line: usize) -> PResult<Expr> {
+        self.bump();
+        let e = self.expr()?;
+        if !self.is_sym(",") {
+            self.expect_sym(")")?;
+            return Ok(e);
+        }
+        let mut items = vec![e];
+        while self.eat_sym(",") {
+            if self.is_sym(")") {
+                break;
+            }
+            items.push(self.expr()?);
+        }
+        self.expect_sym(")")?;
+        if items.len() < 2 {
+            return Err(format!(
+                "line {line}: a tuple holds two values or more: `(lead, 3)`"
+            ));
+        }
+        Ok(Expr::Tuple(items))
+    }
+
+    /// `[a, b]`, and `[first, ...others]`: a list written with another in
+    /// it is the lists around it joined to it, `[first] + others`.
+    fn list_written(&mut self) -> PResult<Expr> {
+        self.bump();
+        let mut items = vec![];
+        let mut before: Option<Expr> = None;
+        let join = |before: Option<Expr>, more: Expr| match before {
+            None => more,
+            Some(b) => Expr::Binary(Box::new(b), "++", Box::new(more)),
+        };
+        while !self.is_sym("]") {
+            if self.eat_sym("...") {
+                // With nothing before it, it is still held to be a list.
+                if before.is_none() || !items.is_empty() {
+                    before = Some(join(before, Expr::List(std::mem::take(&mut items))));
+                }
+                let more = self.expr()?;
+                before = Some(join(before, more));
+            } else {
+                items.push(self.expr()?);
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("]")?;
+        Ok(match before {
+            Some(b) if items.is_empty() => b,
+            Some(b) => join(Some(b), Expr::List(items)),
+            None => Expr::List(items),
+        })
+    }
+
+    /// What stands before a block: `if move == Closing { return n }` asks which
+    /// shape it is, and does not write a `Closing` with fields.
+    fn head<T>(&mut self, read: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+        let was = std::mem::replace(&mut self.heads, true);
+        let r = read(self);
+        self.heads = was;
+        r
+    }
+
+    /// Whether the braces here are the block that the value being read stands
+    /// before, and not the fields of a value: a value would go on, or be
+    /// followed by the block.
+    fn a_block_follows(&self) -> bool {
+        let mut depth = 0;
+        let end = self.toks[self.pos..].iter().position(|t| {
+            match t.tok {
+                Tok::Sym("{") => depth += 1,
+                Tok::Sym("}") => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        });
+        let after = end.and_then(|n| self.toks.get(self.pos + n + 1));
+        !matches!(after.map(|t| &t.tok), Some(Tok::Sym(s)) if *s != "}")
+    }
+
+    /// `{ ...doc, file: f, rule }`: every field of a value, then more. A field
+    /// alone is also the name it is read from.
+    fn fields_written(&mut self) -> PResult<Vec<StructItem>> {
+        let was = std::mem::replace(&mut self.heads, false);
+        let r = self.fields_within();
+        self.heads = was;
+        r
+    }
+
+    fn fields_within(&mut self) -> PResult<Vec<StructItem>> {
+        self.bump();
+        let mut items = vec![];
+        while !self.is_sym("}") {
+            if self.eat_sym("...") {
+                items.push(StructItem::Spread(self.expr()?));
+            } else {
+                let f = self.field_name()?;
+                let v = if self.eat_sym(":") {
+                    self.expr()?
+                } else {
+                    Expr::Var(f.clone())
+                };
+                items.push(StructItem::Field(f, v));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(items)
+    }
+
+    /// What a name begins: a value of that name, a call, a value of a type.
+    fn a_name(&mut self, name: String, line: usize) -> PResult<Expr> {
+        match name.as_str() {
+            "true" => return Ok(Expr::Lit(Value::Bool(true))),
+            "false" => return Ok(Expr::Lit(Value::Bool(false))),
+            "if" if self.value_follows() => return self.if_expr(),
+            "match" if self.value_follows() => return self.match_expr(),
+            "check" if matches!(self.peek(), Tok::Ident(_)) => {
+                if let (Tok::Sym("."), Tok::Ident(tool)) = (self.peek_n(1), self.peek_n(2)) {
+                    let why = format!("a check calls a tool by its own name: `check {tool}(...)`");
+                    return self.stop(&why);
+                }
+                let tool = self.ident()?;
+                return Ok(Expr::Check(tool, self.named_args()?));
+            }
+            "business_hours" if self.opens_call() => return self.business_hours(line),
+            _ => {}
+        }
+        // `name(a, b)`: a rule of the file, asked about these values.
+        if self.opens_call() {
+            let (args, names) = self.given(&name)?;
+            // Given a value by name, it is an agent handed to a
+            // workflow: `review(text, checker: senior(effort: "high"))`.
+            if !names.is_empty() {
+                return Ok(Expr::Agent(AgentRef {
+                    name,
+                    args,
+                    names,
+                    handed: false,
+                    path: vec![],
+                    line,
+                }));
+            }
+            // What came with a signal: `received(order).subject`.
+            if name == crate::attributes::RECEIVED && !self.has_own_received() {
+                let [Expr::Var(of)] = args.as_slice() else {
+                    return Err(format!(
+                        "line {line}: `received` takes the name a signal has here: `received(order).id`"
+                    ));
+                };
+                let key = crate::attributes::key(of);
+                let mut asked = self.asked.borrow_mut();
+                asked.insert(crate::attributes::READS.to_string());
+                asked.insert(key.clone());
+                return Ok(Expr::Var(key));
+            }
+            // What the agent of a task did: `work(triage).calls`.
+            if name == "work" && !self.has_own_work() {
+                if let [Expr::Var(task)] = args.as_slice() {
+                    self.asked.borrow_mut().insert(task.clone());
+                    if self.gone.contains(task) {
+                        let its = crate::work::WORK.to_string();
+                        self.asked.borrow_mut().insert(its);
+                        return Ok(Expr::Var(crate::ast::work_name(task)));
+                    }
+                }
+                return Ok(Expr::Rule(crate::expr::WORK.to_string(), args));
+            }
+            return Ok(Expr::Rule(name, args));
+        }
+        // `List<OrderLine>.from_json(text)`: a list of them.
+        let reads = |m: &str| matches!(m, "from_csv" | "from_json" | "from_xml");
+        let name = match name == "List" && self.a_list_read() {
+            true => {
+                self.bump();
+                let of = self.ident()?;
+                self.bump();
+                format!("List<{of}>")
+            }
+            false => name,
+        };
+        // A capitalised name followed by `{` builds a value of that type.
+        // (By the last of its path: in a module `Lead` is `model::Lead`.)
+        let upper = name
+            .rsplit("::")
+            .next()
+            .and_then(|n| n.chars().next())
+            .is_some_and(|c| c.is_uppercase());
+        // `OrderLine.from_csv(text)`, `Rates.from_json(text)`: values of
+        // a type read out of a file's text, field by field.
+        if upper
+            && self.is_sym(".")
+            && matches!(self.peek_n(1), Tok::Ident(m) if reads(m))
+            && matches!(self.peek_n(2), Tok::Sym("("))
+        {
+            self.bump();
+            let Tok::Ident(how) = self.bump() else {
+                unreachable!()
+            };
+            self.expect_sym("(")?;
+            let text = self.expr()?;
+            self.expect_sym(")")?;
+            return Ok(Expr::Rule(how, vec![Expr::Lit(Value::String(name)), text]));
+        }
+        if upper && self.is_sym(".") {
+            if let Some(said) = habits::read_as(&name, self.peek_n(1)) {
+                return Err(format!("line {}: {said}", self.line()));
+            }
+        }
+        if name == "Map" && self.is_sym("{") {
+            return self.map_written();
+        }
+        if upper && self.is_sym("{") && !(self.heads && self.a_block_follows()) {
+            if name == crate::failure::FAILURE {
+                self.asked.borrow_mut().insert(name.clone());
+            }
+            return Ok(Expr::Struct(name, self.fields_written()?));
+        }
+        if name == crate::attributes::RECEIVED {
+            let all = crate::attributes::READS_ALL.to_string();
+            self.asked.borrow_mut().insert(all);
+        }
+        Ok(Expr::Var(name))
+    }
+
+    /// `<OrderLine>.from_json(` is next.
+    fn a_list_read(&self) -> bool {
+        self.is_sym("<")
+            && matches!(self.peek_n(1), Tok::Ident(_))
+            && matches!(self.peek_n(2), Tok::Sym(">"))
+            && matches!(self.peek_n(3), Tok::Sym("."))
+            && matches!(self.peek_n(4), Tok::Ident(m) if matches!(m.as_str(), "from_csv" | "from_json" | "from_xml") || habits::reads(m))
+    }
+
+    /// `Map { "nord": 3, "{name}": 4 }`: values under texts, in the order they
+    /// are written. Read as the list of its pairs made a map:
+    /// `[("nord", 3), (name, 4)].to_map`.
+    fn map_written(&mut self) -> PResult<Expr> {
+        self.bump();
+        let mut pairs = vec![];
+        while !self.is_sym("}") {
+            let at = self.line();
+            let key = match self.peek().clone() {
+                Tok::Str(s) => {
+                    self.bump();
+                    Expr::Str(self.parts(&s, at)?)
+                }
+                _ => {
+                    return Err(format!(
+                        "line {at}: a key of a map is a text in quotes: `Map {{ \"nord\": 3 }}`, or `Map {{ \"{{name}}\": 3 }}` for the value of a name"
+                    ))
+                }
+            };
+            if !self.eat_sym(":") {
+                return Err(format!(
+                    "line {at}: a key of a map is followed by `:` and its value: `Map {{ \"nord\": 3 }}`"
+                ));
+            }
+            let value = self.expr()?;
+            pairs.push(Expr::Tuple(vec![key, value]));
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(Expr::Call(
+            Box::new(Expr::List(pairs)),
+            "to_map".into(),
+            vec![],
+        ))
     }
 
     /// Splits `"Bonjour {lead.name}"` into text and expressions.
@@ -10315,6 +20298,18 @@ impl<'s> Parser<'s> {
             };
             let inner = &rest[i + 1..i + j];
             let e = self.value_in_text(inner, line)?;
+            // `{{request}}`, as other tools write it: here a record, and the
+            // model would read `{"request": "..."}`.
+            if let Expr::Struct(of, items) = &e {
+                if let ("", [StructItem::Field(name, Expr::Var(v))]) = (of.as_str(), &items[..]) {
+                    let bare = inner.trim().trim_start_matches('{').trim_end_matches('}');
+                    if name == v && bare.trim() == name {
+                        return Err(format!(
+                            "line {line}: `{{{{{name}}}}}` is a value between two braces, which is a record with one field (`{{\"{name}\": ...}}`): a value stands in a text between single ones, `{{{name}}}`, and a brace of the text itself is written `\\{{`"
+                        ));
+                    }
+                }
+            }
             if !lit.is_empty() {
                 out.push(Part::Lit(plain(&std::mem::take(&mut lit))));
             }
@@ -10334,7 +20329,11 @@ impl<'s> Parser<'s> {
         let read = || {
             let toks = lex(inner).map_err(|e| {
                 let why = e.split_once(": ").map_or(e.as_str(), |(_, why)| why);
-                crate::fault::said_of(line, why)
+                // A style, a program: its braces are not those of a value.
+                match inner.contains(';') || inner.contains('#') {
+                    true => crate::fault::said_of(line, &format!("{why}. {}", habits::A_BRACE)),
+                    false => crate::fault::said_of(line, why),
+                }
             })?;
             let hidden = self.last_str.clone().unwrap_or_default();
             let (toks, _) = named(toks, self.resolve, &hidden);
@@ -10346,22 +20345,44 @@ impl<'s> Parser<'s> {
                 Default::default(),
             );
             p.in_text = true;
+            p.own_work = self.has_own_work().into();
+            p.own_received = self.has_own_received().into();
+            p.gone = self.gone.clone();
+            p.deep.set(self.deep.get());
+            p.in_blocks.set(self.in_blocks.get());
             let e = p.expr()?;
+            self.asked.borrow_mut().append(&mut p.asked.borrow_mut());
+            self.tall.set(self.tall.get().max(p.tall.get()));
             match (p.peek(), p.after_value()) {
                 (Tok::Eof, _) => Ok(e),
                 (_, Some(meant)) => p.stop(meant),
-                _ => p.stop(&format!("cannot read `{{{inner}}}` in string")),
+                _ if a_count(inner) => p.stop(&format!(
+                    "`{{{inner}}}` in an ordinary text is a value, and this is a count of a pattern: write the pattern as a raw text, `r\"...{{{inner}}}\"`"
+                )),
+                _ => p.stop(&format!(
+                    "`{{{inner}}}` in a text is to be one value, and is not: write `\\{{` for a brace that is only a brace"
+                )),
             }
         };
+        // Its place is one of the text it is written in: at the first
+        // braces that hold it, one of a `\{` left aside.
+        let from = self.src.get(self.str_at..).unwrap_or("");
+        let held = format!("{{{inner}}}");
+        let at = from
+            .match_indices(&held)
+            .map(|(i, _)| i)
+            .find(|i| !from[..*i].ends_with('\\'));
+        // Lines written `\n`: this is a text, a program or a page, whose
+        // braces are its own.
+        if at.is_none() && inner.contains('\n') {
+            return read().map_err(|_| {
+                crate::fault::said_of(
+                    line,
+                    "a `{` in a text begins a value (`{name}`), and what stands here up to its `}` is none: write `\\{` for a brace that is only a brace",
+                )
+            });
+        }
         read().inspect_err(|_| {
-            // Its place is one of the text it is written in: at the first
-            // braces that hold it, one of a `\{` left aside.
-            let from = self.src.get(self.str_at..).unwrap_or("");
-            let held = format!("{{{inner}}}");
-            let at = from
-                .match_indices(&held)
-                .map(|(i, _)| i)
-                .find(|i| !from[..*i].ends_with('\\'));
             if let Some(i) = at {
                 crate::fault::inside(self.src, self.str_at + i + 1);
             }
@@ -10421,6 +20442,9 @@ pub fn declared_list(f: &File) -> Vec<String> {
         .chain(f.rules.iter().map(|r| r.name.clone()))
         .chain(f.rule_sets.iter().map(|r| r.name.clone()))
         .chain(f.rubrics.iter().map(|r| r.name.clone()))
+        .chain(f.failures.iter().map(|r| r.name.clone()))
+        .chain(f.sign_ins.iter().map(|r| r.name.clone()))
+        .chain(f.tls.iter().map(|t| t.name.clone()))
         .chain(
             f.fns
                 .iter()
@@ -10443,4 +20467,67 @@ pub fn declared_list(f: &File) -> Vec<String> {
                 .map(|e| e.name.clone()),
         )
         .collect()
+}
+
+/// `1,6` of a pattern's `{1,6}`: how many times, and no value.
+fn a_count(inner: &str) -> bool {
+    let digits = |s: &str| s.chars().all(|c| c.is_ascii_digit());
+    inner
+        .split_once(',')
+        .is_some_and(|(from, to)| !from.is_empty() && digits(from) && digits(to))
+}
+
+/// An `undo` alone, the last of these steps, is of the one above it: what the
+/// engine keeps itself it can put back, and nobody else's.
+fn puts_back(steps: &mut [Step]) -> PResult<()> {
+    let Some((Step::Undo(u), above)) = steps.split_last_mut() else {
+        return Ok(());
+    };
+    if u.back.is_empty() {
+        return Ok(());
+    }
+    /// The number of a step whose doing can be put back, or why it cannot.
+    fn its(s: &mut Step) -> Result<usize, String> {
+        let what = s.label();
+        let Step::Keep(k) = s else {
+            return Err(match s {
+                Step::Undo(_) => "one `undo` is enough".into(),
+                Step::Emit(e) => format!("a signal that was said has been heard: say another, `undo {{ emit {}_off(...) }}`", e.signal),
+                Step::Call(_) => format!("only you know what puts `{what}` right: `undo {{ call ... }}`"),
+                Step::Run(_) => format!("only you know what puts `{what}` right: `undo {{ ... }}`, or an `undo` in that workflow, played where it fails"),
+                _ => format!("of `{what}` there is nothing to put back: `undo {{ ... }}` says steps of your own"),
+            });
+        };
+        let why = match &k.op {
+            KeepOp::Note { .. } | KeepOp::Remember { .. } => None,
+            KeepOp::Put { until: None, .. } => None,
+            KeepOp::Forget { .. } => {
+                Some("what is forgotten is gone for good, and is on no record to be put back")
+            }
+            KeepOp::Put { .. } | KeepOp::Close { .. } | KeepOp::Mark { .. } => {
+                Some("where the item stood is not kept: `undo { mark ... }`, or `undo { add ... }`")
+            }
+            _ => Some("`undo { ... }` says steps of your own"),
+        };
+        if let Some(why) = why {
+            return Err(format!("`{what}`: {why}"));
+        }
+        k.was = true;
+        Ok(k.num)
+    }
+    let line = u.line;
+    let told = |why: String| {
+        format!("line {line}: `undo` alone puts back a `note`, a `remember` or an `add`, the step above it: {why}")
+    };
+    let above = above
+        .last_mut()
+        .ok_or_else(|| told("there is none above it".into()))?;
+    u.back = match above {
+        Step::Hold(h) if h.whole => {
+            let all: Result<Vec<usize>, String> = h.steps.iter_mut().map(its).collect();
+            all.map_err(|e| told(format!("in this `together`, {e}")))?
+        }
+        one => vec![its(one).map_err(told)?],
+    };
+    Ok(())
 }

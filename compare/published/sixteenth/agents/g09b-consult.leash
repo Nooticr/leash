@@ -1,0 +1,40 @@
+// G9, the other half: while it works, any agent may turn to any other and is answered, who may turn to a third.
+use roles { owner }
+agent base { provider: http  url: MODEL_URL  max_turns: 6
+  on fail { retry 1  notify owner "stopped"  abort } }
+agent market   from base { system: "You are the market researcher." }
+agent engineer from base { system: "You are the engineer." }
+agent finance  from base { system: "You are the financial modeller." }
+type Who = "market" | "engineer" | "finance"
+fn agent_of(w: Who) -> Agent = match w { "market" => market  "engineer" => engineer  "finance" => finance }
+
+/// Asks a colleague (market, engineer or finance) something, and gives their answer.
+workflow consult(to: Who, question: Text) -> Text {
+  depth: 4
+  let who = agent_of(to)
+  task reply -> said: Text {
+    by: who
+    goal: "A colleague asks you: {question}"
+    tools: [consult]
+    ensure said.words >= 1
+  }
+  return said
+}
+main(request: Text) -> Text {
+  task design -> spec: Text {
+    by: engineer
+    goal: "Design {request}"
+    tools: [consult]
+    ensure spec.words >= 1
+  }
+  return spec
+}
+test "the engineer asks finance, who asks the market" {
+  run main(request: "a lamp") as owner
+  task design calls consult(to: "finance", question: "May the cell cost 9 euros?") then returns "30 h, 39 euros"
+  task reply when to == "finance" calls consult(to: "market", question: "What would they pay?") then returns "No, 6 at most."
+  task reply when to == "market" returns "39 euros."
+  expect done
+  expect asked finance in reply
+  expect asked market in reply
+}

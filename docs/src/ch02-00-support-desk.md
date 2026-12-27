@@ -402,7 +402,7 @@ main(message: Text = "Where is my parcel?") {
 ```
 
 ```text
-main.leash:18:7: a label is plain text: it cannot hold `{...}` (put values in `goal` or `show`)
+main.leash:18:7: a label is plain text, the same in every run: it cannot hold `{...}`. What differs goes in `show:` (or in the `goal` of a task)
       18 |       label: "Refund {message}?"
          |       ^^^^^^^^^^^^^^^^^^^^^^^^^^
 not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
@@ -627,7 +627,7 @@ to `"Your parcel arrives today."`:
 
 ```text
 FAIL  a question gets an answer
-        desk/main.leash:48: expected result == "Your parcel arrives today.", it is false
+        desk/main.leash:48: expected result == "Your parcel arrives today.": result is "Your parcel left this morning and arrives tomorrow."
 ok    a refund waits for the owner  (7 events)
 ok    a refund the owner approves is promised  (11 events)
 ok    an answer of one word is refused, and the owner is told  (25 events)

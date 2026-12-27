@@ -1,0 +1,113 @@
+// A20: one workflow holds the whole order: retries, branches side by side, time limits, and the way back. And a supervisor of agents.
+use roles { shop, client, owner }
+
+type Line { item: Text, count: Int }
+type Order { id: Text, lines: List<Line>, cents: Int, card: Text }
+api house { url: HOUSE_URL  tries: 1  timeout: 5s
+  tool create_order(id: Text) -> Text once by id post "/orders" "Creates an order."
+  tool cancel_order(id: Text) -> Text once by id post "/orders/{id}/cancel" "Cancels an order."
+  tool take(id: Text, item: Text, count: Int) -> Text once post "/stock/{item}/take" "Takes items out of stock."
+  tool put_back(id: Text, item: Text, count: Int) -> Text once post "/stock/{item}/back" "Puts items back."
+  tool pay(id: Text, cents: Int, card: Text) -> Text once by id post "/pay" "Takes the money."
+  tool mail(id: Text, text: Text) -> Text post "/mail" "Sends a mail." }
+
+workflow order(o: Order) -> Text {
+  budget { time: 10m }
+  route post "/order" as shop { key: SHOP_KEY  body: o  wait: 20s }
+  access { run: [shop, owner]  decide: [owner] }
+  on error { notify owner "Order {o.id} was taken back: {failure}" }
+  call create_order(id: o.id) -> made: Text
+  undo { call cancel_order(id: o.id) -> _c: Text }
+  parallel {
+    for l in o.lines parallel 5 {
+      call take(id: o.id, item: l.item, count: l.count) -> _t: Text
+      undo { call put_back(id: o.id, item: l.item, count: l.count) -> _b: Text }
+    }
+  } and {
+    call mail(id: o.id, text: "We have your order") -> _m: Text
+  }
+  call pay(id: o.id, cents: o.cents, card: o.card) -> receipt: Text { on fail transient { retry 4 backoff 1s } }
+  return receipt
+}
+
+// the supervisor and its three
+agent supervisor { provider: anthropic  model: "claude-opus-5-6"  key: ANTHROPIC_API_KEY  max_turns: 30  on fail { retry 1  notify owner "No brief"  abort } }
+agent researcher from supervisor { model: "claude-sonnet-5-6"  system: "You find facts, with their sources." }
+agent summarizer from supervisor { model: "claude-haiku-5-5"  system: "You sum up." }
+agent scribe     from supervisor { model: "claude-sonnet-5-6"  system: "You write project briefs." }
+api web { url: SEARCH_URL  tool search(q: Text) -> Text untrusted get "/search" "Searches the web." }
+type Rival { name: Text, facts: List<Text>, source: Text }
+type Brief { goal: Text, scope: List<Text>, rivals: List<Text>, risks: List<Text> }
+
+/// Finds competitors and facts about each, with a source.
+workflow find_rivals(market: Text, many: Int) -> List<Rival> {
+  task dig -> rs: List<Rival> { by: researcher  goal: "The top {many} competitors in {market}"  tools: [search]
+    ensure rs.len == many
+    ensure rs.all(r => r.facts.len >= 1 && r.source != "") }
+  return rs
+}
+/// Sums raw findings up, a line for each.
+workflow sum_up(findings: Text) -> List<Text> {
+  task shorten -> ls: List<Text> { by: summarizer  goal: "A line for each: {findings}"  ensure ls.len >= 1 && ls.all(l => l.words <= 30) }
+  return ls
+}
+/// Writes the brief from summaries.
+workflow write_brief(wish: Text, rivals: List<Text>) -> Brief {
+  task compose -> b: Brief { by: scribe  goal: "A project brief for: {wish}. Competitors: {rivals}"  ensure b.scope.len >= 1  ensure b.goal.words >= 3 }
+  return b
+}
+workflow supervise(wish: Text) -> Brief {
+  access { run: [client, owner]  decide: [owner] }
+  task lead -> b: Brief {
+    by:    supervisor
+    goal:  "{wish}\nHand the parts to your three, judge what they give back, send it back where it falls short, and hand in the whole."
+    tools: [find_rivals, sum_up, write_brief]
+    ensure b.rivals.len == 5  else "five competitors were asked for"
+  }
+  return b
+}
+
+test "paid at the third try; all in order" {
+  run order(o: Order { id: "o-1", lines: [{ item: "lamp", count: 2 }, { item: "bulb", count: 4 }], cents: 900, card: "c" }) as shop
+  tool create_order returns "made"
+  tool take returns "ok"
+  tool mail returns "ok"
+  tool pay fails "503 down" then fails "503 down" then returns "paid"
+  expect result == "paid"
+  expect !called put_back
+}
+test "the card is refused: all is put back, the last first" {
+  run order(o: Order { id: "o-1", lines: [{ item: "lamp", count: 2 }, { item: "bulb", count: 4 }], cents: 900, card: "c" }) as shop
+  tool create_order returns "made"
+  tool take returns "ok"
+  tool mail returns "ok"
+  tool pay fails "422 card refused"
+  tool put_back returns "ok"
+  tool cancel_order returns "ok"
+  expect failed
+  expect called put_back(item: "bulb") then put_back(item: "lamp") then cancel_order
+  expect notified owner "taken back"
+}
+test "one item is out of stock: only what was taken is put back" {
+  run order(o: Order { id: "o-1", lines: [{ item: "lamp", count: 2 }, { item: "bulb", count: 4 }], cents: 900, card: "c" }) as shop
+  tool create_order returns "made"
+  tool take when item == "bulb" fails "409 none left"
+  tool take returns "ok"
+  tool mail returns "ok"
+  tool put_back returns "ok"
+  tool cancel_order returns "ok"
+  expect failed
+  expect !called pay
+  expect !called put_back(item: "bulb")
+  expect called put_back(item: "lamp")
+}
+test "Create a project brief and summarize the top 5 competitors" {
+  run supervise(wish: "Create a project brief and summarize the top 5 competitors") as client
+  task lead calls find_rivals(market: "bikes", many: 5) calls sum_up(findings: "A..E") calls write_brief(wish: "bikes", rivals: ["A", "B", "C", "D", "E"])
+    returns { goal: "Sell more bikes", scope: ["site"], rivals: ["A"], risks: [] } then returns { goal: "Sell more bikes", scope: ["site"], rivals: ["A", "B", "C", "D", "E"], risks: [] }
+  task dig returns ["A", "B", "C", "D", "E"].map(n => Rival { name: n, facts: ["big"], source: "s" })
+  task shorten returns ["A is big", "B is big"]
+  task compose returns { goal: "Sell more bikes", scope: ["site"], rivals: ["A"], risks: [] }
+  expect result.rivals.len == 5
+  expect told lead "five competitors were asked for"
+}

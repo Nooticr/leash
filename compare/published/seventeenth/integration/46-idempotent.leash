@@ -1,0 +1,45 @@
+// E46 Idempotent Receiver.
+use roles { system, owner }
+policy { egress allow ["http://127.0.0.1"] }
+type Pay { order: Text, cents: Int }
+signal pay: Pay kept 30d
+api bank {
+  url: "http://127.0.0.1:21510"  tries: 1
+  tool charge(order: Text, cents: Int) -> Text once by order post "/slow/bank/300" "Takes the money; once for an order, whoever asks."
+}
+// 1. By the id of the message: the server knows it (nothing is written here).
+// 2. By what the message says, whatever its id: once for an order.
+workflow receive(p: Pay) -> Text {
+  on signal pay as system
+  one per p.order
+  notes { balance: Int? = none }
+  if balance != none { return "seen {p.order}" }
+  call charge(order: p.order, cents: p.cents) -> ok: Text
+  note balance = p.cents            // 3. semantics that may be repeated: "set to", not "add"
+  return "charged {p.order}"
+}
+test "the same order in another message is not charged again" {
+  run receive(p: Pay { order: "A", cents: 100 }) as system
+  tool charge returns "ok"
+  expect result == "charged A"
+  run receive(p: Pay { order: "A", cents: 100 }) as system
+  expect result == "seen A"
+  expect !called charge
+  run receive(p: Pay { order: "B", cents: 100 }) as system
+  tool charge returns "ok"
+  expect called charge 1 times
+}
+// 4. A queue: the same key is the same item
+queue payments: Pay by order
+workflow put(p: Pay) -> Text { add payments p  return "put" }
+workflow work() -> Int {
+  n = for p in payments.ready limit 20 { call charge(order: p.order, cents: p.cents) -> ok: Text  close payments p done  yield 1 }
+  return n.len
+}
+test "put twice, done once" {
+  run put(p: Pay { order: "A", cents: 100 }) as system
+  run put(p: Pay { order: "A", cents: 100 }) as system
+  run work() as system
+  tool charge returns "ok"
+  expect result == 1
+}

@@ -21,6 +21,7 @@
 //!   them, held again to everything a call is held to, the change on record.
 
 use super::*;
+use crate::parts::part;
 
 /// What the board keeps the calls still waiting under.
 const SECTION: &str = "queued_calls";
@@ -81,6 +82,7 @@ fn need_of(v: &Value) -> crate::policy_scope::Need {
             .zip(v["backup"][1].as_str())
             .map(|(t, a)| (t.to_string(), a.to_string())),
         skip: s("skip"),
+        refused: None,
         // Asked here, by the run the call was handed to: not queued again.
         queued: false,
         as_asked: v["as_asked"] == true,
@@ -101,14 +103,14 @@ pub(super) fn rule_may_queue(file: &File, full: &str, agent: Option<&str>) -> bo
 /// one, else the tool and its inputs.
 fn board_key(file: &File, full: &str, args: &Value) -> String {
     if let Some(by) = file.pending_of(full) {
-        if let Some(v) = crate::once::value_text(&args[by]) {
+        if let Some(v) = crate::once::value_by(args, by) {
             return format!("{full} {by}={v}");
         }
     }
     match file
         .once_of(full)
         .flatten()
-        .and_then(|by| crate::once::value_text(&args[by]).map(|v| (by, v)))
+        .and_then(|by| crate::once::value_by(args, by).map(|v| (by, v)))
     {
         Some((by, v)) => format!("{full} {by}={v}"),
         None => format!("{full} {}", canonical(args)),
@@ -127,6 +129,13 @@ fn digest(parts: &[&str]) -> String {
         .take(6)
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+/// What names this very call: the tool, its inputs, and on whose account.
+fn call_named(full: &str, args: &Value, account: Option<&str>) -> String {
+    let words = canonical(args);
+    let parts = [full, &words].into_iter().chain(account);
+    digest(&parts.collect::<Vec<_>>())
 }
 
 /// What the child decided, as the run that asked for it reads it.
@@ -271,28 +280,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
         key: &str,
         full: &str,
         asked: &Value,
-    ) -> Result<Value, String> {
+    ) -> R<Result<Value, String>> {
         let refused =
             |why: &str| format!("the call as edited by who approved it was not made: {why}");
         if let Some(ev) = self.journal.recorded(a, "approval.edited", 0) {
             let d = &ev["data"];
-            return match d["ok"] == true {
+            return Ok(match d["ok"] == true {
                 true => Ok(d["args"].clone()),
                 false => Err(refused(d["why"].as_str().unwrap_or(""))),
-            };
+            });
         }
         let said = self.journal.with(|j| {
-            j.events
-                .iter()
-                .find(|e| {
-                    e["kind"] == "ask.answered"
-                        && e["data"]["answer"] == "approve"
-                        && e["data"]["edits"].is_object()
-                })
-                .map(|e| e["data"].clone())
+            j.of_kind("ask.answered")
+                .find(|e| e["data"]["answer"] == "approve" && e["data"]["edits"].is_object())
+                .map(|e| crate::journal::as_it_was(e)["data"].clone())
         });
         let Some(said) = said else {
-            return Ok(asked.clone());
+            return Ok(Ok(asked.clone()));
         };
         let by = said["by"].as_str().unwrap_or("");
         let stored = match &self.board {
@@ -303,7 +307,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Ok(args) = &now {
             // An input no contract speaks of is one the tool itself lists.
             if self.file.contract(full).is_none() {
-                let takes = self.host.tool_spec(full).schema;
+                let takes = self.described_by_host(full).schema;
                 let unknown = takes["properties"]
                     .as_object()
                     .filter(|p| !p.is_empty() && takes["additionalProperties"] != true)
@@ -322,7 +326,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // own: a limit on what an input adds up to must see the new sum.
             let agent = spec["agent"].as_str().map(String::from);
             let counted = format!("edited~{key}");
-            if let Some(why) = self.limits_say(a, p, &counted, full, args, agent.as_deref()) {
+            if let Some(why) = self.limits_say(a, p, &counted, full, args, agent.as_deref())? {
                 now = Err(why);
             }
         }
@@ -341,16 +345,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         self.emit(a, p, "approval.edited", 0, data);
-        now.map_err(|why| refused(&why))
+        Ok(now.map_err(|why| refused(&why)))
     }
 
     /// The run that waits for this call to be approved, if this run, or an
     /// earlier one, already queued it.
     fn queued_before(&self, call: &str) -> Option<Value> {
         self.journal.with(|j| {
-            j.events
-                .iter()
-                .find(|e| e["kind"] == "approval.queued" && e["data"]["call"] == call)
+            j.of_kind("approval.queued")
+                .find(|e| e["data"]["call"] == call)
                 .map(|e| e["data"].clone())
         })
     }
@@ -379,7 +382,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         roles.dedup();
         let roles = roles.join(", ");
-        let call = digest(&[full, &canonical(args)]);
+        // On another's account it is another call.
+        let account = self.account_here(full);
+        let call = call_named(full, args, account.as_deref());
         // Queued already by this run: the same child, and nothing begun.
         if let Some(d) = self.queued_before(&call) {
             return Ok(Queued {
@@ -390,13 +395,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
             });
         }
         let child = format!("{}-q-{call}", self.run_id);
-        let bkey = board_key(self.file, full, args);
+        let mut bkey = board_key(self.file, full, args);
+        if let Some(whose) = &account {
+            bkey.push_str(&format!(" for {whose}"));
+        }
         let now = self.clock();
         // The very call a person refused lately (same tool, same inputs):
         // not asked again. A model told "no" proposes the same thing the
         // next morning; a person who said no should not be asked it twice.
         if let Some(board) = self.board.clone() {
-            let refused = board.keep(&mut |doc| {
+            let of = |_: &Value| Some(vec![part(&[REFUSED, &call])]);
+            let refused = board.keep_at(&of, &mut |doc| {
                 let r = &doc[REFUSED][&call];
                 if r["until"].as_u64().is_some_and(|u| u > now) {
                     return Ok(r.clone());
@@ -440,7 +449,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(board) = self.board.clone() {
             let me = child.clone();
             let run = self.run_id.clone();
-            let held = board.keep(&mut |doc| {
+            let of = |_: &Value| Some(vec![part(&[SECTION, &bkey])]);
+            let held = board.keep_at(&of, &mut |doc| {
                 if !doc.is_object() {
                     *doc = json!({});
                 }
@@ -481,13 +491,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 refused: None,
             });
         }
-        let spec = json!({"tool": full, "args": args, "key": key, "needs": needs.iter().map(need_json).collect::<Vec<_>>(),
+        let mut spec = json!({"tool": full, "args": args, "key": key, "needs": needs.iter().map(need_json).collect::<Vec<_>>(),
             "rule": rule.cloned().unwrap_or(Value::Null), "asked": asked, "agent": agent, "task": task,
             "board": bkey, "child": child, "parent": self.run_id, "untrusted": rule.is_some_and(|d| d["untrusted"] == true)});
+        if let Some(whose) = account {
+            spec["account"] = whose.into();
+        }
+        if !self.listed.is_null() {
+            spec["listed"] = self.listed.clone();
+        }
         let req = Spawn {
             id: child.clone(),
             workflow: self.kept_wf.clone(),
             inputs: json!({}),
+            context: self.context_given(),
             role: self.role.clone(),
             origin: json!({"run": self.run_id, "step": a, "queued": spec}),
         };
@@ -497,7 +514,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         if let Err(m) = begun {
             if let Some(board) = self.board.clone() {
-                let _ = board.keep(&mut |doc| {
+                let of = |_: &Value| Some(vec![part(&[SECTION, &bkey])]);
+                let _ = board.keep_at(&of, &mut |doc| {
                     if doc[SECTION][&bkey]["child"] == child.as_str() {
                         if let Some(m) = doc[SECTION].as_object_mut() {
                             m.remove(&bkey);
@@ -533,6 +551,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if spec["untrusted"] == true {
             context["untrusted"] = json!(true);
         }
+        if let Some(whose) = spec["account"].as_str() {
+            self.acts_for(full.split('.').next().unwrap_or(""), whose);
+        }
         if let Some(src) = crate::made::shown(&full, &args) {
             context["show"] = json!(src);
         }
@@ -562,6 +583,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .zip(d["backup"]["after"].as_str())
                         .map(|(t, a)| (t.to_string(), a.to_string())),
                     skip: d["skip"].as_str().map(String::from),
+                    refused: None,
                     queued: false,
                     as_asked: d["as_asked"] == true,
                     rule: Some(rule),
@@ -571,9 +593,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // One person's yes is all it waits on, and the policy does not hold
         // the call to what was asked: they may change it. With more than one
-        // yes, each is to the call the others saw.
+        // yes, each is to the call the others saw. Nor may a purchase that is
+        // signed for: what is signed is that they agreed to what they saw.
         let takes_edits = matches!(&needs[..], [n] if n.people == 1 && !n.as_asked)
-            && spec["rule"]["as_asked"] != true;
+            && spec["rule"]["as_asked"] != true
+            && !crate::ap2::covers(self.file, &full);
         if takes_edits {
             context["edits"] = json!(true);
         }
@@ -586,10 +610,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             match self.need_yes(a, &p, &key, &full, &args, &ctx, "", need) {
                 Ok(None) => {}
                 Ok(Some(why)) => return self.decide_queued(a, &p, spec, "skipped", json!(why)),
-                Err(Held::Refused(m)) if m.contains("nobody answered") => {
+                Err(Held::Refused(m)) if m.starts_with("nobody answered") => {
                     return self.decide_queued(a, &p, spec, "skipped", json!(m))
                 }
-                Err(Held::Refused(m)) | Err(Held::Shut(m)) => {
+                Err(Held::Refused(m)) | Err(Held::Told(m, _)) | Err(Held::Shut(m)) => {
                     return self.decide_queued(a, &p, spec, "refused", json!(m))
                 }
                 Err(Held::Stop(s)) => return Err(s),
@@ -597,7 +621,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         self.stop_here()?;
         let asked = args;
-        let args = match self.as_let_through(a, &p, spec, &key, &full, &asked) {
+        let args = match self.as_let_through(a, &p, spec, &key, &full, &asked)? {
             Ok(args) => args,
             Err(why) => return self.decide_queued(a, &p, spec, "failed", json!(why)),
         };
@@ -658,6 +682,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     json!({"tool": full, "args": args, "key": key, "queued": true}),
                 );
                 let began = Instant::now();
+                let whole = crate::amount::Whole::when(spec["agent"].is_null());
                 let own = if self.host.answers_for(&full) {
                     None
                 } else {
@@ -667,7 +692,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         &Value::Null,
                         self.file.root.as_deref(),
                         self.host.writes_files(),
-                        self.file.sandbox.as_ref(),
+                        crate::egress::sandbox_for(self.file, spec["agent"].as_str()).as_ref(),
                     )
                 };
                 let result = match own {
@@ -677,6 +702,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.tool_from(a, agent.as_deref(), &full, &args, &key)
                     }
                 };
+                drop(whole);
                 let ms = began.elapsed().as_millis() as i64;
                 self.charge(0, ms);
                 let text = |v: &Value| match v {
@@ -688,6 +714,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         "answer": text(v).chars().take(20_000).collect::<String>(), "ms": ms}),
                     Err(m) => json!({"tool": full, "ok": false, "result": m, "ms": ms}),
                 };
+                on_the_network(&mut returned, &full);
                 if let Some((by, value)) = &once {
                     let said = match &result {
                         Ok(v) => self.once_settle(&full, value, Ok((&text(v), true))),
@@ -730,10 +757,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.emit(a, p, "approval.decided", 0, data.clone());
         if decision == "refused" {
             if let Some(board) = self.board.clone() {
-                let call = digest(&[full, &canonical(&spec["args"])]);
+                let call = call_named(full, &spec["args"], spec["account"].as_str());
                 let now = self.clock();
                 let child = spec["child"].clone();
-                let _ = board.keep(&mut |doc| {
+                let of = |_: &Value| Some(vec![part(&[REFUSED])]);
+                let _ = board.keep_at(&of, &mut |doc| {
                     if !doc.is_object() {
                         *doc = json!({});
                     }
@@ -753,7 +781,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let me = spec["child"]
                 .as_str()
                 .map_or_else(|| self.run_id.clone(), str::to_string);
-            let _ = board.keep(&mut |doc| {
+            let of = |_: &Value| Some(vec![part(&[SECTION, bkey])]);
+            let _ = board.keep_at(&of, &mut |doc| {
                 if doc[SECTION][bkey]["child"] == me.as_str() {
                     if let Some(m) = doc[SECTION].as_object_mut() {
                         m.remove(bkey);
@@ -764,7 +793,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         if let Some(sig) = self.file.signal("approval_decided") {
             let v = decided_value(self.file, &sig.ty, &data, &self.run_id);
-            self.send_signal("1.q.s", p, "approval_decided", v, 0)?;
+            self.send_signal(
+                "1.q.s",
+                p,
+                "approval_decided",
+                (v, None, Default::default()),
+                None,
+            )?;
         }
         self.decided_out(&data)
     }

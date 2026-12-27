@@ -1,0 +1,36 @@
+use roles { owner, magistrate, referee }
+type Judge { name: Text, courts: List<Text> }
+
+workflow judge_case(id: Text, bench: List<Judge>, court: Text) -> Text {
+  let able = bench.filter(j => j.courts.contains(court)).map(j => j.name)
+  let who = random(able)
+  ask magistrate(who) -> verdict: Text { label: "Judge this case"  show: id }
+  return "{who}: {verdict}"
+}
+test "15: the one drawn, and no other" {
+  run judge_case(id: "7", court: "N", bench: [{ name: "ana", courts: ["N"] }, { name: "bo", courts: ["N"] }, { name: "cy", courts: ["S"] }]) as owner
+  given who = "bo"
+  answer verdict with provide "free" as magistrate who ana refused
+  answer verdict with provide "free" as magistrate who bo
+  expect result == "bo: free"
+}
+
+workflow umpire(id: Text, referees: List<Text>) -> Text {
+  let who = in_turn(referees)
+  ask referee(who) -> score: Text { label: "Umpire this match"  show: id }
+  return who
+}
+test "16: round and round" {
+  run umpire(id: "1", referees: ["ana", "bo", "cy"]) as owner
+  answer score with provide "1" as referee who ana
+  expect result == "ana"
+  run umpire(id: "2", referees: ["ana", "bo", "cy"]) as owner
+  answer score with provide "1" as referee who bo
+  expect result == "bo"
+  run umpire(id: "3", referees: ["ana", "bo", "cy"]) as owner
+  answer score with provide "1" as referee who cy
+  expect result == "cy"
+  run umpire(id: "4", referees: ["ana", "cy", "bo"]) as owner
+  answer score with provide "1" as referee who ana
+  expect result == "ana"
+}

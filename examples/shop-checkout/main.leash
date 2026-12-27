@@ -1,0 +1,95 @@
+// Buys an item from an online shop that speaks the Universal Commerce
+// Protocol (https://ucp.dev). The agent only picks which item; what may be
+// spent, who agrees to it and that it is paid once are the program's.
+
+use roles { buyer, finance }
+
+agent picker { provider: anthropic  model: "claude-haiku-5-5"  max_tokens: 1000  thinking: off }
+
+// What the shop answers, as the protocol names it. Amounts are counts of the
+// currency's smallest unit: `money(...)` makes them amounts.
+type Offer     { id: Text, title: Text, price: Money }
+type Item      { id: Text }
+type Line      { item: Item, quantity: Int }
+type Contact   { email: Text pii, first_name: Text?, last_name: Text? }
+type Cart      { line_items: List<Line>, buyer: Contact }
+type Total     { type: Text, amount: Int }
+type Placed    { id: Text, permalink_url: Text? }
+type Checkout  { id: Text, status: Text, currency: Text, totals: List<Total>, order: Placed? }
+
+// How it is paid: a one-time token from the wallet, never a card number.
+type Credential { type: Text, token: Text secret }
+type Instrument { id: Text, handler_id: Text, type: Text, selected: Bool, credential: Credential }
+type Instruments { instruments: List<Instrument> }
+type Payment    { payment: Instruments }
+
+tools shop {
+  url: SHOP_MCP                                       // the shop's `/.well-known/ucp` says where
+  ucp: "https://buyer.example.com/ucp-profile.json"   // who buys: shops read it
+  tool create_checkout(checkout: Cart) -> Checkout  acts  "Open a checkout."
+  tool complete_checkout(id: Text, total: Money, checkout: Payment) -> Checkout  once by id  "Place the order and pay."
+  tool cancel_checkout(id: Text) -> Checkout  acts  "Give a checkout up."
+}
+
+api wallet {
+  url: WALLET_URL
+  key: WALLET_KEY
+  tool pay_token(checkout: Text, total: Money) -> Instrument  post "/tokens"  "A token that pays this checkout, once."
+}
+
+policy {
+  rule spending for shop.complete_checkout {
+    auto         when total <= 100 EUR
+    ask finance  when total <= 2000 EUR
+    never        otherwise
+  }
+  limit total shop.complete_checkout.total to 5000 EUR per day
+}
+
+type Choice { id: Text, reason: Text }
+
+workflow main(need: Text, offers: List<Offer>, email: Text pii) -> Text {
+  agent: picker
+  access { run: [buyer]  decide: [finance] }
+
+  choice: Choice = task pick {
+    goal: "Pick the offer that fits this need best: {need}. Offers: {offers.to_json}"
+    ensure offers.any(o => o.id == choice.id)  else "the id of one of the offers"
+    ensure choice.reason.words <= 30           else "in a few words"
+  }
+
+  let cart = Cart { line_items: [{ item: { id: choice.id }, quantity: 1 }], buyer: { email: email } }
+  call create_checkout(checkout: cart) -> open: Checkout
+  let total = money(open.totals.filter(t => t.type == "total").map(t => t.amount).sum, open.currency)
+
+  call pay_token(checkout: open.id, total: total) -> token: Instrument
+  call complete_checkout(id: open.id, total: total, checkout: { payment: { instruments: [token] } }) -> done: Checkout
+  ensure ["completed", "complete_in_progress"].contains(done.status)  else "the shop took the order (it says {done.status})"
+
+  return "{choice.id} for {total}, order {done.order?.id ?? "on its way"}"
+}
+
+test "a small purchase goes through alone" {
+  run main(need: "a grinder", offers: [{ id: "grinder-1", title: "Hand grinder", price: 45 EUR }], email: "ada@example.com") as buyer
+  task pick returns { id: "grinder-1", reason: "the only one" }
+  tool create_checkout returns { id: "c1", status: "ready_for_complete", currency: "EUR", totals: [{ type: "subtotal", amount: 4500 }, { type: "total", amount: 4990 }] }
+  tool pay_token returns { id: "pi1", handler_id: "wallet", type: "card", selected: true, credential: { type: "TOKEN", token: "t-1" } }
+  tool complete_checkout returns { id: "c1", status: "completed", currency: "EUR", totals: [{ type: "total", amount: 4990 }], order: { id: "o-77" } }
+  expect done
+  expect result == "grinder-1 for 49.90 EUR, order o-77"
+}
+
+test "a larger one waits for finance" {
+  run main(need: "an espresso machine", offers: [{ id: "pro-9", title: "Espresso machine", price: 900 EUR }], email: "ada@example.com") as buyer
+  task pick returns { id: "pro-9", reason: "the only one" }
+  tool create_checkout returns { id: "c2", status: "ready_for_complete", currency: "EUR", totals: [{ type: "total", amount: 91500 }] }
+  tool pay_token returns { id: "pi2", handler_id: "wallet", type: "card", selected: true, credential: { type: "TOKEN", token: "t-2" } }
+  expect waiting
+  expect rule spending ask finance
+}
+
+test "an item nobody offered is not bought" {
+  run main(need: "a grinder", offers: [{ id: "grinder-1", title: "Hand grinder", price: 45 EUR }], email: "ada@example.com") as buyer
+  task pick returns { id: "gold-bar", reason: "shiny" }
+  expect failed
+}

@@ -1,0 +1,45 @@
+// Resource pattern 43: a clerk brings in another clerk (an engineer is of no use to them), and an agent hands a part to another agent.
+use roles { office, clerk, engineer }
+use tools { new_task }
+type Staff { name: Text, role: Text?, roles: List<Text>? }
+import "gas-staff.json" as staff: List<Staff>
+people: staff
+
+agent smith { provider: http  url: "http://agent.invalid"  on fail { notify office "smith is stuck"  abort } }
+agent helper { provider: http  url: "http://agent.invalid"  on fail { notify office "helper is stuck"  abort } }
+
+lock propane(bottle: Text) at most 1
+
+workflow furnace(id: Text) -> Text {
+  access { run: [office] }
+  ask clerk -> x: Text { label: "Prepare the alloy"  show: id }
+  return "{x} by {work(x).who}"
+}
+workflow alloy(id: Text) -> Text {
+  access { run: [office] }
+  task mix -> x: Text {
+    by: smith
+    goal: "Prepare the alloy {id}"
+    tools: [new_task]
+    delegates: [helper]
+    makes: 3
+    ensure x.words <= 20
+  }
+  return x
+}
+test "43 whoever is brought in and is no clerk can do nothing" {
+  run furnace(id: "F") as office
+  answer x with begin as clerk who ana
+  // (Eng was refused when this was written. Help may come from any of the people since.)
+  answer x with share "eng" as clerk who ana
+  answer x with note "gas is here" as engineer who eng
+  answer x with provide "ok" as clerk who ana
+  expect result == "ok by ana"
+}
+test "43 the agent has another agent look at the gas" {
+  run alloy(id: "F") as office
+  task mix calls new_task(goal: "Is there propane enough for F?", agent: "helper", checks: ["result.words <= 6"]) returns "alloy with two bottles"
+  task subtask returns "two bottles"
+  expect result == "alloy with two bottles"
+  expect asked helper 1 times
+}

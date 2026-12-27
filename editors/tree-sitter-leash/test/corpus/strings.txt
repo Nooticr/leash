@@ -93,3 +93,53 @@ type T { a: Int } // after
           (identifier))
         (type_identifier))))
   (comment))
+
+============================================================
+A name that keeps its slashes in an address
+============================================================
+
+let u = "/contents/{+path}"
+
+------------------------------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (string
+      (string_content)
+      (interpolation
+        (address_form)))))
+
+============================================================
+The forms of an address
+============================================================
+
+let u = "/a{/folders*}/{id:2}{?q,tags*}"
+let v = "{n * 2} {who.name}"
+
+------------------------------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (string
+      (string_content)
+      (interpolation
+        (address_form))
+      (string_content)
+      (interpolation
+        (address_form))
+      (interpolation
+        (address_form))))
+  (let_statement
+    (identifier)
+    (string
+      (interpolation
+        (binary_expression
+          (identifier)
+          (integer)))
+      (string_content)
+      (interpolation
+        (field_expression
+          (identifier)
+          (field_identifier))))))

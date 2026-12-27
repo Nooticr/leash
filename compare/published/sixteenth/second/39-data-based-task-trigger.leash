@@ -1,0 +1,49 @@
+// Data 39: Re-balance Portfolio is begun when the loan margin falls under 85 %.
+use roles { owner, broker }
+
+// Data of one case, moved by its parts ...
+notes loan per run { margin: Int = 100 }
+workflow revalue() -> Int {
+  for i in range(1, 3) {
+    ask broker -> m: Int { label: "The margin today, in percent" }
+    note loan.margin = m
+  }
+  return loan.margin
+}
+workflow rebalance_portfolio(id: Text) -> Text { say "rebalancing {id} at {loan.margin}"  return "rebalanced at {loan.margin}" }
+
+main(id: Text) -> Text {
+  parallel work { run revalue() -> last } and trigger while work {
+    wait until loan.margin < 85
+    run rebalance_portfolio(id) -> did
+  }
+  return did ?? "never needed"
+}
+
+// ... and data of the whole process
+notes market { margin: Int = 100 }
+workflow tick(margin: Int) -> Int { note market.margin = margin  return margin }
+workflow rebalance_all() -> Text { when market.margin < 85 as owner  return "all, at {market.margin}" }
+
+test "it is begun as the condition comes to hold, beside the rest" {
+  run main(id: "P1") as owner
+  answer m with provide 90 as broker
+  answer m with provide 80 as broker
+  answer m with provide 70 as broker
+  expect said "rebalancing P1 at 80"
+  expect result == "rebalanced at 80"
+}
+test "and never while it does not hold" {
+  run main(id: "P1") as owner
+  answer m with provide 90 as broker
+  answer m with provide 88 as broker
+  answer m with provide 85 as broker
+  expect !said "rebalancing"
+  expect result == "never needed"
+}
+test "a new case begun by the global data, once" {
+  run tick(margin: 84) as owner
+  expect begun rebalance_all 1 times
+  run tick(margin: 80) as owner
+  expect begun rebalance_all 0 times
+}

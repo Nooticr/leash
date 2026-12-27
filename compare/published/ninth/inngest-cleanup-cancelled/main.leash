@@ -1,0 +1,150 @@
+// An import that can be cancelled, and the clean-up that runs whenever it was, however it was.
+use roles { owner, app }
+
+/// What the application says: `contacts_import_requested` and `contacts_import_cancelled` carry this.
+type Import { importId: Text }
+signal contacts_import_requested: Import
+signal contacts_import_cancelled: Import
+
+/// The event that began a run, whole.
+type Event { name: Text, id: Text, at: Text, user: Text, data: Import }
+type Cancelled { error: Text, function_id: Text, run_id: Text, event: Event }
+
+api crm {
+  url: CRM_URL
+  tool contacts_page(import_id: Text, page: Int) -> List<Text>  get "/imports/{import_id}/contacts"  "One page of the contacts to import; empty after the last."
+  tool save_contact(import_id: Text, contact: Text) -> Text  once  post "/imports/{import_id}/save"  "Save one contact."
+  tool drop_partial(import_id: Text) -> Text  once  delete "/imports/{import_id}/partial"  "Take away what an import left half done."
+}
+
+// ---- The import ----
+
+workflow import_all_contacts(asked: Import) -> Int {
+  label: "Import all contacts"
+  on signal contacts_import_requested as app
+  let began = received.first
+  let event = Event {
+    name: "contacts/import.requested", id: began?.id ?? "", at: began?.at ?? started, user: began?.by ?? "", data: asked
+  }
+  let me = run_id()
+  // The event that cancels it is waited for beside the work. A run cannot stop itself: another one is begun that does.
+  let ended = race {
+    run guarded(event: event, import_run: me) -> e
+    yield e
+  } or {
+    wait for signal contacts_import_cancelled where c.importId == asked.importId -> c
+    spawn cancel_imports(runs: [me], why: "contacts/import.cancelled")
+    wait 1d
+    yield Ended { saved: 0, failed: "it was to be cancelled, and nobody stopped it" }
+  }
+  if ended.failed.exists { fail "{ended.failed}" }
+  return ended.saved
+}
+
+/// An `undo` is played when its workflow fails too, and the clean-up is for a cancel alone:
+/// so this workflow never fails, it says what failed.
+type Ended { saved: Int, failed: Text? }
+workflow guarded(event: Event, import_run: Text) -> Ended {
+  undo {
+    spawn cleanup_cancelled_import(was: Cancelled {
+        error: "function cancelled", function_id: "newsletter-app-import-all-contacts", run_id: import_run, event: event
+    }) -> _cleanup
+  }
+  run import_pages(import_id: event.data.importId) -> saved { on fail { skip } }
+  return Ended { saved: saved ?? 0, failed: work(saved).failed }
+}
+
+workflow import_pages(import_id: Text) -> Int {
+    calls { on fail { retry 3  backoff 1s  abort } }
+  let total = repeat until contacts.is_empty {
+    call contacts_page(import_id: import_id, page: round) -> contacts: List<Text>
+    for c in contacts { call save_contact(import_id: import_id, contact: c) -> _s: Text }
+    let so_far = (previous(so_far) ?? 0) + contacts.len
+    yield so_far
+  }
+  return total
+}
+
+// ---- Cancelling ----
+
+/// One or many, by the ids of their runs, for an operator or for the event.
+workflow cancel_imports(runs: List<Text>, why: Text = "cancelled by an operator") -> Int {
+  label: "Cancel imports"
+  let stops = for id in runs { cancel import_all_contacts(id) why -> stopped  yield stopped }
+  return stops.count(s => s)
+}
+
+// ---- The clean-up ----
+
+workflow cleanup_cancelled_import(was: Cancelled) -> Text {
+  label: "Cleanup cancelled import"
+  say "Import was cancelled: {was.event.data.importId}"
+  call drop_partial(import_id: was.event.data.importId) -> _d: Text { on fail { retry 5  backoff 2s  abort } }
+  return was.event.data.importId
+}
+
+test "an import that goes to its end leaves nothing to clean" {
+  run import_all_contacts(asked: Import { importId: "i-1" }) as app
+  tool contacts_page when page == 1 returns ["ana", "bo"]
+  tool contacts_page returns []
+  tool save_contact returns "ok"
+  expect done
+  expect result == 2
+  expect !begun cleanup_cancelled_import
+}
+
+test "an import that fails is not a cancelled one: no clean-up" {
+  run import_all_contacts(asked: Import { importId: "i-1" }) as app
+  tool contacts_page returns ["ana"]
+  tool save_contact fails "400 no such list"
+  expect failed "400 no such list"
+  expect !begun cleanup_cancelled_import
+}
+
+test "a cancelled import begins the clean-up, and does nothing more" {
+  run import_all_contacts(asked: Import { importId: "i-1" }) as app
+  given me = "run-7"
+  tool contacts_page returns ["ana", "bo"]
+  tool save_contact when contact == "bo" takes 1m returns "ok"
+  tool save_contact returns "ok"
+  later 10s
+  cancel as owner "function cancelled"
+  expect cancelled
+  expect begun cleanup_cancelled_import 1 times
+  expect begun cleanup_cancelled_import(was: Cancelled {
+      error: "function cancelled", function_id: "newsletter-app-import-all-contacts", run_id: "run-7",
+      event: Event { name: "contacts/import.requested", id: "contacts_import_requested-test-1", at: started, user: "app", data: Import { importId: "i-1" } }
+  })
+}
+
+test "the event of the same id cancels it, and one of another id does not" {
+  run import_all_contacts(asked: Import { importId: "i-1" }) as app
+  given me = "run-7"
+  tool contacts_page returns ["ana"]
+  tool save_contact takes 1m returns "ok"
+  later 1s
+  signal contacts_import_cancelled(Import { importId: "i-2" })
+  signal contacts_import_cancelled(Import { importId: "i-1" })
+  expect begun cancel_imports(runs: ["run-7"], why: "contacts/import.cancelled")
+  expect begun cancel_imports 1 times
+}
+
+test "many at once, those that are over left alone" {
+  given import_all_contacts("r-1") running
+  given import_all_contacts("r-2") running
+  given import_all_contacts("r-3") running
+  run cancel_imports(runs: ["r-1", "r-2", "r-9"]) as owner
+  expect cancelled import_all_contacts("r-1")
+  expect !cancelled import_all_contacts("r-3")
+  expect result == 2
+}
+
+test "the clean-up says whose, and tries its own step again" {
+  run cleanup_cancelled_import(was: Cancelled {
+      error: "function cancelled", function_id: "f", run_id: "r",
+      event: Event { name: "n", id: "e", at: "2026-12-24T00:00:00Z", user: "", data: Import { importId: "i-1" } }
+  }) as app
+  tool drop_partial fails "503 busy" then returns "ok"
+  expect done
+  expect said "Import was cancelled: i-1"
+}

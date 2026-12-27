@@ -1,0 +1,47 @@
+// O24 Shell: command, arguments, input, folder, environment; what comes back; and not waiting for it.
+use roles { owner }
+use tools { run_shell, start_process, process_output, wait_process, stop_process }
+
+// A shell of the machine itself, in a folder of the program.
+tools box { allow: [sh, sleep]  root: "work"  env: [HOME]  timeout: 30s  paths: any }
+sandbox { root: "work"  timeout: 20s }
+
+type Shell { command: Text, args: List<Text>, stdin: Text, env: Map<Text, Text> }
+
+workflow shell(s: Shell, give: Text = "stdout") -> Json {
+  call sh(args: ["-c", s.command, "sh"] + s.args, stdin: s.stdin, env: s.env) -> r: ProcessReply
+  return match give {
+    "stdout" => { got: r.output }
+    "stderr" => { got: r.errors }
+    "code"   => { got: r.code }
+    "all"    => { code: r.code, stdout: r.output, stderr: r.errors }
+    _        => { got: none }
+  }
+}
+// The same, shut in: no network, no folder but `work`.
+workflow shut_in(s: Shell) -> Json {
+  call run_shell(script: s.command, args: s.args, stdin: s.stdin, env: s.env) -> r: ProcessReply
+  return { code: r.code, stdout: r.output, stderr: r.errors }
+}
+// `await: false`: a workflow of its own that nobody waits for.
+workflow later_on(s: Shell) -> Text {
+  spawn shell(s: s) -> id
+  return "gone on: {id.len > 0}"
+}
+
+test "a failing command is an answer, read apart" {
+  run shell(s: Shell { command: "x", args: [], stdin: "", env: Map {} }, give: "all") as owner
+  tool sh returns ProcessReply { code: 3, output: "o", errors: "e" }
+  expect result == { code: 3, stdout: "o", stderr: "e" }
+}
+test "the output, when nothing is said" {
+  run shell(s: Shell { command: "x", args: ["a"], stdin: "in", env: Map { "K": "v" } }) as owner
+  tool sh returns ProcessReply { code: 0, output: "o", errors: "" }
+  expect result == { got: "o" }
+  expect called sh(args: ["-c", "x", "sh", "a"], stdin: "in", env: Map { "K": "v" }) 1 times
+}
+test "nobody waits" {
+  run later_on(s: Shell { command: "sleep 60", args: [], stdin: "", env: Map {} }) as owner
+  expect result == "gone on: true"
+  expect begun shell
+}

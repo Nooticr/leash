@@ -1,0 +1,30 @@
+// P24, the company's own service: Oracle's agent endpoint wants each request signed (OCI's API-key signature).
+// The engine has no such sign-in, so the program makes the signature: `sign` with the private key, and the rest by hand.
+use roles { owner }
+api oci {
+  url: "http://127.0.0.1:23304"
+  tool chat(endpoint: Text, payload: Text, extra: Map<Text, Text> as headers, sha: Text as header "x-content-sha256", date: Text as header "x-date") -> Json
+  post "/20240531/agentEndpoints/{endpoint}/actions/chat" body payload as "application/json" "Says something to the agent."
+}
+fn nib(c: Text) -> Int = (("0123456789abcdef".find(c)) ?? 1) - 1
+fn b64char(n: Int) -> Text = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".slice(n + 1, 1)
+// a digest in hexadecimal (64 digits) in base64: three digits are two letters, and the last one is filled up
+fn hex64(h: Text) -> Text {
+  let d = (h + "00").to_chars.map(c => nib(c)).chunks(3)
+  d.take(21).map(t => { let v = t.at(1) * 256 + t.at(2) * 16 + t.at(3)  b64char(v / 64) + b64char(v % 64) }).join("")
+    + b64char((d.at(22).at(1) * 256) / 64) + "="
+}
+fn http_date(m: Text) -> Text = "{m.first_chars(10).formatted("ddd")}, {m.first_chars(10).formatted("DD MMM YYYY")} {m.slice(12, 8)} GMT"
+
+workflow say_to_oci(text: Text, endpoint: Text = "ocid1.agent.oc1..abc", key_id: Text = "ocid1.tenancy.oc1..t/ocid1.user.oc1..u/20:3b:97") -> Text {
+  let payload = json({ userMessage: text, sessionId: "s1", shouldStream: false })
+  let at = now()
+  let date = http_date(at)
+  let sha = hex64(payload.sha256)
+  let signing = "x-date: {date}\n(request-target): post /20240531/agentEndpoints/{endpoint}/actions/chat\nhost: 127.0.0.1:23304\nx-content-sha256: {sha}\ncontent-type: application/json\ncontent-length: {payload.len}"
+  let mark = sign(signing, key: OCI_KEY)
+  let sig = mark.replace("-", "+").replace("_", "/") + "=="
+  let auth = "Signature version=\"1\",headers=\"x-date (request-target) host x-content-sha256 content-type content-length\",keyId=\"{key_id}\",algorithm=\"rsa-sha256\",signature=\"{sig}\""
+  call chat(endpoint: endpoint, payload: payload, extra: [("Authorization", auth)].to_map, sha: sha, date: date) -> back: Json
+  return "{back}"
+}

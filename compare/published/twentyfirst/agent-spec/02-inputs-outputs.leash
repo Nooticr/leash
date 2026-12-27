@@ -1,0 +1,101 @@
+// P2: the page's example (Input_1..3, Output_1..3), and what fits what.
+use roles { owner }
+
+agent llama { provider: openai  url: "http://127.0.0.1:30100/v1"  model: "llama3.1-8b-instruct"  key: LLM_KEY }
+
+/// What the flow gives: two of the three outputs of its node.
+type Outputs {
+  output_2: Bool = true,                                      /// whether it went well
+  output_3: List<List<Number>> = [[1], [2], [3]]              /// rows of figures
+}
+
+type Answer {
+  output_1: Text,        /// the answer in a sentence
+  output_2: Bool = true,
+  output_3: List<List<Number>> = [[1], [2], [3]]
+}
+
+/// The flow of the page.
+workflow flow(
+  /// a text, with a value of its own
+  input_1: Text = "input_1_default",
+  /// numbers by name, none unless given
+  input_2: Map<Text, Number> = {},
+  /// may be null
+  input_3: Text? = none,
+) -> Outputs {
+  agent: llama
+  on fail { retry 0  notify owner "no answer"  abort }
+  task node_2 -> a: Answer {
+    goal: "{input_1}, {input_2}, {input_3 ?? "null"}"
+    ensure a.output_1.words >= 1
+  }
+  return Outputs { output_2: a.output_2, output_3: a.output_3 }
+}
+
+test "what nobody gives has its default, going in and coming out" {
+  run flow() as owner
+  task node_2 returns { output_1: "fine" }
+  expect result.output_2 == true
+  expect result.output_3 == [[1], [2], [3]]
+  expect told node_2 "input_1_default, {}, null"
+}
+
+test "what is given takes its place" {
+  run flow(input_1: "x", input_2: { "a": 1.5, "b": 2 }, input_3: "y") as owner
+  task node_2 returns { output_1: "fine", output_2: false, output_3: [[1.5, 2]] }
+  expect result.output_2 == false
+  expect result.output_3 == [[1.5, 2]]
+}
+
+test "a text is no list of lists of numbers" {
+  run flow() as owner
+  task node_2 returns { output_1: "fine", output_3: "one" }
+  expect failed "output_3"
+}
+
+type Row { n: Int, on: Bool }
+type Got { text: Text, whole: Int, half: Number, digit: Int, yes: Bool, texts: List<Text>, maybe: Number? }
+
+/// Each conversion of the page, from one step to the next.
+workflow fits(n: Int = 3, x: Number = 2.7, b: Bool = true, rows: List<Row> = [Row { n: 0, on: false }, Row { n: 5, on: true }]) -> Got {
+  run wants(text: "{rows}", whole: x.round, half: n, digit: if b { 1 } else { 0 }, yes: n != 0, texts: rows.map(r => "{r.n}"), maybe: x) -> said
+  return said
+}
+workflow wants(text: Text, whole: Int, half: Number, digit: Int, yes: Bool, texts: List<Text>, maybe: Number?) -> Got {
+  return Got { text: text, whole: whole, half: half, digit: digit, yes: yes, texts: texts, maybe: maybe }
+}
+test "the conversions, each written where it is made" {
+  run fits() as owner
+  expect result.whole == 3
+  expect result.half == 3
+  expect result.digit == 1
+  expect result.yes
+  expect result.texts == ["0", "5"]
+  expect result.maybe == 2.7
+  expect result.text.contains("5")
+}
+
+/// The same, said as the page says it: in JSON Schema.
+type Schema from r"""{
+  "type": "object",
+  "properties": {
+    "Input_1": {"title": "Input_1", "type": "string", "default": "input_1_default", "description": "a text"},
+    "Input_2": {"title": "Input_2", "type": "object", "properties": {}, "additionalProperties": {"type": "number"}, "default": {}},
+    "Input_3": {"title": "Input_3", "anyOf": [{"type": "string"}, {"type": "null"}], "default": null},
+    "Input_4": {"title": "Input_4", "type": ["number", "null"]},
+    "Input_5": {"title": "Input_5", "anyOf": [{"type": "integer"}, {"type": "string"}]}
+  },
+  "required": ["Input_5"]
+}""" with defaults
+
+workflow by_schema(given: Schema) -> Text { return "{given."Input_1"} {given."Input_2"} {given."Input_3" ?? "null"} {given."Input_5"}" }
+
+test "a schema gives the type and its defaults" {
+  run by_schema(given: { "Input_5": 3 }) as owner
+  expect result == "input_1_default {} null 3"
+}
+test "neither a number nor a text" {
+  run by_schema(given: { "Input_5": true }) as owner
+  expect refused "Input_5"
+}

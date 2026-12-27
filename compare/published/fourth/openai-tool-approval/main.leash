@@ -1,0 +1,262 @@
+// Human in the loop (OpenAI Agents SDK): the run stops at a sensitive tool call,
+// a person says yes or no (once, or for the rest of the run), and it goes on from
+// where it was, in this process or another.
+
+use roles { app, reviewer }
+use tools { run_shell }
+
+api shop {
+  url: SHOP_URL
+  tool cancel_order(order_id: Int) -> Text once            post "/orders/{order_id}/cancel" "Cancel an order."
+  tool send_email(subject: Text, body: Text) -> Text once  post "/emails"                   "Send an email to the customer."
+  tool post_announcement(text: Text) -> Text once          post "/announcements"            "Publish an announcement."
+}
+
+api weather {
+  url: WEATHER_URL
+  tool get_temperature(city: Text) -> Text  get "/temperature" "The temperature in a city."
+}
+
+// A local MCP server whose tools always need approval (`require_approval="always"`).
+tools accounts {
+  url: ACCOUNTS_MCP_URL
+  tool lookup_account(id: Text) -> Text  "Look up an account."
+}
+
+policy {
+  // needs_approval=True
+  rule cancels for shop.cancel_order {
+    ask reviewer otherwise, refused skip
+    reviewer may change it up to auto in one run even untrusted
+  }
+  // needs_approval=requires_review
+  rule emails for shop.send_email {
+    ask reviewer when subject.lower.contains("refund"), refused skip
+    auto otherwise even untrusted
+    reviewer may change it up to auto in one run even untrusted
+  }
+  // needs_approval=needs_oakland_approval
+  rule temperatures for weather.get_temperature {
+    ask reviewer when city.contains("Oakland"), refused skip
+    auto otherwise
+    reviewer may change it up to auto in one run
+  }
+  // `publish` asks for itself, below: this only tells the compiler so.
+  rule publishing for workflow.publish {
+    ask reviewer when text.is_blank, refused skip
+    auto otherwise even untrusted
+  }
+  approve tool_call accounts.lookup_account by reviewer, refused skip
+  // Agent.as_tool(needs_approval=True), and the shell
+  approve tool_call workflow.ask_weather by reviewer, refused skip
+  approve tool_call leash.run_shell by reviewer, refused skip
+  migrate waiting runs ask
+}
+
+agent support {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+  system:   "You are the support agent. Handle tickets and ask for approval when needed."
+}
+
+agent orders from support {
+  system: "You are the orders agent. You take over when a customer wants an order changed."
+}
+
+agent forecaster from support {
+  system: "Weather assistant. Answer weather questions with the provided tools."
+}
+
+session chat by conversation {
+  window 50 turns
+  keep 30d
+}
+
+type Verdict { approve: Bool, rejection_message: Text? }
+
+/// Publish an announcement.
+// `refused skip "..."` adds the engine's own sentences around ours. Asked here, by
+// hand, the model reads exactly the words of the original: the reviewer's for this
+// call, else the ones that hold for the whole program.
+workflow publish(text: Text) -> Text {
+  access { run: [app]  decide: [reviewer] }
+  ask reviewer -> verdict: Verdict { label: "Publish this announcement?"  show: text }
+  if verdict.approve {
+    call post_announcement(text: text.vouch("the reviewer has read this very text")) -> receipt: Text
+    return receipt
+  }
+  return verdict.rejection_message ?? "Publish action was canceled because approval was rejected."
+}
+
+type Desk = "support" | "orders"
+
+enum Move {
+  Reply(text: Text)
+  Handoff(to: Desk)
+}
+
+/// Ask the weather assistant a question about the weather.
+workflow ask_weather(question: Text) -> Text {
+  agent: forecaster
+  task forecast -> reply: Text {
+    goal:  "{question}"
+    tools: [get_temperature]
+    ensure reply.exists
+  }
+  return reply
+}
+
+/// Change a file of the project. (`on_approval` answers in code: no person is asked.)
+workflow apply_patch(patch: Text) -> Text {
+  return "Disabled by policy"
+}
+
+workflow handle(conversation: Text, message: Text untrusted) -> Text {
+  access { run: [app]  watch: [app, reviewer]  decide: [reviewer] }
+  agents: [support, orders]
+  on fail { retry 2  notify app "The assistant could not answer"  abort }
+  turns = repeat up to 5 until move.is == "Reply" {
+    let desk = previous(next) ?? "support"
+    let who: Agent = if desk == "orders" { orders } else { support }
+    let said = if round == 1 { message } else { "(You were handed this conversation: go on with it.)" }
+    task work_on -> move: Move {
+      by:        who
+      goal:      "{said}"
+      history:   chat
+      reads:     [chat(conversation)]
+      remembers: chat(conversation) { user: said, assistant: match move { Reply(text) => text  Handoff(to) => "(handed to {to})" } }
+      tools: [
+        cancel_order, send_email, publish, get_temperature,
+        lookup_account, ask_weather, apply_patch, run_shell
+      ]
+      without: [Handoff when round >= 4]
+      ensure move != Reply("")   else "says something"
+      // After "no, for the rest of the run", the next such call ends the attempt: another
+      // one is begun, told why. (The original's agent hears it as the call's answer.)
+      on fail other when failure_reason.contains("does not allow this call") {
+        retry 3  notify app "The reviewer refuses these calls"  abort
+      }
+    }
+    let next: Desk = match move { Handoff(to) => to  Reply(_) => desk }
+    yield (move, next)
+  }
+  let (move, _) = turns
+  return match move { Reply(text) => text  Handoff(_) => "" }
+}
+
+test "an order is cancelled once the reviewer says yes" {
+  run handle(conversation: "c1", message: "Cancel order 42.") as app
+  task work_on calls cancel_order(order_id: 42) returns Reply("Order 42 is cancelled.")
+  answer work_on with approve as reviewer who ana
+  tool cancel_order returns "Cancelled order 42"
+  expect result == "Order 42 is cancelled."
+  expect called cancel_order(order_id: 42) 1 time
+  expect chat.first.len == 1
+}
+
+test "nothing goes before the answer" {
+  run handle(conversation: "c1", message: "Cancel order 42.") as app
+  task work_on calls cancel_order(order_id: 42) returns Reply("Order 42 is cancelled.")
+  expect waiting
+  expect !called cancel_order
+}
+
+test "only what the rule names is asked about" {
+  run handle(conversation: "c1", message: "Weather in Paris, and write to the customer.") as app
+  task work_on calls get_temperature(city: "Paris") calls send_email(subject: "Your parcel", body: "It is on its way.") returns Reply("Done.")
+  tool get_temperature returns "20"
+  tool send_email returns "Sent"
+  expect done
+  expect !event ask.waiting
+}
+
+test "Oakland and a refund are asked about; the no is heard, the rest goes on" {
+  run handle(conversation: "c1", message: "Weather in Oakland, then the refund mail.") as app
+  task work_on
+    calls get_temperature(city: "Oakland") calls send_email(subject: "Your REFUND", body: "It is made.") calls cancel_order(order_id: 7)
+    returns Reply("It is 20 degrees; the mail was not sent.")
+  answer work_on with approve                       // Oakland
+  answer work_on with reject "not before Monday"    // the refund mail
+  answer work_on with approve                       // order 7
+  tool get_temperature returns "20"
+  tool cancel_order returns "Cancelled order 7"
+  expect done
+  expect called get_temperature 1 time
+  expect called cancel_order 1 time
+  expect !called send_email
+}
+
+test "yes for the rest of the run" {
+  run handle(conversation: "c1", message: "Cancel 1, 2 and 3.") as app
+  task work_on calls cancel_order(order_id: 1) then calls cancel_order(order_id: 2) then calls cancel_order(order_id: 3) returns Reply("All cancelled.")
+  answer work_on with approve always this run
+  tool cancel_order returns "Cancelled"
+  expect done
+  expect called cancel_order 3 times
+}
+
+test "an approval after a handoff" {
+  run handle(conversation: "c1", message: "Cancel order 5.") as app
+  task work_on when round == 1 returns Handoff("orders")
+  task work_on when round == 2 calls cancel_order(order_id: 5) returns Reply("Order 5 is cancelled.")
+  answer work_on with approve
+  tool cancel_order returns "Cancelled order 5"
+  expect result == "Order 5 is cancelled."
+}
+
+test "two layers: the agent offered as a tool, and a tool inside it" {
+  run handle(conversation: "c1", message: "What is the weather in Oakland?") as app
+  task work_on calls ask_weather(question: "The weather in Oakland?") returns Reply("20 degrees.")
+  answer work_on with approve
+  task forecast calls get_temperature(city: "Oakland") returns "It is 20 degrees."
+  answer forecast with approve
+  tool get_temperature returns "20"
+  expect done
+  expect called get_temperature 1 time
+}
+
+test "a decision made in code: nobody is asked" {
+  run handle(conversation: "c1", message: "Patch the file.") as app
+  task work_on calls apply_patch(patch: "+x") returns Reply("Patches are disabled by policy.")
+  expect done
+  expect !event ask.waiting
+}
+
+test "the words of a refusal are the reviewer's, exactly" {
+  run publish(text: "We are open on Sunday.") as app
+  answer verdict with provide Verdict { approve: false, rejection_message: "Publish action was canceled because the reviewer denied approval." }
+  expect result == "Publish action was canceled because the reviewer denied approval."
+  expect !called post_announcement
+}
+
+test "or the program's" {
+  run publish(text: "We are open on Sunday.") as app
+  answer verdict with provide Verdict { approve: false }
+  expect result == "Publish action was canceled because approval was rejected."
+}
+
+test "no for the rest of the run: nobody is asked again, and the agent goes on" {
+  run handle(conversation: "c1", message: "Cancel 1 and 2.") as app
+  task work_on calls cancel_order(order_id: 1) then calls cancel_order(order_id: 2) then returns Reply("Neither could be cancelled.")
+  answer work_on with reject always this run
+  expect result == "Neither could be cancelled."
+  expect !called cancel_order
+}
+
+test "the model does not answer: the application is told, and nothing is kept" {
+  run handle(conversation: "c1", message: "Cancel 1.") as app
+  task work_on fails "500 out of order"
+  expect failed
+  expect notified app "The assistant could not answer"
+  expect chat.len == 0
+}
+
+test "a conversation goes on" {
+  run handle(conversation: "c1", message: "Hello") as app
+  task work_on when chat.len == 0 returns Reply("Hello, how can I help?")
+  run handle(conversation: "c1", message: "What did I say?") as app
+  task work_on when chat.len == 1 returns Reply("You said hello.")
+  expect result == "You said hello."
+  expect chat.first.len == 2
+}

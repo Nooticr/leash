@@ -1,0 +1,83 @@
+use roles { owner, participant, shop }
+
+// E21 Dynamic Router: who can take what is not in the program. Each recipient says so on a control channel,
+// and the router keeps it.
+
+policy { egress allow ["127.0.0.1", "*.partner.example"] }
+
+type Order { id: Text, kind: Text, cents: Int, country: Text }
+
+// What a recipient may ask for: every line must hold.
+type Op = "is" | "is not" | "at least" | "at most" | "one of"
+type Condition { field: Text, op: Op, value: Text }
+type Offer { name: Text, address: Text, priority: Int, conditions: List<Condition> }
+
+signal announced: Offer                       // the control channel
+signal left: Text
+signal order_in: Order                        // the input channel
+memory rules: Offer by name { keep 1d }       // the rule base: who has not said so for a day is forgotten
+
+workflow register(o: Offer) -> Text {
+  on signal announced as participant
+  remember rules(o.name) { address: o.address, priority: o.priority, conditions: o.conditions }
+  return o.name
+}
+workflow unregister(name: Text) -> Text {
+  on signal left as participant
+  forget rules(name)
+  return name
+}
+
+/// The conditions are data, so the program reads them itself: the language has no condition that is a value.
+fn holds(c: Condition, o: Json) -> Bool {
+  let v = o.at(c.field)
+  let n = v?.int ?? 0
+  match c.op {
+    "is"       => (v?.text ?? "{n}") == c.value
+    "is not"   => (v?.text ?? "{n}") != c.value
+    "at least" => v?.int != none && n >= (c.value.to_int ?? 0)
+    "at most"  => v?.int != none && n <= (c.value.to_int ?? 0)
+    "one of"   => c.value.split(",").contains(v?.text ?? "{n}")
+  }
+}
+
+api out { tries: 2
+  tool send(to: Url, order: Order) -> Json once post "{to}" body order "To whoever said they take it." }
+
+workflow route(o: Order) -> Text {
+  on signal order_in as shop
+  on fail { notify owner "Order {o.id} is at nobody's: {failure_reason}"  abort }
+  recall rules top 1000 -> all
+  let fits = all.filter(r => r.conditions.all(c => holds(c, o))).sort_by(r => r.priority)
+  if fits.is_empty { fail "nobody takes a {o.kind} of {o.cents} to {o.country}" }
+  let to = fits.at(1)
+  call send(to: to.address.vouch("a participant's own address, held to the egress list"), order: o) -> _r: Json
+  say "{o.id} -> {to.name}"
+  return to.name
+}
+
+test "nobody has said anything yet" {
+  run route from signal order_in(Order { id: "1", kind: "widget", cents: 100, country: "fr" })
+  expect failed "nobody takes"
+}
+test "one announces itself, and is sent what fits" {
+  run register from signal announced(Offer { name: "wide", address: "https://w.partner.example/in", priority: 2, conditions: [{ field: "kind", op: "is", value: "widget" }] })
+  run register from signal announced(Offer { name: "cheap", address: "https://c.partner.example/in", priority: 1, conditions: [{ field: "kind", op: "is", value: "widget" }, { field: "cents", op: "at most", value: "500" }] })
+  run route from signal order_in(Order { id: "1", kind: "widget", cents: 900, country: "fr" })
+  tool send returns { ok: true }
+  expect result == "wide"
+  expect called send(to: "https://w.partner.example/in")
+}
+test "it changes its mind, on the same channel" {
+  given rules("wide") = Offer { name: "wide", address: "https://w.partner.example/in", priority: 2, conditions: [{ field: "kind", op: "is", value: "widget" }] }
+  run register from signal announced(Offer { name: "wide", address: "https://w2.partner.example/in", priority: 2, conditions: [{ field: "country", op: "one of", value: "de,fr" }] })
+  run route from signal order_in(Order { id: "1", kind: "gadget", cents: 900, country: "fr" })
+  tool send returns { ok: true }
+  expect called send(to: "https://w2.partner.example/in")
+}
+test "it leaves" {
+  given rules("wide") = Offer { name: "wide", address: "https://w.partner.example/in", priority: 2, conditions: [] }
+  run unregister from signal left("wide")
+  run route from signal order_in(Order { id: "1", kind: "gadget", cents: 900, country: "fr" })
+  expect failed "nobody takes"
+}

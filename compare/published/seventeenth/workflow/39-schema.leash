@@ -1,0 +1,19 @@
+use roles { owner }
+/// The shape, written here; what a schema says beyond the shape stands in a `require`
+type Kind = "dog" | "cat"
+type Pet { id: Int, name: Text, kind: Kind, tags: List<Text>, vet: Vet? }
+type Vet { name: Text, since: Text? }
+main(doc: Json) -> Text {
+  let p = Pet.from_json(doc)
+  if p.id < 1 || p.name.len < 2 { fail "a pet has an id from 1 and a name of two letters" }
+  return "{p.name} {p.kind}"
+}
+workflow typed(pet: Pet) -> Pet {
+  expose "/pet" as owner { describe: "A pet."  open: yes }
+  require pet.id >= 1 else "an id is 1 or more"
+  return pet
+}
+test "it holds" { run main(doc: { id: 1, name: "Milou", kind: "dog", tags: ["w"], vet: none }) as owner  expect result == "Milou dog" }
+test "a word that is none of them" { run main(doc: { id: 1, name: "Milou", kind: "fish", tags: [] }) as owner  expect failed "fish" }
+test "a field that is missing" { run main(doc: { id: 1, name: "Milou", kind: "dog" }) as owner  expect failed "tags" }
+test "a rule beyond the shape" { run main(doc: { id: 0, name: "Milou", kind: "dog", tags: [] }) as owner  expect failed "an id from 1" }

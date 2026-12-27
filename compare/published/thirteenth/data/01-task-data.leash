@@ -1,0 +1,35 @@
+// WDP1 Task Data: the working trajectory is used only inside calculate_flight_path.
+use roles { owner }
+agent pilot { provider: local  model: hub::text::qwen_0_5b }
+
+workflow calculate_flight_path(from: Int, to: Int) -> Int {
+  let working_trajectory = range(from, to).map(x => x * x)
+  let peak = working_trajectory.max
+  say "working on {working_trajectory.len} points"
+  return peak ?? 0
+}
+
+// An atomic task has its own data as parameters: `margin` is known to nobody else.
+task name_path(peak: Int, margin: Int = 10) -> title: Text {
+  goal: "A title for a path that peaks at {peak}, {margin} under the ceiling"
+  ensure title.contains("{peak + margin}")
+}
+
+workflow main(a: Int = 1, b: Int = 3) -> Text {
+  agent: pilot
+  let working_trajectory = "main's own, of another type"
+  run calculate_flight_path(a, b) -> first
+  run calculate_flight_path(b, b + 4) -> second
+  run name_path(second) -> t
+  return "{first} {second} {t} {working_trajectory}"
+}
+
+test "each instance has its own, made afresh, and main's of the same name is untouched" {
+  run main() as owner
+  task name_path returns "Under 59"
+  expect said "working on 3 points"
+  expect said "working on 5 points"
+  expect told name_path "10 under the ceiling"
+  expect !told name_path "main's own"
+  expect result == "9 49 Under 59 main's own, of another type"
+}

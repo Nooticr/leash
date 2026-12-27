@@ -1,0 +1,104 @@
+// WCP 1 Sequence, 2 Parallel Split, 3 Synchronization, 4 Exclusive Choice, 5 Simple Merge
+use roles { owner, clerk, police }
+
+api shop {
+  url: "https://shop.example/api"
+  tool check_invoice(order: Text) -> Text get "/check/{order}" "Checks an invoice."
+  tool produce_invoice(order: Text) -> Text once post "/invoices" "Produces an invoice."
+  tool despatch(order: Text) -> Text once post "/despatch" "Sends the goods."
+  tool excavate(machine: Text) -> Int once post "/dig" "Digs; gives the cubic metres moved."
+}
+
+// 1: signatures follow one another
+workflow contract(id: Text) -> Text {
+  ask owner -> signed: Approval { label: "Sign the contract" show: id }
+  ask clerk -> codacil: Approval { label: "Sign the codacil" show: id }
+  return "both signed"
+}
+
+test "1 the codacil is asked for only once the contract is signed" {
+  run contract(id: "C-1") as owner
+  expect waiting
+  expect event ask.waiting 1 times
+}
+
+test "1 then both" {
+  run contract(id: "C-1") as owner
+  answer signed with approve
+  answer codacil with approve
+  expect result == "both signed"
+  expect event ask.waiting 2 times
+}
+
+// 2 and 3: both at once, then the goods go, once both are done
+workflow order(id: Text) -> Text {
+  parallel {
+    call check_invoice(order: id) -> checked: Text
+  } and {
+    call produce_invoice(order: id) -> invoice: Text
+  }
+  call despatch(order: id) -> sent: Text
+  return "{checked}, {invoice}, {sent}"
+}
+
+test "2 both are under way at the same time" {
+  run order(id: "A-1") as owner
+  tool check_invoice takes 10m returns "checked"
+  tool produce_invoice takes 20m returns "invoice 7"
+  expect called check_invoice
+  expect called produce_invoice
+  expect waiting
+}
+
+test "3 after ten minutes one has ended: the goods do not go" {
+  run order(id: "A-1") as owner
+  tool check_invoice takes 10m returns "checked"
+  tool produce_invoice takes 20m returns "invoice 7"
+  tool despatch returns "sent"
+  later 11m
+  expect waiting
+  expect !called despatch
+}
+
+test "3 after twenty both have, and they go once" {
+  run order(id: "A-1") as owner
+  tool check_invoice takes 10m returns "checked"
+  tool produce_invoice takes 20m returns "invoice 7"
+  tool despatch returns "sent"
+  later 21m
+  expect result == "checked, invoice 7, sent"
+  expect called despatch 1 times
+}
+
+// 4 and 5: one of three machines, then the estimate, written once
+workflow dig(volume: Int) -> Text {
+  moved = if volume > 1000 {
+    call excavate(machine: "D9") -> m: Int
+    yield m
+  } else if volume > 100 {
+    call excavate(machine: "bobcat") -> m: Int
+    yield m
+  } else {
+    call excavate(machine: "backhoe") -> m: Int
+    yield m
+  }
+  say "estimate for billing: {moved}"
+  return "{moved} billed"
+}
+
+test "4 exactly one machine" {
+  run dig(volume: 500) as owner
+  tool excavate returns 480
+  expect called excavate(machine: "bobcat")
+  expect called excavate 1 times
+  expect !called excavate(machine: "D9")
+  expect !called excavate(machine: "backhoe")
+}
+
+test "5 whichever it was, the estimate follows once" {
+  run dig(volume: 5000) as owner
+  tool excavate returns 4900
+  expect called excavate(machine: "D9")
+  expect said "estimate for billing: 4900"
+  expect event said 1 times
+}

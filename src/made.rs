@@ -41,7 +41,7 @@ pub const MAX_SOURCE: usize = 20_000;
 
 /// Lines of what an agent wrote are numbered from here, so that an error of
 /// the compiler can be told to be about it.
-const SPAN: usize = 999 * crate::FILE_SPAN;
+pub(crate) const SPAN: usize = 999 * crate::FILE_SPAN;
 
 /// Whether a tool, by its full name, is one of these two.
 pub fn is(full: &str) -> bool {
@@ -190,7 +190,10 @@ fn besides(f: &File) -> Vec<&'static str> {
     );
     say(!f.rules.is_empty() || !f.rule_sets.is_empty(), "a `rule`");
     say(!f.rubrics.is_empty(), "a `rubric`");
+    say(!f.failures.is_empty(), "`failures`");
+    say(!f.sign_ins.is_empty(), "a sign-in");
     say(!f.screens.is_empty(), "a `screen`");
+    say(!f.tls.is_empty(), "`tls`");
     say(!f.fns.is_empty(), "an `fn`");
     say(
         !f.policy.is_empty()
@@ -202,6 +205,8 @@ fn besides(f: &File) -> Vec<&'static str> {
     );
     say(!f.egress.is_empty(), "`egress`");
     say(!f.signals.is_empty(), "a `signal`");
+    say(f.webhooks.iter().any(|h| h.heard.is_none()), "a `webhook`");
+    say(!f.events.is_empty(), "an `events` block");
     say(
         !f.queues.is_empty() || !f.shared_notes.is_empty() || !f.locks.is_empty(),
         "a queue, shared notes or a lock",
@@ -301,13 +306,14 @@ impl Walk<'_> {
                     .into(),
             );
         }
-        if !b.listens.is_empty() || !b.ready_listens.is_empty() {
+        let listens = !b.listens.is_empty() || !b.ready_listens.is_empty();
+        if listens || !b.when_listens.is_empty() {
             self.err(line, "a workflow written by an agent is played inside this run: no signal or queue begins it".into());
         }
-        if !b.exposes.is_empty() {
+        if !b.exposes.is_empty() || !b.routes.is_empty() {
             self.err(
                 line,
-                "a workflow written by an agent is not reached from outside: no `expose`".into(),
+                "a workflow written by an agent is not reached from outside: no `expose`, no `route`".into(),
             );
         }
         if !b.notes.is_empty() {
@@ -341,6 +347,7 @@ impl Walk<'_> {
         for s in steps {
             match s {
                 Step::Task(t) => {
+                    self.steps(&t.needs);
                     if let Some(r) = &t.by {
                         self.agent(r, t.line);
                     }
@@ -355,6 +362,9 @@ impl Walk<'_> {
                     }
                     if let Some(acts) = &t.on_fail {
                         self.actions(acts, t.line);
+                    }
+                    for r in t.hands.iter().flat_map(|h| &h.to) {
+                        self.agent(r, t.line);
                     }
                     if !t.delegates.is_empty() {
                         for d in &t.delegates {
@@ -379,14 +389,34 @@ impl Walk<'_> {
                     e.line,
                     format!("`emit {}` says a signal to the world outside the run: a workflow written by an agent does not", e.signal),
                 ),
+                Step::For(For { more: Some(m), .. }) => self.err(
+                    m.line,
+                    "a workflow written by an agent does not wait for a signal from outside the run".into(),
+                ),
                 Step::WaitSignal(_) => self.err(
                     0,
                     "a workflow written by an agent does not wait for a signal from outside the run".into(),
                 ),
+                Step::WaitHeld(w) => self.err(
+                    w.line,
+                    "a workflow written by an agent does not wait for what is done outside the run".into(),
+                ),
                 Step::Watch(_) => self.err(0, "a workflow written by an agent does not `watch`".into()),
                 Step::Keep(k) => self.err(
                     k.line,
-                    "a workflow written by an agent keeps nothing beyond the run: no notes or queues".into(),
+                    match &k.op {
+                        crate::ast::KeepOp::Show { .. } => "a workflow written by an agent shows nothing of its own: the run it is played in does",
+                        crate::ast::KeepOp::Stand { .. }
+                        | crate::ast::KeepOp::Stop { .. }
+                        | crate::ast::KeepOp::StopEvery { .. }
+                        | crate::ast::KeepOp::Tell { .. } => "a workflow written by an agent neither looks at other runs, nor stops or speaks to them",
+                        _ => "a workflow written by an agent keeps nothing beyond the run: no notes or queues",
+                    }
+                    .into(),
+                ),
+                Step::Hold(h) if h.whole => self.err(
+                    h.line,
+                    "a workflow written by an agent keeps nothing beyond the run: no `together`".into(),
                 ),
                 Step::Hold(h) => self.err(
                     h.line,
@@ -526,7 +556,7 @@ fn build(base: &Arc<File>, src: &str, allowed: &Allowed) -> Result<(File, String
         return Err(refused);
     }
     // Read on its own first: what it declares.
-    let alone = crate::parser::parse_file_at(src, SPAN).map_err(|e| vec![e])?;
+    let alone = crate::parser::parse_whole(src, SPAN, None)?;
     let other = besides(&alone);
     if !other.is_empty() {
         return Err(vec![format!(
@@ -563,16 +593,20 @@ fn build(base: &Arc<File>, src: &str, allowed: &Allowed) -> Result<(File, String
         }
         Some(cand)
     };
-    let mut queues: HashSet<String> = base.queues.iter().map(|q| q.name.clone()).collect();
-    queues.extend(base.queues.iter().map(|q| bare(&q.name).to_string()));
-    let rules: HashSet<String> = base
-        .rules
-        .iter()
-        .flat_map(|r| [r.name.clone(), bare(&r.name).to_string()])
-        .collect();
-    crate::parser::declared_elsewhere(queues, rules);
+    let both = |n: &String| [n.clone(), bare(n).to_string()];
+    crate::parser::declared_elsewhere(crate::parser::Declares {
+        failures: base
+            .failures
+            .iter()
+            .map(|n| (n.name.clone(), Some(n.acts.clone())))
+            .collect(),
+        queues: base.queues.iter().flat_map(|q| both(&q.name)).collect(),
+        rules: base.rules.iter().flat_map(|r| both(&r.name)).collect(),
+        memories: base.memories.iter().flat_map(|m| both(&m.name)).collect(),
+        roles: base.roles.iter().cloned().collect(),
+    });
     let read = crate::parser::parse_module(src, SPAN, Some(&resolve));
-    crate::parser::declared_elsewhere(Default::default(), Default::default());
+    crate::parser::declared_elsewhere(Default::default());
     let mut f = read.map_err(|e| vec![e])?;
     if let Some((line, name)) = hidden.into_inner().first() {
         let (home, _) = name.rsplit_once("::").unwrap_or(("", name));
@@ -667,7 +701,7 @@ fn quoted(s: &str) -> String {
             '}' => out.push_str("\\}"),
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
-            '\r' => {}
+            '\r' => out.push_str("\\r"),
             c => out.push(c),
         }
     }
@@ -960,7 +994,7 @@ pub fn test_tasks(file: &File) -> HashSet<String> {
         return out;
     }
     out.insert(SUBTASK.to_string());
-    for t in &file.tests {
+    for t in file.tests.iter().flat_map(|t| t.plays()) {
         for s in &t.steps {
             let TestStep::Task(_, attempts, _) = s else {
                 continue;

@@ -1,0 +1,62 @@
+// G2: extract, clean, load. The order is the text's; each agent reads what the one before handed in.
+use roles { owner }
+
+agent extractor { provider: http  url: MODEL_URL  system: "You pull records out of raw files, as they are." }
+agent cleaner   { provider: http  url: MODEL_URL  system: "You format records: trimmed names, ISO dates, cents." }
+agent loader    { provider: http  url: MODEL_URL  system: "You save clean records in the database." }
+
+type Raw   { name: Text, date: Text, amount: Text }
+type Clean { name: Text, date: Text, cents: Int }
+
+api files { url: DATA_URL  tool read_file(path: Text) -> Text reads get "/files/{path}" "The text of a raw file." }
+api db    { url: DATA_URL  tool insert(rows: List<Clean>) -> Int once post "/rows" "Saves rows; answers how many were saved." }
+
+main(path: Text = "sales.txt") -> Int {
+  agents: [extractor, cleaner, loader]
+  on fail { retry 1  notify owner "{path} was not loaded: {failure_reason}"  abort }
+
+  task extract -> raw: List<Raw> {
+    goal:  "Pull every sale out of the file {path}"
+    tools: [read_file]
+    ensure raw.len > 0 else "at least one sale"
+  }
+  task clean -> rows: List<Clean> {
+    by:   cleaner
+    goal: "Put these records in form: {raw}"
+    ensure rows.len == raw.len                                 else "no record is lost or added"
+    ensure rows.all(r => r.cents > 0 && r.name == r.name.trim) else "an amount above zero, a trimmed name"
+  }
+  task load -> saved: Int {
+    by:       loader
+    goal:     "Save these rows: {rows}"
+    tools:    [insert(rows: rows)]
+    requires: [insert]
+    ensure saved == rows.len else "every row is saved"
+  }
+  return saved
+}
+
+test "each reads what the one before handed in" {
+  run main() as owner
+  tool read_file returns " ana , 1/2/26, 12.50 EUR"
+  task extract calls read_file(path: "sales.txt") then returns [Raw { name: " ana ", date: "1/2/26", amount: "12.50 EUR" }]
+  task clean when raw.len == 1 returns [Clean { name: "ana", date: "2026-02-01", cents: 1250 }]
+  task load calls insert() returns 1
+  tool insert returns 1
+  expect told clean "12.50 EUR"
+  expect told load "2026-02-01"
+  expect !told load "12.50 EUR"
+  expect called read_file then insert
+  expect result == 1
+}
+
+test "a record lost on the way stops the pipeline before the database" {
+  run main() as owner
+  tool read_file returns "two sales"
+  task extract calls read_file(path: "sales.txt") then returns [Raw { name: "ana", date: "1/2/26", amount: "12.50" }, Raw { name: "bo", date: "1/2/26", amount: "3" }]
+  task clean returns [Clean { name: "ana", date: "2026-02-01", cents: 1250 }]
+  expect failed "no record is lost or added"
+  expect !called insert
+  expect !asked loader
+  expect notified owner "was not loaded"
+}

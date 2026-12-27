@@ -5,18 +5,44 @@
 //! program is tested ([`Program::test`]), run ([`Engine`]) or served over HTTP
 //! ([`serve::serve`]).
 
+pub mod a2a;
+mod about;
 pub mod access;
+pub mod accounts;
+mod ag_ui;
+mod aim;
+pub mod aloud;
+mod amount;
 pub mod analyze;
+pub mod ap2;
+mod around;
 pub mod ast;
+pub mod asyncapi;
+mod at_once;
+mod attributes;
 pub mod audit;
 pub mod autonomy;
+pub mod avro;
+pub mod away;
+mod bell;
+mod beside;
 pub mod board;
+mod brings;
+pub mod broker;
 pub mod builtin;
+pub mod bus;
+mod by_provider;
 pub mod catalogue;
 pub mod chain;
 pub mod check;
 pub mod choice;
+mod cloudevents;
+mod clouds;
 pub mod code;
+pub mod coded;
+pub mod condense;
+pub mod connect;
+pub mod contained;
 pub mod container;
 pub mod costs;
 pub mod coverage;
@@ -24,9 +50,12 @@ pub mod dap;
 pub mod data_policy;
 pub mod dates;
 pub mod db;
+pub mod deep;
 pub mod deploy;
 pub mod deployment;
+pub mod desks;
 pub mod doc;
+pub mod documents;
 pub mod durable;
 mod each;
 pub mod edits;
@@ -40,17 +69,27 @@ mod fault;
 pub mod files;
 pub mod flow;
 mod footprint;
+mod form;
 pub mod format;
 pub mod generic;
+mod grpc;
+pub mod guards;
 pub mod hardening;
+pub mod history;
 pub mod host;
+pub mod hosts;
 pub mod house;
 pub mod hub;
+pub mod identity;
 pub mod inbox;
 pub mod journal;
+pub(crate) mod jq;
+pub mod json;
 pub mod judges;
 pub mod keep;
 pub mod keep_admin;
+mod kept;
+pub mod kept_signals;
 pub mod knowledge;
 pub mod language;
 pub mod learn;
@@ -58,70 +97,135 @@ pub mod lexer;
 pub mod link;
 pub mod live;
 pub mod lock;
+mod login;
 pub mod losses;
 pub mod lsp;
 pub mod machine;
 pub mod made;
 pub mod maps;
+pub mod marks;
+pub mod markup;
 pub mod math;
+pub mod mcp;
+pub mod mcp_sse;
 pub mod mcp_stdio;
 pub mod media;
+pub mod meet;
 pub mod members;
 pub mod memory;
 pub mod migrate;
+pub mod money;
+pub mod moves;
 pub mod names;
+pub mod narrow;
 pub mod nats;
 pub mod natsauth;
 pub mod net;
+mod noted;
+pub mod number;
+pub mod oauth;
 pub mod offered;
 pub mod offers;
 pub mod on_model;
 pub mod once;
+pub mod openapi;
 pub mod org;
+pub mod others;
 pub mod packages;
+mod page;
+mod page_sign_in;
 pub mod parser;
+pub mod parts;
+mod pass;
+pub mod pause;
+pub mod people;
 pub mod plan;
 pub mod policy_scope;
 pub mod private;
 pub mod process;
+pub mod proto;
+mod questions;
+mod quiet;
+pub mod race;
+pub mod recorded;
 pub mod redact;
 pub mod repl;
 mod repl_line;
+mod reply;
+mod required;
+pub mod rest;
 pub mod retention;
+pub mod reuse;
+pub mod room;
+pub mod runs;
 pub mod runtime;
 pub mod sampling;
 pub mod schedule;
+pub mod schema;
 pub mod scoring;
+pub mod seals;
+pub mod secrets;
 pub mod seen;
+pub mod sent;
 pub mod serve;
 pub mod serve_local;
 pub mod serve_ops;
 pub mod serve_tls;
 pub mod server_build;
 mod shared;
+pub mod sheets;
 pub mod shift;
+pub mod signed;
+pub mod signs;
 pub mod skills;
 pub mod snapshot;
+mod span;
 pub mod stackless;
+pub mod staff;
+pub mod stdio;
 pub mod steps;
+mod tables;
 pub mod taint;
+pub mod talk;
+pub mod tell;
 pub mod tenant;
 pub mod testing;
+pub mod tls;
 pub mod tools;
 pub mod tools_add;
 pub mod tools_lock;
 pub mod trace;
+pub mod trace_out;
 pub mod transport;
 pub mod travel;
+pub mod trial;
+pub mod tried_again;
+pub mod tune;
 pub mod types;
+pub mod ucp;
+pub mod unasked;
 pub mod unchecked;
+pub mod unrecorded;
 pub mod unsaid;
+pub mod until;
+mod uri_template;
+pub mod usual;
 pub mod uuid;
+mod vectors;
 pub mod versions;
 pub mod view;
+mod way_out;
 pub mod web;
+pub mod webhook;
 pub mod whatif;
+pub mod when;
+pub mod whole;
+mod wire;
+pub mod work;
+pub mod worklist;
 pub mod workspace;
+pub mod x402;
+pub mod xml;
 pub mod zone;
 
 pub use host::{Call, Host};
@@ -130,18 +234,7 @@ pub use host::{Call, Host};
 /// in `<journal>.stream`, one JSON line each: where the server's feed reads
 /// them as they come.
 pub fn stream_file(journal: &str) -> host::Sink {
-    let path = format!("{journal}.stream");
-    let file = std::sync::Mutex::new(crate::private::append(&path).ok());
-    std::sync::Arc::new(move |p: &host::Piece| {
-        use std::io::Write;
-        if let Some(f) = file.lock().unwrap().as_mut() {
-            let line = serde_json::json!({
-                "path": p.path, "task": p.task, "attempt": p.attempt,
-                "kind": p.kind, "text": redact::text(&p.text),
-            });
-            let _ = writeln!(f, "{line}");
-        }
-    })
+    aloud::writer(journal, |p| p.kind != "part")
 }
 
 /// Two sinks as one.
@@ -181,6 +274,15 @@ pub struct Program {
     pub on_model: Option<String>,
 }
 
+/// A file as it stands from the program's folder; what stands elsewhere, by
+/// the name it was found under.
+fn from_folder(file: &str, root: &Path) -> String {
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let (f, r) = (real(Path::new(file)), real(root));
+    let from = f.strip_prefix(&r).map(|p| p.to_string_lossy().to_string());
+    from.unwrap_or_else(|_| file.trim_start_matches("./").to_string())
+}
+
 pub(crate) fn locate(err: &str, files: &[String]) -> String {
     let parsed = err
         .strip_prefix("line ")
@@ -202,23 +304,47 @@ pub(crate) fn locate(err: &str, files: &[String]) -> String {
 /// Everything the compiler refuses a whole program for, each pass on a
 /// program the one before found nothing to say about.
 pub fn verify(file: &mut ast::File) -> Vec<String> {
+    let before = (!file.trials.is_empty()).then(|| file.clone());
+    let mut errs = verify_as_written(file);
+    if let (Some(before), true) = (before, errs.is_empty()) {
+        errs = trial::check(file);
+        // Each run has one or the other: the program is right with each.
+        if errs.is_empty() {
+            errs = trial::verified(&before, verify_as_written);
+        }
+    }
+    errs
+}
+
+/// What every pass takes for done: the types the engine gives, the names
+/// linked, what is said once for many steps written into each. One place, for
+/// the compiler and for the analyzer, which reads a program that has errors.
+/// What is refused on the way and leaves the rest readable goes to `aside`;
+/// past what is given back, nothing else can be read.
+pub(crate) fn prepared(file: &mut ast::File, aside: &mut Vec<String>) -> Vec<String> {
+    // What each step is of the conversation its workflow shares, and then
+    // what stands around steps: both are written in before anything is read.
+    aside.extend(talk::settle(file));
+    aside.extend(around::settle(file));
     // What carried work and shared notes read as, and which workflow reads
     // which shared notes.
     keep::item_types(file);
+    // A sign-in with a name stands in each set that uses it.
+    aside.extend(signs::settle(file));
+    // What a package brings reaches what the program lets it, and no more.
+    aside.extend(brings::check(file));
+    aside.extend(span::settle(file));
     // The code a model writes acts where it works on the program's files;
     // a process a program starts is held as its program is.
-    let errs = code::settle(file);
-    if !errs.is_empty() {
-        return errs;
-    }
+    aside.extend(code::settle(file));
+    // Which host a key goes to is for the program to say.
+    hosts::settle(file);
+    secrets::settle(file);
     // A schedule that names no zone keeps the program's clock: its
     // `cron "0 9 * * *"` is nine where the program's day is.
     // What begins at a shift's own moments is given them first.
-    let mut errs = shift::settle(file);
-    errs.extend(choice::check(file));
-    if !errs.is_empty() {
-        return errs;
-    }
+    aside.extend(shift::settle(file));
+    aside.extend(choice::check(file));
     if let Some((z, _)) = file.zone.clone().filter(|(z, _)| zone::parse(z).is_ok()) {
         for w in &mut file.workflows {
             for s in &mut w.body.schedules {
@@ -228,6 +354,14 @@ pub fn verify(file: &mut ast::File) -> Vec<String> {
     }
     // The type of a turn of each session, before anything reads a type.
     let mut errs = memory::derive_types(file);
+    errs.extend(failure::derive_types(file));
+    errs.extend(work::derive_types(file));
+    errs.extend(staff::derive_types(file));
+    errs.extend(endpoint::derive_types(file));
+    errs.extend(others::derive_types(file));
+    errs.extend(reply::derive_types(file));
+    errs.extend(a2a::calls::derive_types(file));
+    errs.extend(marks::derive_types(file));
     // Types that take types, and the methods of each type, are in place
     // before anything reads them.
     errs.extend(generic::prepare(file));
@@ -235,13 +369,35 @@ pub fn verify(file: &mut ast::File) -> Vec<String> {
     if errs.is_empty() {
         errs = link::link(file);
     }
+    // What a field is where nothing says it, before a value of the type is
+    // read or made.
+    if errs.is_empty() {
+        errs = usual::settle(file);
+    }
     // What each agent holds its tasks to is written into them before their
     // checks are read.
     if errs.is_empty() {
         errs = house::apply(file);
     }
+    desks::apply(file);
+    webhook::give_roles(file);
+    staff::of_the_case(file);
+    errs
+}
+
+fn verify_as_written(file: &mut ast::File) -> Vec<String> {
+    let mut aside = vec![];
+    let mut errs = prepared(file, &mut aside);
+    if !aside.is_empty() {
+        return aside;
+    }
     if errs.is_empty() {
+        about::begin();
         errs = check::check(file);
+    }
+    // Which question each `release`, `pass` and `restart` is of.
+    if errs.is_empty() {
+        errs = moves::aim(file);
     }
     // Types are worked out on a program whose names all resolve. They say
     // which `fn` each method call is a call of: after them, none is left
@@ -252,7 +408,7 @@ pub fn verify(file: &mut ast::File) -> Vec<String> {
             let (said, settled) = types::settle(file, next);
             errs = said;
             if errs.is_empty() {
-                generic::settle(file, settled);
+                errs = generic::settle(file, settled);
                 link::lean(file);
             }
         }
@@ -267,6 +423,10 @@ pub fn verify(file: &mut ast::File) -> Vec<String> {
     if errs.is_empty() {
         errs = taint::analyze(file);
     }
+    // Who its people are, in a program that is right but for their names.
+    if errs.is_empty() {
+        errs = staff::settle(file);
+    }
     errs
 }
 
@@ -277,6 +437,9 @@ pub(crate) struct Merged {
     pub files: Vec<String>,
     /// Their texts, in the same order.
     pub sources: Vec<String>,
+    /// The same, as the plan is made of them: without what a program and its
+    /// steps say of themselves.
+    pub planned: Vec<String>,
     pub text_sources: Vec<String>,
     pub root: PathBuf,
 }
@@ -363,7 +526,7 @@ fn with_texts(
         let path = path.replace([lexer::OPEN, lexer::CLOSE], "");
         if path.ends_with(".leash") {
             return Err(vec![format!(
-                "{at}: `as {name}(...)` is for text files; an .leash file is imported whole"
+                "{at}: `as {name}(...)` is for text files; a `.leash` file is imported whole"
             )]);
         }
         let target = dir.join(&path);
@@ -372,8 +535,8 @@ fn with_texts(
                 "{at}: import \"{path}\" is outside the program's directory"
             )]);
         }
-        let content = std::fs::read_to_string(&target)
-            .map_err(|e| vec![format!("{at}: import: {}: {e}", target.display())])?;
+        let content =
+            documents::named(&path, dir).map_err(|e| vec![format!("{at}: import: {e}")])?;
         let text = content.trim_end();
         // The text, written as the program would write it between quotes.
         // What stands between its braces is code and is left as it is.
@@ -391,7 +554,24 @@ fn with_texts(
                 '{' => {
                     if let Some(end) = parser::closing(rest) {
                         let inner = &rest[1..end];
-                        let toks = lexer::lex(inner).unwrap_or_default();
+                        let read = lexer::lex(inner);
+                        // A style, a script: said where it stands, in the
+                        // file it is written in.
+                        let odd = inner.contains([';', ':', '\n', '#']);
+                        let json = inner.trim_start().starts_with('"') || inner.trim().is_empty();
+                        if odd
+                            && !json
+                            && (read.is_err() || parser::parse_condition(inner).is_err())
+                        {
+                            let before = &text[..text.len() - rest.len()];
+                            let line = before.matches('\n').count() + 1;
+                            return Err(vec![format!(
+                                "{}:{line}: {}. A style or a script is easier kept in a file of its own, imported without brackets (`import \"style.css\" as style`): its braces are its own",
+                                target.display(),
+                                "what stands between `{` and `}` in a text is a value, and this is none: a brace meant as itself is written `\\{`"
+                            )]);
+                        }
+                        let toks = read.unwrap_or_default();
                         let items: Vec<&str> = toks
                             .windows(2)
                             .filter_map(|w| match (&w[0].tok, &w[1].tok) {
@@ -550,20 +730,15 @@ pub(crate) fn untraced<T>(f: impl FnOnce() -> T) -> T {
 /// files declare. Without it, a member's reads land in the editor data of
 /// the program that takes from it, by that member's file numbers.
 pub(crate) fn aside<T>(f: impl FnOnce() -> T) -> T {
-    type Sets = (
-        std::collections::HashSet<String>,
-        std::collections::HashSet<String>,
-    );
     // Put back on the way out, a panic included, as `untraced` does.
-    struct Back(bool, Option<Sets>);
+    struct Back(bool, parser::Declares);
     impl Drop for Back {
         fn drop(&mut self) {
-            let (queues, rules) = self.1.take().unwrap_or_default();
-            parser::declared_elsewhere(queues, rules);
+            parser::declared_elsewhere(std::mem::take(&mut self.1));
             SYNTAX.with(|s| s.set(self.0));
         }
     }
-    let _back = Back(SYNTAX.with(|s| s.get()), Some(parser::elsewhere_take()));
+    let _back = Back(SYNTAX.with(|s| s.get()), parser::elsewhere_take());
     untraced(|| types::unrecorded(f))
 }
 
@@ -592,6 +767,24 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
 /// use each other.
 pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged, Vec<String>> {
     SYNTAX.with(|s| s.set(false));
+    // What the reader cannot read is said first and alone, of every file:
+    // the rest is not known until it can.
+    let mut unread = vec![];
+    let merged = merge_read(path, locking, uses, &mut unread);
+    if unread.is_empty() {
+        return merged;
+    }
+    SYNTAX.with(|s| s.set(true));
+    Err(unread)
+}
+
+/// `unread`: the syntax errors of the files, each a file left out of the rest.
+fn merge_read(
+    path: &str,
+    locking: bool,
+    uses: bool,
+    unread: &mut Vec<String>,
+) -> Result<Merged, Vec<String>> {
     let entry = if Path::new(path).is_dir() {
         let main = Path::new(path).join("main.leash");
         if !main.exists() && workspace::is_workspace(path) {
@@ -628,6 +821,7 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
     // The packages it declares, and theirs: each a folder whose files are
     // read with the program's, under the package's name.
     let mounts = packages::resolve(&root, &entry).map_err(|e| vec![e])?;
+    let _documents = documents::of(&root).map_err(|e| vec![e])?;
     let entry_canon = entry.canonicalize().unwrap_or(entry.clone());
     // The packages the program itself names: the only ones its files reach.
     let direct: Vec<String> = packages::declared(&read_source(&entry).unwrap_or_default())
@@ -666,6 +860,9 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
     // What a package declares and does not bring: its agents, models and
     // tools, each by its full name, with what it is.
     let mut dropped: std::collections::HashMap<String, &'static str> = Default::default();
+    // The notes, the queues and what is remembered are the whole program's: by
+    // their plain names, and by the path of the file that declares them.
+    let mut shared: std::collections::HashMap<String, String> = Default::default();
     // The program's own top: its first folders and the names its top
     // declares, which no package may be named like.
     let mut program_top: std::collections::HashSet<String> = Default::default();
@@ -674,6 +871,14 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
     // folder with a `main.leash` of its own is another program).
     // `workflows/email.leash` is the module `workflows::email`.
     let mut order: Vec<(PathBuf, String, String, String, Option<usize>)> = vec![];
+    // What the types each file reads from schemas were written out as.
+    let mut held: std::collections::HashMap<PathBuf, openapi::held::Read> = Default::default();
+    // What each gRPC service it names says of itself.
+    let mut protos: std::collections::HashMap<(PathBuf, String), proto::Read> = Default::default();
+    // And by the file and the name of the `api`: what its document says.
+    let mut brokers = std::collections::HashMap::new();
+    let mut documents: std::collections::HashMap<(PathBuf, String), openapi::called::Read> =
+        Default::default();
     // The texts of the files imported with inputs (`as brief(ticket: Text)`).
     let mut given_texts: Vec<String> = vec![];
     let mut seen: Vec<PathBuf> = vec![];
@@ -682,38 +887,43 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
     let mut public: std::collections::HashSet<String> = Default::default();
     // Each tool of a set that is not public: its name, its module, its set.
     let mut private_tools: Vec<(String, String, String)> = vec![];
+    // What the program lets each package bring besides its code, by the full
+    // names of its sets and agents: known once the program's own
+    // `main.leash`, which comes first, is read.
+    let mut brings: Vec<(Option<ast::Brings>, usize)> = vec![(None, 0); mounts.len()];
+    // Those of their tools that the program calls otherwise.
+    let renamed = |brings: &[(Option<ast::Brings>, usize)], pkg: Option<usize>| {
+        let said = pkg.and_then(|i| brings[i].0.as_ref());
+        let all = said.into_iter().flat_map(|b| &b.tools);
+        all.flat_map(|(_, as_, _)| as_.clone()).collect::<Vec<_>>()
+    };
     // The queues and rules of every file, before any is read: a step may
     // name a queue another file declares.
     struct Forget;
     impl Drop for Forget {
         fn drop(&mut self) {
-            parser::declared_elsewhere(Default::default(), Default::default());
+            parser::declared_elsewhere(Default::default());
         }
     }
     let _forget = Forget;
+    // Written for a later Leash: that is said, and nothing of what this one
+    // cannot read of it.
+    let mut too_new = None;
     {
         let mut files = vec![entry.clone()];
         if !alone {
             leash_files(&root, &mut files);
         }
         files.extend(package_files());
-        let mut qs: std::collections::HashSet<String> = Default::default();
-        let mut rs: std::collections::HashSet<String> = Default::default();
+        let mut all = parser::Declares::default();
         for f in files {
             let Ok(src) = read_source(&f) else { continue };
+            too_new = too_new.or_else(|| marks::too_new(&src).map(|w| (f.clone(), w)));
             let canon = f.canonicalize().unwrap_or(f.clone());
             let (module, _) = module_at(&canon);
-            let (q, r) = parser::queues_and_rules(&src);
-            for (names, set) in [(q, &mut qs), (r, &mut rs)] {
-                for n in names {
-                    if !module.is_empty() {
-                        set.insert(format!("{module}::{n}"));
-                    }
-                    set.insert(n);
-                }
-            }
+            all.add(parser::Declares::of(&src), &module);
         }
-        parser::declared_elsewhere(qs, rs);
+        parser::declared_elsewhere(all);
     }
     // A file found under the program's folder is named from where the entry
     // was named, as the entry is: `shop/care/scratch.leash` beside
@@ -725,6 +935,9 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         };
         shown.to_string_lossy().to_string()
     };
+    if let Some((file, (line, why))) = too_new {
+        return Err(vec![format!("{}:{line}: {why}", shown_of(&file))]);
+    }
     let mut queue = vec![(entry.clone(), String::new())];
     let mut walked = false;
     loop {
@@ -751,6 +964,7 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         }
         seen.push(canon.clone());
         let shown = shown_of(&p);
+        let p_dir = p.parent().unwrap_or(Path::new("."));
         let src = read_source(&p).map_err(|e| vec![format!("{from}{shown}: {e}")])?;
         let (module, pkg) = module_at(&canon);
         // A package's files reach no further than its own folder.
@@ -764,11 +978,78 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
             &shown,
         )?;
         given_texts.extend(texts);
-        let f =
-            parser::parse_file_at(&read_as, (found_files.len() - 1) * FILE_SPAN).map_err(|e| {
-                SYNTAX.with(|s| s.set(true));
-                vec![locate(&e, &found_files)]
+        // And a type kept in a schema is the type it stands for.
+        let schemas =
+            openapi::held::written_out(&read_as, p.parent().unwrap_or(Path::new(".")), &file_root)
+                .map_err(|(line, why)| vec![format!("{shown}:{line}: {why}")])?;
+        given_texts.extend(schemas.files.iter().map(|(_, text)| text.clone()));
+        let read_as = schemas.text.clone();
+        held.insert(p.clone(), schemas);
+        let others = renamed(&brings, pkg);
+        let f = brings::renaming(&others, || {
+            parser::parse_whole(&read_as, (found_files.len() - 1) * FILE_SPAN, None)
+        });
+        let f = match f {
+            Ok(f) => f,
+            Err(errors) => {
+                unread.extend(errors.iter().map(|e| locate(e, &found_files)));
+                continue;
+            }
+        };
+        // What a service that speaks gRPC says of itself is part of it.
+        for of in f.tools.iter().filter_map(|e| e.proto.as_ref()) {
+            let read = proto::read(&of.path, p_dir, &file_root).map_err(|why| {
+                vec![format!(
+                    "{shown}:{}: `proto: {:?}`: {why}",
+                    of.line % FILE_SPAN,
+                    of.path
+                )]
             })?;
+            given_texts.extend(read.files.iter().map(|(_, text)| text.clone()));
+            protos.insert((p.clone(), of.path.clone()), read);
+        }
+        // And what a document says of the operations its tools name.
+        for e in &f.tools {
+            let Some(of) = &e.document else { continue };
+            let asked: Vec<String> = (e.apis.iter())
+                .filter(|t| t.method == ast::Operation::WORD)
+                .map(|t| t.path.clone())
+                .collect();
+            let read =
+                openapi::called::read(&of.path, p_dir, &file_root, &asked).map_err(|why| {
+                    vec![format!(
+                        "{shown}:{}: `openapi: {:?}`: {why}",
+                        of.line % FILE_SPAN,
+                        of.path
+                    )]
+                })?;
+            given_texts.extend(read.files.iter().map(|(_, text)| text.clone()));
+            documents.insert((p.clone(), e.name.clone()), read);
+        }
+        // And what one says of the broker an `events` block speaks to.
+        for d in &f.events {
+            let Some(of) = &d.document else { continue };
+            let ears: Vec<&ast::Webhook> = f.webhooks.iter().filter(|h| h.of(&d.name)).collect();
+            let read = asyncapi::read(d, &ears, p_dir, &file_root).and_then(|read| {
+                let url = match (&d.url, &d.url_var) {
+                    (None, None) => Some(read.address(d).map_err(|why| (None, why))?),
+                    _ => None,
+                };
+                Ok((std::sync::Arc::new(read), url))
+            });
+            let (read, url) = read.map_err(|(line, why)| {
+                vec![match line {
+                    Some(l) => format!("{shown}:{}: events {}: {why}", l % FILE_SPAN, d.name),
+                    None => format!(
+                        "{shown}:{}: `asyncapi: {:?}`: {why}",
+                        of.line % FILE_SPAN,
+                        of.path
+                    ),
+                }]
+            })?;
+            given_texts.extend(read.files.iter().map(|(_, text)| text.clone()));
+            brokers.insert((p.clone(), d.name.clone()), (read, url));
+        }
         let full = |name: &str| {
             if module.is_empty() {
                 name.to_string()
@@ -787,12 +1068,38 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
                 d.name
             )]);
         }
+        if canon == entry_canon {
+            for d in &f.packages {
+                if let Some(i) = mounts.iter().position(|m| m.name == d.name) {
+                    let mut b = d.brings.clone();
+                    if let Some(b) = &mut b {
+                        let sets = b.tools.iter_mut().map(|(n, ..)| n);
+                        for n in sets.chain(b.agents.iter_mut().map(|(n, _)| n)) {
+                            *n = format!("{}::{n}", d.name);
+                        }
+                    }
+                    brings[i] = (b, d.line);
+                }
+            }
+        }
+        if pkg.is_none() && !module.is_empty() {
+            let notes = f.shared_notes.iter().map(|n| &n.name);
+            let queues = f.queues.iter().map(|q| &q.name);
+            for n in notes
+                .chain(queues)
+                .chain(f.memories.iter().map(|m| &m.name))
+            {
+                shared.insert(full(n), n.clone());
+            }
+        }
         // In a module, a name says one thing: its `public` is then the
         // declaration's, not the name's.
         let mut list = parser::declared_list(&f);
-        if pkg.is_some() {
+        if let Some(i) = pkg {
             // What a package keeps for itself: its agents, models and tools
-            // apply to it alone, and are no names of the program.
+            // apply to it alone, and are no names of the program, but for
+            // what the program lets it bring. The models come with the agents.
+            let let_in = brings[i].0.clone().unwrap_or_default();
             let mut own: Vec<(String, &'static str)> = vec![];
             own.extend(f.agents.iter().map(|a| (a.name.clone(), "an agent")));
             own.extend(f.models.iter().map(|m| (m.name.clone(), "a model")));
@@ -804,8 +1111,16 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
                     .map(|e| (e.name.clone(), "a set of tools")),
             );
             for (n, kind) in own {
-                list.retain(|x| x != &n);
-                dropped.insert(full(&n), kind);
+                let name = full(&n);
+                let comes = match kind {
+                    "an agent" => let_in.agents.iter().any(|(x, _)| *x == name),
+                    "a model" => !let_in.agents.is_empty(),
+                    _ => let_in.tools.iter().any(|(x, ..)| *x == name),
+                };
+                if !comes {
+                    list.retain(|x| x != &n);
+                    dropped.insert(name, kind);
+                }
             }
         } else if module.is_empty() {
             program_top.extend(list.iter().cloned());
@@ -822,13 +1137,9 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
                 )]);
             }
             // A set of tools that is not public keeps its tools too.
-            for e in f
-                .tools
-                .iter()
-                .filter(|e| !e.builtin && !e.hub && pkg.is_none())
-            {
-                if !f.public.contains(&e.name) {
-                    for t in &e.names {
+            for e in f.tools.iter().filter(|e| !e.builtin && !e.hub) {
+                if !f.public.contains(&e.name) && !dropped.contains_key(&full(&e.name)) {
+                    for t in e.names.iter().filter(|n| *n != ast::EVERY) {
                         private_tools.push((t.clone(), module.clone(), full(&e.name)));
                     }
                 }
@@ -843,6 +1154,12 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         for import in f.imports.iter().rev() {
             let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
             let at = format!("{shown}:{}", import.line % FILE_SPAN);
+            if documents::is_address(&import.path) && import.path.ends_with(".leash") {
+                return Err(vec![format!(
+                    "{at}: import \"{}\": the code of another program is a package, held to a commit: `package lib from \"https://...\" at \"v1.0.0\"`",
+                    import.path
+                )]);
+            }
             // A program is its directory: it does not reach outside it.
             let inside = target
                 .canonicalize()
@@ -858,6 +1175,9 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
             }
         }
         order.push((p, src, module, read_as, pkg));
+    }
+    if !unread.is_empty() {
+        return Err(vec![]);
     }
     // A package is not named like the program's own folders and names.
     for m in &mounts {
@@ -875,15 +1195,20 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
     // tools, so the program must hold each one it uses.
     let mut package_tool_uses: Vec<(String, usize, String, usize)> = vec![];
     // The tools each package declares for itself.
-    let mut package_tools: Vec<Vec<String>> = vec![vec![]; mounts.len()];
+    let mut package_tools: Vec<Vec<(String, String)>> = vec![vec![]; mounts.len()];
+    // Where the `policy` of each stands.
+    let mut package_policy: Vec<Option<String>> = vec![None; mounts.len()];
+    // The workflows and tasks of the packages: each with where it is written.
+    let mut package_flows: Vec<(String, String, usize, usize, usize)> = vec![];
     // A package's workflows left out, each with where it was and why; and
     // every name of a package each file reaches.
-    let mut left_out: Vec<(String, String, usize, usize, String, String)> = vec![];
+    let mut left_out: Vec<LeftOut> = vec![];
     let mut all_reached: Vec<(String, usize, String)> = vec![];
 
     let mut files: Vec<String> = vec![];
     let mut merged = ast::File::default();
     let mut sources: Vec<String> = vec![];
+    let mut planned: Vec<String> = vec![];
     let mut text_sources: Vec<String> = given_texts;
     let tracing = TRACE.with(|t| {
         let mut t = t.borrow_mut();
@@ -892,7 +1217,22 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         }
         t.is_some()
     });
-    for (p, src, module, read_as, pkg) in order {
+    // The files that hold a policy with a name (`failures patient { ... }`)
+    // are read once before the others: what it says is written in wherever
+    // it is used.
+    let mut rounds: Vec<(usize, bool, _)> = vec![];
+    for (i, one) in order.iter().enumerate() {
+        if !parser::Declares::of(&one.3).failures.is_empty() {
+            rounds.push((i, true, one.clone()));
+        }
+    }
+    rounds.extend(
+        order
+            .into_iter()
+            .enumerate()
+            .map(|(i, one)| (i, false, one)),
+    );
+    for (idx, ahead, (p, src, module, read_as, pkg)) in rounds {
         let shown = shown_of(&p);
         let file_root = pkg.map(|i| mounts[i].dir.clone()).unwrap_or(root.clone());
         // The packages this file reaches: the program's, or the package's own.
@@ -907,12 +1247,13 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         let package_name = pkg.map(|i| mounts[i].name.clone());
         // What is wrong in a package's file, each with whether it names
         // what the package keeps for itself.
-        let package_errs = std::cell::RefCell::new(Vec::<(usize, String, Option<String>)>::new());
+        let package_errs = std::cell::RefCell::new(Vec::<(usize, String, Option<Names>)>::new());
         // Every name the file reaches, by line: a package's declaration left
         // out is named by none.
         let reached = std::cell::RefCell::new(Vec::<(usize, String)>::new());
-        let idx = files.len();
-        files.push(shown.clone());
+        if !ahead {
+            files.push(shown.clone());
+        }
         // A name is looked for in the file's own module, then in each
         // folder above it, up to the program's top: a file deeper down
         // reads what is declared higher up, and reaches deeper with a
@@ -925,7 +1266,7 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         // What is not `public` is seen by its own module and those below
         // it only: reached from elsewhere, it is named in an error.
         let hidden = std::cell::RefCell::new(Vec::<(usize, String)>::new());
-        if tracing {
+        if tracing && !ahead {
             let plain = |name: &str, _: usize| -> Option<String> {
                 (0..=parts.len()).rev().find_map(|k| {
                     let cand = if k == 0 {
@@ -991,14 +1332,34 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
                         format!(
                             "`{name}` is {kind} of the package `{p}`, which it keeps for itself: a package's agents, models, tools, roles and policy are not read with it. Its tasks run under the agent of the program's workflow that runs them, and its tools are the program's"
                         ),
-                        Some(format!("names `{name}`, {kind} of the package")),
+                        Some((
+                            format!("names `{name}`, {kind} of the package"),
+                            match *kind {
+                                "an agent" => ("agents", after_first(&cand).to_string()),
+                                "a model" => ("agents", "...".to_string()),
+                                _ => ("tools", after_first(&cand).to_string()),
+                            },
+                        )),
                     ));
                     return Some(cand);
                 }
                 named_by_file(&cand, &declared).map(seen_as)
             });
             if found.is_some() || pkg.is_none() {
-                return found;
+                let path = |k: usize| match k {
+                    0 => name.to_string(),
+                    _ => format!("{}::{name}", parts[..k].join("::")),
+                };
+                return found.or_else(|| {
+                    let mut at = (0..=parts.len()).rev().filter(|_| name.contains("::"));
+                    at.find_map(|k| {
+                        let cand = path(k);
+                        let own = cand.rsplit("::").next().unwrap_or("");
+                        (shared.get(&cand))
+                            .or_else(|| shared.get(&format!("{cand}::{own}")))
+                            .cloned()
+                    })
+                });
             }
             // In a package: a path that begins with a package it declares.
             let cand = named_by_file(name, &declared)?;
@@ -1015,29 +1376,117 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
             ));
             Some(cand)
         };
-        let mut f =
-            parser::parse_module(&read_as, idx * FILE_SPAN, Some(&resolve)).map_err(|e| {
-                SYNTAX.with(|s| s.set(true));
-                vec![locate(&e, &files)]
-            })?;
+        let others = renamed(&brings, pkg);
+        let read = brings::renaming(&others, || {
+            parser::parse_module(&read_as, idx * FILE_SPAN, Some(&resolve))
+        });
+        if ahead {
+            // (What is wrong in it is said when it is read in its turn.)
+            parser::failures_known(read.map(|f| f.failures).unwrap_or_default());
+            continue;
+        }
+        let mut f = read.map_err(|e| {
+            SYNTAX.with(|s| s.set(true));
+            vec![locate(&e, &files)]
+        })?;
+        for of in f.tools.iter_mut().filter_map(|e| e.proto.as_mut()) {
+            of.read = protos.get(&(p.clone(), of.path.clone())).cloned();
+        }
+        // A certificate is beside the file that names it, as any document is.
+        for k in f.tls.iter_mut().flat_map(|t| [&mut t.cert, &mut t.ca]) {
+            if let Some(tls::Kept::File(name)) = k {
+                let at = p.parent().unwrap_or(Path::new(".")).join(&*name);
+                if let Some(rel) = versions::relative(&root, &at) {
+                    *name = rel;
+                }
+            }
+        }
+        for e in &mut f.tools {
+            let signs: Vec<String> = hosts::of_sign_in(e).into_iter().map(String::from).collect();
+            let Some(of) = &mut e.document else { continue };
+            of.read = documents.get(&(p.clone(), e.name.clone())).cloned();
+            let Some(read) = &of.read else { continue };
+            if e.url.is_none() && e.url_var.is_none() {
+                e.url = read.address.clone();
+            }
+            let of_url = hosts::parts(e.url.as_deref().unwrap_or(""));
+            let of_url = of_url.into_iter().map(String::from);
+            let where_to: Vec<String> = of_url.chain(signs).collect();
+            (e.apis.iter_mut()).for_each(|t| read.resolve(t, &where_to));
+        }
+        for d in &mut f.events {
+            let Some(of) = &mut d.document else { continue };
+            let Some((read, url)) = brokers.get(&(p.clone(), d.name.clone())) else {
+                continue;
+            };
+            of.read = Some(std::sync::Arc::clone(read));
+            if d.url.is_none() && d.url_var.is_none() {
+                d.url = url.clone();
+            }
+            // What names an operation goes where that is.
+            for (line, place) in &read.places {
+                let its = f.webhooks.iter_mut().filter(|h| h.of(&d.name));
+                match (line, place) {
+                    (asyncapi::Line::Send(i), place) => d.sends[*i].to = Some(place.clone()),
+                    (asyncapi::Line::Hear(i), ast::Expr::Lit(serde_json::Value::String(place))) => {
+                        let heard = its.skip(*i).find_map(|h| h.heard.as_mut());
+                        heard.unwrap().topics.push(place.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // What was written out of a schema is where the program names it.
+        if let Some(read) = held.get(&p) {
+            merged.looser.extend(read.put(&mut f, idx * FILE_SPAN));
+        }
         let mut package_errs = package_errs.into_inner();
         // What the package keeps for itself may name what it likes: it is
         // not read with the program. A workflow or task of the package that
         // names one of its agents, models or tools is the package's to run
         // alone: it is left out, and nothing read may name it.
-        let mut leave: Vec<(usize, usize, String)> = vec![];
+        let mut leave: Vec<(usize, usize, Names)> = vec![];
         let spans = if pkg.is_some() {
             packages::spans(&read_as)
         } else {
             vec![]
         };
         let span_of = |line: usize| spans.iter().find(|(a, b, _)| line >= *a && line <= *b);
+        // But for the sets and the agents that the program lets it bring.
+        let come: Vec<usize> = match pkg.and_then(|i| brings[i].0.as_ref()) {
+            Some(b) => {
+                let sets = (f.tools.iter().chain(&f.handler_sets))
+                    .filter(|e| b.tools.iter().any(|(n, ..)| *n == e.name))
+                    .map(|e| e.line);
+                let agents = (f.agents.iter())
+                    .filter(|a| b.agents.iter().any(|(n, _)| *n == a.name))
+                    .map(|a| a.line);
+                sets.chain(agents).map(|l| l % FILE_SPAN).collect()
+            }
+            None => vec![],
+        };
+        let comes = |a: usize, b: usize| come.iter().any(|l| *l >= a && *l <= b);
         let its_own = |line: usize| {
-            span_of(line).is_some_and(|(_, _, kind)| packages::OWN.contains(&kind.as_str()))
+            span_of(line).is_some_and(|(a, b, kind)| {
+                packages::OWN.contains(&kind.as_str()) && !comes(*a, *b)
+            })
         };
         if let Some(i) = pkg {
+            for (line, msg, why) in &mut package_errs {
+                let inside = span_of(*line).is_some_and(|(a, b, _)| comes(*a, *b));
+                if let (true, Some((why, (key, name)))) = (inside, why) {
+                    *msg = format!(
+                        "what the package `{0}` brings {why}, which the program does not let in: add `{name}` to the `{key}` after `package {0} from ...`",
+                        mounts[i].name
+                    );
+                }
+            }
             package_errs.retain(|(line, _, why)| match (span_of(*line), why) {
-                (Some((_, _, kind)), _) if packages::OWN.contains(&kind.as_str()) => false,
+                (Some((a, b, kind)), _)
+                    if packages::OWN.contains(&kind.as_str()) && !comes(*a, *b) =>
+                {
+                    false
+                }
                 (Some((a, b, kind)), Some(why))
                     if matches!(kind.as_str(), "workflow" | "task" | "main") =>
                 {
@@ -1057,14 +1506,20 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
                     !gone
                 });
                 for name in out {
-                    left_out.push((
+                    left_out.push(LeftOut {
                         name,
-                        shown.clone(),
-                        *a,
-                        *b,
-                        why.clone(),
-                        mounts[i].name.clone(),
-                    ));
+                        shown: shown.clone(),
+                        lines: (*a, *b),
+                        why: why.0.clone(),
+                        say: lets_in(&mounts[i].name, why.1 .0, &why.1 .1),
+                    });
+                }
+            }
+        }
+        if let Some(i) = pkg {
+            for w in &f.workflows {
+                if let Some((a, b, _)) = span_of(w.line % FILE_SPAN) {
+                    package_flows.push((w.name.clone(), shown.clone(), *a, *b, i));
                 }
             }
         }
@@ -1099,6 +1554,14 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         // (`tools: [...]`, `requires: [...]`, `use: [...]`, `answer:
         // [...]`). An input or a field that shares its name is not it.
         let toks = crate::lexer::lex(&src).unwrap_or_default();
+        // What a package may bring is said by the names it has there.
+        let grants: Vec<(usize, usize)> = match module.is_empty() && !mounts.is_empty() {
+            true => (packages::spans(&src).into_iter())
+                .filter(|(_, _, kind)| kind == "package")
+                .map(|(a, b, _)| (a, b))
+                .collect(),
+            false => vec![],
+        };
         let mut in_list = false;
         for (i, t) in toks.iter().enumerate() {
             let word = |j: usize| match toks.get(j).map(|t| &t.tok) {
@@ -1144,16 +1607,18 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
             // A test's `calls page(...)` and `tool page returns ...` stand
             // in for the tool and reach nothing: a test may name any.
             let named_as_tool = in_list || (i > 0 && matches!(word(i - 1), Some("call" | "check")));
-            if !named_as_tool {
+            if !named_as_tool || grants.iter().any(|(a, b)| t.line >= *a && t.line <= *b) {
                 continue;
             }
             if let (Some(i), lexer::Tok::Ident(n)) = (pkg, &t.tok) {
                 let left = leave.iter().any(|(a, b, _)| t.line >= *a && t.line <= *b);
                 if !left && !its_own(t.line) {
+                    let n = others.iter().find(|(o, _)| o == n).map_or(n, |(_, n)| n);
                     package_tool_uses.push((shown.clone(), t.line, n.clone(), i));
                 }
             }
             if let lexer::Tok::Ident(n) = &t.tok {
+                let n = others.iter().find(|(o, _)| o == n).map_or(n, |(_, n)| n);
                 if let Some((_, home, set)) = private_tools
                     .iter()
                     .find(|(tool, home, _)| tool == n && !below(home))
@@ -1166,7 +1631,17 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
             }
         }
         if let Some(i) = pkg {
-            package_file(&mut f, &mounts[i].name, &shown, &mut package_tools[i])?;
+            let let_in = brings[i].0.as_ref();
+            if let Some((a, ..)) = spans.iter().find(|(_, _, kind)| kind == "policy") {
+                package_policy[i].get_or_insert(format!("{shown}:{a}"));
+            }
+            package_file(
+                &mut f,
+                &mounts[i].name,
+                &shown,
+                &mut package_tools[i],
+                let_in,
+            )?;
         }
         for import in &f.imports {
             let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
@@ -1176,15 +1651,31 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
                 Some(name) => {
                     if import.path.ends_with(".leash") {
                         return Err(vec![format!(
-                            "{at}: `as {name}` is for text files; an .leash file is imported whole"
+                            "{at}: `as {name}` is for text files; a `.leash` file is imported whole"
                         )]);
                     }
-                    let content = std::fs::read_to_string(&target)
-                        .map_err(|e| vec![format!("{at}: import: {}: {e}", target.display())])?;
+                    let dir = p.parent().unwrap_or(Path::new("."));
+                    let content = documents::named(&import.path, dir)
+                        .map_err(|e| vec![format!("{at}: import: {e}")])?;
                     text_sources.push(content.clone());
+                    let content = content.trim_end().to_string();
+                    let value = match &import.ty {
+                        None => Value::String(content.clone()),
+                        Some(_) => serde_json::from_str(&content).map_err(|e| {
+                            vec![format!(
+                                "{at}: import: {}: it is given a type, and is no JSON: {e}",
+                                match documents::is_address(&import.path) {
+                                    true => import.path.clone(),
+                                    false => target.display().to_string(),
+                                }
+                            )]
+                        })?,
+                    };
                     merged.texts.push(ast::TextFile {
                         name: name.clone(),
-                        content: content.trim_end().to_string(),
+                        content,
+                        ty: import.ty.clone(),
+                        value,
                         line: import.line,
                     });
                 }
@@ -1238,7 +1729,10 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         merged.knowledge.extend(knowledge);
         merged.memories.extend(f.memories);
         merged.sessions.extend(f.sessions);
-        sources.push(src.clone());
+        merged.asked.extend(f.asked);
+        merged.used_failures.extend(f.used_failures);
+        planned.push(marks::left_out(&src, &f.aside));
+        sources.push(src);
         merged.uses.extend(f.uses);
         merged.packages.extend(f.packages);
         merged.models.extend(f.models);
@@ -1248,6 +1742,7 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         merged.handlers.extend(f.handlers);
         merged.roles.extend(f.roles);
         merged.context.extend(f.context);
+        merged.context_types.extend(f.context_types);
         merged.types.extend(f.types);
         merged.applied.extend(f.applied);
         merged.traits.extend(f.traits);
@@ -1255,10 +1750,17 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         merged.rules.extend(f.rules);
         merged.rule_sets.extend(f.rule_sets);
         merged.rubrics.extend(f.rubrics);
+        merged.failures.extend(f.failures);
+        merged.arounds.extend(f.arounds);
+        merged.tls.extend(f.tls);
+        merged.sign_ins.extend(f.sign_ins);
         merged.screens.extend(f.screens);
         merged.fns.extend(f.fns);
         merged.policy.extend(f.policy);
         merged.signals.extend(f.signals);
+        merged.webhooks.extend(f.webhooks);
+        merged.events.extend(f.events);
+        merged.wires.extend(f.wires);
         merged.queues.extend(f.queues);
         merged.locks.extend(f.locks);
         merged.shared_notes.extend(f.shared_notes);
@@ -1270,6 +1772,11 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
                 "`tenant` profile",
             ),
             (merged.quota.is_some(), f.quota.is_some(), "`quota`"),
+            (
+                merged.program.is_some(),
+                f.program.is_some() && pkg.is_none(),
+                "`program`",
+            ),
         ] {
             if mine && theirs {
                 return Err(vec![format!(
@@ -1282,6 +1789,10 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         }
         if f.quota.is_some() {
             merged.quota = f.quota;
+        }
+        // What a package says of itself is not said of the program.
+        if f.program.is_some() && pkg.is_none() {
+            merged.program = f.program;
         }
         if let Some(sb) = f.sandbox {
             if merged.sandbox.is_some() {
@@ -1299,6 +1810,15 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
                 )]);
             }
             merged.zone = Some((z, line));
+        }
+        if let Some(p) = f.people {
+            if merged.people.is_some() {
+                return Err(vec![format!(
+                    "line {}: a program says once who its people are (`people: ...`): two of its files do",
+                    p.line
+                )]);
+            }
+            merged.people = Some(p);
         }
         if f.team.is_some() {
             if merged.team.is_some() {
@@ -1319,6 +1839,7 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         merged.evals.extend(f.evals);
         merged.eval_templates.extend(f.eval_templates);
         merged.live_evals.extend(f.live_evals);
+        merged.trials.extend(f.trials);
     }
     // Each file may ask for some of the engine's own tools: one set.
     let own: Vec<ast::Endpoint> = merged.tools.iter().filter(|e| e.builtin).cloned().collect();
@@ -1329,19 +1850,138 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
             .tools
             .push(builtin::endpoint(&asked, own[0].line).map_err(|e| vec![e])?);
     }
+    // What the program lets a package bring is there, under those names.
+    for (m, (b, _)) in mounts.iter().zip(&brings) {
+        let Some(b) = b else { continue };
+        let sets = || merged.tools.iter().chain(&merged.handler_sets);
+        for (set, other, line) in &b.tools {
+            let at = format!("{}:{line}", entry.display());
+            let short = after_first(set);
+            let Some(e) = sets().find(|e| e.name == *set) else {
+                let theirs: Vec<String> = (dropped.iter())
+                    .filter(|(n, kind)| **kind == "a set of tools" && first_part(n) == m.name)
+                    .map(|(n, _)| after_first(n).to_string())
+                    .collect();
+                return Err(vec![format!(
+                    "{at}: `{short}` is no set of tools of the package `{}`{}",
+                    m.name,
+                    has_these(short, theirs)
+                )]);
+            };
+            for (its, new) in other {
+                if !e.names.contains(new) {
+                    return Err(vec![format!(
+                        "{at}: `{its}` is no tool of the set `{short}` of the package `{}`{}",
+                        m.name,
+                        has_these(its, e.names.clone())
+                    )]);
+                }
+            }
+        }
+        for (agent, line) in &b.agents {
+            let at = format!("{}:{line}", entry.display());
+            if !merged.agents.iter().any(|a| a.name == *agent) {
+                let theirs: Vec<String> = (dropped.iter())
+                    .filter(|(n, kind)| **kind == "an agent" && first_part(n) == m.name)
+                    .map(|(n, _)| after_first(n).to_string())
+                    .collect();
+                let short = after_first(agent);
+                return Err(vec![format!(
+                    "{at}: `{short}` is no agent of the package `{}`{}",
+                    m.name,
+                    has_these(short, theirs)
+                )]);
+            }
+        }
+    }
+    // A package brings no tools but those the program lets in: a workflow of
+    // its own that uses another, which the program does not declare either,
+    // is left out too, and so is one that runs a workflow left out.
+    if !mounts.is_empty() {
+        let held: std::collections::HashSet<&str> = (merged.tools.iter())
+            .chain(merged.handler_sets.iter())
+            .flat_map(|e| e.names.iter().map(String::as_str))
+            .collect();
+        for (shown, line, tool, i) in &package_tool_uses {
+            let set = (package_tools[*i].iter()).find(|(t, _)| t == tool);
+            let Some((_, set)) = set.filter(|_| !held.contains(tool.as_str())) else {
+                continue;
+            };
+            let flow = (package_flows.iter())
+                .find(|(_, file, a, b, _)| file == shown && line >= a && line <= b);
+            let Some((name, _, a, b, _)) = flow else {
+                continue;
+            };
+            if left_out.iter().any(|l| l.name == *name) {
+                continue;
+            }
+            let (why, say) = match set.as_str() {
+                builtin::SET => (
+                    format!("uses the engine's tool `{tool}` ({shown}:{line}), which the program does not have"),
+                    format!("write `use tools {{ {tool} }}` at the program's top"),
+                ),
+                _ => (
+                    format!(
+                        "uses the tool `{tool}` of the package's own `{}` ({shown}:{line})",
+                        after_first(set)
+                    ),
+                    lets_in(&mounts[*i].name, "tools", after_first(set)),
+                ),
+            };
+            left_out.push(LeftOut {
+                name: name.clone(),
+                shown: shown.clone(),
+                lines: (*a, *b),
+                why,
+                say,
+            });
+        }
+        loop {
+            let mut more: Vec<LeftOut> = vec![];
+            for (shown, line, cand) in &all_reached {
+                let Some(of) = left_out.iter().find(|l| l.name == *cand) else {
+                    continue;
+                };
+                let from = (package_flows.iter())
+                    .find(|(_, file, a, b, _)| file == shown && line >= a && line <= b);
+                let Some((name, _, a, b, _)) = from else {
+                    continue;
+                };
+                let there = |all: &[LeftOut]| all.iter().any(|l| l.name == *name);
+                if !there(&left_out) && !there(&more) {
+                    more.push(LeftOut {
+                        name: name.clone(),
+                        shown: shown.clone(),
+                        lines: (*a, *b),
+                        // Of a chain, what the last one names is what counts.
+                        why: match of.why.strip_prefix("runs `") {
+                            Some(_) => of.why.clone(),
+                            None => format!("runs `{cand}`, which {}", of.why),
+                        },
+                        say: of.say.clone(),
+                    });
+                }
+            }
+            if more.is_empty() {
+                break;
+            }
+            left_out.extend(more);
+        }
+        (merged.workflows).retain(|w| !left_out.iter().any(|l| l.name == w.name));
+    }
     // A package's workflow left out is named by nothing that is read.
     for (shown, line, cand) in &all_reached {
-        let Some((_, _, _, _, why, p)) = left_out.iter().find(|(name, file, a, b, _, _)| {
-            name == cand && !(file == shown && line >= a && line <= b)
-        }) else {
+        if left_out.iter().any(|l| l.holds(shown, *line)) {
             continue;
-        };
-        return Err(vec![format!(
-            "{shown}:{line}: `{cand}` is not read with the program: it {why} (the package `{p}` keeps its agents, models and tools for itself, so what names them is the package's to run alone). Reach a task or workflow of the package that names none: it runs under the program's agents and tools"
-        )]);
+        }
+        if let Some(of) = left_out.iter().find(|l| l.name == *cand) {
+            return Err(vec![format!(
+                "{shown}:{line}: `{cand}` is not read with the program: it {}. A package keeps its agents, models and tools for itself, and what uses them, until the program has them too: {}, or reach a task or workflow of the package that names none and runs under the program's agents and tools",
+                of.why, of.say
+            )]);
+        }
     }
-    // A package brings no tools: each tool one of its files names, among
-    // those it declares for itself, is one the program declares.
+    // And each tool that something else of it names is one the program has.
     if !mounts.is_empty() {
         let held: std::collections::HashSet<&str> = merged
             .tools
@@ -1350,22 +1990,35 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
             .flat_map(|e| e.names.iter().map(String::as_str))
             .collect();
         for (shown, line, tool, i) in &package_tool_uses {
-            if package_tools[*i].contains(tool) && !held.contains(tool.as_str()) {
+            let out = left_out.iter().any(|l| l.holds(shown, *line));
+            let set = (package_tools[*i].iter()).find(|(t, _)| t == tool);
+            if let (false, false, Some((_, set))) = (out, held.contains(tool.as_str()), set) {
+                if set == builtin::SET {
+                    return Err(vec![format!(
+                        "{shown}:{line}: the package `{}` uses the engine's tool `{tool}`: declare it in the program too, `use tools {{ {tool} }}`, where the program's policy holds it",
+                        mounts[*i].name
+                    )]);
+                }
                 return Err(vec![format!(
-                    "{shown}:{line}: the package `{}` uses the tool `{tool}`, which it declares for itself: a package brings no tools. Declare `{tool}` in the program (a `tools` or `api` set, or `use tools {{ {tool} }}`), where the program's policy and its tools.lock hold it",
-                    mounts[*i].name
+                    "{shown}:{line}: the package `{0}` uses the tool `{tool}`, which it declares for itself: {1}, or declare `{tool}` in the program (a `tools` or `api` set)",
+                    mounts[*i].name,
+                    lets_in(&mounts[*i].name, "tools", after_first(set))
                 )]);
             }
         }
     }
     merged.packages_used = mounts
         .iter()
-        .map(|m| ast::PackageUsed {
+        .enumerate()
+        .map(|(i, m)| ast::PackageUsed {
             name: m.name.clone(),
             source: m.source.clone(),
             at: m.at.clone(),
             commit: m.commit.clone(),
             dir: m.dir.clone(),
+            brings: brings[i].0.clone(),
+            policy: package_policy[i].clone(),
+            line: brings[i].1,
         })
         .collect();
     // What the plan's fingerprint reads of each package, besides its
@@ -1385,6 +2038,9 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         let taken = workspace::bring_in(&mut merged, &root, !alone)
             .map_err(|errs| errs.iter().map(|e| locate(e, &files)).collect::<Vec<_>>())?;
         text_sources.extend(taken);
+    }
+    if uses && merged.locks.iter().any(|l| l.public) {
+        workspace::whose_locks(&mut merged, &root).map_err(|e| vec![e])?;
     }
     keep::item_types(&mut merged);
     deploy::declare(&mut merged, &sources);
@@ -1423,9 +2079,57 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         file: merged,
         files,
         sources,
+        planned,
         text_sources,
         root,
     })
+}
+
+/// What a file of a package names that is the package's own, in words, and
+/// the list of the program (`agents`, `tools`) that lets it in, by its name.
+type Names = (String, (&'static str, String));
+
+/// A workflow or a task of a package that is not read with the program, for
+/// what it names is the package's own.
+struct LeftOut {
+    name: String,
+    /// Its file, and the lines it stands on.
+    shown: String,
+    lines: (usize, usize),
+    why: String,
+    /// What the program writes to have it.
+    say: String,
+}
+
+impl LeftOut {
+    fn holds(&self, shown: &str, line: usize) -> bool {
+        self.shown == shown && line >= self.lines.0 && line <= self.lines.1
+    }
+}
+
+/// What a program writes to let a package bring that.
+fn lets_in(package: &str, key: &str, name: &str) -> String {
+    format!("write `package {package} from ... {{ {key}: [{name}] }}`")
+}
+
+/// The package a path begins with, and what follows it.
+fn first_part(name: &str) -> &str {
+    name.split("::").next().unwrap_or(name)
+}
+
+fn after_first(name: &str) -> &str {
+    name.split_once("::").map_or(name, |(_, rest)| rest)
+}
+
+/// `: it has `store` and `crm`` (`: did you mean ...`), after a name that is none.
+fn has_these(name: &str, mut all: Vec<String>) -> String {
+    all.sort();
+    let near = check::near(name, all.iter().map(String::as_str));
+    match (near.is_empty(), all.is_empty()) {
+        (false, _) => near,
+        (_, true) => ": it has none".into(),
+        _ => format!(": it has `{}`", all.join("`, `")),
+    }
 }
 
 /// A file of a package, as the program reads it: what the package keeps for
@@ -1436,7 +2140,8 @@ fn package_file(
     f: &mut ast::File,
     name: &str,
     shown: &str,
-    tools: &mut Vec<String>,
+    tools: &mut Vec<(String, String)>,
+    let_in: Option<&ast::Brings>,
 ) -> Result<(), Vec<String>> {
     let at = |line: usize| format!("{shown}:{}", line % FILE_SPAN);
     if let Some(u) = f.uses.first() {
@@ -1465,26 +2170,42 @@ fn package_file(
         let begins = !w.body.schedules.is_empty()
             || !w.body.listens.is_empty()
             || !w.body.ready_listens.is_empty()
-            || !w.body.exposes.is_empty();
+            || !w.body.when_listens.is_empty()
+            || !w.body.exposes.is_empty()
+            || !w.body.routes.is_empty();
         if begins {
             return Err(vec![format!(
-                "{}: the workflow `{}` of the package `{name}` begins on its own (a schedule, a signal, an `expose`): a package's workflow begins only when the program runs it",
+                "{}: the workflow `{}` of the package `{name}` begins on its own (a schedule, a signal, an `expose`, a `route`): a package's workflow begins only when the program runs it",
                 at(w.line),
                 w.name
             )]);
         }
     }
     for e in f.tools.iter().chain(f.handler_sets.iter()) {
-        tools.extend(e.names.iter().cloned());
+        tools.extend(e.names.iter().map(|n| (n.clone(), e.name.clone())));
     }
-    f.agents.clear();
-    f.models.clear();
-    f.tools.clear();
-    f.handler_sets.clear();
-    f.handlers.clear();
+    // But for what the program lets it bring.
+    let none = ast::Brings::default();
+    let let_in = let_in.unwrap_or(&none);
+    let set = |e: &ast::Endpoint| let_in.tools.iter().any(|(n, ..)| *n == e.name);
+    let agent = |a: &ast::AgentDecl| let_in.agents.iter().any(|(n, _)| *n == a.name);
+    f.agents.retain(agent);
+    if f.agents.is_empty() && let_in.agents.is_empty() {
+        f.models.clear();
+    }
+    f.tools.retain(set);
+    f.handler_sets.retain(set);
+    let called: Vec<String> = f
+        .handler_sets
+        .iter()
+        .flat_map(|e| e.names.clone())
+        .collect();
+    f.handlers.retain(|h| called.contains(h));
     f.roles.clear();
     f.context.clear();
+    f.context_types.clear();
     f.policy.clear();
+    f.arounds.clear();
     f.autonomy_rules.clear();
     f.agent_policies.clear();
     f.data_lines.clear();
@@ -1492,13 +2213,18 @@ fn package_file(
     f.policy_gates.clear();
     f.policy_gate_lines.clear();
     f.screens.clear();
+    f.tls.clear();
     f.tests.clear();
     f.evals.clear();
     f.eval_templates.clear();
     f.live_evals.clear();
+    f.trials.clear();
     f.packages.clear();
     f.zone = None;
+    f.people = None;
     f.shifts.clear();
+    f.webhooks.clear();
+    f.events.clear();
     f.sandbox = None;
     f.team = None;
     f.tenant = None;
@@ -1671,11 +2397,21 @@ fn expand_evals(file: &mut ast::File) -> Vec<String> {
                 e.substitute(&with);
             }
         }
+        for m in &mut made.measures {
+            for (_, e) in &mut m.args {
+                e.substitute(&with);
+            }
+        }
         for sc in &mut made.scores {
             sc.cond.substitute(&with);
+            if let Some(e) = &mut sc.because {
+                e.substitute(&with);
+            }
         }
-        if let ast::EvalCases::List(e) = &mut made.cases {
-            e.substitute(&with);
+        match &mut made.cases {
+            ast::EvalCases::List(e) => e.substitute(&with),
+            ast::EvalCases::Run(m) => m.args.iter_mut().for_each(|(_, e)| e.substitute(&with)),
+            ast::EvalCases::File(_) => {}
         }
         let value = |name: &Option<String>| {
             name.as_ref()
@@ -1775,6 +2511,17 @@ fn name_models(file: &mut ast::File) -> Vec<String> {
                     a.with = m.with.clone();
                     a.served = m.serve.clone();
                 }
+                // An environment variable, by its looks.
+                None if ast::is_variable(name) => match a.provider.as_str() {
+                    "local" => wrong.push(format!(
+                        "line {}: agent `{}`: the model it is served from is named in the program, `model: hub::text::qwen_0_5b`, and not by a variable: a variable names a model of a provider (`anthropic`, `openai`)",
+                        a.line, a.name
+                    )),
+                    _ => {
+                        a.model = name.clone();
+                        a.model_var = Some(name.clone());
+                    }
+                },
                 None => wrong.push(format!(
                     "line {}: agent `{}`: no model `{name}`; name one at the top of a file: `let {name} = await hub::text::qwen_0_5b`",
                     a.line, a.name
@@ -1788,7 +2535,13 @@ fn name_models(file: &mut ast::File) -> Vec<String> {
 impl Program {
     /// One source, no imports.
     pub fn parse(src: &str) -> Result<Program, Vec<String>> {
-        let mut file = parser::parse_file(src).map_err(|e| vec![e])?;
+        if let Some((line, why)) = marks::too_new(src) {
+            return Err(vec![format!("line {line}: {why}")]);
+        }
+        let schemas = openapi::held::written_here(src)
+            .map_err(|(line, why)| vec![format!("line {line}: {why}")])?;
+        let mut file = parser::parse_file(&schemas.text).map_err(|e| vec![e])?;
+        file.looser = schemas.put(&mut file, 0);
         if let Some(i) = file.imports.first() {
             return Err(vec![format!(
                 "line {}: `import` needs files: load the program from disk",
@@ -1825,8 +2578,8 @@ impl Program {
         migrate::seal(&mut file);
         file.made_base = base;
         Ok(Program {
+            plan: plan::plan_hash(&marks::left_out(src, &file.aside)),
             file: std::sync::Arc::new(file),
-            plan: plan::plan_hash(src),
             files: vec![],
             root: PathBuf::new(),
             on_model: None,
@@ -1848,9 +2601,10 @@ impl Program {
         let Merged {
             file: mut merged,
             files,
-            sources,
+            planned,
             text_sources,
             root,
+            ..
         } = merge(path, locking)?;
         let base = made::asked(&merged).then(|| std::sync::Arc::new(merged.clone()));
         let errs = verify(&mut merged);
@@ -1868,10 +2622,11 @@ impl Program {
         }
         migrate::seal(&mut merged);
         merged.made_base = base;
+        merged.places = files.iter().map(|f| from_folder(f, &root)).collect();
         Ok(Program {
             file: std::sync::Arc::new(merged),
             plan: plan::plan_hash_of(
-                &sources.iter().map(String::as_str).collect::<Vec<_>>(),
+                &planned.iter().map(String::as_str).collect::<Vec<_>>(),
                 &text_sources.iter().map(String::as_str).collect::<Vec<_>>(),
             ),
             files,
@@ -1880,18 +2635,24 @@ impl Program {
         })
     }
 
-    /// The named workflow, or the one called `main`, or the first.
+    /// The named workflow, or the one called `main`, or the first. A name
+    /// from outside may have hyphens where the program's has `_`, as other
+    /// systems write theirs: `send-reminder` for `send_reminder`.
     pub fn workflow(&self, name: Option<&str>) -> Result<&ast::Workflow, String> {
         match name {
-            Some(n) => self.file.workflow(n).ok_or_else(|| {
-                let known: Vec<&str> = self
-                    .file
-                    .workflows
-                    .iter()
-                    .map(|w| w.name.as_str())
-                    .collect();
-                format!("no workflow `{n}`. This program has: {}", known.join(", "))
-            }),
+            Some(n) => self
+                .file
+                .workflow(n)
+                .or_else(|| self.file.workflow(&n.replace('-', "_")))
+                .ok_or_else(|| {
+                    let known: Vec<&str> = self
+                        .file
+                        .workflows
+                        .iter()
+                        .map(|w| w.name.as_str())
+                        .collect();
+                    format!("no workflow `{n}`. This program has: {}", known.join(", "))
+                }),
             // The same one a start without a name picks, for `plan`, an
             // audit and a run begun in code alike.
             None => self.startable(None),
@@ -1931,6 +2692,27 @@ impl Program {
             }
         }
         Ok(wf)
+    }
+
+    /// The workflow that a new run is of. One that no name was given for is
+    /// `main`, or the only one there is: which of several is not guessed.
+    pub fn to_begin(&self, name: Option<&str>) -> Result<&ast::Workflow, String> {
+        let first = self.startable(name)?;
+        if name.is_some() || first.name == "main" {
+            return Ok(first);
+        }
+        let all: Vec<&str> = (self.file.workflows.iter())
+            .filter(|w| w.not_startable().is_none())
+            .filter(|w| !w.name.contains("::") || self.file.public.contains(&w.name))
+            .map(|w| w.name.as_str())
+            .collect();
+        match all.len() {
+            0 | 1 => Ok(first),
+            n => Err(format!(
+                "which workflow? The program has no `main`, and {n} that could begin: `{}`",
+                all.join("`, `")
+            )),
+        }
     }
 
     /// Every step with the address it keeps for the whole run.
@@ -2016,6 +2798,30 @@ impl Program {
             .collect()
     }
 
+    /// Each package whose tools or agents the program takes while the
+    /// package's own policy stays behind, one line each.
+    pub fn package_warnings(&self) -> Vec<String> {
+        brings::unheld(&self.file)
+    }
+
+    /// The calls that `autonomy: ask` does not hold: what `leash check` warns
+    /// of.
+    pub fn unasked_warnings(&self) -> Vec<String> {
+        unasked::warnings(&self.file)
+            .into_iter()
+            .map(|(line, m)| locate(&format!("line {line}: warning: {m}"), &self.files))
+            .collect()
+    }
+
+    /// The workflows whose `on fail` no failure reaches: what `leash check`
+    /// warns of.
+    pub fn deaf_warnings(&self) -> Vec<String> {
+        unsaid::deaf(&self.file)
+            .into_iter()
+            .map(|(line, m)| locate(&format!("line {line}: warning: {m}"), &self.files))
+            .collect()
+    }
+
     /// Where a task that can be tried again is offered a tool that acts and
     /// is not `once`: what `leash check` warns of.
     pub fn retry_warnings(&self) -> Vec<String> {
@@ -2095,7 +2901,12 @@ pub struct Run {
     /// Handlers of the application that failed while the run went on, each
     /// with what it said.
     pub handlers_failed: Vec<(String, String)>,
+    /// Where a run that failed began to: `main.leash:12, in main/pay`.
+    pub broke: Option<String>,
 }
+
+/// Who is told of a run by its id.
+type Told<'a> = std::sync::Arc<dyn Fn(&str) + Send + Sync + 'a>;
 
 pub struct Engine<'a> {
     program: &'a Program,
@@ -2105,9 +2916,12 @@ pub struct Engine<'a> {
     observers: Vec<Observer<'a>>,
     spawner: Option<runtime::Spawner<'a>>,
     board: Option<std::sync::Arc<dyn board::Board + 'a>>,
+    meet: Option<meet::Meet>,
     inbox: Option<std::sync::Arc<dyn inbox::Inbox + 'a>>,
     on_signal: Option<runtime::SignalWatcher<'a>>,
+    on_stopped: Option<Told<'a>>,
     beyond: Option<runtime::Beyond<'a>>,
+    member: String,
     seen: Option<std::sync::Arc<dyn events::Seen + 'a>>,
     skew_ms: u64,
     origin: Value,
@@ -2117,6 +2931,8 @@ pub struct Engine<'a> {
     who: Option<String>,
     stay_ms: Option<u64>,
     wanted: Option<&'a (dyn Fn() -> bool + Sync)>,
+    trials: trial::Take,
+    kept_results: bool,
     frozen: Option<u64>,
     /// The tenant the run is for, and its profile when the operator already
     /// read it (the server does, before it accepts a run).
@@ -2136,9 +2952,12 @@ impl<'a> Engine<'a> {
             observers: vec![],
             spawner: None,
             board: None,
+            meet: None,
             inbox: None,
             on_signal: None,
+            on_stopped: None,
             beyond: None,
+            member: String::new(),
             seen: None,
             skew_ms: 0,
             origin: Value::Null,
@@ -2148,6 +2967,8 @@ impl<'a> Engine<'a> {
             who: None,
             stay_ms: None,
             wanted: None,
+            trials: trial::Take::Drawn,
+            kept_results: true,
             frozen: None,
             tenant: None,
             profile: None,
@@ -2191,6 +3012,20 @@ impl<'a> Engine<'a> {
     /// of a policy that reads the time of day.
     pub fn clock_at(mut self, ms: u64) -> Self {
         self.frozen = Some(ms);
+        self
+    }
+
+    /// Which agent each `trial` of the program gives the run, in place of
+    /// drawing it: the program's own for those not named.
+    pub fn trials(mut self, take: trial::Take) -> Self {
+        self.trials = take;
+        self
+    }
+
+    /// `false`: a task that says `reuse:` is done again, and what it makes is
+    /// not kept: for runs that measure how often a model gets it right.
+    pub(crate) fn kept_results(mut self, on: bool) -> Self {
+        self.kept_results = on;
         self
     }
 
@@ -2306,6 +3141,14 @@ impl<'a> Engine<'a> {
         self
     }
 
+    /// Where the locks of the workspace are held, which its other members
+    /// look at too (`meet::Meet`). A run that is given a board and holds one
+    /// of them is refused without it.
+    pub fn meet(mut self, m: Option<meet::Meet>) -> Self {
+        self.meet = m;
+        self
+    }
+
     /// Where signals for waiting runs are kept (`wait for signal`, and what
     /// `emit` leaves for them). The command line and the server keep them in
     /// a folder beside the journals; without one given, a run with a journal
@@ -2324,6 +3167,14 @@ impl<'a> Engine<'a> {
         self
     }
 
+    /// Told the id of another run when this one has told it to stop (`cancel
+    /// account(user)`): one that nobody plays now can be played, only to be
+    /// wound up. The server does so, and the command line.
+    pub fn on_stopped(mut self, f: impl Fn(&str) + Send + Sync + 'a) -> Self {
+        self.on_stopped = Some(std::sync::Arc::new(f));
+        self
+    }
+
     /// Where an `emit` step also sends its signal: the other members of the
     /// workspace this program is in (`leash serve` on a workspace). It answers
     /// what the signal began or woke there, which goes on the journal's
@@ -2333,6 +3184,13 @@ impl<'a> Engine<'a> {
         f: impl Fn(&inbox::Signal) -> Result<Vec<Value>, String> + Send + Sync + 'a,
     ) -> Self {
         self.beyond = Some(std::sync::Arc::new(f));
+        self
+    }
+
+    /// The name of this program in its workspace: part of the ids that its
+    /// signals go out under.
+    pub fn member(mut self, name: &str) -> Self {
+        self.member = name.to_string();
         self
     }
 
@@ -2502,7 +3360,10 @@ impl<'a> Engine<'a> {
         };
         // A run belongs to what it was started with. Resuming it under other
         // inputs or another role would play a different run on the same record.
-        let recorded = journal.events.first().map(|e| e["data"].clone());
+        let recorded = journal
+            .events
+            .first()
+            .map(|e| journal::as_it_was(e)["data"].clone());
         // What its tenant chose for the agents, kept beside its runs.
         let chosen = match (
             &recorded,
@@ -2518,6 +3379,19 @@ impl<'a> Engine<'a> {
                 }),
             _ => Value::Null,
         };
+        // A secret it is given is put away before anything of it is written.
+        let its = match &recorded {
+            Some(d) => self.program.workflow(d["workflow"].as_str()).ok(),
+            None => Some(wf),
+        };
+        let folder = self.journal.as_deref().map(std::path::Path::new);
+        let run = folder.and_then(|j| j.file_stem()?.to_str()).unwrap_or("");
+        let folder = folder.and_then(std::path::Path::parent);
+        let secret = match its.filter(|_| self.host.live()) {
+            Some(w) => secrets::inputs(&self.program.file, w, inputs, folder, run, true)?,
+            None => inputs.clone(),
+        };
+        let inputs = &secret;
         let (wf, inputs, context, role) = match &recorded {
             Some(d) => {
                 let same =
@@ -2547,11 +3421,71 @@ impl<'a> Engine<'a> {
             }
             None => (wf, inputs, context, role),
         };
+        if let (Some(_), None, Some(l)) = (
+            &self.board,
+            &self.meet,
+            lock::meets(&self.program.file).first(),
+        ) {
+            return Err(meet::unmet(&l.named(), None));
+        }
         self.host.hold_long_waits(failure::program_handles(
             &self.program.file,
             failure::FailKind::Quota,
         ));
-        let mut rt = Runtime::new(&self.program.file, &mut *self.host, journal, self.observers);
+        // The sets whose server says which tools they have (`use: all`): what
+        // this one lists now, or what the run was begun with.
+        let mut refused = refused;
+        let spelled = match whole::sets(&self.program.file).is_empty() {
+            true => None,
+            false => {
+                let listed = match &recorded {
+                    Some(d) => {
+                        let listed = whole::read(&d["listed"]);
+                        for (set, names) in &listed {
+                            self.host.knows(set, names);
+                        }
+                        listed
+                    }
+                    None if refused.is_some() => vec![],
+                    // The call a run queued is one of that run's tools.
+                    None if self.origin["queued"]["listed"].is_object() => {
+                        let listed = whole::read(&self.origin["queued"]["listed"]);
+                        for (set, names) in &listed {
+                            self.host.knows(set, names);
+                        }
+                        listed
+                    }
+                    None => {
+                        let mut listed = vec![];
+                        let reached = self.program.reached(&wf.name);
+                        for set in whole::offered(&self.program.file, &reached) {
+                            match self.host.every_tool(&set) {
+                                Ok(names) => {
+                                    self.host.knows(&set, &names);
+                                    listed.push((set, names));
+                                }
+                                Err(m) => refused = Some(format!(
+                                    "tools `{set}` (`use: all`): its server did not say which tools it has: {m}"
+                                )),
+                            }
+                        }
+                        refused = refused.or_else(|| whole::unheld(&self.program.file, &listed));
+                        listed
+                    }
+                };
+                Some((
+                    whole::told(&self.program.file, &listed),
+                    whole::said(&listed),
+                ))
+            }
+        };
+        let (file, listed) = match &spelled {
+            Some((file, listed)) => (file, listed.clone()),
+            None => (&*self.program.file, Value::Null),
+        };
+        let wf = file.workflow(&wf.name).unwrap_or(wf);
+        let mut rt = Runtime::new(file, &mut *self.host, journal, self.observers);
+        rt.listed = listed;
         rt.who = self.who.clone();
         if let Some(ms) = self.stay_ms {
             rt.stay_ms = ms;
@@ -2560,6 +3494,8 @@ impl<'a> Engine<'a> {
         rt.tenant = tenant_id;
         rt.profile = profile;
         rt.chosen = chosen;
+        rt.trials = self.trials;
+        rt.kept_results = self.kept_results;
         rt.frozen = self.frozen;
         if let Some(s) = self.spawner {
             rt.spawner(s);
@@ -2567,6 +3503,7 @@ impl<'a> Engine<'a> {
         if let Some(b) = self.board {
             rt.board(b);
         }
+        rt.meet = self.meet;
         match (self.inbox, &self.journal) {
             (Some(i), _) => rt.inbox(i),
             (None, Some(j)) => rt.inbox(std::sync::Arc::new(inbox::FileInbox::beside(j))),
@@ -2580,8 +3517,24 @@ impl<'a> Engine<'a> {
         if let Some(f) = self.beyond {
             rt.beyond(f);
         }
+        rt.member = self.member;
         if let Some(f) = self.on_signal {
             rt.on_signal(f);
+        }
+        if let Some(j) = &self.journal {
+            let dir = std::path::Path::new(j)
+                .parent()
+                .map(|d| d.to_path_buf())
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or_else(|| PathBuf::from("."));
+            let (program, told) = (self.program, self.on_stopped.clone());
+            rt.reacher(std::sync::Arc::new(move |ask| {
+                let heard = others::reach(program, &dir, ask)?;
+                if let (true, None, Some(told)) = (heard, &ask.tell, &told) {
+                    told(&ask.run);
+                }
+                Ok(heard)
+            }));
         }
         rt.origin = self.origin;
         rt.no_sleep = self.no_sleep;
@@ -2589,6 +3542,12 @@ impl<'a> Engine<'a> {
         rt.refused = refused.clone();
         if let Some(d) = self.debug.take() {
             rt.debugger(d);
+        }
+        // From its first line on, the journal says which version it is on, and
+        // nobody clears that version away: one cleared before is kept again.
+        if let Some(path) = self.journal.clone().filter(|_| self.keep_version) {
+            let program = self.program;
+            rt.begun = Some(Box::new(move || versions::hold(program, &path)));
         }
         // Told to stop by whoever embeds the engine, or by a word left
         // beside the journal (`cancel`), from this process or another.
@@ -2601,6 +3560,10 @@ impl<'a> Engine<'a> {
             None => self.halt,
         };
         rt.halt_on(halt);
+        if let Some(path) = &word {
+            rt.brake_on(pause::Brake::of(path, &wf.name));
+            rt.hears(path);
+        }
         let outcome = rt.launch(wf, inputs, context, role);
         // The word has been heard, or came too late: either way it is spent.
         if let (Some(path), false) = (&word, matches!(outcome, Outcome::Waiting)) {
@@ -2616,8 +3579,16 @@ impl<'a> Engine<'a> {
             _ => vec![],
         };
         let handlers_failed = rt.journal.with(|j| unchecked::handlers_failed(&j.events));
+        let broke = match outcome {
+            Outcome::Failed(_) => rt.journal.with(|j| {
+                let e = j.of_kind("run.failed").next_back()?;
+                failure::place(&e["data"])
+            }),
+            _ => None,
+        };
         Ok(Run {
             outcome,
+            broke,
             pending: rt.journal.pending(),
             resumed_from,
             unchecked,
@@ -2667,6 +3638,82 @@ pub fn answer_as(
     out
 }
 
+/// What a person does with an open question besides answering it: `claim`,
+/// `pass` (`to` somebody), `release`, `note`.
+pub fn hand(
+    journal: &str,
+    id: &str,
+    what: &str,
+    me: &people::Person,
+    with: &people::Doing,
+) -> Result<(), String> {
+    let _turn = journal::take_turn(journal)?;
+    let mut j = Journal::existing_for_writing(journal)?;
+    if j.events.is_empty() {
+        return Err(format!("{journal}: no run in this journal"));
+    }
+    if let ("pass", Some(to)) = (what, with.to) {
+        let board = board::FileBoard(beside_run(journal).join("board.json"));
+        away::not_there(&away::all(&board, crate::inbox::now_ms()), to)?;
+    }
+    j.record_hand(id, what, me, with)?;
+    let open = j.pending();
+    let asked = open.iter().find(|q| q["data"]["id"] == id);
+    if asked.is_some_and(|q| q["data"]["context"]["counted"].is_u64()) {
+        let board = board::FileBoard(beside_run(journal).join("board.json"));
+        staff::moved(&board, asked, crate::inbox::now_ms());
+    }
+    Ok(())
+}
+
+/// The folder a run's journal stands in.
+fn beside_run(journal: &str) -> std::path::PathBuf {
+    let of = std::path::Path::new(journal).parent();
+    of.filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."))
+        .to_path_buf()
+}
+
+/// As `answer_as`, with the program at hand: what is provided is held to the
+/// type the question wants, a record's fields and an enum's variants
+/// included, and whoever gave something else is told so now. `answer_as`
+/// knows the plain types only, and takes the rest: the run then asks again.
+/// `program`: the run's, or a later version of it (its own is read from
+/// beside the journal; where it was not kept, nothing more is held).
+pub fn answer_to(
+    program: &Program,
+    journal: &str,
+    id: &str,
+    answer: &str,
+    value: Option<Value>,
+    role: &str,
+    who: Option<&str>,
+) -> Result<(), String> {
+    let mut given = None;
+    if let (true, Some(v)) = (answer == "provide", &value) {
+        let on = versions::on_shared(program, journal)?;
+        let own = on.as_deref().unwrap_or(program);
+        let its = || versions::plan_of(&std::fs::read_to_string(journal).ok()?);
+        if on.is_some() || its().is_some_and(|p| p == own.plan) {
+            let open = pending(journal)?;
+            let asked = open.iter().find(|q| q["data"]["id"] == id);
+            let context = asked.map_or(&Value::Null, |q| &q["data"]["context"]);
+            // (What is wrong with a plain value, `answer_as` says shorter.)
+            let ty = endpoint::answer_type(&own.file, context);
+            let ty = ty.filter(|_| journal::fits_question(context, v).is_ok());
+            if let Some(ty) = ty {
+                // An enum's shape by its name alone, a record as JSON text.
+                given = expr::read_as(v, &ty, &own.file);
+                if let Err(why) = expr::conform(given.as_ref().unwrap_or(v), &ty, &own.file) {
+                    let wants = context["wants"].as_str().unwrap_or("");
+                    return Err(format!("the question wants {wants}: {why}"));
+                }
+            }
+        }
+    }
+    answer_as(journal, id, answer, given.or(value), role, who)
+}
+
 /// Approves a queued call with some of its inputs changed (`edits`: each
 /// input changed with its value, `null` to drop an optional one). The edits
 /// are held here to the tool's contract and to the policy, so whoever gave
@@ -2684,6 +3731,11 @@ pub fn answer_edited(
 ) -> Result<(), String> {
     let on = versions::on_shared(program, journal)?;
     let file = &on.as_deref().unwrap_or(program).file;
+    let spelled = match whole::sets(file).is_empty() {
+        true => None,
+        false => whole::of_run(file, Journal::existing(journal)?.events.first()),
+    };
+    let file = spelled.as_ref().unwrap_or(file);
     // The settings the rules were given, kept beside the runs.
     let beside = std::path::Path::new(journal)
         .parent()
@@ -2708,10 +3760,7 @@ fn stop_path(journal: &str) -> String {
 fn stop_word(journal: &str) -> Option<host::Stopped> {
     let text = std::fs::read_to_string(stop_path(journal)).ok()?;
     let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-    Some(host::Stopped {
-        by: v["by"].as_str().unwrap_or("").to_string(),
-        reason: v["reason"].as_str().unwrap_or("").to_string(),
-    })
+    Some(host::Stopped::read(&v))
 }
 
 /// Tells a run to stop: `role` says so, and why. The word is left beside the
@@ -2727,6 +3776,32 @@ fn stop_word(journal: &str) -> Option<host::Stopped> {
 /// end, and that is an error. Returns the run's status, with `cancelling`
 /// set while the word has not been heard yet.
 pub fn cancel(program: &Program, journal: &str, role: &str, reason: &str) -> Result<Value, String> {
+    let said = host::Stopped {
+        by: role.to_string(),
+        reason: reason.to_string(),
+        next: None,
+    };
+    stop(program, journal, &said)
+}
+
+/// As [`cancel`], for a run that another goes on in the place of, from a
+/// point of it (`leash fork --instead`): what it did since is put right by its
+/// `undo`, what it did before stays, and neither `on cancel` nor `on finalize`
+/// is played, for what it is about goes on. The new run is written once this
+/// one has ended ([`travel::told`] says how far it got).
+pub fn stop_for(program: &Program, journal: &str, said: &host::Stopped) -> Result<Value, String> {
+    let s = stop(program, journal, said)?;
+    let now = stop_word(journal).or(Journal::existing(journal)?.cancelled());
+    match now.map(|w| w.next.map(|n| n.run)) == Some(said.next.as_ref().map(|n| n.run.clone())) {
+        true => Ok(s),
+        false => Err(format!(
+            "{journal}: the run was told to stop already, and no other goes on in its place"
+        )),
+    }
+}
+
+fn stop(program: &Program, journal: &str, said: &host::Stopped) -> Result<Value, String> {
+    let role = said.by.as_str();
     // The run's own version says who may stop it.
     let on = versions::on_shared(program, journal)?;
     let program = on.as_deref().unwrap_or(program);
@@ -2744,25 +3819,29 @@ pub fn cancel(program: &Program, journal: &str, role: &str, reason: &str) -> Res
             return status(journal);
         }
         match j.ended() {
-            Some(Ok(_)) => return Err("the run has already ended: done".into()),
+            Some(Ok(_)) => {
+                return Err(match j.goes_on() {
+                    Some(next) => format!(
+                        "the run has already ended: done, and run `{next}` goes on in its place"
+                    ),
+                    None => "the run has already ended: done".into(),
+                })
+            }
             Some(Err(why)) => return Err(format!("the run has already ended: failed ({why})")),
             None => {}
         }
     }
     drop(j);
     // The first word stands: a second one does not rewrite who and why.
-    let said = serde_json::json!({
-        "by": role, "reason": reason,
-        "at": std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0),
-    });
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(stop_path(journal))
-    {
+    let next = said.next.as_ref();
+    let mut said = said.data();
+    said["at"] = serde_json::json!(inbox::now_ms());
+    if let Some(n) = next {
+        n.write(&mut said);
+    }
+    // As in the journal: no key of this machine is written down.
+    crate::redact::value(&mut said);
+    match crate::private::create_new(stop_path(journal)) {
         Ok(mut f) => {
             use std::io::Write;
             f.write_all(said.to_string().as_bytes())
@@ -2772,6 +3851,156 @@ pub fn cancel(program: &Program, journal: &str, role: &str, reason: &str) -> Res
         Err(e) => return Err(format!("cannot leave the word to stop the run: {e}")),
     }
     status(journal)
+}
+
+/// Pauses a run: whoever plays it lets the model turn or the tool call under
+/// way finish, and does nothing after it until `resume`. A question it asks
+/// may be answered meanwhile. Who may: whoever may stop it (see `cancel`).
+/// Pausing one that is paused changes nothing: the first word stands. Returns
+/// the run's status, with what holds it in `paused`.
+pub fn pause_run(
+    program: &Program,
+    journal: &str,
+    role: &str,
+    reason: &str,
+) -> Result<Value, String> {
+    let (dir, id) = may_pause(program, journal, role)?;
+    pause::pause(&dir, &pause::Of::Run(id), role, reason)?;
+    status(journal)
+}
+
+/// Says something to the agents at work in a run: to those of the task `step`
+/// (its name or its address), or to all of them. Each reads it before its next
+/// turn, and before a result it is handing in is taken; whoever plays the run
+/// tells it, in this process or another. It is no answer and no permission:
+/// the task's checks and the policy hold as they did. `role` must be one that
+/// decides in the workflow, or, where none is said to, one that runs it.
+/// Returns the run's status: `told` has each word, and who read it.
+pub fn tell(
+    program: &Program,
+    journal: &str,
+    role: &str,
+    who: Option<&str>,
+    step: Option<&str>,
+    text: &str,
+) -> Result<Value, String> {
+    let on = versions::on(program, journal)?;
+    let program = on.as_ref().unwrap_or(program);
+    let j = Journal::existing(journal)?;
+    let first = j.events.first().ok_or("the run has not begun yet")?;
+    if first["kind"] != "run.started" {
+        return Err(format!("{journal}: not the journal of a run"));
+    }
+    runtime::may_tell(program.workflow(first["data"]["workflow"].as_str())?, role)?;
+    if j.cancelled().is_some() || j.ended().is_some() {
+        return Err(match j.goes_on() {
+            Some(next) => {
+                format!("the run has already ended, and run `{next}` goes on in its place")
+            }
+            None => "the run has already ended".into(),
+        });
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("nothing was said: the text is empty".into());
+    }
+    let long = text.chars().count();
+    if long > tell::MOST {
+        return Err(format!(
+            "{long} characters are too many for a word on the way: {} at most",
+            tell::MOST
+        ));
+    }
+    let to = tell::meant(&tell::at_work(&j.events), step)?;
+    tell::say(journal, &to, role, who, text)?;
+    status(journal)
+}
+
+/// Lets a paused run go on: played again, it does from where it stopped. One
+/// that something else holds too (its workflow, the program) stays paused,
+/// and `paused` in the status returned says by what.
+pub fn resume_run(program: &Program, journal: &str, role: &str) -> Result<Value, String> {
+    let (dir, id) = may_pause(program, journal, role)?;
+    pause::resume(&dir, &pause::Of::Run(id), role)?;
+    status(journal)
+}
+
+/// Whether `role` may pause or resume a workflow: whoever may stop it, or whom it
+/// names (`access { pause: … }`).
+fn may_hold(wf: &ast::Workflow, role: &str, began: &str) -> Result<(), String> {
+    runtime::may_stop(wf, "pause", role, began)
+}
+
+/// The folder and the name of a run that `role` may pause.
+fn may_pause(
+    program: &Program,
+    journal: &str,
+    role: &str,
+) -> Result<(std::path::PathBuf, String), String> {
+    let on = versions::on(program, journal)?;
+    let program = on.as_ref().unwrap_or(program);
+    let j = Journal::existing(journal)?;
+    if let Some(first) = j.events.first() {
+        if first["kind"] != "run.started" {
+            return Err(format!("{journal}: not the journal of a run"));
+        }
+        let wf = program.workflow(first["data"]["workflow"].as_str())?;
+        may_hold(wf, role, first["data"]["by"].as_str().unwrap_or(""))?;
+        if j.cancelled().is_some() || j.ended().is_some() {
+            return Err("the run has already ended".into());
+        }
+    }
+    let path = std::path::Path::new(journal);
+    let dir = match path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+        _ => std::path::PathBuf::from("."),
+    };
+    let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    Ok((dir, id.to_string()))
+}
+
+/// Pauses every run of a folder, or those of one workflow, and those that
+/// begin meanwhile: they begin, and wait at their first step. `role` must be
+/// one that may stop them. `false`: it was paused already.
+pub fn pause_all(
+    program: &Program,
+    runs: &std::path::Path,
+    workflow: Option<&str>,
+    role: &str,
+    reason: &str,
+) -> Result<bool, String> {
+    pause::pause(runs, &may_pause_all(program, workflow, role)?, role, reason)
+}
+
+/// Lets go of what `pause_all` paused. `false`: it was not paused.
+pub fn resume_all(
+    program: &Program,
+    runs: &std::path::Path,
+    workflow: Option<&str>,
+    role: &str,
+) -> Result<bool, String> {
+    pause::resume(runs, &may_pause_all(program, workflow, role)?, role)
+}
+
+/// Whether `role` may pause this workflow, or all of them.
+pub fn may_pause_all(
+    program: &Program,
+    workflow: Option<&str>,
+    role: &str,
+) -> Result<pause::Of, String> {
+    match workflow {
+        Some(name) => {
+            let wf = program.workflow(Some(name))?;
+            may_hold(wf, role, "")?;
+            Ok(pause::Of::Workflow(wf.name.clone()))
+        }
+        None => {
+            for wf in &program.file.workflows {
+                may_hold(wf, role, "")?;
+            }
+            Ok(pause::Of::All)
+        }
+    }
 }
 
 /// Whether a run was told to stop and has not been wound up yet.
@@ -2791,6 +4020,17 @@ pub fn cancelling(journal: &str) -> bool {
 /// all the same, and its hooks, which only that version could play, are not
 /// played.
 pub fn wind_up(program: &Program, journal: &str) -> Result<Value, String> {
+    wind_up_by(program, journal, |engine| engine)
+}
+
+/// As [`wind_up`], with the engine that plays it made ready by `with`: what its
+/// `undo` and its hooks may need of whoever stops it ([`Engine::on_spawn`],
+/// [`Engine::on_signal`]).
+pub fn wind_up_by(
+    program: &Program,
+    journal: &str,
+    with: impl for<'e> FnOnce(Engine<'e>) -> Engine<'e>,
+) -> Result<Value, String> {
     // Wound up by the version it began on, so that its hooks play.
     let on = versions::on_shared(program, journal)?;
     let program = on.as_deref().unwrap_or(program);
@@ -2807,7 +4047,7 @@ pub fn wind_up(program: &Program, journal: &str) -> Result<Value, String> {
         return Ok(now);
     };
     let none = serde_json::json!({});
-    let played = Engine::live(program).journal(journal).run(
+    let played = with(Engine::live(program).journal(journal)).run(
         first["workflow"].as_str(),
         &none,
         &none,
@@ -2829,17 +4069,15 @@ pub fn wind_up(program: &Program, journal: &str) -> Result<Value, String> {
             let _turn = journal::take_turn(journal)?;
             let mut j = Journal::existing_for_writing(journal)?;
             if j.ended().is_none() {
-                let who = stop_word(journal).unwrap_or(host::Stopped {
-                    by: String::new(),
-                    reason: String::new(),
-                });
+                let mut said = stop_word(journal).unwrap_or_default().data();
+                said["hooks"] = "not played: the program has changed since the run began".into();
                 let name = first["workflow"].as_str().unwrap_or("");
-                j.emit(
-                    "1",
-                    name,
-                    "run.cancelled",
-                    0,
-                    serde_json::json!({"by": who.by, "reason": who.reason, "hooks": "not played: the program has changed since the run began"}),
+                j.emit("1", name, "run.cancelled", 0, said);
+                let run = first["id"].as_str().unwrap_or("");
+                contained::over(
+                    &program.file,
+                    run,
+                    &contained::used(&program.file, &j.events),
                 );
             }
             drop(j);
@@ -2862,14 +4100,60 @@ pub fn spawned(journal: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// When time does something to an open question: its limit passes, or the one
+/// after which somebody else is asked. None when it never does, or has.
+fn question_due(j: &Journal, ask: &Value) -> Option<u64> {
+    let mut its = j.placed(ask["addr"].as_str().unwrap_or(""));
+    people::next_change(ask, its.any(|(_, e)| e["kind"] == "ask.timeout"))
+}
+
 /// Where a run stands, from its journal alone: its state, every step reached
 /// with its own state, the questions open, and the output or the reason.
 pub fn status(journal: &str) -> Result<Value, String> {
-    use serde_json::json;
+    standing(&Journal::existing(journal)?, journal)
+}
+
+/// The same, with the values the run has so far, whole and as data: what it was
+/// given (`inputs`), and what each step that ended gave (`value`).
+pub fn status_with_values(journal: &str) -> Result<Value, String> {
     let j = Journal::existing(journal)?;
+    let mut s = standing(&j, journal)?;
+    let mut gave: std::collections::HashMap<&str, &Value> = Default::default();
+    for e in &j.events {
+        let of = match e["kind"].as_str().unwrap_or("") {
+            "run.started" => {
+                s["inputs"] = e["data"]["inputs"].clone();
+                continue;
+            }
+            "task.done" | "call.done" => "output",
+            "ask.answered" | "signal.received" | "follow.done" => "value",
+            _ => continue,
+        };
+        if let Some(v) = e["data"].get(of) {
+            gave.insert(e["addr"].as_str().unwrap_or(""), v);
+        }
+    }
+    for step in s["steps"].as_array_mut().into_iter().flatten() {
+        let at = step["addr"].as_str().unwrap_or("").to_string();
+        if let (Some(v), true) = (gave.get(at.as_str()), step["state"] == "done") {
+            step["value"] = (*v).clone();
+        }
+    }
+    Ok(s)
+}
+
+/// The same, from the journal itself: `journal` is where it is kept, or
+/// nothing for one that is held in memory.
+pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
+    use serde_json::json;
     // A run accepted a moment ago has a journal and nothing in it yet.
     if j.events.is_empty() {
-        return Ok(json!({"state": "starting", "events": 0, "steps": [], "pending": []}));
+        let mut s = json!({"state": "starting", "events": 0, "steps": [], "pending": []});
+        // It will stop before its first step: whoever paused it is told so.
+        if let Some(by) = pause::holding(journal, "") {
+            s["paused"] = by;
+        }
+        return Ok(s);
     }
     if j.events[0]["kind"] != "run.started" {
         return Err(format!("{journal}: not the journal of a run"));
@@ -2878,21 +4162,54 @@ pub fn status(journal: &str) -> Result<Value, String> {
     let mut order: Vec<String> = vec![];
     let mut state: std::collections::HashMap<String, (&str, String)> = Default::default();
     let mut failed_with: std::collections::HashMap<String, Value> = Default::default();
+    let mut run_failure = Value::Null;
     let (mut run, mut output, mut reason) = ("running", Value::Null, Value::Null);
     // Held back by the host (a locked tool that changed) and not picked up
     // since: anything the run does afterwards means it is no longer held.
     let mut held = Value::Null;
+    // Stopped at a pause, and not played since.
+    let mut parked = Value::Null;
     let mut cancelled = Value::Null;
     // What a run that ended took as it was handed in.
     let mut unchecked = Value::Null;
     let mut times: std::collections::HashMap<String, (u64, Option<u64>)> = Default::default();
+    // The `call` steps, which say that they ended and not that they began:
+    // what they ask of a tool does.
+    let mut asked: std::collections::HashSet<String> = Default::default();
+    // The steps held back before another try: which one it will be, and when.
+    let mut next_try: std::collections::HashMap<String, Value> = Default::default();
     for ev in &j.events {
         let p = ev["path"].as_str().unwrap_or("").to_string();
+        // A `call` says that it failed before the hold that follows: it is
+        // the hold that says it will be tried again.
+        if ev["kind"] == "wait.started" && ev["data"]["why"] == "retry" {
+            let at = ev["addr"].as_str().unwrap_or("");
+            if let Some((step, nth)) = at.rsplit_once("#retry") {
+                if let Some(s) = state.get_mut(step) {
+                    s.0 = "retrying";
+                    if let Some(t) = times.get_mut(step) {
+                        t.1 = None;
+                    }
+                    let nth: u64 = nth.parse().unwrap_or(0);
+                    next_try.insert(
+                        step.to_string(),
+                        json!({"attempt": nth + 1, "at": ev["data"]["until"]}),
+                    );
+                }
+            }
+        }
         match ev["kind"].as_str().unwrap_or("") {
             "run.held" if ev["data"]["released"] == true => held = Value::Null,
             "run.held" => held = ev["data"]["reason"].clone(),
             "notify.sent" => {}
             _ => held = Value::Null,
+        }
+        match ev["kind"].as_str().unwrap_or("") {
+            "run.paused" => parked = ev["data"].clone(),
+            // Its people may answer while it stands still, and what they said
+            // is taken in: it goes on once it says so.
+            "run.resumed" => parked = Value::Null,
+            _ => {}
         }
         let s = match ev["kind"].as_str().unwrap_or("") {
             "run.done" => {
@@ -2904,6 +4221,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
             "run.failed" => {
                 run = "failed";
                 reason = ev["data"]["reason"].clone();
+                run_failure = failure::said(&ev["data"]);
                 continue;
             }
             "run.cancelled" => {
@@ -2913,16 +4231,27 @@ pub fn status(journal: &str) -> Result<Value, String> {
                 continue;
             }
             "workflow.cancelled" => "cancelled",
-            "workflow.started" | "task.started" | "ask.answered" => "running",
+            "workflow.started" | "task.started" | "task.handed" | "ask.answered" => "running",
             "task.attempt_failed" => "retrying",
             "workflow.done" | "task.done" | "ask.done" => "done",
             "workflow.failed" | "task.failed" | "ask.rejected" => "failed",
-            "ask.waiting" | "signal.waiting" => "waiting",
+            "ask.waiting" | "signal.waiting" | "until.waiting" => "waiting",
             // A workflow it started as a tool waits on a person: so does
             // the task, until the answer is in and it goes on.
             "workflow.waiting" => "waiting",
             "task.attempt_resumed" => "running",
-            "signal.received" | "signal.timeout" | "follow.done" | "watch.done" => "done",
+            "signal.received" | "signal.timeout" | "until.held" | "until.timeout"
+            | "follow.done" | "watch.done" => "done",
+            "call.done" => "done",
+            "call.failed" => "failed",
+            "tool.called" => {
+                let at = ev["addr"].as_str().unwrap_or("");
+                if state.contains_key(at) && !asked.contains(at) {
+                    continue;
+                }
+                asked.insert(at.to_string());
+                "running"
+            }
             _ => continue,
         };
         // By address: two steps can share a name (the same workflow run
@@ -2930,11 +4259,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
         let addr = ev["addr"].as_str().unwrap_or("").to_string();
         // The last failure of a step, with its kind (SPEC section 7).
         if matches!(s, "retrying" | "failed") {
-            failed_with.insert(
-                addr.clone(),
-                json!({"kind": ev["data"]["kind"].as_str().unwrap_or("other"),
-                       "reason": ev["data"]["reason"]}),
-            );
+            failed_with.insert(addr.clone(), failure::said(&ev["data"]));
         }
         if !state.contains_key(&addr) {
             order.push(addr.clone());
@@ -2946,6 +4271,11 @@ pub fn status(journal: &str) -> Result<Value, String> {
             t.1 = matches!(s, "done" | "failed" | "cancelled").then_some(ts);
         }
         state.insert(addr, (s, p));
+    }
+    // What the end of a run found under way (a tool called to undo a step, a
+    // call that was cut short) is no step that still runs.
+    if matches!(run, "done" | "failed" | "cancelled") {
+        order.retain(|a| !(asked.contains(a) && state.get(a).is_some_and(|s| s.0 == "running")));
     }
     let open = j.pending();
     let pending: Vec<Value> = open.iter().map(|e| e["data"].clone()).collect();
@@ -2968,17 +4298,34 @@ pub fn status(journal: &str) -> Result<Value, String> {
         .filter(|e| e["kind"] == "branch.taken")
         .map(|e| json!({"addr": e["addr"], "seq": e["data"]["seq"], "taken": e["data"]["taken"]}))
         .collect();
+    // What the losers of a race were waiting for wakes nobody.
+    let behind = race::Behind::of(&j.events);
+    // Where something ended, by what is said of its end: a run that went on
+    // for a thousand rounds is read once, not once a round.
+    let over = |kind: &str| -> std::collections::HashSet<&str> {
+        let ends = j.events.iter().filter(|d| d["kind"] == kind);
+        ends.filter_map(|d| d["addr"].as_str()).collect()
+    };
+    let waited = over("wait.done");
+    let followed = over("follow.done");
+    // Held until a limit has room (`else wait`): under which, until when.
+    let waits_room: Vec<Value> = match run {
+        "done" | "failed" | "cancelled" => vec![],
+        _ => j
+            .of_kind("wait.started")
+            .filter(|e| e["data"]["limit"].is_string() && !behind.holds(e))
+            .filter(|e| !waited.contains(e["addr"].as_str().unwrap_or("")))
+            .map(|e| json!({"limit": e["data"]["limit"], "until": e["data"]["until"]}))
+            .collect(),
+    };
     // A long `wait` parks the run on the journal: it waits for a moment, not
     // for a person. The earliest such moment still ahead is when it goes on.
     let wakes_at = j
         .events
         .iter()
         .filter(|e| e["kind"] == "wait.started" && e["data"]["parked"] == true)
-        .filter(|e| {
-            !j.events
-                .iter()
-                .any(|d| d["kind"] == "wait.done" && d["addr"] == e["addr"])
-        })
+        .filter(|e| !behind.holds(e))
+        .filter(|e| !waited.contains(e["addr"].as_str().unwrap_or("")))
         .filter_map(|e| e["data"]["until"].as_u64())
         .min();
     // A wait for a signal ends at the signal or at its time, whichever comes
@@ -2988,12 +4335,23 @@ pub fn status(journal: &str) -> Result<Value, String> {
         .into_iter()
         .chain(waits_for.iter().filter_map(|w| w["until"].as_u64()))
         .min();
+    // So does one until a condition holds.
+    let waits_until = until::open_waits(&j.events);
+    let wakes_at = wakes_at
+        .into_iter()
+        .chain(waits_until.iter().filter_map(|w| w["until"].as_u64()))
+        .min();
     // So does a wait for a lock; the run goes on before that, when the lock
     // is let go of.
     let waits_lock = lock::open_waits(&j.events);
     let wakes_at = wakes_at
         .into_iter()
         .chain(waits_lock.iter().filter_map(|w| w["until"].as_u64()))
+        .min();
+    // And a question with a limit is looked at when it passes.
+    let wakes_at = wakes_at
+        .into_iter()
+        .chain(open.iter().filter_map(|e| question_due(j, e)))
         .min();
     if run == "running" && (!pending.is_empty() || wakes_at.is_some()) {
         run = "waiting";
@@ -3005,12 +4363,8 @@ pub fn status(journal: &str) -> Result<Value, String> {
     } else {
         j.events
             .iter()
-            .filter(|e| e["kind"] == "follow.started")
-            .filter(|e| {
-                !j.events
-                    .iter()
-                    .any(|d| d["kind"] == "follow.done" && d["addr"] == e["addr"])
-            })
+            .filter(|e| e["kind"] == "follow.started" && !behind.holds(e))
+            .filter(|e| !followed.contains(e["addr"].as_str().unwrap_or("")))
             .map(|e| {
                 let looks = j
                     .events
@@ -3031,26 +4385,50 @@ pub fn status(journal: &str) -> Result<Value, String> {
         run = "held";
         reason = held;
     }
+    // What holds it now: lifted, a run that stands still at a pause is only
+    // waiting to be played again.
+    let paused = if matches!(run, "done" | "failed" | "cancelled") {
+        None
+    } else {
+        pause::holding(
+            journal,
+            j.events[0]["data"]["workflow"].as_str().unwrap_or(""),
+        )
+    };
+    if !parked.is_null() && matches!(run, "running" | "waiting") {
+        run = "paused";
+        reason = parked["reason"].clone();
+    }
     // Told to stop, and whoever plays it has not got there yet.
     let ended = matches!(run, "done" | "failed" | "cancelled");
     let cancelling = !ended && stop_word(journal).is_some();
-    // Nothing of a run that was stopped is still under way or waiting.
-    let rests = |s: &'static str| match s {
-        "running" | "waiting" | "retrying" if run == "cancelled" => "cancelled",
+    // Nothing of a run that was stopped is still under way or waiting, nor of
+    // a way that lost its race; and one that has ended waits for nothing.
+    let rests = |s: &'static str, addr: &str| match s {
+        "running" | "waiting" | "retrying" if run == "cancelled" || behind.has(addr) => "cancelled",
+        "waiting" if ended => "cancelled",
         s => s,
     };
     // The workflows agents started as tools: each one's line says so, by
     // whom, and whether it waits on a person.
     let calls = offered::calls(&j.events);
+    let mut call_of = std::collections::HashMap::new();
+    for c in &calls {
+        call_of.entry(c.child.as_str()).or_insert(c);
+    }
+    let mut reused: std::collections::HashMap<&str, &Value> = Default::default();
+    for e in j.events.iter().filter(|e| e["kind"] == "task.reused") {
+        reused.entry(e["addr"].as_str().unwrap_or("")).or_insert(e);
+    }
     let steps: Vec<Value> = order
         .iter()
         .map(|a| {
-            let call = calls.iter().find(|c| &c.child == a);
+            let call = call_of.get(a.as_str()).copied();
             let now = match call.map(|c| c.state.as_str()) {
                 Some("waiting") if state[a].0 == "running" => "waiting",
                 _ => state[a].0,
             };
-            let mut step = json!({"addr": a, "path": state[a].1, "state": rests(now)});
+            let mut step = json!({"addr": a, "path": state[a].1, "state": rests(now, a)});
             if let Some((began, ended)) = times.get(a) {
                 step["started_at"] = json!(began);
                 if let Some(ended) = ended {
@@ -3059,6 +4437,13 @@ pub fn status(journal: &str) -> Result<Value, String> {
             }
             if let (Some(f), "retrying" | "failed") = (failed_with.get(a), state[a].0) {
                 step["failure"] = f.clone();
+            }
+            if let (Some(n), "retrying") = (next_try.get(a), rests(now, a)) {
+                step["next_try"] = n.clone();
+            }
+            // Its result is one an earlier run had: which.
+            if let Some(e) = reused.get(a.as_str()) {
+                step["reused"] = json!({"run": e["data"]["run"], "at": e["data"]["at"]});
             }
             if let Some(c) = call {
                 step["call"] = json!({"workflow": c.workflow, "key": c.key, "task": c.task,
@@ -3117,7 +4502,13 @@ pub fn status(journal: &str) -> Result<Value, String> {
     };
     let cost = json!({
         "money": money,
-        "model_turns": count("agent.turn"),
+        // Those that were asked: a turn read back when a step is played again
+        // was counted when it was had.
+        "model_turns": j
+            .events
+            .iter()
+            .filter(|e| e["kind"] == "agent.turn" && e["data"]["replayed"] != true)
+            .count(),
         "input_tokens": sum("agent.turn", "input_tokens"),
         "output_tokens": sum("agent.turn", "output_tokens"),
         "cache_read": sum("agent.turn", "cache_read"),
@@ -3142,6 +4533,11 @@ pub fn status(journal: &str) -> Result<Value, String> {
         // from the journal took none).
         "model_ms": sum("agent.turn", "ms"),
     });
+    // The tasks an agent is at: those a person can say something to.
+    let at_work: Vec<Value> = tell::at_work(&j.events)
+        .into_iter()
+        .map(|(addr, path)| json!({"addr": addr, "path": path, "step": tell::name(&path)}))
+        .collect();
     // When it began and, once it ended, when: the first event's time and the last one's, in
     // milliseconds, for a host that shows the runs beside its own (nooticr-server's runs page).
     let started_at = j.events[0]["ts"].clone();
@@ -3153,7 +4549,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
     } else {
         Value::Null
     };
-    Ok(json!({
+    let mut shown = json!({
         "plan": plan, "kept": versions::is_kept(journal, &plan),
         "state": run, "events": j.events.len(), "cost": cost,
         "started_at": started_at, "ended_at": ended_at,
@@ -3161,12 +4557,40 @@ pub fn status(journal: &str) -> Result<Value, String> {
         "origin": j.events[0]["data"]["origin"],
         // Lines of the file that are not events: none, or what a crash cut.
         "unread_lines": j.unread,
-        "pending": pending, "wakes_at": wakes_at, "waits_for": waits_for, "waits_lock": waits_lock,
+        "pending": pending, "wakes_at": wakes_at, "waits_for": waits_for, "waits_lock": waits_lock, "waits_until": waits_until, "waits_room": waits_room,
         "follows": follows, "output": output, "reason": reason,
-        "cancelled": cancelled, "cancelling": cancelling,
+        "cancelled": cancelled, "cancelling": cancelling, "paused": paused,
+        "at_work": at_work, "told": tell::shown(journal, &j.events),
         "unchecked": unchecked, "calls": calls, "branches": branches,
         "queued": queued,
-    }))
+    });
+    if run == "failed" {
+        shown["failure"] = run_failure;
+    }
+    if let Some(next) = j.goes_on() {
+        shown["goes_on"] = json!(next);
+    }
+    if let Some(v) = others::shown(&j.events) {
+        shown["shown"] = v;
+    }
+    // The data of its case (`notes claim per run`), as it stands.
+    let case = until::case(&j.events, None);
+    for (set, notes) in case.as_object().into_iter().flatten() {
+        for (name, n) in notes.as_object().into_iter().flatten() {
+            shown["notes"][set][name] = n["value"].clone();
+        }
+    }
+    // Of a workflow that is `one per` something: which.
+    let of = &j.events[0]["data"]["of"];
+    if !of.is_null() {
+        shown["of"] = of.clone();
+    }
+    // What the program and the workflow said of themselves as it began.
+    let marks = &j.events[0]["data"]["marks"];
+    if !marks.is_null() {
+        shown["marks"] = marks.clone();
+    }
+    Ok(shown)
 }
 
 /// The calls a run queued for a person's approval (`queued` in the policy):
@@ -3261,7 +4685,9 @@ fn played(events: &[Value]) -> std::collections::HashMap<String, Value> {
         if !matches!(
             kind,
             "task.started"
+                | "workflow.started"
                 | "task.attempt_failed"
+                | "task.handed"
                 | "agent.turn"
                 | "tool.returned"
                 | "ensure.passed"
@@ -3275,32 +4701,56 @@ fn played(events: &[Value]) -> std::collections::HashMap<String, Value> {
         ) {
             continue;
         }
+        // Of a workflow, only what people call it.
+        if kind == "workflow.started" && !d["label"].is_string() {
+            continue;
+        }
         let m = by.entry(addr.to_string()).or_insert_with(|| json!({}));
         let add = |m: &mut Value, k: &str, n: u64| {
             m[k] = json!(m[k].as_u64().unwrap_or(0) + n);
         };
         match kind {
+            "workflow.started" => m["label"] = d["label"].clone(),
+            // To whom it went, each time: those are no tries of it.
+            "task.handed" => {
+                let mut r = json!({"from": d["from"], "to": d["to"], "why": d["why"]});
+                for k in ["person", "who", "back", "ends", "passes", "unanswered"] {
+                    if !d[k].is_null() {
+                        r[k] = d[k].clone();
+                    }
+                }
+                match m["handed"].as_array_mut() {
+                    Some(all) => all.push(r),
+                    None => m["handed"] = json!([r]),
+                }
+            }
             "task.started" => {
+                let all = m["handed"].as_array().into_iter().flatten();
+                let went = all.filter(|h| h["person"] != true).count() as u64;
                 let n = d["attempt"]
                     .as_u64()
                     .unwrap_or(1)
+                    .saturating_sub(went)
                     .max(m["attempts"].as_u64().unwrap_or(0));
                 m["attempts"] = json!(n);
-                for k in ["agent", "model"] {
+                for k in ["agent", "model", "label"] {
                     if d[k].is_string() {
                         m[k] = d[k].clone();
                     }
                 }
             }
             "task.attempt_failed" => {
+                let all = m["handed"].as_array().into_iter().flatten();
+                let went = all.filter(|h| h["person"] != true).count() as u64;
                 let n = d["attempt"]
                     .as_u64()
                     .unwrap_or(1)
+                    .saturating_sub(went)
                     .max(m["attempts"].as_u64().unwrap_or(0));
                 m["attempts"] = json!(n);
             }
             "agent.turn" => {
-                add(m, "turns", 1);
+                add(m, "turns", u64::from(d["replayed"] != true));
                 add(m, "input_tokens", d["input_tokens"].as_u64().unwrap_or(0));
                 add(m, "output_tokens", d["output_tokens"].as_u64().unwrap_or(0));
                 add(m, "ms", d["ms"].as_u64().unwrap_or(0));
@@ -3357,7 +4807,12 @@ pub fn program_of(file: &Path) -> PathBuf {
             };
         }
     }
-    let mut dir = file.parent();
+    // `../other/bad.leash`: what is above `..` is not this folder.
+    let up = file
+        .components()
+        .any(|c| c == std::path::Component::ParentDir);
+    let whole = up.then(|| file.canonicalize().ok()).flatten();
+    let mut dir = whole.as_deref().unwrap_or(file).parent();
     while let Some(d) = dir {
         if d.join("main.leash").is_file() {
             return if d.as_os_str().is_empty() {
@@ -3469,7 +4924,7 @@ pub fn load_dotenv(program: &str) -> Result<Option<String>, String> {
     // Keys written where every account of the machine can read them.
     if private::readable_by_others(&file) {
         eprintln!(
-            "leash: {shown} holds keys and can be read by other accounts of this machine: `chmod 600 {shown}`"
+            "leash: {shown} can be read by the other accounts of this machine, and what keys it holds with it: `chmod 600 {shown}`"
         );
     }
     load_env(&shown, false)?;
@@ -3488,6 +4943,95 @@ pub struct Need {
     pub required: bool,
 }
 
+/// The variables its workflows read as values, or seal and sign with: which
+/// workflow, the name, and whether nothing stands in for it.
+fn settings(f: &ast::File) -> Vec<(String, String, bool)> {
+    fn walk(w: &str, steps: &[ast::Step], out: &mut Vec<(String, String, bool)>) {
+        for s in steps {
+            if let ast::Step::Made(u) = s {
+                if let (ast::Making::Setting, Some(ast::Expr::Lit(v))) = (u.what, u.args.first()) {
+                    let var = v.as_str().unwrap_or_default().to_string();
+                    out.push((w.to_string(), var, u.args.len() == 1));
+                }
+                for k in &u.keys {
+                    out.push((w.to_string(), k.var.clone(), !k.per_tenant));
+                }
+            }
+            if let ast::Step::Workflow(inner) = s {
+                walk(w, &inner.body.steps, out);
+            }
+            for b in s.blocks() {
+                walk(w, b, out);
+            }
+        }
+    }
+    let mut out = vec![];
+    for w in &f.workflows {
+        walk(&w.name, &w.body.steps, &mut out);
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// What an agent's requests are made with: each variable, what it holds, and
+/// whether nothing can be asked of the agent without it.
+fn agent_needs(a: &ast::AgentDecl) -> Vec<(String, String, bool)> {
+    // A model on this very machine may well ask for no key at all.
+    // Where it is may be a variable's to say: until that is set,
+    // only the address is known to be missing.
+    let here = |u: &str| u.contains("://127.0.0.1") || u.contains("://localhost");
+    let local = match &a.url_var {
+        Some(var) => std::env::var(var).map_or(true, |u| u.is_empty() || here(&u)),
+        None => a.url.as_deref().is_some_and(here),
+    };
+    let mut out = vec![];
+    if let Some(var) = a.key_var() {
+        let required = a.key.is_some() || !local;
+        out.push((format!("agent {}", a.name), var.to_string(), required));
+    }
+    // Each tenant's own is asked for when it is needed.
+    if let Some(e) = &a.door {
+        let own = e.signs_in_with().filter(|k| !k.var.is_empty());
+        for k in own {
+            let must = !k.per_tenant && !e.may_lack(&k.var);
+            out.push((format!("agent {}", a.name), k.var.clone(), must));
+        }
+        for var in e.oauth.iter().flat_map(|o| o.shared_vars()) {
+            out.push((format!("agent {} (its sign-in)", a.name), var.clone(), true));
+        }
+    }
+    // The model, and where the agent is, kept in variables.
+    if let Some(var) = &a.model_var {
+        out.push((format!("agent {} (its model)", a.name), var.clone(), true));
+    }
+    if let Some(var) = &a.url_var {
+        out.push((format!("agent {} (its address)", a.name), var.clone(), true));
+    }
+    for h in &a.headers {
+        if let Some(var) = &h.var {
+            let what = format!("agent {} (its header {})", a.name, h.name);
+            out.push((what, var.clone(), true));
+        }
+    }
+    out
+}
+
+/// Why nothing can be asked of this agent here: a variable it needs is not
+/// set. Its key is looked at only for one that is `chosen` in the run: of the
+/// others it was asked before the run began, or the program's host lets them
+/// go without.
+pub(crate) fn agent_lacks(a: &ast::AgentDecl, chosen: bool) -> Option<String> {
+    let set = |v: &str| std::env::var(v).is_ok_and(|x| !x.is_empty());
+    let its_key = format!("agent {}", a.name);
+    let (_, var, _) = agent_needs(a)
+        .into_iter()
+        .find(|(what, var, must)| *must && !set(var) && (chosen || *what != its_key))?;
+    Some(format!(
+        "`{var}` is not set, and this agent needs it: nothing was asked of it"
+    ))
+}
+
 impl Program {
     /// Every key the program names, and whether this machine has it. Keys
     /// are never in the files: only the names of the variables that hold them.
@@ -3503,37 +5047,20 @@ impl Program {
                 .map(|(_, f)| f.clone())
         };
         let mut out = vec![];
+        // Of agents a run chooses among, the one it takes must be ready. With
+        // none that is, no run could be played.
+        let chosen = &self.file.agents_chosen;
+        let mut all = self.file.agents.iter().filter(|a| chosen.contains(&a.name));
+        let one_is_ready = all.any(|a| agent_needs(a).iter().all(|n| has(&n.1) || !n.2));
         for a in &self.file.agents {
-            let default = match a.provider.as_str() {
-                "anthropic" => Some("ANTHROPIC_API_KEY"),
-                "openai" => Some("OPENAI_API_KEY"),
-                _ => None,
-            };
-            // A model on this very machine may well ask for no key at all.
-            // Where it is may be a variable's to say: until that is set,
-            // only the address is known to be missing.
-            let here = |u: &str| u.contains("://127.0.0.1") || u.contains("://localhost");
-            let local = match &a.url_var {
-                Some(var) => std::env::var(var).map_or(true, |u| u.is_empty() || here(&u)),
-                None => a.url.as_deref().is_some_and(here),
-            };
-            if let Some(var) = a.key.as_deref().or(default) {
+            let may_wait = one_is_ready && chosen.contains(&a.name);
+            for (what, var, required) in agent_needs(a) {
                 out.push(Need {
-                    what: format!("agent {}", a.name),
-                    var: var.to_string(),
-                    set: has(var),
-                    from: from(var),
-                    required: a.key.is_some() || !local,
-                });
-            }
-            // An address kept in a variable: where the agent is, here.
-            if let Some(var) = &a.url_var {
-                out.push(Need {
-                    what: format!("agent {} (its address)", a.name),
-                    var: var.clone(),
-                    set: has(var),
-                    from: from(var),
-                    required: true,
+                    what,
+                    set: has(&var),
+                    from: from(&var),
+                    var,
+                    required: required && !may_wait,
                 });
             }
         }
@@ -3542,18 +5069,26 @@ impl Program {
             ("handlers", &self.file.handler_sets),
         ] {
             for e in sets {
-                if let Some(var) = &e.key {
+                for var in e.keys() {
                     out.push(Need {
                         what: format!("{kind} {}", e.name),
-                        var: var.clone(),
+                        var: var.to_string(),
                         set: has(var),
                         from: from(var),
-                        required: true,
+                        required: !e.may_lack(var),
                     });
                 }
-                if let Some(var) = &e.url_var {
+                let headers = e.headers.iter().filter_map(|h| {
+                    let what = format!("its header {}", h.name);
+                    Some((what, h.var.as_ref()?))
+                });
+                let address = e.url_var.iter().map(|v| ("its address".to_string(), v));
+                let signs = e.oauth.iter().flat_map(|o| o.address_vars());
+                let signs: Vec<_> = signs.map(String::from).collect();
+                let signs = signs.iter().map(|v| ("its sign-in".to_string(), v));
+                for (what, var) in address.chain(headers).chain(signs) {
                     out.push(Need {
-                        what: format!("{kind} {} (its address)", e.name),
+                        what: format!("{kind} {} ({what})", e.name),
                         var: var.clone(),
                         set: has(var),
                         from: from(var),
@@ -3561,6 +5096,63 @@ impl Program {
                     });
                 }
             }
+        }
+        for t in &self.file.tls {
+            for (what, var) in t.vars() {
+                out.push(Need {
+                    what: format!("tls {} ({what})", t.name),
+                    var: var.to_string(),
+                    set: has(var),
+                    from: from(var),
+                    required: true,
+                });
+            }
+        }
+        // What a program started here is given under a name of its own.
+        for e in &self.file.tools {
+            for var in e.env_set.iter().filter_map(|h| h.var.as_ref()) {
+                out.push(Need {
+                    what: format!("tools {} (`env`)", e.name),
+                    var: var.clone(),
+                    set: has(var),
+                    from: from(var),
+                    required: true,
+                });
+            }
+        }
+        // The image a set's programs run in, named by the machine.
+        for e in &self.file.tools {
+            if let Some(var) = e.image.as_ref().and_then(|i| i.var.as_ref()) {
+                out.push(Need {
+                    what: format!("tools {} (`image`)", e.name),
+                    var: var.clone(),
+                    set: has(var),
+                    from: from(var),
+                    required: true,
+                });
+            }
+        }
+        // What a program of the machine is given beside its arguments.
+        for e in self.file.tools.iter().filter(|e| e.cli) {
+            for var in &e.env {
+                out.push(Need {
+                    what: format!("tools {} (`env`)", e.name),
+                    var: var.clone(),
+                    set: has(var),
+                    from: from(var),
+                    required: true,
+                });
+            }
+        }
+        // What a workflow reads of the machine: `let b = env("BUCKET")`.
+        for (w, var, required) in settings(&self.file) {
+            out.push(Need {
+                what: format!("env in {w}"),
+                set: has(&var),
+                from: from(&var),
+                var,
+                required,
+            });
         }
         // The key that signs journals: a run is refused without it.
         if let Some(var) = self.file.signing_var() {
@@ -3572,9 +5164,46 @@ impl Program {
                 required: true,
             });
         }
+        // Where the program's signals go, and the key they go with.
+        for d in &self.file.events {
+            let own = [&d.url_var, &d.key, &d.registry_var].into_iter().flatten();
+            let door = d.door.iter().flat_map(|e| bus::signs_with(e));
+            for var in own.map(String::as_str).chain(door) {
+                out.push(Need {
+                    what: format!("events {}", d.name),
+                    var: var.to_string(),
+                    set: has(var),
+                    from: from(var),
+                    required: false,
+                });
+            }
+        }
+        // What the calls of another service are signed with, the same way.
+        for h in self.file.webhooks.iter().filter(|h| h.heard.is_none()) {
+            out.push(Need {
+                what: format!("webhook {}", h.path),
+                var: h.key.clone(),
+                set: has(&h.key),
+                from: from(&h.key),
+                required: false,
+            });
+            if let Some(var) = &h.verify {
+                out.push(Need {
+                    what: format!("webhook {} (`verify`)", h.path),
+                    var: var.clone(),
+                    set: has(var),
+                    from: from(var),
+                    required: false,
+                });
+            }
+        }
         // What an endpoint's callers present: the server reads it as it
         // begins, and nothing else needs it.
-        for (_, e) in endpoint::all(&self.file) {
+        let exposed = endpoint::all(&self.file).into_iter().map(|(_, e)| e);
+        let routed = endpoint::routes(&self.file)
+            .into_iter()
+            .map(|(_, r)| &r.door);
+        for e in exposed.chain(routed) {
             if let Some(var) = &e.key {
                 out.push(Need {
                     what: format!("endpoint {}", e.path),
@@ -3584,23 +5213,217 @@ impl Program {
                     required: false,
                 });
             }
+            let told = e.signed_in.iter().flat_map(|s| [&s.issuer, &s.audience]);
+            let told = told.chain(&e.opens.client).filter_map(|t| t.var());
+            let asks = e.signed_in.iter().filter_map(|s| s.introspect.as_ref());
+            let told = told.chain(asks.flat_map(|i| i.vars()));
+            for var in told.chain(e.opens.secret.as_deref()) {
+                out.push(Need {
+                    what: format!("endpoint {} (`signed_in`)", e.path),
+                    var: var.to_string(),
+                    set: has(var),
+                    from: from(var),
+                    required: false,
+                });
+            }
         }
         out
     }
 
+    /// Whether a run of this workflow may ask a model: it performs a task or
+    /// a judge's check, or something it runs or begins does.
+    fn asks_a_model(&self, workflow: &str) -> bool {
+        fn walk(f: &ast::File, steps: &[ast::Step], seen: &mut Vec<String>) -> bool {
+            use ast::{Ensure, KeepOp, Step};
+            steps.iter().any(|s| {
+                let here = match s {
+                    Step::Task(_) | Step::Watch(_) => true,
+                    Step::Ensure(Ensure::Judge(..), ..) => true,
+                    Step::Workflow(w) => walk(f, &w.body.steps, seen),
+                    Step::Run(r) => named(f, &r.target, seen),
+                    Step::Keep(k) => !matches!(&k.op, KeepOp::Stand { .. }),
+                    _ => false,
+                };
+                here || s.blocks().into_iter().any(|b| walk(f, b, seen))
+            })
+        }
+        fn named(f: &ast::File, name: &str, seen: &mut Vec<String>) -> bool {
+            if seen.iter().any(|n| n == name) {
+                return false;
+            }
+            seen.push(name.to_string());
+            f.workflow(name)
+                .is_none_or(|w| walk(f, &w.body.steps, seen))
+        }
+        named(&self.file, workflow, &mut vec![])
+    }
+
+    /// The workflows a run of one may play or begin, itself among them.
+    fn reached(&self, workflow: &str) -> Vec<String> {
+        type In<'f> = (&'f ast::File, condense::Sums<'f>);
+        fn walk(f: &In, steps: &[ast::Step], met: &mut Vec<String>) {
+            for s in steps {
+                match s {
+                    ast::Step::Workflow(w) => walk(f, &w.body.steps, met),
+                    ast::Step::Run(r) => named(f, &r.target, met),
+                    ast::Step::Task(t) => {
+                        let offered = t.tools.iter().filter_map(|n| f.0.offered_workflow(n));
+                        let sums = f.1.of(t).iter().copied();
+                        offered.chain(sums).for_each(|w| named(f, &w.name, met));
+                    }
+                    _ => {}
+                }
+                for b in s.blocks() {
+                    walk(f, b, met);
+                }
+            }
+        }
+        fn named(f: &In, name: &str, met: &mut Vec<String>) {
+            if !met.iter().any(|n| n == name) {
+                met.push(name.to_string());
+                if let Some(w) = f.0.workflow(name) {
+                    walk(f, &w.body.steps, met);
+                }
+            }
+        }
+        let mut met = vec![];
+        named(
+            &(&self.file, condense::Sums::new(&self.file)),
+            workflow,
+            &mut met,
+        );
+        met
+    }
+
+    /// What needs a key and that nothing names of what is played: an agent, a
+    /// set of tools. `workflow`: of what a run of it plays or begins; none for
+    /// a server, which may play all of them. None is left out where a run may
+    /// be handed an agent.
+    fn not_named(&self, workflow: Option<&str>) -> Vec<String> {
+        let f = &self.file;
+        // As the program is spelled out: whatever of it says the name (a
+        // policy, another agent, a queue) counts as a use of it.
+        let mut rest = ast::File::clone(f);
+        if let Some(w) = workflow {
+            let met = self.reached(w);
+            rest.workflows.retain(|w| met.contains(&w.name));
+            if rest.workflows.is_empty() {
+                return vec![];
+            }
+        }
+        let handed = |w: &ast::Workflow| {
+            let mut inputs = w.params.iter();
+            inputs.any(|p| expr::holds_agent(&p.ty, f))
+        };
+        if rest.workflows.iter().any(handed) {
+            return vec![];
+        }
+        rest.tests.clear();
+        rest.evals.clear();
+        rest.agents.clear();
+        rest.agents_chosen.clear();
+        rest.tools.clear();
+        let rest = format!("{rest:?}");
+        let agents = f.agents.iter().map(|a| (&a.name, format!("{a:?}")));
+        let tools = f.tools.iter().map(|t| (&t.name, format!("{t:?}")));
+        let sets: Vec<(&String, String)> = agents.chain(tools).collect();
+        // `"name"`, or `"name.` of a tool in full, by any but its own
+        // declaration.
+        let says = |said: &str, own: &str| {
+            rest.contains(said)
+                || sets
+                    .iter()
+                    .any(|(n, whole)| n.as_str() != own && whole.contains(said))
+        };
+        let idle_agents = f
+            .agents
+            .iter()
+            .filter(|a| !says(&format!("{:?}", a.name), &a.name))
+            .map(|a| format!("agent {}", a.name));
+        let idle_tools = f.tools.iter().filter(|e| {
+            let whole = format!("\"{}.", e.name);
+            let mut names = e.names.iter().chain([&e.name]);
+            // (A server that lists no tool of its own may be asked for any.)
+            !e.names.is_empty()
+                && !says(&whole, &e.name)
+                && !names.any(|n| says(&format!("{n:?}"), &e.name))
+        });
+        let idle_tools = idle_tools.map(|e| format!("tools {}", e.name));
+        idle_agents.chain(idle_tools).collect()
+    }
+
     /// The keys that are named and missing, as one message, or nothing.
     pub fn missing_keys(&self) -> Option<String> {
-        let missing: Vec<String> = self
-            .needs()
+        self.missing(true, None)
+    }
+
+    /// The same for a run of one workflow: one that asks no model needs no
+    /// agent's key.
+    pub fn missing_keys_of(&self, workflow: &str) -> Option<String> {
+        self.missing(self.asks_a_model(workflow), Some(workflow))
+    }
+
+    /// The variables a run of this workflow needs and does not find, each
+    /// once, with what needs it.
+    pub fn unset_for(&self, workflow: &str) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = vec![];
+        for n in self.unset(self.asks_a_model(workflow), Some(workflow)) {
+            if !out.iter().any(|(var, _)| *var == n.var) {
+                out.push((n.var, n.what));
+            }
+        }
+        out
+    }
+
+    /// `played`: the workflow of a run, whose own settings are asked for and
+    /// not another's: one it begins says in its place what it does not find.
+    fn unset(&self, agents: bool, played: Option<&str>) -> Vec<Need> {
+        let mut needs = self.needs();
+        let idle = match needs.iter().any(|n| n.required && !n.set) {
+            true => self.not_named(played),
+            false => vec![],
+        };
+        needs.retain(|n| {
+            let its = |of: &String| {
+                let rest = n.what.strip_prefix(of.as_str());
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+            };
+            if idle.iter().any(its) {
+                return false;
+            }
+            let other = match (n.what.strip_prefix("env in "), played) {
+                (Some(of), Some(w)) => of != w,
+                _ => false,
+            };
+            n.required && !n.set && !other && (agents || !n.what.starts_with("agent "))
+        });
+        needs
+    }
+
+    fn missing(&self, agents: bool, played: Option<&str>) -> Option<String> {
+        let needs = self.unset(agents, played);
+        let missing: Vec<String> = needs
             .iter()
-            .filter(|n| n.required && !n.set)
             .map(|n| format!("  {} needs the variable {}", n.what, n.var))
             .collect();
-        let first = self
-            .needs()
-            .iter()
-            .find(|n| n.required && !n.set)
-            .map(|n| n.var.clone());
+        let first = needs.first().map(|n| n.var.clone());
+        // Agents a run chooses among: with one of them ready, it can go.
+        let chosen: Vec<&str> = (self.file.agents_chosen.iter())
+            .filter(|a| {
+                let its = format!("agent {a}");
+                needs
+                    .iter()
+                    .any(|n| n.what == its || n.what.starts_with(&format!("{its} ")))
+            })
+            .map(String::as_str)
+            .collect();
+        let enough = match &chosen[..] {
+            [] | [_] => String::new(),
+            many => format!(
+                "\nOf the agents {} it chooses one: what one of them needs is enough.",
+                many.join(", ")
+            ),
+        };
         (!missing.is_empty()).then(|| {
             // Where the line goes: beside the program, which is not always
             // where the command is typed.
@@ -3610,7 +5433,7 @@ impl Program {
                 self.root.join(".env").to_string_lossy().to_string()
             };
             format!(
-                "this machine is missing {} variable(s):\n{}\nSet them in the environment, in a `.env` file beside the program, or in a file given with --env-file. For instance:\n  echo '{}=...' >> {env}\n(`leash doctor` lists what a program needs and where each comes from; keep `.env` out of version control.)",
+                "this machine is missing {} variable(s):\n{}{enough}\nSet them in the environment, in a `.env` file beside the program, or in a file given with --env-file. For instance:\n  echo '{}=...' >> {env}\n(`leash doctor` lists what a program needs and where each comes from; keep `.env` out of version control.)",
                 missing.len(),
                 missing.join("\n"),
                 first.unwrap_or_default()
@@ -3744,6 +5567,7 @@ pub fn signal_from_outside(
             known.join(", ")
         )
     })?;
+    let value = &expr::whole(value.clone(), &sig.ty, &program.file);
     expr::conform(value, &sig.ty, &program.file).map_err(|m| format!("signal `{signal}`: {m}"))?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -3762,24 +5586,28 @@ pub fn signal_from_outside(
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect()
     };
+    let id = format!("{}-{stamp:x}{unique}", plain(signal));
+    let mut said = inbox::Signal::told(signal, value, &id, stamp as u64, &Default::default());
+    said.by = by.to_string();
     Ok(program
         .file
         .listeners(signal)
         .into_iter()
         // What gathers is begun from the inbox, and what skips is not begun.
-        .filter(|(_, l)| l.gather.is_none())
+        .filter(|(_, l)| !l.gathers())
         .filter(|(_, l)| {
             !l.skip.as_ref().is_some_and(|(bound, cond, src)| {
-                events::skips(&program.file, bound, cond, src, value).unwrap_or(false)
+                events::skips(&program.file, bound, cond, src, &said).unwrap_or(false)
             })
         })
         .map(|(w, listen)| runtime::Spawn {
             id: format!("sig-{}-{stamp:x}{unique}-{}", plain(signal), plain(&w.name)),
             workflow: w.name.clone(),
             inputs: serde_json::json!({w.params[0].name.clone(): value}),
+            context: serde_json::json!({}),
             role: listen.role.clone(),
             origin: serde_json::json!({"signal": signal, "from": "outside", "by": by,
-                "signals": [{"id": format!("{}-{stamp:x}{unique}", plain(signal)), "at": stamp as u64, "by": by}]}),
+                "signals": [said.brief()]}),
         })
         .collect())
 }
@@ -3787,10 +5615,46 @@ pub fn signal_from_outside(
 /// Whether a run waits for a signal that is already in the inbox beside its
 /// journal: it should be played now, not when its time comes.
 pub fn signal_ready(journal: &str) -> bool {
+    !signals_to_hear(journal).is_empty()
+}
+
+/// The questions of a run that were answered, and whose step has said nothing
+/// since: nobody has read the answer yet, as far as the journal tells.
+pub fn answers_unread(journal: &str) -> Vec<String> {
     let Ok(j) = Journal::existing(journal) else {
-        return false;
+        return vec![];
     };
-    inbox::ready(&j.events, &inbox::FileInbox::beside(journal))
+    let mut left: Vec<(&str, &str)> = vec![];
+    let answered = |e: &Value| e["kind"] == "ask.answered";
+    let first = j.events.iter().position(answered).unwrap_or(j.events.len());
+    for e in &j.events[first..] {
+        let addr = e["addr"].as_str().unwrap_or("");
+        let kind = e["kind"].as_str().unwrap_or("");
+        if answered(e) {
+            left.push((addr, e["data"]["id"].as_str().unwrap_or("")));
+        } else if !people::KINDS.contains(&kind) {
+            left.retain(|(a, _)| *a != addr);
+        }
+    }
+    left.into_iter().map(|(_, id)| id.to_string()).collect()
+}
+
+/// Which signals those are: a run played for them that still waits has
+/// refused them, and is not played for them again.
+pub fn signals_to_hear(journal: &str) -> Vec<String> {
+    let Ok(j) = Journal::existing(journal) else {
+        return vec![];
+    };
+    let beside = inbox::FileInbox::beside(journal);
+    inbox::to_hear(&j.events, &beside, inbox::now_ms())
+}
+
+/// How the notes and figures that a run waits to see change stand, where that
+/// is news to it (`until::news`): it should be played now.
+pub fn changed_for(journal: &str, last: Option<&Value>) -> Option<Value> {
+    let j = Journal::existing(journal).ok()?;
+    let beside = std::path::Path::new(journal).with_file_name("board.json");
+    until::news(&j.events, &board::FileBoard(beside), last)
 }
 
 /// What a signal from outside did when it arrived.
@@ -3800,6 +5664,8 @@ pub struct Received {
     /// A signal with this id had already arrived: this is a retry. Nothing
     /// new was kept, and what it began or woke is as it was.
     pub duplicate: bool,
+    /// It came after the moment it says it ends: nobody hears it.
+    pub expired: bool,
     /// The runs of the workflows that listen, to begin. Their ids come from
     /// the signal's id, so a retry names the same runs.
     pub begun: Vec<runtime::Spawn>,
@@ -3811,9 +5677,37 @@ pub struct Received {
     /// Of those, the ones whose `urgent` holds for this signal: it is a batch
     /// of its own, begun at the next look, with no window to wait for.
     pub urgent: Vec<String>,
+    /// The workflows whose run for what the signal is of lives already (`one
+    /// per`), each with that run: it hears the signal, and none is begun.
+    pub lives: Vec<(String, String)>,
+    /// The workflows that cannot take this signal, each with why: what it is
+    /// `one per` is empty in it. The others are begun all the same.
+    pub refused: Vec<(String, String)>,
     /// The journals of runs that wait for this signal and have not taken it:
     /// each is to be played now.
     pub waiting: Vec<PathBuf>,
+}
+
+impl Received {
+    /// Whether no workflow and no run takes it.
+    pub fn nobody(&self) -> bool {
+        self.begun.is_empty()
+            && self.waiting.is_empty()
+            && self.gathered.is_empty()
+            && self.lives.is_empty()
+    }
+}
+
+/// The id of the run a signal from outside begins: made from the signal's, so
+/// that the same signal told twice names the same run.
+pub(crate) fn run_of_signal(signal: &str, id: &str, workflow: &str) -> String {
+    let plain = |t: &str| -> String {
+        t.chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect()
+    };
+    let hash = events::hash_of(&serde_json::json!(id));
+    format!("sig-{}-{hash}-{}", plain(signal), plain(workflow))
 }
 
 /// A signal from outside, kept for the runs that wait for it and told to the
@@ -3834,6 +5728,20 @@ pub fn receive_signal(
     receive_signal_at(program, runs, signal, value, by, id, inbox::now_ms())
 }
 
+/// The same, for a signal that says something of itself beside its value
+/// (what it is about, until when it is for anybody).
+pub fn receive_signal_with(
+    program: &Program,
+    runs: &Path,
+    signal: &str,
+    value: &Value,
+    by: &str,
+    id: Option<&str>,
+    about: inbox::About,
+) -> Result<Received, String> {
+    received(program, runs, signal, value, by, id, inbox::now_ms(), about)
+}
+
 /// The same, for a signal that happened at a moment given: what another
 /// member of a workspace hands over keeps the moment its sender said.
 pub fn receive_signal_at(
@@ -3845,59 +5753,141 @@ pub fn receive_signal_at(
     id: Option<&str>,
     at: u64,
 ) -> Result<Received, String> {
+    received(program, runs, signal, value, by, id, at, Default::default())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn received(
+    program: &Program,
+    runs: &Path,
+    signal: &str,
+    value: &Value,
+    by: &str,
+    id: Option<&str>,
+    at: u64,
+    about: inbox::About,
+) -> Result<Received, String> {
+    about.check()?;
     let id = match id {
-        Some(i) if i.is_empty() || i.len() > 200 || i.chars().any(char::is_control) => {
-            return Err("the id of a signal is 1 to 200 characters, none of them a control".into())
-        }
-        Some(i) => i.to_string(),
+        Some(i) => inbox::id_ok(i).map(|()| i.to_string())?,
         None => inbox::fresh_id(signal),
     };
     let mut sig = inbox::signal_for(&program.file, signal, value, &id, by, at)?;
+    sig.about = about;
+    let turns = others::turns_of(&program.file, signal, value, runs)?;
+    if !turns.is_empty() {
+        // Those that are of one thing are in the order in which they came here.
+        sig.at = inbox::now_ms();
+    }
     use inbox::Inbox;
     let kept = inbox::FileInbox(runs.join("signals")).put(&sig)?;
     // The same delivery again is the same event: its moment is the first's.
     if !kept {
-        if let Some(first) = inbox::FileInbox(runs.join("signals")).kept(&id) {
+        if let Some(first) = inbox::FileInbox(runs.join("signals")).kept(&sig.id) {
             sig.at = first.at;
             sig.by = first.by;
+            sig.about = first.about;
         }
     }
-    let plain = |t: &str| -> String {
-        t.chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-            .collect()
-    };
-    let hash = events::hash_of(&serde_json::json!(id));
+    // One that came too late is kept, so that it is known when it is sent
+    // again, and is for nobody.
+    if sig.gone(inbox::now_ms()) {
+        return Ok(Received {
+            signal: sig,
+            duplicate: !kept,
+            expired: true,
+            begun: vec![],
+            skipped: vec![],
+            gathered: vec![],
+            urgent: vec![],
+            lives: vec![],
+            refused: vec![],
+            waiting: vec![],
+        });
+    }
     let (mut begun, mut skipped, mut gathered, mut urgent) = (vec![], vec![], vec![], vec![]);
+    let (mut lives, mut refused) = (vec![], vec![]);
+    let mut refuse = |w: &ast::Workflow, why: String| {
+        eprintln!(
+            "leash: signal `{signal}`: `{}` does not begin: {why}",
+            w.name
+        );
+        refused.push((w.name.clone(), why));
+    };
     for (w, listen) in program.file.listeners(signal) {
         if let Some((bound, cond, src)) = &listen.skip {
-            if events::skips(&program.file, bound, cond, src, value)? {
-                skipped.push(w.name.clone());
-                continue;
+            match events::skips(&program.file, bound, cond, src, &sig) {
+                Ok(false) => {}
+                Ok(true) => {
+                    skipped.push(w.name.clone());
+                    continue;
+                }
+                Err(m) => {
+                    refuse(w, m);
+                    continue;
+                }
             }
+        }
+        if !listen.and.is_empty() {
+            // The last of several that are heard together: their run begins now.
+            match events::join(&program.file, runs, w, listen, inbox::now_ms()) {
+                // One that came before may have its run already.
+                Ok(due) if due.is_empty() && !kept => {}
+                Ok(due) if due.is_empty() => gathered.push(w.name.clone()),
+                Ok(due) => begun.extend(due),
+                Err(m) => refuse(w, m),
+            }
+            continue;
         }
         if listen.gather.is_some() {
             if let Some((bound, cond, src)) = &listen.urgent {
-                if events::urgent(&program.file, bound, cond, src, value)? {
-                    urgent.push(w.name.clone());
+                match events::urgent(&program.file, bound, cond, src, &sig) {
+                    Ok(true) => urgent.push(w.name.clone()),
+                    Ok(false) => {}
+                    // It waits with the others of its window.
+                    Err(m) => eprintln!("leash: signal `{signal}`: `{}`: {m}", w.name),
                 }
             }
             gathered.push(w.name.clone());
             continue;
         }
+        let run = run_of_signal(signal, &id, &w.name);
+        let inputs = serde_json::json!({w.params[0].name.clone(): value});
+        if let Some(m) = required::refuses(&program.file, w, &inputs, inbox::now_ms()) {
+            refuse(w, m);
+            continue;
+        }
+        // One that lives for it hears the signal itself, or leaves it to the
+        // run that comes after it.
+        match others::begins(&program.file, &w.name, &inputs, runs, &run, inbox::now_ms()) {
+            Ok(None) => {}
+            Ok(Some(living)) => {
+                lives.push((w.name.clone(), living));
+                continue;
+            }
+            Err(m) => {
+                refuse(w, m);
+                continue;
+            }
+        }
         begun.push(runtime::Spawn {
-            id: format!("sig-{}-{hash}-{}", plain(signal), plain(&w.name)),
+            id: run,
             workflow: w.name.clone(),
-            inputs: serde_json::json!({w.params[0].name.clone(): value}),
+            inputs,
+            context: serde_json::json!({}),
             role: listen.role.clone(),
             origin: serde_json::json!({"signal": signal, "from": "outside", "by": by,
-                "signals": [{"id": sig.id, "at": sig.at, "by": by}]}),
+                "signals": [sig.brief()]}),
         });
     }
+    drop(turns);
     Ok(Received {
         waiting: inbox::waiting_for(runs, &sig),
+        lives,
+        refused,
         signal: sig,
         duplicate: !kept,
+        expired: false,
         begun,
         skipped,
         gathered,

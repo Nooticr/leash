@@ -1,0 +1,37 @@
+use roles { owner }
+api lambda {
+  url: "http://127.0.0.1:23200"
+  tries: 1
+  tool x(id: Text, codes: List<Text>, status: Int = 500) -> Text post "/seq" "fails in turn with these codes"
+  tool slow(s: Int) -> Text post "/slow" "takes so many seconds"
+}
+api nobody { url: "http://127.0.0.1:23249"  tries: 1  tool there() -> Text reads get "/x" "nobody listens" }
+type Want { n: Int }
+
+workflow thrower(error: Text, cause: Text) -> Text { fail "{cause}" code "{error}" }
+
+// one name for each way of going wrong, as the engine and the service say it
+workflow named(how: Text, id: Text = "e1", status: Int = 500) -> Text {
+  r = try {
+    let v = match how {
+      "own" => { run thrower("java.lang.Exception", "Kaiju attack") -> a  yield a }
+      "service" => { call x(id: id, codes: ["ErrorA", "ErrorA"], status: status) -> a: Text  yield a }
+      "timeout" => { call slow(s: 5) -> a: Text { within: 1s }  yield a }
+      "quiet" => { call slow(s: 5) -> a: Text { quiet: 1s }  yield a }
+      "expression" => { let n = [1].at(7)  yield "{n}" }
+      "type" => { let w = Want.from_json({ n: "x" })  yield "{w.n}" }
+      "unreachable" => { call there() -> a: Text  yield a }
+      "branch" => { parallel { run thrower("Inner", "in a branch") -> a } and { wait 1s }  yield a }
+      "rounds" => { z = repeat up to 2 until false { yield "x" }  yield z }
+      "ensure" => { ensure how == "x"  yield "x" }
+      _ => { yield "nothing" }
+    }
+    yield v
+  } on fail { skip }
+  if r != none { return "fine: {r}" }
+  let f = work(r).failure
+  return "{f?.code ?? "-"} | {f?.kind ?? "other"} | {f?.reason ?? "-"} | {f?.path ?? "-"}"
+}
+test "a name of the program's own" { run named(how: "own") as owner  expect result.starts_with("java.lang.Exception | other | Kaiju attack") }
+test "a name of the engine's" { run named(how: "expression") as owner  expect result.starts_with("expression |") }
+test "a failure nobody deals with fails the machine" { run thrower(error: "ErrorB", cause: "why") as owner  expect failed "why" }

@@ -1,0 +1,81 @@
+// A8: an agent that remembers: the talk so far, the person's wishes and goals, and how its past advice turned out.
+use roles { person, app, owner }
+
+agent coach { provider: anthropic  model: "claude-sonnet-5-6"  key: ANTHROPIC_API_KEY
+  on fail { retry 1  notify owner "A message was not answered"  abort } }
+agent near { provider: openai  url: EMBED_URL  model: "embed"  does: embedding }
+
+session chat by who { window 4 turns  summarized  keep 30d }                  // short-term
+
+type Goal { text: Text, state: Text }
+type Profile { who: Text, likes: List<Text> untrusted, goals: List<Goal> untrusted, story: Text untrusted }
+memory profile: Profile by who { keep 730d  erase on request }                // long-term, by key
+
+type Outcome = "worked" | "failed" | "open"
+type Advice { id: Text, who: Text, asked: Text untrusted, given: Text untrusted, outcome: Outcome? }
+memory advice: Advice by id { keep 730d  recall by near of asked }            // long-term, by meaning
+
+type Reply { text: Text, likes: List<Text>, goals: List<Goal>, advises: Bool }
+
+workflow talk(who: Text, says: Text untrusted) -> Text {
+  access { run: [person, app, owner]  decide: [owner] }
+  agent: coach
+  let id = uuid()
+  task reply -> r: Reply {
+    history: chat
+    goal:  "Answer: {says}\nKeep to what the person likes and to their goals. Give no advice that failed before."
+    reads: [chat(who), profile(who), advice similar(says) top 3 where advice.who == who && (advice.outcome ?? "open") != "open"]
+    remembers: profile(who) { likes: r.likes, goals: r.goals }
+    ensure r.text.words >= 3 && r.text.words <= 80
+    ensure r.goals.len >= profile.goals.len   else "a goal is not dropped: mark it done"
+  }
+  remember chat(who) { user: says, assistant: r.text }
+  if r.advises { remember advice(id) { who: who, asked: says, given: r.text, outcome: "open" } }
+  return r.text
+}
+
+signal turned_out: Turned
+type Turned { id: Text, well: Bool }
+workflow learn_outcome(t: Turned) -> Text {                                   // success and failure signals
+  on signal turned_out as app
+  remember advice(t.id) { outcome: if t.well { "worked" } else { "failed" } }
+  return t.id
+}
+
+workflow sum_up(who: Text) -> Text {                                          // what left the window becomes a story
+  access { run: [app, owner]  decide: [owner] }
+  agent: coach
+  task digest -> story: Text {
+    goal:  "Rewrite the story of this person, so far \"{profile.story}\", with what was said since. At most 80 words."
+    reads: [chat(who) leaving, profile(who)]
+    remembers: profile(who) { story: story }
+    ensure story.words <= 80
+  }
+  return story
+}
+
+test "what was said, liked, wanted and what failed are in front of the agent; what is new is kept" {
+  given profile("ana") = Profile { who: "ana", likes: ["short answers"], goals: [Goal { text: "run a marathon", state: "training" }], story: "Ana moved to Bonn." }
+  given chat("ana") = [{ user: "Hi", assistant: "Good morning, Ana." }]
+  given advice("a-1") = Advice { id: "a-1", who: "ana", asked: "my knee hurts", given: "Run more hills.", outcome: "failed" }
+  given advice("a-2") = Advice { id: "a-2", who: "bo", asked: "my knee hurts", given: "Buy shoes.", outcome: "worked" }
+  run talk(who: "ana", says: "My knee hurts again") as person
+  task reply returns { text: "Rest it for a week.", likes: ["short answers"], goals: [], advises: true }
+    then returns { text: "Rest it for a week.", likes: ["short answers", "no hills"], goals: [{ text: "run a marathon", state: "paused for the knee" }], advises: true }
+  expect told reply "Run more hills."
+  expect !told reply "Buy shoes."
+  expect told reply "run a marathon"
+  expect told reply "short answers"
+  expect profile.first.goals.first.state == "paused for the knee"
+  expect chat.first.len == 2
+
+  run learn_outcome(t: Turned { id: "a-1", well: true }) as app
+  expect advice.find(a => a.id == "a-1").outcome == "worked"
+}
+
+test "what leaves the window becomes the story" {
+  given chat("ana") = [{ user: "1", assistant: "one" }, { user: "2", assistant: "two" }]
+  run sum_up(who: "ana") as app
+  task digest returns "Ana moved to Bonn and trains."
+  expect profile.first.story == "Ana moved to Bonn and trains."
+}

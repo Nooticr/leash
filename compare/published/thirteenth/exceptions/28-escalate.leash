@@ -1,0 +1,103 @@
+// 28 Escalation (review earnings -> the CFO after the deadline), in each state an item can be in.
+use roles { finance, cfo }
+
+type Report { id: Text, text: Text }
+
+agent junior { provider: http  url: "http://agent.invalid" }
+agent senior { provider: http  url: "http://agent.invalid" }
+
+queue audits: Report by id
+queue checks: Report by id owned by senior
+
+// Offered: a question nobody of `finance` answers in two hours goes to the CFO as well.
+workflow review(r: Report) -> Text {
+  access { run: [finance] decide: [finance, cfo] }
+  ask finance -> said: Text { label: "Earnings reviewed?"  show: r.id  else cfo after 2h  timeout 1d then abort }
+  return said
+}
+
+// Under way: what the junior cannot do goes to the senior, told what was refused.
+workflow sum_up(r: Report) -> Text {
+  agent: junior
+  task sum -> line: Text {
+    goal: "One line on {r.text}"
+    ensure line.words <= 5 else "at most five words"
+    on fail { retry 1  escalate to senior  notify cfo "nobody could sum up {r.id}"  abort }
+  }
+  return line
+}
+
+// Under way too long: the attempt is cut and the senior goes on.
+workflow slow(r: Report) -> Text {
+  agent: junior
+  task sum -> line: Text {
+    goal: "One line on {r.text}"
+    within: 5m
+    ensure line.words <= 5
+    on fail { escalate to senior  notify cfo "late"  abort }
+  }
+  return line
+}
+
+// Taken from a queue and not finished in time.
+workflow hand_on(r: Report) -> Text {
+  agent: junior
+  add audits r
+  hand audits r to checks within 1h done within 3h else notify cfo "{r.id} is late"
+  return "handed"
+}
+
+workflow check_one() -> Text {
+  agent: senior
+  let did = for c in checks.ready limit 1 {
+    wait 1d
+    close checks c done
+    yield c.id
+  }
+  return did.join(", ")
+}
+
+test "28 offered: after two hours the CFO may answer too" {
+  run review(r: Report { id: "q3", text: "x" }) as finance
+  later 3h
+  expect waiting
+  expect event ask.escalated
+  answer said with provide "seen by the CFO" as cfo
+  expect result == "seen by the CFO"
+}
+
+test "28 under way: refused twice, then the senior" {
+  run sum_up(r: Report { id: "q3", text: "x" }) as finance
+  task sum returns "one two three four five six" then returns "a b c d e f g" then returns "earnings rose"
+  expect result == "earnings rose"
+  expect event task.escalated
+}
+
+test "28 under way too long: the senior" {
+  run slow(r: Report { id: "q3", text: "x" }) as finance
+  task sum takes 10m returns "too late" then returns "earnings rose"
+  later 6m
+  expect result == "earnings rose"
+  expect event task.escalated
+}
+
+test "28 taken and late: escalated, as `hand` said `done within 3h`" {
+  run hand_on(r: Report { id: "q3", text: "x" }) as finance
+  run check_one() as finance
+  expect waiting
+  expect checks.first.state == "taken"
+  later 5h
+  // Turned round by the authors of Leash once it was mended; the reader's line was: `expect !checks.first.escalated`
+  expect checks.first.escalated
+  expect !checks.first.overdue
+  expect checks.first.state == "taken"
+}
+
+test "28 handed and not taken: escalated, urgent, and the cfo is told" {
+  run hand_on(r: Report { id: "q3", text: "x" }) as finance
+  later 2h
+  expect checks.first.escalated
+  expect checks.first.priority == "urgent"
+  // Turned round by the authors of Leash once it was mended; the reader's line was: `expect !event notify.sent`
+  expect notified cfo "q3 is late"
+}

@@ -1,0 +1,66 @@
+// 9 Task to Task: Calculate Fuel Consumption is given what Determine Shortest Route found.
+// 10, 11: a block hands its sub-workflow the customer claims it names, and is given back one record.
+// 27, 28: values in (role and salary), and a value out (the applicant's name), each a copy.
+// The tasks are declared alone and know nothing of each other; the workflow passes the data.
+use roles { owner }
+agent planner { provider: http  url: "http://agent.invalid" }
+type Route { via: List<Text>, km: Int }
+type Claim { id: Text, cents: Int }
+type Found { launch: Text, target: Text }
+
+task determine_shortest_route(from: Text, to: Text) -> route: Route {
+  goal: "The shortest route from {from} to {to}"
+  ensure route.km > 0 else "a length"
+}
+task calculate_fuel(km: Int, stops: Int) -> litres: Int {
+  goal: "The fuel for {km} km with {stops} stops"
+  ensure litres >= km / 20 else "not less than the road asks"
+}
+main(from: Text = "Lyon", to: Text = "Nice") -> Int {
+  agent: planner
+  run determine_shortest_route(from: from, to: to) -> route
+  run calculate_fuel(km: route.km, stops: route.via.len) -> litres
+  return litres
+}
+test "the second task is given what the first one found" {
+  run main() as owner
+  task determine_shortest_route returns Route { via: ["Aix"], km: 470 }
+  task calculate_fuel when km == 470 && stops == 1 returns 40
+  expect result == 40
+}
+
+workflow tax_return(claims: List<Claim>) -> Int { return claims.sum_by(c => c.cents) }
+workflow refund(name: Text = "Ana", iban: Text = "DE89") -> Text {
+  let claims = [Claim { id: "a", cents: 100 }, Claim { id: "b", cents: 250 }]
+  run tax_return(claims: claims) -> due          // `iban` and `name` are not handed over
+  return "{name} {due}"
+}
+test "only what is nominated goes in" { run refund() as owner  expect result == "Ana 350" }
+
+workflow determine_trajectory(from: Text) -> Found {
+  let working = "{from} by night"
+  return Found { launch: from, target: "Mars" }  // `working` stays
+}
+workflow launch() -> Text {
+  run determine_trajectory(from: "Kourou") -> f
+  return "{f.launch} to {f.target}"
+}
+test "only what is nominated comes out" { run launch() as owner  expect result == "Kourou to Mars" }
+
+task phone_interview(role: Text, salary: Int) -> notes: Text {
+  goal: "Interview for {role} at {salary}"
+  ensure notes.contains(role) else "about the role"
+}
+task call_applicant() -> applicant: Text { goal: "Whom did you speak to?"  ensure applicant.words >= 1 else "a name" }
+workflow hire(role: Text = "Baker", salary: Int = 30000) -> Text {
+  agent: planner
+  run phone_interview(role: role, salary: salary) -> notes
+  run call_applicant() -> applicant
+  return "{applicant}: {notes}"
+}
+test "in by value, out by value" {
+  run hire() as owner
+  task phone_interview when role == "Baker" && salary == 30000 returns "Good for Baker"
+  task call_applicant returns "Ida"
+  expect result == "Ida: Good for Baker"
+}

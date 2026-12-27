@@ -79,9 +79,14 @@ fn a_word_of_the_language_names_nothing() {
 #[test]
 fn a_tab_is_an_escape() {
     assert!(said("tab", "main {\n  say \"a\\tb\"\n}").contains("a\tb"));
+    assert!(said(
+        "return",
+        "main {\n  say \"a\\r\\nb\".lines.len\n  say \"{\"a\\rb\".len}\"\n}"
+    )
+    .contains('3'));
     refused(
         "main {\n  say \"a\\qb\"\n}",
-        "unknown escape in string (use \\n, \\t",
+        "unknown escape in string (use \\n, \\t, \\r",
     );
 }
 
@@ -148,7 +153,7 @@ fn first_last_and_int_may_be_none_and_sum_is_a_number() {
     // A sum is never none: `??` after it has nothing to stand in for.
     refused(
         "main {\n  let ns: List<Int> = [1]\n  say \"{ns.sum ?? 0}\"\n}",
-        "the left of `??` is an Int, which is never none",
+        "the left of `ns.sum ??` is an Int, which is never none",
     );
 }
 
@@ -346,4 +351,38 @@ fn the_first_of_a_list_of_agents_does_the_task_or_stops_the_run() {
     let (code, out) = leash("first-agent", "test", &[("main.leash", src)]);
     assert_eq!(code, Some(0), "{out}");
     assert!(out.contains("2 test(s), 0 failed"), "{out}");
+}
+
+/// `if move == Closing { ... }` asks which shape it is: the braces are the
+/// block's. Where a record is meant, the block comes after it.
+#[test]
+fn a_shape_may_stand_right_before_a_block() {
+    let src = r#"
+enum Move { Go(n: Int)  Closing  Lost }
+type Pair { a: Int, b: Int }
+fn told(m: Move) -> Text { if m == Closing { "closed" } else if m != Lost { "open" } else { "lost" } }
+main(n: Int = 1) -> Text {
+  let m: Move = if n == 1 { Closing } else { Go(n) }
+  let a = 1
+  let b = 2
+  let p = Pair { a, b }
+  let same = p == Pair { a, b }
+  if p == Pair { a, b } { say "the same" }
+  if p == Pair { a: 1, b: 2 } && m != Lost { say "again" }
+  if m == Closing { return "closed {same}" }
+  let all = repeat up to 3 until last == Closing {
+    let last: Move = if round == 2 { Closing } else { Lost }
+    if last == Closing { yield 1  break }
+    if last != Lost { }
+    yield 0
+  }
+  return "{told(Lost)} {told(m)} {all}"
+}
+test "closed" { run main(n: 1)  expect result == "closed true"  expect said "the same"  expect said "again" }
+test "open" { run main(n: 2)  expect result == "lost open 1" }
+"#;
+    let p = leash::Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for r in p.test() {
+        assert_eq!(r.failures, Vec::<String>::new(), "{}", r.name);
+    }
 }

@@ -1,0 +1,147 @@
+// A phone line. The telephone gateway (Connect, Chime, Twilio...) holds the audio: it streams it to a speech-to-text
+// engine and says each finished utterance and each key pressed as a signal; `speak` streams a sentence to text-to-speech.
+use roles { owner, line, human }
+
+type Lang = "en" | "de" | "fr"
+type Heard { call: Text, text: Text untrusted, language: Lang }
+type Key   { call: Text, key: Text }
+signal heard: Heard
+signal key: Key
+signal hung_up: Text
+signal talking: Text      // the caller begins to speak, or presses a key, while something is said
+
+api phone { url: "http://127.0.0.1:21140"
+  tool speak(call: Text, text: Text, language: Lang) -> Text post "/speak" "Says a text aloud to the caller, after what is being said."
+  tool hush(call: Text) -> Text post "/hush" "Stops what is being said at once."
+  tool transfer(call: Text, to: Text) -> Text once post "/transfer" "Puts the caller through."
+}
+api bank { url: "http://127.0.0.1:21140"
+  tool invoice(account: Text) -> Text reads get "/invoice/{account}" "What an account owes."
+}
+
+agent helper { provider: openai  url: "http://127.0.0.1:21141/v1"  model: "stand-in"  system: "You answer the phone. Short sentences that are easy to hear." }
+
+session talk by caller { window 20 turns  keep 30d }
+
+type Turn { said: Text, menu: Bool }
+
+// Keys until #, or none when the caller falls silent for ten seconds.
+workflow digits(cid: Text) -> Text? {
+  typed = repeat up to 20 until k == none || k.key == "#" {
+    wait for signal key where p.call == cid timeout 10s -> p
+    let k = p
+    let so_far = if k == none || k.key == "#" { previous(so_far) ?? "" } else { "{previous(so_far) ?? ""}{k.key}" }
+    yield so_far
+  }
+  return if typed == "" { none } else { typed }
+}
+
+workflow answer_call(cid: Text, caller: Text, language: Lang = "en") -> Text {
+  one per cid
+  access { run: [line, owner]  decide: [human, owner] }
+  on fail { retry 1  notify owner "call {cid}: {failure_reason}"  abort }
+  on cancel { notify owner "call {cid} was cut" }
+
+  end = race {
+    wait for signal hung_up where h == cid timeout 2h -> h
+    yield "hung up"
+  } or {
+    call speak(call: cid, text: "Press 1 for billing, 2 for a person, or say what you need.", language: language) -> hello: Text
+    repeat up to 100 until left {
+      // Whichever comes first: words or a key.
+      turn = race {
+        wait for signal heard where w.call == cid timeout 60s -> w
+        yield Turn { said: w?.text ?? "", menu: false }
+      } or {
+        wait for signal key where d.call == cid timeout 60s -> d
+        yield Turn { said: d?.key ?? "", menu: true }
+      }
+      let left = turn.said == ""
+      if turn.menu && turn.said == "1" {
+        call speak(call: cid, text: "Type your account number, then hash.", language: language) -> ask_it: Text
+        run digits(cid) -> account
+        call invoice(account: account ?? "0") -> owes: Text
+        call speak(call: cid, text: "Account {account}: {owes}", language: language) -> told: Text
+      } else if turn.menu && turn.said == "2" {
+        call transfer(call: cid, to: "desk") -> put: Text
+      } else if !left {
+        race {
+          task reply -> a: Text {
+            by:        helper
+            history:   talk
+            reads:     [talk(caller)]
+            goal:      "The caller {caller} says: {turn.said}. Answer in the language {language}."
+            remembers: talk(caller) { user: turn.said, assistant: a }
+            ensure a.words <= 80
+          }
+          spoken = for s in a.sentences as it comes {
+            call speak(call: cid, text: s.vouch("said back to the caller, and to nobody else"), language: language) -> ok: Text
+            yield s
+          }
+        } or {
+          // The caller talks over it: stop at once. The next round takes the words.
+          wait for signal talking where b == cid from now -> b
+          call hush(call: cid) -> quiet: Text
+        }
+      }
+    }
+    yield "nobody spoke for a minute"
+  }
+  return end
+}
+
+test "words, a menu by key, an account number, and the call ends" {
+  run answer_call(cid: "c1", caller: "+331") as line
+  tool speak returns "ok"
+  tool invoice returns "you owe 40 euros"
+  signal heard({ call: "c1", text: "Are you open on Sunday?", language: "en" })
+  task reply returns "Yes. From ten to four."
+  signal key({ call: "c1", key: "1" })
+  signal key({ call: "c1", key: "4" })
+  signal key({ call: "c1", key: "2" })
+  signal key({ call: "c1", key: "#" })
+  signal hung_up("c1")
+  expect called speak(text: "Yes.") then speak(text: "From ten to four.")
+  expect called invoice(account: "42")
+  expect called speak(text: "Account 42: you owe 40 euros")
+  expect result == "hung up"
+}
+
+test "the next call of the same person knows what was said in the last" {
+  run answer_call(cid: "c1", caller: "+331") as line
+  tool speak returns "ok"
+  signal heard({ call: "c1", text: "My name is Ana.", language: "en" })
+  task reply returns "Hello Ana."
+  signal hung_up("c1")
+  expect result == "hung up"
+  run answer_call(cid: "c2", caller: "+331") as line
+  signal heard({ call: "c2", text: "Who am I?", language: "en" })
+  task reply returns "You are Ana."
+  signal hung_up("c2")
+  expect told reply "My name is Ana."
+}
+
+test "the caller talks over it: it is hushed, and what they say is answered" {
+  run answer_call(cid: "c1", caller: "+331") as line
+  tool speak returns "ok"
+  tool hush returns "ok"
+  signal heard({ call: "c1", text: "Tell me all your hours", language: "en" })
+  task reply when turn.said.contains("hours") takes 20s returns "On Monday from nine. On Tuesday from ten."
+  signal talking("c1")
+  signal heard({ call: "c1", text: "Only Sunday", language: "en" })
+  task reply returns "Sunday from ten."
+  signal hung_up("c1")
+  expect called hush
+  expect called speak(text: "Sunday from ten.")
+  expect !called speak(text: "On Tuesday from ten.")
+}
+
+test "two for a person, and silence ends the call" {
+  run answer_call(cid: "c1", caller: "+331") as line
+  tool speak returns "ok"
+  tool transfer returns "ok"
+  signal key({ call: "c1", key: "2" })
+  later 61s
+  expect called transfer(to: "desk")
+  expect result == "nobody spoke for a minute"
+}

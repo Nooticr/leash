@@ -1,0 +1,70 @@
+// A13: a first look at what came in (words, a picture, a form), made ready, then the desk, tool or workflow that is for it.
+use roles { owner }
+use tools { calc }
+agent quick { provider: http  url: "http://127.0.0.1:21602/turn"  model: "small"  on fail { retry 1  notify owner "nothing answered"  abort } }
+agent eyes from quick { model: "sees"  takes: [image] }
+agent lawyer from quick { system: "You know the law."  can: ["legal"] }
+agent doctor from quick { system: "You know medicine."  can: ["medical"] }
+agent banker from quick { system: "You know money."  can: ["financial"] }
+api web { url: "http://127.0.0.1:21601"  tool search(q: Text) -> Text reads get "/search" "Searches the web." }
+
+type Form { iban: Text, cents: Int }
+enum Input { Words(text: Text)  Picture(image: Image)  Filled(form: Form) }
+/// What the request is about
+enum Route {
+  /// a question for an expert
+  Expert(who: Agent, question: Text)
+  /// something to look up
+  Search(query: Text)
+  /// something to work out
+  Sum(expression: Text)
+  /// none of these, or not sure
+  Unclear
+}
+
+workflow panel(question: Text) -> Text {            // a route may be a pattern of its own: here two agents and a judge
+  views = for a in [lawyer, banker] parallel 2 { task view -> v: Text { by: a  goal: "{question}"  ensure v.words <= 40 }  yield v }
+  return views.join(" / ")
+}
+
+main(what: Input) -> Text {
+  agent: quick
+  // each kind of input is made ready in its own way; what is typed already needs no model at all
+  text = match what {
+    Words(t)   => { yield t.trim }
+    Picture(i) => { task see -> seen: Text { by: eyes  reads: [i]  goal: "Say what is asked in this picture"  ensure seen.words <= 60 }  yield seen }
+    Filled(f)  => { return "to be paid: {f.cents.to_money} EUR to {f.iban}" }
+  }
+  task sort -> route: Route { goal: "Which way does this go? {text}"  ensure match route { Expert(w, q) => w != quick && w != eyes  _ => true } else "an expert: lawyer, doctor or banker" }
+  match route {
+    Expert(w, q) if w == lawyer && q.contains("tax") => { run panel(q) -> p  return p }
+    Expert(w, q) => { task advise -> a: Text { by: w  goal: "{q}"  ensure a.words <= 80 }  return "{w}: {a}" }
+    Search(q)    => { call search(q: q) -> r: Text  return r }
+    Sum(e)       => { call calc(expression: e) -> n: Text  return n }
+    Unclear      => { ask owner -> h: Text { label: "Where does this go?"  show: text }  return h }
+  }
+}
+test "words to an expert" {
+  run main(what: Words("My knee hurts")) as owner
+  task sort returns Expert(doctor, "Why does a knee hurt?")
+  task advise returns "Rest it."
+  expect asked doctor in advise
+  expect !asked lawyer
+  expect result == "doctor: Rest it."
+}
+test "a picture is read first, then goes to a tool" {
+  run main(what: Picture("sum.png")) as owner
+  task see returns "What is 12 times 9?"
+  task sort returns Sum("12*9")
+  expect asked eyes in see
+  expect result == "108"
+}
+test "a form needs no model" { run main(what: Filled({ iban: "FR76", cents: 500 })) as owner  expect !asked quick  expect result.contains("5.00") }
+test "a route that is a panel" {
+  run main(what: Words("tax on a gift")) as owner
+  task sort returns Expert(eyes, "x") then returns Expert(lawyer, "tax on a gift")
+  task view returns "Yes."
+  expect asked banker in view
+  expect result == "Yes. / Yes."
+}
+test "not sure: a person" { run main(what: Words("hm")) as owner  task sort returns Unclear  answer h with provide "To sales" as owner  expect result == "To sales" }

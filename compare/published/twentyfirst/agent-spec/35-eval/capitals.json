@@ -1,0 +1,4 @@
+[ {"id": "ch-largest", "query": "Where is the largest city of CH?", "reference": "Zürich", "response": "Zurich"},
+  {"id": "ch-capital", "query": "Where is the capital of Switzerland?", "reference": "Bern", "response": "Bern"},
+  {"id": "un-hq", "query": "Where is the UN European HQ?", "reference": "Geneva", "response": "Genève"},
+  {"id": "peking", "query": "Capital of China?", "reference": "Beijing", "response": "Peking"} ]

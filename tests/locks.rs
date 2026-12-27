@@ -2,6 +2,8 @@
 //! at a time. Played on a real board file, with real journals, by several
 //! runs at once, as the command line and the server do.
 
+mod support_port;
+
 use leash::board::{Board, FileBoard};
 use leash::host::{open_spec, Call, Host, Stopper, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program};
@@ -233,12 +235,15 @@ struct Office {
 
 impl Office {
     fn new(name: &str) -> Office {
+        Office::of(name, PROGRAM)
+    }
+    fn of(name: &str, src: &str) -> Office {
         let dir = std::env::temp_dir().join(format!("leash-locks-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Office {
             dir,
-            program: Program::parse(PROGRAM).unwrap_or_else(|e| panic!("{}", e.join("\n"))),
+            program: Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n"))),
             asked: Default::default(),
         }
     }
@@ -293,6 +298,12 @@ impl Office {
             .map(|e| e["kind"].as_str().unwrap()[5..].to_string())
             .collect()
     }
+    fn notes(&self, of: &str) -> Value {
+        let op = leash::keep::Op::Notes {
+            workflow: of.into(),
+        };
+        leash::board::kept(&FileBoard(self.dir.join("board.json")), "", &op, 0).unwrap()
+    }
     fn held(&self) -> Value {
         leash::keep_admin::locks(&FileBoard(self.dir.join("board.json"))).unwrap()
     }
@@ -341,6 +352,26 @@ fn one_run_at_a_time_for_each_key() {
     assert_eq!(b.entered.load(Ordering::SeqCst), 9);
     assert_eq!(o.held(), json!([]));
     o.whole("pay3");
+}
+
+/// The next in line begins when the one before it ends, however long it has
+/// waited: it is woken, and does not only look again from time to time.
+#[test]
+fn the_next_in_line_begins_at_once() {
+    let o = Office::new("handover");
+    let b = bank(1600);
+    std::thread::scope(|s| {
+        s.spawn(|| done(o.go(&b, "first", "pay", json!({"id": "A"}))));
+        std::thread::sleep(Duration::from_millis(100));
+        s.spawn(|| done(o.go(&b, "second", "pay", json!({"id": "A"}))));
+    });
+    let at = |run: &str, kind: &str| {
+        let e = o.events(run, "lock.");
+        let e = e.iter().find(|e| e["kind"] == kind).unwrap();
+        e["ts"].as_i64().unwrap()
+    };
+    let gap = at("second", "lock.taken") - at("first", "lock.released");
+    assert!(gap < 300, "{gap} ms");
 }
 
 /// `both` holds A and B; a run for A, and one for B, wait for it. It is told
@@ -877,10 +908,10 @@ fn what_would_wait_for_ever_or_hold_nothing_is_refused() {
             "`hold account(a), account(b) { ... }`",
         ),
         (
-            "hold account(id) { run inner() -> k }",
-            "it would wait for itself",
+            "hold account(id) shared { run inner() -> k }",
+            "it is held `shared` here, by others at the same time too",
         ),
-        ("hold prices { return \"a\" }", "`return` inside a `hold`"),
+        ("hold prices { return \"a\" }", "would never be played"),
         (
             "hold prices { yield 1 }",
             "give it a name (`name = hold ...`)",
@@ -912,7 +943,7 @@ fn what_would_wait_for_ever_or_hold_nothing_is_refused() {
         ),
         (
             "hold prices within soon { say \"x\" }",
-            "`within` says how long",
+            "`soon` is read before anything produces it",
         ),
         (
             "hold prices say \"x\"",
@@ -927,7 +958,7 @@ fn what_would_wait_for_ever_or_hold_nothing_is_refused() {
         ("lock a at most 0", "nobody could ever hold `a`"),
         (
             "type S { n: Text }\nlock a(s: S)",
-            "a Text, an Int or one of a few texts, not S",
+            "a Text, an Int, an Agent or one of a few texts, not S",
         ),
         ("lock a(x: Text, x: Text)", "two values named `x`"),
     ] {
@@ -1009,7 +1040,7 @@ workflow w() -> List<Text> {
   }
   return ids
 }
-test "t" { run w()  expect result.unique.length == 2  expect result[0] == "nothing" }
+test "t" { run w()  expect result.unique.len == 2  expect result[0] == "nothing" }
 "#;
     let said = || {
         let p = Program::parse(&src.replace("result[0]", "result.first")).unwrap();
@@ -1112,11 +1143,7 @@ workflow asks(id: Text = "A") -> Text {
 
     /// The project served, once it answers, and its address.
     fn serve(dir: &PathBuf, args: &[&str]) -> (Killed, String) {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = support_port::free_port();
         let server = Killed(
             leash(dir)
                 .args(["serve", ".", "--runs", "runs", "--port", &port.to_string()])
@@ -1277,4 +1304,445 @@ workflow asks(id: Text = "A") -> Text {
         assert!(ended.success());
         assert!(locks().contains("no lock is held"), "{}", locks());
     }
+}
+
+/// A branch that sees its lock held by another of its run, which lets go of
+/// it at that very moment, takes it: it does not find that nobody is left to
+/// let go of it, and leave the whole run waiting. Many branches, many times,
+/// and more at once than the machine has places.
+#[test]
+fn a_branch_that_lets_go_as_another_looks_keeps_nobody_waiting() {
+    let hold = |n: usize| format!("    hold desk {{ say \"{n}\" }}\n");
+    let src = format!(
+        "use roles {{ clerk }}\nlock desk\nworkflow main() -> Text {{\n  parallel {{\n{}  }}\n  return \"all\"\n}}\ntest \"all\" {{\n  run main() as clerk\n  expect done\n}}\n",
+        (0..8).map(hold).collect::<String>()
+    );
+    let program = Program::parse(&src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let program = std::sync::Arc::new(program);
+    let hands: Vec<_> = (0..8)
+        .map(|_| {
+            let program = program.clone();
+            std::thread::spawn(move || {
+                (0..150)
+                    .flat_map(|_| program.test())
+                    .flat_map(|r| r.failures)
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    let failed: Vec<String> = hands.into_iter().flat_map(|h| h.join().unwrap()).collect();
+    assert!(failed.is_empty(), "{} of 1200: {}", failed.len(), failed[0]);
+}
+
+// ------------------------------------------------- notes, under a lock
+
+const KEEPERS: &str = r#"
+use roles { owner }
+
+lock  one(user: Text)
+notes bank {
+  n: Int = 0
+  users: List<Text> = []
+  cents: Map<Text, Int> = {}
+}
+
+api bank_desk {
+  url: "http://bank.invalid"
+  tool enter(place: Text) -> Text  once post "/enter"  "Goes in, works, and comes out."
+}
+
+// Read, then written from what was read: what a lock is for.
+workflow take(user: Text, cents: Int) -> Text {
+  how = hold one(user) {
+    said = if bank.users.contains(user) { yield "known" } else {
+      note bank.users += user
+      yield "new"
+    }
+    call enter(place: user) -> been: Text
+    note bank.cents = bank.cents.with(user, (bank.cents.get(user) ?? 0) + cents)
+    yield said
+  }
+  return how
+}
+
+workflow later(user: Text) -> Text {
+  let first = bank.cents.get(user) ?? 0
+  ask owner -> ok: Approval { label: "On?" }
+  hold one(user) { let then = bank.cents.get(user) ?? 0 }
+  return "{first}, then {then}"
+}
+
+workflow beside() -> List<Text> {
+  parallel { note bank.n = 5 } and { say "beside" }
+  let one = bank.n
+  note bank.n = bank.n + 1
+  let two = bank.n
+  let xs = for x in ["a", "b"] parallel 2 { note bank.users += x  yield x }
+  let three = bank.users.len
+  race { note bank.n = 9 } or { wait 1h }
+  let won = bank.n
+  let failed = for x in ["w"] parallel 2 isolated as lost {
+    hold one(x) {
+      note bank.cents = bank.cents.with(x, 1)
+      ensure x == "no"
+      yield x
+    }
+  }
+  return ["{one}", "{two}", "{three}", "{won}", "{bank.cents.get("w") ?? 0}"]
+}
+"#;
+
+/// A run reads its notes as it begins; under a lock it reads them again:
+/// whoever held it before may have written them. (All eight begin while the
+/// first of them is still inside.)
+#[test]
+fn under_a_lock_the_notes_are_those_of_that_moment() {
+    let o = Office::of("notes", KEEPERS);
+    let b = bank(60);
+    let runs: Vec<(&str, Value)> = (1..=8)
+        .map(|n| ("take", json!({"user": "ana", "cents": n})))
+        .collect();
+    let outs: Vec<Value> = o.at_once(&b, &runs).into_iter().map(done).collect();
+    assert_eq!(outs.iter().filter(|o| *o == "new").count(), 1, "{outs:?}");
+    let held = o.notes("bank");
+    assert_eq!(held["users"]["value"], json!(["ana"]));
+    assert_eq!(held["cents"]["value"], json!({"ana": 36}));
+    for n in 0..8 {
+        o.whole(&format!("take{n}"));
+    }
+}
+
+/// What it read is on the line of the lock: played again, it reads that,
+/// whatever others wrote since, and goes on from there.
+#[test]
+fn what_was_read_under_a_lock_is_on_record() {
+    let o = Office::of("notes-again", KEEPERS);
+    let b = bank(0);
+    let take = |run: &str, cents: i64| {
+        done(o.go(&b, run, "take", json!({"user": "ana", "cents": cents})));
+    };
+    take("before", 1);
+    // Begun, and waiting for a person before it takes the lock.
+    let given = json!({"user": "ana"});
+    assert!(matches!(
+        o.go(&b, "late", "later", given.clone()),
+        Outcome::Waiting
+    ));
+    take("meanwhile", 5);
+    let asked = o.events("late", "ask.waiting")[0]["data"]["id"].clone();
+    leash::answer(
+        &o.journal("late"),
+        asked.as_str().unwrap(),
+        "approve",
+        None,
+        "owner",
+    )
+    .unwrap();
+    assert_eq!(done(o.go(&b, "late", "later", given.clone())), "1, then 6");
+    let read = &o.events("late", "lock.taken")[0]["data"]["notes"];
+    assert_eq!(read["bank.cents"]["value"], json!({"ana": 6}));
+    assert!(read["bank.users"].is_null(), "{read}");
+    take("after", 50);
+    let whole = std::fs::read_to_string(o.journal("late")).unwrap();
+    let cut = |after: &str| {
+        let upto = whole.find(&format!("\"{after}\"")).unwrap();
+        let upto = upto + whole[upto..].find('\n').unwrap() + 1;
+        std::fs::write(o.journal("late"), &whole[..upto]).unwrap();
+        done(o.go(&b, "late", "later", given.clone()))
+    };
+    // Cut short after the block: what it read there, not what is there now.
+    assert_eq!(cut("lock.released"), "1, then 6");
+    // Cut short in it, and the lock let go of since: it is had again, and
+    // the notes are read again under it.
+    assert_eq!(cut("lock.taken"), "1, then 56");
+}
+
+/// What a branch wrote is what the steps after the branches read, and write
+/// from: none of it is lost.
+#[test]
+fn what_branches_wrote_is_read_after_them() {
+    let o = Office::of("notes-branches", KEEPERS);
+    let b = bank(0);
+    for _ in 0..2 {
+        // The second time from the journal.
+        let out = o.go(&b, "beside", "beside", json!({}));
+        assert_eq!(done(out), json!(["5", "6", "2", "9", "1"]));
+    }
+    let held = o.notes("bank");
+    assert_eq!(held["n"]["value"], 9);
+    assert_eq!(held["cents"]["value"], json!({"w": 1}));
+    o.whole("beside");
+    // And in a test, where branches are played one after the other, none
+    // sees what the one before it wrote.
+    let both = r#"
+workflow blind() -> List<Int> {
+  seen = for x in [1, 2, 3] parallel 3 { yield bank.n  note bank.n += 1 }
+  return seen + [bank.n]
+}
+test "alike" { run blind() as owner  expect result == [0, 0, 0, 3] }
+test "beside" { run beside() as owner  expect result.at(5) == "1" }
+"#;
+    // The same whoever plays an item: one worker may play several.
+    for _ in 0..12 {
+        tested(&format!("{KEEPERS}{both}"));
+    }
+}
+
+const TEAM: &str = r#"
+use roles { owner, clerk }
+
+api bank {
+  url: "http://bank.invalid"
+  tool enter(place: Text) -> Text  reads get "/enter/{place}"  "Goes in, works, and comes out."
+}
+
+lock desk(who: Text) at most 2
+lock till(who: Text)
+
+workflow serve(team: List<Text>) -> Text {
+  hold desk(one of team) -> who {
+    call enter(place: who) -> said: Text
+  }
+  return "{who}: {said}"
+}
+
+workflow next(team: List<Text>) -> Text {
+  let who = in_turn(team)
+  return who
+}
+
+workflow both(team: List<Text>) -> Text {
+  let first = in_turn(team)
+  let lucky = random(team)
+  said = hold till(one of team) -> who {
+    call enter(place: who) -> said: Text
+    ensure team.contains(lucky)
+    yield "{first} {who}: {said}"
+  } else {
+    yield "{first} nobody"
+  }
+  return said
+}
+
+workflow at_the_till(id: Text) -> Text {
+  hold till(id) {
+    call enter(place: id) -> said: Text
+  }
+  return said
+}
+
+workflow asks(team: List<Text>) -> Text {
+  hold till(one of team) -> who {
+    ask clerk(who) -> fine: Approval { label: "Fine?" }
+  }
+  return who
+}
+"#;
+
+/// Twelve runs at once for three people who do two things each: everybody is
+/// as busy as they may be, nobody more, and all of it is done.
+#[test]
+fn one_of_several_fills_everybody_and_no_more() {
+    let o = Office::of("team", TEAM);
+    let b = Bank {
+        stays_ms: 20,
+        together: 2,
+        ..Default::default()
+    };
+    let team = json!({"team": ["ana", "ben", "cy"]});
+    let all: Vec<_> = (0..12).map(|_| ("serve", team.clone())).collect();
+    for out in o.at_once(&b, &all) {
+        done(out);
+    }
+    for who in ["ana", "ben", "cy"] {
+        assert_eq!(b.most(who), 2, "{who}");
+        assert_eq!(b.now(who), 0, "{who}");
+    }
+    assert_eq!(b.entered.load(Ordering::SeqCst), 12);
+    assert_eq!(o.held(), json!([]));
+    for i in 0..12 {
+        let run = format!("serve{i}");
+        o.whole(&run);
+        let took = &o.events(&run, "lock.taken")[0]["data"];
+        assert_eq!(
+            took["locks"],
+            json!([format!("desk({})", took["one"])]),
+            "{took}"
+        );
+    }
+}
+
+/// Runs that come together are given out in turn too: each as often as the
+/// others, and one new on the list is the next.
+#[test]
+fn each_in_turn_whoever_asks() {
+    let o = Office::of("turns", TEAM);
+    let b = bank(0);
+    let team = json!({"team": ["ana", "ben", "cy"]});
+    let all: Vec<_> = (0..12).map(|_| ("next", team.clone())).collect();
+    let mut said: Vec<String> = o
+        .at_once(&b, &all)
+        .into_iter()
+        .map(|out| done(out).as_str().unwrap().to_string())
+        .collect();
+    said.sort();
+    assert_eq!(
+        said,
+        ["ana", "ana", "ana", "ana", "ben", "ben", "ben", "ben", "cy", "cy", "cy", "cy"]
+    );
+    let four = json!({"team": ["ana", "ben", "dan", "cy"]});
+    assert_eq!(done(o.go(&b, "new", "next", four)), "dan");
+    // Read back, it is the same one, and nobody loses their turn by it.
+    let one = json!({"team": ["ana", "ben"]});
+    let first = done(o.go(&b, "x", "next", one.clone()));
+    assert_eq!(done(o.go(&b, "x", "next", one.clone())), first);
+    assert_ne!(done(o.go(&b, "y", "next", one)), first);
+}
+
+/// Everybody is busy: whoever is free first is given to the one who waits,
+/// and it is woken by whichever of them that is.
+#[test]
+fn the_first_of_them_to_be_free_is_the_one() {
+    let o = Office::of("first-free", TEAM);
+    let (long, short) = (bank(2500), bank(1200));
+    std::thread::scope(|s| {
+        s.spawn(|| done(o.go(&long, "ana", "at_the_till", json!({"id": "ana"}))));
+        s.spawn(|| done(o.go(&short, "ben", "at_the_till", json!({"id": "ben"}))));
+        std::thread::sleep(Duration::from_millis(150));
+        let team = json!({"team": ["ana", "ben"]});
+        let got = s.spawn(|| done(o.go(&bank(0), "c", "both", team)));
+        assert_eq!(got.join().unwrap(), "ana ben: in ben");
+    });
+    let at = |run: &str, kind: &str| {
+        let e = o.events(run, "lock.");
+        let e = e.iter().find(|e| e["kind"] == kind).unwrap();
+        e["ts"].as_i64().unwrap()
+    };
+    let gap = at("c", "lock.taken") - at("ben", "lock.released");
+    assert!(gap < 300, "{gap} ms");
+    let waited = &o.events("c", "lock.waiting")[0];
+    assert_eq!(waited["data"]["any"], true, "{waited}");
+    assert_eq!(
+        waited["data"]["locks"],
+        json!(["till(\"ana\")", "till(\"ben\")"])
+    );
+}
+
+/// What a run was given stays its own while it waits for them, and when it is
+/// taken up again; freed by a person meanwhile, it waits for the same one.
+#[test]
+fn who_was_chosen_is_not_chosen_again() {
+    let o = Office::of("same", TEAM);
+    let b = bank(0);
+    let team = json!({"team": ["ana", "ben"]});
+    assert!(matches!(
+        o.go(&b, "a", "asks", team.clone()),
+        Outcome::Waiting
+    ));
+    assert!(matches!(
+        o.go(&b, "a", "asks", team.clone()),
+        Outcome::Waiting
+    ));
+    assert_eq!(o.kinds("a"), ["taken"]);
+    let board = FileBoard(o.dir.join("board.json"));
+    let freed =
+        leash::keep_admin::lock_free(&o.program.file, &board, "till", &["ana".into()]).unwrap();
+    assert_eq!(freed["released"], 1);
+    // Ben is free, and Ana is now with another: it is Ana that was asked.
+    std::thread::scope(|s| {
+        s.spawn(|| done(o.go(&bank(700), "other", "at_the_till", json!({"id": "ana"}))));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(matches!(
+            o.go(&b, "a", "asks", team.clone()),
+            Outcome::Waiting
+        ));
+    });
+    assert_eq!(o.kinds("a"), ["taken", "released", "waiting", "taken"]);
+    let who = &o.events("a", "ask.waiting")[0]["data"];
+    assert_eq!(who["context"]["people"]["only"], json!(["ana"]), "{who}");
+    leash::answer_as(
+        &o.journal("a"),
+        "1.2",
+        "approve",
+        None,
+        "clerk",
+        Some("ana"),
+    )
+    .unwrap();
+    assert_eq!(done(o.go(&b, "a", "asks", team)), "ana");
+}
+
+/// The board as it stood after each thing asked of it, and how far the
+/// journal had got.
+struct Shots(FileBoard, PathBuf, Arc<Mutex<Vec<(usize, String)>>>);
+
+impl Board for Shots {
+    fn read(&self) -> Result<Map<String, Value>, String> {
+        self.0.read()
+    }
+    fn post(&self, k: &str, n: &str, add: bool, v: &Value, from: &Value) -> Result<Value, String> {
+        self.0.post(k, n, add, v, from)
+    }
+    fn keep(
+        &self,
+        f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
+    ) -> Result<Value, String> {
+        let out = self.0.keep(f);
+        let lines = std::fs::read_to_string(&self.1).map_or(0, |t| t.lines().count());
+        let now = std::fs::read_to_string(&self.0 .0).unwrap_or_default();
+        self.2.lock().unwrap().push((lines, now));
+        out
+    }
+}
+
+/// The process dies after any line it wrote, with the board as it stood then:
+/// taken up again, the run has whom it had, and gives nobody's turn away.
+#[test]
+fn cut_short_anywhere_it_goes_on_with_whom_it_had() {
+    let o = Office::of("cut", TEAM);
+    let b = bank(0);
+    let team = json!({"team": ["ana", "ben", "cy"]});
+    // Not the first to come: it is Ben's turn.
+    assert_eq!(done(o.go(&b, "z", "both", team.clone())), "ana ana: in ana");
+    let shots: Arc<Mutex<Vec<(usize, String)>>> = Default::default();
+    let path = o.dir.join("board.json");
+    let start = std::fs::read_to_string(&path).unwrap();
+    let journal = o.journal("a");
+    let e = Engine::new(&o.program, b.clone()).journal(&journal);
+    let e = e.board(Shots(
+        FileBoard(path.clone()),
+        journal.clone().into(),
+        shots.clone(),
+    ));
+    assert_eq!(done(o.played(e, "both", team.clone())), "ben ben: in ben");
+    let text = std::fs::read_to_string(&journal).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let mut shots = shots.lock().unwrap().clone();
+    shots.insert(0, (1, start));
+    let mut cuts = 0;
+    for (i, (from, board)) in shots.iter().enumerate() {
+        let to = shots.get(i + 1).map_or(lines.len(), |s| s.0);
+        for cut in (*from).max(1)..=to {
+            std::fs::write(&journal, lines[..cut].join("\n") + "\n").unwrap();
+            std::fs::write(&path, board).unwrap();
+            assert_eq!(
+                done(o.go(&b, "a", "both", team.clone())),
+                "ben ben: in ben",
+                "cut after line {cut}, board {i}"
+            );
+            o.whole("a");
+            assert_eq!(o.held(), json!([]), "line {cut}, board {i}");
+            assert_eq!(o.events("a", "turn.given").len(), 1);
+            assert_eq!(o.events("a", "random.drawn").len(), 1);
+            // The next is Cy's turn, whatever was asked twice.
+            let n = format!("n{cuts}");
+            assert_eq!(
+                done(o.go(&b, &n, "both", team.clone())),
+                "cy cy: in cy",
+                "after line {cut}, board {i}"
+            );
+            cuts += 1;
+        }
+    }
+    assert!(cuts > lines.len(), "{cuts} of {}", lines.len());
 }

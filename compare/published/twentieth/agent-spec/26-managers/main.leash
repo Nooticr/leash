@@ -1,0 +1,90 @@
+// P26: the page's own example: a customer service manager, a refund specialist, a satisfaction surveyor.
+use roles { owner, customer }
+
+type Eligible { eligible: Bool, max_refundable: Money?, reason: Text }
+
+tools desk {
+  url: "http://127.0.0.1:23305/mcp"
+  tool check_refund_eligibility(order_id: Text, customer_id: Text) -> Eligible reads "Checks if an order may be refunded by the company's policy."
+  tool process_refund(order_id: Text, amount: Money, reason: Text) -> Text once by order_id "Pays a refund, and gives its number."
+  tool record_survey_response(customer_id: Text, satisfaction_score: Int?, comments: Text?) -> Text acts "Records an answer to the survey."
+}
+
+agent base { provider: http  url: "http://127.0.0.1:23300/turn"  key: MADE_UP_KEY  on fail { retry 1  notify owner "A customer waits"  abort } }
+
+agent manager(customer_id: Text, company_policy_info: Text) from base {
+  system: """
+    You are a Customer Service Manager. Greet, find out what is wanted, assign the work, sum up what came of it.
+    Customer ID: {customer_id}
+    Company policies: {company_policy_info}
+    """
+}
+agent refund_specialist from base {
+  system: "You are a Refund Specialist. Check, then refund."
+  tools:  [check_refund_eligibility, process_refund]
+}
+agent surveyor from base { system: "You are a Satisfaction Surveyor."  tools: [record_survey_response] }
+agent warehouse { provider: remote  url: "http://127.0.0.1:23303"  key: MADE_UP_KEY }    // a worker that is somewhere else
+
+/// Processes a customer's refund request: verifies that it is eligible, and pays it.
+workflow refund_worker(assignment: Text, customer_id: Text) -> Text {
+  return task "{assignment}\nCustomer: {customer_id}" { by: refund_specialist  ensure answer.words <= 60 }
+}
+/// Runs a brief survey from what the customer has already said.
+workflow survey_worker(assignment: Text) -> Text {
+  return task "{assignment}" { by: surveyor  ensure answer.words <= 60  on fail { retry 1  notify owner "no survey"  abort } }
+}
+/// Asks the warehouse where a parcel is.
+workflow warehouse_worker(assignment: Text) -> Text {
+  return task "{assignment}" { by: warehouse  ensure answer.words <= 60  on fail { notify owner "no warehouse"  abort } }
+}
+/// Says something to the customer and waits for the answer.
+workflow ask_customer(question: Text) -> Text {
+  ask customer -> said: Text { label: "The shop asks"  show: question }
+  return said
+}
+
+policy { approve tool_call desk.process_refund by owner timeout 1h  limit turns 40 }
+
+workflow care(customer_id: Text, message: Text) -> Text {
+  task serve -> answer: Text {
+    by:    manager(customer_id, company_policy_info: "Refunds within 30 days.")
+    goal:  "{message}"
+    tools: [ask_customer, refund_worker(customer_id: customer_id), survey_worker, warehouse_worker]
+    ensure answer.words <= 80
+  }
+  return answer
+}
+
+test "the manager asks, assigns, and sums up" {
+  run care(customer_id: "c-1", message: "I want my money back.") as customer
+  task serve
+    calls ask_customer(question: "Which order?")
+    then calls refund_worker(assignment: "Refund order A-17: it is broken.")
+    then calls survey_worker(assignment: "They were happy with it.")
+    then returns "Your 40 euros are on their way."
+  answer said with provide "A-17, it is broken" as customer
+  task answer when assignment.contains("A-17")
+    calls check_refund_eligibility(order_id: "A-17", customer_id: "c-1")
+    then calls process_refund(order_id: "A-17", amount: 40.00 EUR, reason: "broken")
+    then returns "Refund R-1, 40 EUR."
+  tool check_refund_eligibility returns Eligible { eligible: true, max_refundable: 40.00 EUR, reason: "in time" }
+  tool process_refund returns "R-1"
+  answer answer with approve as owner
+  task answer when assignment.contains("happy") calls record_survey_response(customer_id: "c-1", satisfaction_score: 5) then returns "Recorded."
+  tool record_survey_response returns "ok"
+  expect result == "Your 40 euros are on their way."
+  expect event workflow.done in refund_worker
+  expect begun survey_worker
+  expect called process_refund(order_id: "A-17") 1 times
+}
+
+test "a worker that fails is news for the manager, not the end" {
+  run care(customer_id: "c-1", message: "Where is my parcel?") as customer
+  task serve
+    calls warehouse_worker(assignment: "Where is parcel 7?")
+    then returns "The warehouse does not answer now. We shall write to you."
+  task answer fails "503 busy"
+  expect done
+  expect result.contains("does not answer")
+}

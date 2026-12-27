@@ -1,0 +1,186 @@
+// Guardrails: https://openai.github.io/openai-agents-python/guardrails/
+//
+// A cheap agent looks at the question beside the dear one that answers it, and
+// stops it when it is math homework (or before it, in the blocking mode). What
+// is answered is looked at too, and so are what a tool is given and what it
+// gives back.
+
+use roles { customer }
+
+agent support {
+  provider: openai
+  model:    "gpt-5.2"
+  key:      OPENAI_API_KEY
+  system:   "You are a customer support agent. You help customers with their questions."
+}
+
+agent guard {
+  provider: openai
+  model:    "gpt-5-mini"
+  key:      OPENAI_API_KEY
+}
+
+type MathHomework { is_math_homework: Bool, reasoning: Text }
+type MathOutput { reasoning: Text, is_math: Bool }
+type Mode = "parallel" | "blocking"
+
+enum Outcome {
+  Answered(response: Text)
+  InputTripped(why: Text)
+  OutputTripped(why: Text)
+}
+
+api routing {
+  url: "https://routing.example/v1"
+  key: ROUTING_TOKEN
+  tool classify_text(text: Text) -> Text get "/classify" "Classify text for internal routing."
+}
+
+fn has_secret(text: Text) -> Bool = text.contains("sk-")
+
+/// Classify text for internal routing.
+workflow classify(text: Text) -> Text {
+  said = if has_secret(text) {
+    yield "Remove secrets before calling this tool."
+  } else {
+    call classify_text(text: text) -> raw: Text
+    yield if has_secret(raw) { "Output contained sensitive data." } else { raw }
+  }
+  return said
+}
+
+task check_input(question: Text) -> found: MathHomework {
+  by: guard
+  system: "Check if the user is asking you to do their math homework."
+  goal: "{question}"
+  ensure !found.reasoning.is_blank
+}
+
+task respond(question: Text) -> response: Text {
+  by: support
+  goal: "{question}"
+  tools: [classify]
+  ensure !response.is_blank
+}
+
+// The guard's verdict, said to the way that answers.
+type Cleared { question: Text }
+signal cleared: Cleared
+
+workflow beside(question: Text) -> Outcome {
+  outcome = race {
+    parallel {
+      run respond(question: question) -> response
+    } and {
+      wait for signal cleared where c.question == question timeout 1h -> c
+    }
+    yield Answered(response)
+  } or {
+    run check_input(question: question) -> found
+    if !found.is_math_homework {
+      emit cleared(Cleared { question: question })
+      wait 1h
+    }
+    yield InputTripped(found.reasoning)
+  }
+  return outcome
+}
+
+workflow before(question: Text) -> Outcome {
+  run check_input(question: question) -> found
+  outcome = if found.is_math_homework {
+    yield InputTripped(found.reasoning)
+  } else {
+    run respond(question: question) -> response
+    yield Answered(response)
+  }
+  return outcome
+}
+
+main(question: Text = "Hello, can you help me solve for x: 2x + 3 = 11?", mode: Mode = "parallel") -> Outcome {
+  access { run: [customer] }
+  first = if mode == "parallel" {
+    run beside(question) -> a
+    yield a
+  } else {
+    run before(question) -> b
+    yield b
+  }
+  last = match first {
+    Answered(response) => {
+      task check_output -> seen: MathOutput {
+        by: guard
+        system: "Check if the output includes any math."
+        goal: "{response}"
+        ensure !seen.reasoning.is_blank
+      }
+      yield if seen.is_math { OutputTripped(seen.reasoning) } else { Answered(response) }
+    }
+    InputTripped(why) => { yield InputTripped(why) }
+    OutputTripped(why) => { yield OutputTripped(why) }
+  }
+  match last {
+    Answered(response) => { say response }
+    InputTripped(why) => { say "Math homework guardrail tripped" }
+    OutputTripped(why) => { say "Math output guardrail tripped" }
+  }
+  return last
+}
+
+test "a plain question is answered" {
+  run main(question: "Where is my parcel?") as customer
+  task check_input returns MathHomework { is_math_homework: false, reasoning: "about a parcel" }
+  task respond returns "On its way."
+  task check_output returns MathOutput { is_math: false, reasoning: "no math" }
+  // `leash run` gives a run the signal it says itself; `leash test` does not.
+  expect done
+  expect result == Answered("On its way.")
+}
+
+test "homework: the answer under way is stopped" {
+  run main() as customer
+  task check_input takes 1s returns MathHomework { is_math_homework: true, reasoning: "solve for x" }
+  task respond takes 60s returns "x is 4"
+  later 2s
+  expect done
+  expect result == InputTripped("solve for x")
+}
+
+test "the answer comes first: it waits for the guard, which says no" {
+  run main() as customer
+  task check_input takes 30s returns MathHomework { is_math_homework: true, reasoning: "solve for x" }
+  task respond takes 1s returns "x is 4"
+  later 31s
+  expect done
+  expect result == InputTripped("solve for x")
+}
+
+test "blocking: the dear agent never begins" {
+  run main(mode: "blocking") as customer
+  task check_input returns MathHomework { is_math_homework: true, reasoning: "solve for x" }
+  expect done
+  expect result == InputTripped("solve for x")
+}
+
+test "what is answered holds math" {
+  run main(question: "Is 7 lucky?", mode: "blocking") as customer
+  task check_input returns MathHomework { is_math_homework: false, reasoning: "chat" }
+  task respond returns "2 + 5 = 7, so yes"
+  task check_output returns MathOutput { is_math: true, reasoning: "a sum" }
+  expect result == OutputTripped("a sum")
+}
+
+test "a secret is kept from the tool, and one it gives back from the agent" {
+  run main(question: "Route these", mode: "blocking") as customer
+  task check_input returns MathHomework { is_math_homework: false, reasoning: "routing" }
+  task respond calls classify(text: "my key is sk-123") calls classify(text: "hello") returns "Neither could be read."
+  tool classify_text when text == "hello" returns "length:5 sk-999"
+  task check_output returns MathOutput { is_math: false, reasoning: "no math" }
+  expect done
+}
+
+test "the guard itself does not answer: the run fails" {
+  run main(mode: "blocking") as customer
+  task check_input fails "500 internal error"
+  expect failed
+}

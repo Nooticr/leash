@@ -1,0 +1,63 @@
+// Patterns 36 and 37: Rocket Initiation is not over until the ignition data are there; Fill Rocket until the volume is 100.
+use roles { owner }
+
+agent operator { provider: http  url: "http://agent.invalid" }
+
+type Ignition { at: Text?, code: Int? }
+
+api tank { url: "http://world.invalid"  tool volume() -> Int get "/volume" "How full the tank is, in percent." }
+
+workflow initiate() -> Text {
+  agent: operator
+  on fail { retry 3  notify owner "no ignition"  abort }
+  task rocket_initiation -> i: Ignition {
+    goal: "Initiate, and give the ignition data"
+    ensure i.at.exists   else "the moment of ignition is missing"      // existence: the task is done again
+    ensure i.code.exists else "the code is missing"
+  }
+  return "{i.at ?? "?"} {i.code ?? 0}"
+}
+
+workflow fill() -> Int {
+  agent: operator
+  on fail { retry 5  notify owner "not full"  abort }
+  task fill_rocket -> rocket_volume: Int {
+    goal: "Fill the rocket, and say how full it is"
+    ensure rocket_volume == 100                    else "fill on: it is not at 100"
+    ensure check volume() == rocket_volume    else "what the gauge reads"      // data of the world outside too
+  }
+  return rocket_volume
+}
+
+workflow by_a_person() -> Text {                                       // a person's work is held the same way
+  ask owner -> where: Text { label: "Where is the key?"  ensure where.trim != "" else "Say where" }
+  return where
+}
+
+test "not over until both are there" {
+  run initiate() as owner
+  task rocket_initiation returns Ignition { at: none, code: none } then returns Ignition { at: "T+1", code: none } then returns Ignition { at: "T+2", code: 7 }
+  expect event task.attempt_failed 2 times
+  expect told rocket_initiation "the moment of ignition is missing"
+  expect result == "T+2 7"
+}
+test "filled until it is full" {
+  run fill() as owner
+  tool volume returns 100
+  task fill_rocket returns 40 then returns 80 then returns 100
+  expect event task.attempt_failed 2 times
+  expect result == 100
+}
+test "never full: it does not complete" {
+  run fill() as owner
+  tool volume returns 100
+  task fill_rocket returns 40
+  expect failed "not at 100"
+}
+test "a person is asked again" {
+  run by_a_person() as owner
+  answer where with provide " " as owner
+  answer where with provide "under the mat" as owner
+  expect event ask.waiting 2 times
+  expect result == "under the mat"
+}

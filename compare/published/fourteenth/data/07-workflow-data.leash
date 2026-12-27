@@ -1,0 +1,26 @@
+// 7 Workflow Data: the risk/premium matrix, read by every case of Write
+// Insurance Policy and every part of it, and changed while the program runs.
+use roles { owner }
+notes tariff { matrix: Map<Text, Int> = {"low": 100, "high": 300} }
+team { metric loading: Int = 10 }
+
+workflow premium(risk: Text) -> Int {
+  let base = tariff.matrix.get(risk) ?? 0
+  return base + base * loading / 100
+}
+main(risk: Text = "high") -> Int {
+  run premium(risk: risk) -> p
+  return p
+}
+workflow revise(high: Int) -> Text {
+  note tariff.matrix = tariff.matrix.with("high", high)
+  post loading = 50
+  return "ok"
+}
+test "every case reads one matrix, which a case changes" {
+  run main() as owner
+  expect result == 330
+  run revise(high: 400) as owner
+  run main() as owner
+  expect result == 600
+}

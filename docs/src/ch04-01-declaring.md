@@ -22,7 +22,8 @@ workflow main(name: Text = "world") -> Text {
 Read it from the top:
 
 - `workflow main` declares a workflow named `main`. `leash run` plays the
-  workflow named `main` when you name no other.
+  workflow named `main` when you name no other. A program with one workflow of another name plays that one; with
+  several and no `main`, it asks which.
 - `(name: Text = "world")` is the list of its **inputs**. Each has a name and
   a type, and may have a default after `=`. An input with no default must be
   given by whoever starts the workflow.
@@ -88,8 +89,8 @@ workflow <name>(<input>: <type> [untrusted] [= <default>], ...) -> <type> {
 ## Totalling an order
 
 Now make the desk do some work. An order is a list of lines, each with an item
-and a price in cents. Leash has no floating-point numbers: amounts are whole
-numbers of the smallest unit, so nothing is ever a cent short.
+and a price in cents. The desk deals in one currency, so its amounts are whole
+numbers of the smallest unit, and nothing is ever a cent short.
 
 *Listing 4-3: an order total, with a discount (desk/main.leash)*
 
@@ -151,6 +152,7 @@ leash run desk --view lines lines=@order.json discount=5000
 #5    1             main             workflow.failed     ensure failed: sum >= discount: the discount is larger than the order
 #6    1             main             run.failed          ensure failed: sum >= discount: the discount is larger than the order
 -- failed: ensure failed: sum >= discount: the discount is larger than the order
+   at main.leash:6, in main/ensure
 ```
 
 The exit code says how a run ended: `0` done, `1` failed, `2` waiting for a
@@ -272,8 +274,44 @@ a run resumed after a crash does not say it twice. With `--quiet yes` these
 lines are all `leash run` prints besides the result, and a workflow served
 over HTTP gives them to its caller as `said`.
 
+When the reader is a program, give the value a name: `say progress: { at: 2, of: 5 }`. A page that
+follows the run is sent an event named `progress` with that value, and has no text to take apart.
+
 **`return`** ends the workflow and hands its result to whoever started it.
-Its value must have the workflow's type.
+Its value must have the workflow's type. It may also end a branch, when there is nothing
+left to do:
+
+*Listing 4-9: a workflow that may end sooner (main.leash)*
+
+```leash
+use roles { owner }
+
+type Line { item: Text, cents: Int }
+
+workflow total(lines: List<Line>, voucher: Text = "") -> Int {
+  if lines.is_empty { return 0 }
+
+  let sum = lines.sum_by(l => l.cents)
+  if voucher == "" { return sum }
+
+  say "Voucher {voucher}: ten per cent off"
+  return sum - sum / 10
+}
+
+test "nothing ordered, nothing to pay" {
+  run total(lines: []) as owner
+  expect result == 0
+}
+
+test "a voucher takes a tenth off" {
+  run total(lines: [Line { item: "lamp", cents: 4500 }], voucher: "MAY") as owner
+  expect said "Voucher MAY"
+  expect result == 4050
+}
+```
+
+With no lines the first `return` ends the workflow, and nothing below it is played. A `return` in a
+loop ends the workflow too, at the item it stands at.
 
 **`yield`** is what a block hands out. A `for` loop is a value: the list of
 what each item yields. An `if` or a `match` that holds steps is a value too:
@@ -281,7 +319,7 @@ what its branch yields. Loops and branches are covered in
 [Control flow](ch03-05-control-flow.md); here is how `yield` serves a
 workflow:
 
-*Listing 4-9: yield in a loop and in a branch (desk/main.leash)*
+*Listing 4-10: yield in a loop and in a branch (desk/main.leash)*
 
 ```leash
 type Line { item: Text, cents: Int }
@@ -338,7 +376,7 @@ A workflow that asks a model carries a few settings: who does its tasks, what
 happens when one fails, how much it may spend. Here is the desk with every
 common setting, and one task that asks a model for a sentence:
 
-*Listing 4-10: a workflow with its settings (desk/main.leash)*
+*Listing 4-11: a workflow with its settings (desk/main.leash)*
 
 ```leash
 use roles { owner, clerk }
@@ -376,14 +414,39 @@ The settings, one by one:
 | `agents: [a, b]` | Several agents: the first does every task that names none, the others are reached by `by:` or `escalate to`. See [Variants, fallbacks and agent values](ch05-03-variants.md). |
 | `system: "..."` | Added to the system prompt of every task inside. A task's prompt is its agent's `system`, then each workflow's around it, outermost first, then its own. |
 | `autonomy: auto \| notify \| ask` | Whether a person is told, or asked, before each task runs. See [Autonomy rules](ch09-03-autonomy.md). |
-| `budget { credits: N  time: D }` | A ceiling for this workflow: `credits` counts model turns, `time` the time spent in turns and tool calls. |
-| `access { run: ...  watch: ...  decide: ... }` | Which roles may start the workflow, follow it, and answer its questions. See [Roles and `ask`](ch09-01-ask.md). |
+| `budget { credits: N  time: D }` | A ceiling for this workflow: `credits` counts model turns, `time` the time spent in turns and tool calls. It is work that is counted, and not waiting: for a time by the clock, see [`try within`](ch10-01-on-fail.md#so-long-and-no-longer-try-within). |
+| `access { run: ...  watch: ...  decide: ... }` | Which roles may start the workflow, follow it, and answer its questions; and, where it differs, who may stop it or pass its work on. See [Roles and `ask`](ch09-01-ask.md) and [Who sees it](ch11-08-people.md#who-sees-it-and-who-may-meddle). |
+| `person: clerk(handler)` | Every question to a clerk is for this person, unless it names somebody. So are those of the workflows it plays. See [Work given to people](ch11-08-people.md#who-the-people-are). |
 | `on fail { ... }` | What happens when a task inside runs out of attempts: here, one more try, then the owner is told and the run stops. See [`on fail`](ch10-01-on-fail.md). |
 
 A few more settings make a workflow start on its own or keep things between
-runs: `schedule`, `expose`, `notes`, `on signal` and `on ready`. They belong
-to later chapters ([Signals](ch11-01-signals.md),
-[Serving](ch15-02-serving.md), [Notes and carried work](ch12-03-notes.md)).
+runs: `schedule`, `expose`, `notes`, `on signal`, `on ready`, `one per` and `shows`. They
+belong to later chapters ([Signals](ch11-01-signals.md), [One run for
+each](ch11-07-one-for-each.md), [Serving](ch15-02-serving.md), [Notes and carried
+work](ch12-03-notes.md)).
+
+### What the inputs must meet: `require`
+
+A type says what an input is. What more it must be is said with `require`, and
+in which words whoever gave another is told:
+
+```leash
+use roles { owner }
+
+workflow order(priority: Int, day: Text = "2099-01-01") -> Int {
+  require priority >= 1 && priority <= 5 else "a priority is from 1 (first) to 5 (last), not {priority}"
+  require !day.is_before(today)          else "{day} is past"
+  return priority
+}
+
+test "there is no ninth" { run order(priority: 9) as owner  expect refused "not 9" }
+```
+
+It is looked at before there is a run: a caller over HTTP is answered 400 with
+these words, `leash run` prints them, and nothing is written. An `ensure`, among
+the steps, is for what the run has worked out since.
+
+### What can be left out
 
 Two of these settings can also be left out. A program with exactly one agent
 that takes no inputs need not name it: every task is that agent's. And a
@@ -425,7 +488,7 @@ For the exhaustive list of settings and the exact rules of each, see
 A workflow is `workflow name(inputs) -> Type { steps }`: typed inputs, a typed
 result, and steps run in the order written. `main` is the one `leash run`
 plays, and may leave out its type. `say` speaks to whoever watches, `return`
-ends the workflow with its result, and `yield` is what a loop or a branch
+ends the workflow with its result, at its end or from a branch, and `yield` is what a loop or a branch
 hands out. Settings name the workflow's agent, its failure policy, its budget
 and who may do what. The [next section](ch04-02-the-plan.md) shows what the
 compiler makes of all this before the first step runs.

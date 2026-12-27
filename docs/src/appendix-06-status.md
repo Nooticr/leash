@@ -19,23 +19,29 @@ tells the agent its checks up front and the measured values on a refusal.
 Six independent code reviews found defects that the tests had missed, among
 them a failure that told nobody and a reader that truncated a file it was only
 meant to read. Each fix landed with a test where one could be written. The
-suite is about fifteen hundred tests, which CI (`.github/workflows/ci.yml`)
+suite is about 3,300 tests, which CI (`.github/workflows/ci.yml`)
 plays on Linux, macOS and Windows, after `cargo fmt --check` and `cargo
 clippy --all-targets -- -D warnings`; the same three commands are the bar
 for a change made by hand.
 
 ## What it does not do yet
 
-- **Schedules fire only while `leash serve` is up.** What was due while it was
-  down is not made up for.
-- **Roles are announced, not proved.** The server checks the token (the
+- **Schedules fire only while `leash serve` is up.** Of what was due while it was
+  down, the last moment of each still begins, within the time that its
+  [`late`](ch11-03-watchers.md) allows (a quarter of an hour, if it does not say).
+- **On the server's own routes, roles are announced, not proved.** `/runs` and the rest check the token (the
   operator's, or a tenant's own, which opens that tenant alone); the calling
-  application says who is acting.
+  application says who is acting. A door that is
+  [`signed_in`](ch15-02-serving.md#callers-who-signed-in-signed_in) knows the person from a token that was signed for them,
+  and its page signs them in. The page that shows every run (`--view yes`) still asks for the server's token.
 - **Money is limited by the policy only.** A workflow's own `budget` is still
   in credits and time.
-- **A lock is held between the processes that share a runs folder**, not
-  between machines, and a run that died holds it until it is played again or a
-  person lets go of it ([Locks](ch12-04-locks.md)).
+- **A run that died holds its lock** until it is played again or a person lets
+  go of it ([Locks](ch12-04-locks.md)). Between machines, a lock is held on NATS
+  and nothing else, and while NATS does not answer nobody is let in.
+- **No realtime voice.** A recording is heard whole and an answer is spoken whole, one
+  turn after another. For a call where people talk over each other, put a realtime
+  service in front, and let it begin the workflows by HTTP.
 - **An open task needs every candidate to pass** before one is picked.
 - **In a test, a spawned or signalled workflow is recorded, not played.**
 - **A judge is as good as its model.** On this machine, models under 3B
@@ -66,12 +72,23 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   served after a restart, and the runs of the old one go on under the version
   they began on. Each member's server holds loops (schedules, its inbox, its
   tenants) over its folder of runs that cannot yet be handed to a newer one in
-  the same process, and two servers on one folder would play the same runs. A member started alone, outside
-  its workspace's process, tells nobody else.
+  the same process. (Servers of separate processes do share a folder: [§12](https://github.com/nooticr/leash/blob/main/SPEC.md#12-the-server), "In
+  production".) A member started alone, outside its workspace's process, tells nobody
+  else.
+- **Runs that go on for ever** ([§6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)): `begin again` begins the next run on the version
+  the program is served in, and hands it inputs and signals, nothing else: what is
+  carried in a queue, a note or a lock is the board's, and stays there. A run that
+  another waits for (`run`, `await`) cannot go on in a fresh one.
+- **Pages** are drawn from the program (`page: yes`, `leash serve --view`): their words are its
+  labels and comments, and there is nothing to say of their layout, their colours or a form of
+  several steps. That is a page of the application's own, over the endpoint.
+- **Files sent by a caller** come in the call, 11 MB each at most: there is no upload in
+  parts. What is larger is given by its `https://` address. Nothing under `out/files/` is
+  deleted by the engine: how long files are kept is the server's to say.
 - **Packages** ([§1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)) come from git or from a folder: there is no registry. A
   range of versions takes the highest tag in it on its own: two declarations
   of one package whose ranges take two commits are refused, not reconciled
-  to a version both would take. A package brings no tools, state or
+  to a version both would take. A package brings no state or
   knowledge, takes nothing from a workspace, and begins no workflow on its
   own. The machine's cache of packages is trusted as the engine wrote it
   where no lock names the commit (`~/.cache/leash`, as the servers it builds
@@ -86,7 +103,8 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   score is a number, and a run that is not in the share is never scored ([§9](https://github.com/nooticr/leash/blob/main/SPEC.md#9-tests-checking-the-whole-loop-inside-the-language)).
 - **Policy for agents, windows and people** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)). A person is a name the
   caller gives (`--who`): the engine tells people apart by it and does not
-  prove who they are; that is what stands in front of `leash serve`. A
+  prove who they are; that is what stands in front of `leash serve`, or a door
+  that is `signed_in` ([§12](https://github.com/nooticr/leash/blob/main/SPEC.md#12-the-server)). A
   window is a fixed slice of time unless it says `sliding`, and a fixed one
   lets a burst across a boundary be twice the limit; a judge's turn is paid
   for in a run's money and is not counted in a window; `business_hours`
@@ -102,9 +120,9 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 
 - **Memory, knowledge and sessions** ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code), [§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)) are the first form of each.
   A recall by meaning (`cases similar(q)`) and an `index: meaning` compare
-  every subject or passage with the question each time, in the process: no
-  vector is kept on disk, and nothing is indexed for a nearest-neighbour
-  search. A passage that holds a kind denied to the embedding model stops
+  every subject or passage with the question each time, in the process:
+  their vectors are kept on disk beside the board, but nothing is indexed for
+  a nearest-neighbour search. A passage that holds a kind denied to the embedding model stops
   every search of its source until it is taken out: the policy refuses the
   whole batch rather than compare without it. The one embedding model of the catalogue was served for real once
   (`tests/live.rs`: fetched, built with `llama-server`, and it found the one
@@ -138,6 +156,31 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   the compiler holds, and a quarantined agent's words are untrusted, not
   safe. The lint of a task that can leak does not see a value built from
   several pieces by an `fn` it cannot follow.
+
+- **Buying** ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code): `ucp`, `mandate`, `x402`, `oauth`) was tried against stand-ins
+  written from the published specifications, whose signatures other libraries
+  checked. No real shop, bank, wallet or network has taken a payment from it.
+  Shops are spoken to over MCP only, and requests are not signed (HTTP Message
+  Signatures). A mandate is for a purchase a person has just agreed to: none is
+  given ahead for an agent to use alone, and a buyer's own wallet cannot sign.
+  `x402` is version 2, the scheme `exact`, by EIP-3009 transfers.
+  People sign in to a service themselves (`account: per person`): tried against a stand-in and in a browser, with no real service. No rate of exchange, tax, duty or sanctions list
+  is in the engine: they are a service's to give (`examples/cross-border`), and
+  whether a payment is lawful is for whoever runs the program.
+
+- **Message brokers** ([[§12](https://github.com/nooticr/leash/blob/main/SPEC.md#12-the-server)](#12-the-server), `events`). Tried for real against mosquitto (MQTT 3.1.1 and 5), NATS with
+  JetStream, RabbitMQ (AMQP 0-9-1 and 1.0, STOMP), ActiveMQ (AMQP 1.0, STOMP), Kafka, Pulsar, Redis and Mercure hubs, and against a schema registry, on one machine; Amazon SQS
+  and SNS against a stand-in, Google Pub/Sub against Google's own emulator, Anypoint MQ against a stand-in written from what MuleSoft publishes, Azure Service Bus against nothing. A token (`oauth`) was taken by RabbitMQ, Kafka and Pulsar, given by a stand-in. What is heard is given at least
+  once, never exactly once; a partition added to a Kafka topic later is read from its end. JMS, Solace's and IBM MQ's own protocols
+  are not spoken: the brokers speak AMQP 1.0 or STOMP too, or a gateway stands between.
+- **Containers** ([[§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)](#3-tools-and-the-applications-code), `image:`) are run by Docker or Podman on Linux. They have no network or the
+  whole of it, not a list of hosts, and a folder of the program's as a volume, not a named one.
+- **Sign-ins** (`oauth`, `signed_in`, `introspect`, [[§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)](#3-tools-and-the-applications-code), [[§12](https://github.com/nooticr/leash/blob/main/SPEC.md#12-the-server)](#12-the-server)) were tried against stand-ins written from the
+  published standards, and with no company's own identity provider. An answer of `introspect` that is itself a signed token (RFC 9701) is not read.
+
+- **Signed requests** (`aws`, `oci`, [[§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)](#requests-that-are-signed-one-by-one-aws-oci)) were held to the clouds' own libraries for Python, on 3,400 random requests, and sent to
+  stand-ins; no service of Amazon's or Oracle's was asked, nor a model that a cloud keeps. The signatures are the same, but for a path of S3 that holds one of `+ ( ) , : = @`: it is encoded as Amazon's rule says,
+  where the library leaves it as it is.
 
 - **Versions are kept beside each journal's folder**, one copy of a version
   for each folder of journals (a program played from several `--journal`
@@ -220,9 +263,26 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   does the work, and nothing picks an agent by a run's own confidence or
   price while it plays (a task goes up to another only by `escalate to`).
   The `context` check estimates at four characters a token and so lets
-  through a turn that is a little too long for a model whose tokens are
+  through a first turn that is a little too long for a model whose tokens are
   shorter (code, other scripts): the server's refusal is then the only one.
-  An `against` measures an agent on the cases it is given: a model that holds
+- **A conversation that outgrows its model** loses answers of tools and nothing
+  else: what the agent itself wrote stays, the texts it gave its tools
+  included, so one that writes long files through them can still fill its
+  room. Nothing is summed up by a model. It was tried against stand-ins, with
+  the refusals the providers document, and on one real model, Qwen2.5 3B with a
+  `context` of 4096: three runs of ten to fourteen turns, each of which let go
+  of old pages twice and ended with the right parcel. Without a check on it, the
+  same model once handed in a number no page held: a value copied from what
+  tools answered is held to `ensure worked_out.contains(parcel)`.
+- **A `trial`** was tried on hundreds of runs of stand-in models, and on no
+  customer.
+- **`leash tune`** was tried on two small models running here, Qwen2.5 0.5B and
+  3B, on up to eighty messages written for it, and on no paid model. It searches
+  one text at a time, not those of several steps together. On the 3B and eighty
+  messages, the examples it chose held on the forty held back, in two searches
+  (34 right against 25, and 35 against 23); of the eight texts the 3B wrote
+  itself none did better than them. On the 0.5B nothing held.
+- **An eval's cases are not the customers.** An `against` measures an agent on the cases it is given: a model that holds
   its bars on them may not on emails unlike them (compare/care/README.md).
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that
   is the rule, not a gap.
@@ -243,12 +303,44 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   limit) before the run stops. The runs it began are stopped only when
   asked for, and not from an endpoint. A stopped run is not begun again.
 - **A remote agent** does one turn: the whole task goes over, and nothing
-  of this program's tools. A run on the other side that asks its caller
-  something fails the attempt, for a task cannot answer. The run on the
+  of this program's tools. What it asks is answered by a workflow
+  (`questions:`), which is not told what the attempt before had answered. A
+  run that is stopped while a question of the other side is open here tells
+  the other side nothing: it waits as long as it does for any caller. The run on the
   other side is told to stop when the task stops waiting; if that word does
   not get through (the address is down, or it is an older server with no
   `cancel`), it goes on to its end unheard. In a test, a remote agent is scripted like any other and
   nothing is called.
+- **The Model Context Protocol** is spoken in tools, resources and prompts, both ways: no subscriptions, completions or long
+  tasks (its `tasks` extension).
+  Its tools were tried against the official Python library, versions 1.30 and
+  2.4, both ways, and against the official TypeScript clients, 1.32 and 2.6;
+  the HTTP and SSE transport of 2024 against 1.30 of the Python library, both ways;
+  its prompts and resources, and `leash mcp`, against those two clients; a
+  server's resources, prompts and lists against the protocol's own example server, 2.5; and none of
+  it against an assistant in service.
+- **Webhooks** are held to the signature their service documents. Three were
+  called with calls signed by the services' own libraries (Stripe's, GitHub's,
+  Standard Webhooks'), Slack's and GitHub's against the examples they publish, and
+  none by the service itself. GitHub and Shopify sign neither a time nor the
+  delivery's id: who holds an old call could send it again under another id. A
+  service that signs another way (Twilio, Discord, or Standard Webhooks with a public key) is not heard: something
+  else must hear it, and say the signal.
+- **CloudEvents** 1.0 are heard and sent over HTTP, in JSON, in its three forms, tried between two programs of
+  Leash and against the examples the format publishes, and with no broker or cloud in service. Over MQTT (3.1.1 and 5), AMQP (RabbitMQ's and 1.0, with ActiveMQ), NATS, Kafka, Pulsar, STOMP, a Mercure hub and Redis they
+  went through the brokers themselves on one machine. Google Pub/Sub was tried with Google's own emulator, Amazon's SQS and SNS with a stand-in (moto), a WebSocket with a service written with another
+  library, Anypoint MQ with a stand-in; none in its cloud, and Azure Service Bus not at all. Over gRPC they are not spoken. Data that is no JSON is heard as a text, but for Avro and Protobuf.
+- **Avro and Protobuf values** in an `events` block went both ways through each of those brokers, and through Kafka with Confluent's own Python library and a schema registry of Apicurio's. 24,000 random schemas and values of Avro
+  were written and read as the library `fastavro` does. No registry in service was asked. Files of Avro, the marks of AWS Glue and Azure, and CloudEvents that are themselves in Avro or Protobuf are not read.
+- **An OpenAPI document** a program names is held to: 5,585 requests of 190 published documents, written out by `leash tools add` and named by their operation, were the same request both ways.
+  None of those services was asked. A schema's rules on a value (`maxLength`, `pattern`) are not held to there; a type kept in a schema ([§6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)) holds to them.
+- **gRPC** services are called, by their `.proto`. It was tried against the official server library for Go, all four kinds of call, with and without
+  TLS, through a proxy, and against no service of a company or a cloud. A program is no gRPC server.
+- **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions
+  1.0 and 0.3. It was tried both ways against the protocol's own Python
+  library in both versions, and against no agent in service. Files go over and
+  come back (11 MB at most). A program is called back by the agents it calls, and calls nobody back that called it. A card's signature is not
+  checked, and what an agent says while it works is shown and not kept: its result is.
 - **Untrusted text** is followed by what is written: names, fields, types,
   `fn`s. It is not followed through what a tool does with it behind the
   program's back (a tool that answers its own input back is a tool that
@@ -283,7 +375,10 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   and first bytes: how long a recording is, how large a picture, and what
   either holds are not things an `ensure` can ask yet. One recording goes
   in and one file comes out: no picture is read, none is edited, nothing
-  is streamed, and a file made by a run stays under `out/` until someone
+  is streamed. **A conversation by voice is one turn after another**, heard,
+  answered, then spoken: no sound comes in or goes out while it is still being
+  said, nobody is spoken over, and no realtime model (one connection that
+  hears and speaks at once) is spoken to. A file made by a run stays under `out/` until someone
   removes it. The default way to serve each kind is the one its server's
   own documentation gives. Every model of the catalogue was run for
   real once, on servers the engine built on Linux, on a processor: what
@@ -370,6 +465,12 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   large drawing model takes minutes a picture (six for `sd_1_5` on four
   processors): a drawing is waited for an hour, any other model ten
   minutes.
+- **The page of `leash serve --view yes`** is played by a test in Chromium
+  (`tests/view_page.js`): lists, answers, refusals, a stop, a phone's width,
+  a token, hostile text. Firefox and Safari have what it uses, by their
+  documentation, and it was not opened in them. It does not show the queues,
+  the schedules, the versions or a `trial`, and a queued call is approved
+  there as it stands, not edited.
 - **Types** of values that come from outside (context, tools, what a model
   hands in) are checked when they arrive, not before.
 - **Borrowed from Rust, and what was left there.** A trait is not a type:
@@ -409,8 +510,8 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   rules, are played by the engine's recursion and stop at 200 deep,
   whatever the policy says. The journal of a loop with many rounds is not compacted
   (one line a round, kept for the audit), and a run resumed walks it again
-  from the first round. `repeat until` has no `while` beside it, and no
-  workflow may run itself.
+  from the first round. `repeat until` has no `while` beside it, and a
+  workflow runs itself only where it says how deep (`depth: 4`, [§6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)).
 - **A tuple** holds two values or more, and no agent.
 - **A type that holds itself** is described to a model two levels down, then
   in words.
@@ -419,8 +520,9 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   `pick(leads, 2)`. Two values that may both be none are not
   compared with each other before one is settled.
 - **A value inside a text** holds a text of its own only on one line.
-- **Schedules** are begun by `leash serve` only, and what was due while it was
-  down is not made up for. Their time limits are looked at when a run is
+- **Schedules** are begun by `leash serve` only. Of what was due while it was down,
+  the last moment of each is made up for, and only within its `late` (a quarter of an
+  hour, if it does not say). Their time limits are looked at when a run is
   looked at: by the server every half minute, by the command line when a run
   is played again.
 - **The server's roles** are those the calling application announces; the
@@ -476,22 +578,35 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   items behind it are begun before it ends; a loop without `trip` begins
   its items as fast as its width allows, as before. The run's own limits are not set aside. What an item had yielded before it failed is dropped with it. An
   item set aside is not tried again by a resume.
-- **Locks** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)) are held between the processes that share a runs folder, and
-  by nothing wider: a member on another machine has its own, and a transport
-  carries no lock. A run that died keeps what it held until it is played again
+- **Locks** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)) are held between the processes that share a runs folder; a
+  `public lock` of a workspace is held between all its members, on NATS where
+  they are on several machines. One NATS server is one place: if it loses its
+  disk it forgets who holds what, and while it does not answer nobody new is let
+  in. A run that died keeps what it held until it is played again
   or a person lets go of it, since the engine cannot tell a dead run from a
   slow one. The order the compiler holds is that of locks: a `hold` around an
   `ask`, a `wait for signal` or a tool that waits in its turn is not refused,
   and keeps the others out for as long as that takes.
+- **`race` and `first N`** ([§6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)) let go of a model's turn, not of a tool call:
+  one that has been sent is waited for, however long it takes, and the run goes
+  on after it. What a way did outside is not undone. Neither a race nor a loop
+  may be left with `break` from inside one of its ways. In a `parallel`, a step
+  that fails stops the others where they are: a wait, a question or a model's turn ends, a call
+  already sent is waited for, and no later step begins.
+- **A workflow that runs itself** says how deep (`depth: 6`, 32 at most): work as deep as
+  its data goes through a `queue`, or an `fn` that calls itself.
+- **`now()`** is read to the second, or with `now("ms")` to the millisecond; the moment of a signal is to be carried
+  in its value where a run compares the two.
 - **A parked `wait`** goes on when something plays the run again: `leash
   serve` within half a minute of the moment, or `leash run` by hand. A
   run played by nothing waits past its moment. `wait` is not a calendar:
-  90 days at most, no time of day, and the moment is counted from when the
+  10 years at most, no time of day, and the moment is counted from when the
   step first ran.
-- **A trace** (`leash trace`) is made from the journal when asked, not
-  while the run goes: a run that is still going is exported as it stands,
-  with its open steps marked, and exported again it gives the same ids, which
-  a collector may keep twice. It carries no prompt and no answer of a model.
+- **A trace** is made from the journal: by `leash trace` when asked, by
+  `leash serve --trace` some seconds after each step ends. A step that is
+  still going is not sent by the server (`--trace-events yes` tells that it began), and is marked open by the command;
+  exported again a run gives the same ids, which a collector may keep twice.
+  It carries no prompt and no answer of a model unless `--trace-words yes`.
 - **A fork** is a new run of the same program; a fork of a run played with
   another version of the program is refused like any resume. A forked run
   asks the model again whatever comes after the point it went back to:

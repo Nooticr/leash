@@ -1,0 +1,147 @@
+// C7, reassigning user tasks: the assignee is not there any more, a message says so, and the task goes to somebody else.
+use roles { shop, clerk, manager }
+
+type Staff { name: Text, role: Text, region: Text, under: Text? }
+import "staff.json" as staff: List<Staff>
+people: staff
+
+type Absent { who: Text, why: Text }
+type Claim  { id: Text, region: Text, cents: Int }
+
+// The message: somebody is not available any more. Every task of theirs hears it.
+signal absent: Absent
+
+api hr {
+  url: "http://127.0.0.1:22411"
+  tool stand_in(who: Text, claim: Text) -> Text reads get "/stand-ins/{who}/{claim}" "Who takes over from somebody."
+}
+
+// The rules: large ones go to the manager, the others to a colleague of the same region.
+fn successor(staff: List<Staff>, c: Claim, gone: Text) -> Text =
+  if c.cents > 100000 { "mia" } else { staff.find(p => p.role == "clerk" && p.region == c.region && p.name != gone)?.name ?? "mia" }
+
+// Solution 1: the message, and a service that says who is next. The task stays open: draft and notes go with it.
+workflow by_service(c: Claim, assignee: Text) -> Text {
+  access { run: [shop] }
+  race {
+    ask clerk(assignee), manager -> done: Text { label: "Settle this claim"  show: c }
+    return "{done}, by {work(done).who}"
+  } or {
+    moved = repeat until round == 20 {
+      let holder = previous(next) ?? assignee
+      wait for signal absent where a.who == holder timeout 90d -> a
+      call stand_in(who: holder, claim: c.id) -> next: Text
+      pass done to next "{holder} is not there: {a?.why ?? "nothing heard for 90 days"}"
+      yield next
+    }
+    return "passed on twenty times"
+  }
+}
+
+// Solution 2: the same message, and the rules of the program.
+workflow by_rules(c: Claim, assignee: Text) -> Text {
+  access { run: [shop] }
+  race {
+    ask clerk(assignee), manager -> done: Text { label: "Settle this claim"  show: c }
+    return "{done}, by {work(done).who}"
+  } or {
+    moved = repeat until round == 20 {
+      let holder = previous(next) ?? assignee
+      wait for signal absent where a.who == holder timeout 90d -> a
+      let next = successor(staff, c, holder)
+      pass done to next "{holder} is not there"
+      yield next
+    }
+    return "passed on twenty times"
+  }
+}
+
+// Solution 3: the engine finds out itself who is next: whoever of the region is there and has the least to do.
+workflow by_the_engine(c: Claim, assignee: Text) -> Text {
+  access { run: [shop] }
+  race {
+    ask clerk(assignee) -> done: Text { label: "Settle this claim"  show: c }
+    return "{done}, by {work(done).who}"
+  } or {
+    moved = repeat until round == 20 {
+      let holder = previous(next) ?? assignee
+      wait for signal absent where a.who == holder timeout 90d -> a
+      let next = least_busy(staff.filter(p => p.role == "clerk" && p.name != holder).map(p => p.name))
+      pass done to next "{holder} is not there"
+      yield next
+    }
+    return "passed on twenty times"
+  }
+}
+
+// With no message modelled at all: the engine knows who is away.
+workflow plain(c: Claim, assignee: Text) -> Text {
+  access { run: [shop] }
+  ask clerk(assignee) -> done: Text { label: "Settle this claim"  show: c }
+  return "{done}, by {work(done).who}"
+}
+
+fn small() -> Claim = Claim { id: "C-1", region: "north", cents: 4000 }
+
+test "1: the message comes, the service names the next, and the first may not answer any more" {
+  run by_service(c: small(), assignee: "ana") as shop
+  answer done with begin as clerk who ana
+  answer done with draft "pay ha" as clerk who ana
+  signal absent(Absent { who: "cy", why: "holiday" })
+  signal absent(Absent { who: "ana", why: "ill" })
+  tool stand_in when who == "ana" returns "bo"
+  answer done with provide "x" as clerk who ana refused "bo has this question in hand"
+  answer done with provide "pay half" as clerk who bo
+  expect called stand_in 1 times
+  expect result == "pay half, by bo"
+}
+
+test "1: the next one falls ill too" {
+  run by_service(c: small(), assignee: "ana") as shop
+  signal absent(Absent { who: "ana", why: "ill" })
+  signal absent(Absent { who: "bo", why: "ill" })
+  tool stand_in when who == "ana" returns "bo"
+  tool stand_in when who == "bo" returns "mia"
+  answer done with provide "pay half" as manager who mia
+  expect result == "pay half, by mia"
+}
+
+test "1: nobody is absent: it stays with the assignee" {
+  run by_service(c: small(), assignee: "ana") as shop
+  answer done with provide "pay" as clerk who bo refused "ana"
+  answer done with provide "pay" as clerk who ana
+  expect !called stand_in
+  expect result == "pay, by ana"
+}
+
+test "2: the rules say: a small one to a colleague of the region" {
+  run by_rules(c: small(), assignee: "ana") as shop
+  signal absent(Absent { who: "ana", why: "ill" })
+  answer done with provide "pay" as clerk who bo
+  expect result == "pay, by bo"
+}
+
+test "2: and a large one to the manager" {
+  run by_rules(c: Claim { id: "C-2", region: "north", cents: 900000 }, assignee: "ana") as shop
+  signal absent(Absent { who: "ana", why: "ill" })
+  answer done with provide "pay" as clerk who bo refused "mia"
+  answer done with provide "no" as manager who mia
+  expect result == "no, by mia"
+}
+
+test "3: the engine finds who has the least to do" {
+  run plain(c: small(), assignee: "bo") as shop
+  answer done with claim as clerk who bo
+  run by_the_engine(c: small(), assignee: "ana") as shop
+  signal absent(Absent { who: "ana", why: "ill" })
+  answer done with provide "pay" as clerk who cy
+  expect result == "pay, by cy"
+}
+
+test "away: nothing in the workflow, and the work goes on" {
+  run plain(c: small(), assignee: "ana") as shop
+  answer done with draft "pay ha" as clerk who ana
+  away ana for 7d cover bo
+  answer done with provide "pay half" as clerk who bo
+  expect result == "pay half, by bo"
+}

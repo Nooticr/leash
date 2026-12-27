@@ -1,0 +1,102 @@
+// G7: a coordinator, a model, splits a customer's request into sub-tasks and gives each to the specialist whose work it is.
+use roles { owner, support }
+
+agent worker {
+  provider:  http
+  url:       MODEL_URL
+  max_turns: 8
+  on fail { retry 1  notify owner "A request was left"  abort }
+}
+agent coordinator from worker {
+  system: "You split what a customer asks into parts, give each part to the specialist for it, and put their answers together. You never answer a part yourself."
+}
+agent orders  from worker { system: "You know the shop's orders. You only read." }
+agent returns_desk from worker { system: "You register returns: within 30 days, unused." }
+agent refunds from worker { system: "You refund orders whose return has arrived." }
+
+api shop {
+  url: SHOP_URL
+  tool find_order(id: Text) -> Text  get "/orders/{id}"  "Where an order stands."
+  tool open_return(order: Text) -> Text  once by order post "/returns/{order}"  "Open a return; answers its number."
+    fails 409 as ok
+  tool refund(order: Text, cents: Int) -> Text  once by order post "/refunds/{order}"  "Refund an order, in cents."
+    require cents > 0 && cents <= 20000 else "at most 200.00"
+}
+
+/// Says where an order is and when it comes. Give it the whole question and the order's number.
+workflow order_status(question: Text, order: Text) -> Text {
+  agent: orders
+  task look -> said: Text {
+    goal: "{question}\nThe order: {order}"
+    tools: [find_order(id: order)]
+    ensure said.words <= 40
+  }
+  return said
+}
+/// Registers the return of an order.
+workflow product_return(order: Text, why: Text) -> Text {
+  agent: returns_desk
+  task register -> said: Text {
+    goal: "Register the return of {order}. Why: {why}"
+    tools: [open_return(order: order)]
+    requires: [open_return]
+    ensure said.words <= 40
+  }
+  return said
+}
+/// Refunds an order whose return has arrived.
+workflow refund_order(order: Text) -> Text {
+  agent: refunds
+  task pay_back -> said: Text {
+    goal: "Refund {order}, once you see that its return arrived."
+    tools: [find_order, refund(order: order)]
+    ensure said.words <= 40
+  }
+  return said
+}
+
+main(message: Text) -> Text {
+  agent: coordinator
+  task coordinate -> answer: Text {
+    goal:  "A customer writes: {message}"
+    tools: [order_status, product_return, refund_order]
+    ensure answer.words <= 120
+  }
+  return answer
+}
+
+test "one request, two parts, two specialists" {
+  run main(message: "Where is A-17? And I want to send back A-9, it wobbles.") as owner
+  tool find_order returns "sent, arrives tomorrow"
+  tool open_return returns "R-55"
+  task coordinate calls order_status(question: "Where is it?", order: "A-17") calls product_return(order: "A-9", why: "it wobbles")
+    then returns "A-17 arrives tomorrow. The return of A-9 is R-55."
+  task look calls find_order() then returns "It arrives tomorrow."
+  task register calls open_return() then returns "Registered as R-55."
+  expect done
+  expect asked orders in look
+  expect asked returns_desk in register
+  expect !begun refund_order
+  expect told look "Where is it?"
+  expect result == "A-17 arrives tomorrow. The return of A-9 is R-55."
+}
+
+test "another request goes another way" {
+  run main(message: "My return of A-9 arrived, where is my money?") as owner
+  tool find_order returns "return arrived"
+  tool refund returns "refunded"
+  task coordinate calls refund_order(order: "A-9") then returns "The money for A-9 is on its way."
+  task pay_back calls find_order(id: "A-9") then calls refund(cents: 4500) then returns "Refunded 45.00."
+  expect done
+  expect begun refund_order
+  expect !begun order_status
+}
+
+test "a specialist that fails is an error the coordinator reads" {
+  run main(message: "Where is A-17?") as owner
+  tool find_order fails "404 no such order"
+  task coordinate calls order_status(question: "Where?", order: "A-17") then returns "I cannot find A-17; please check the number."
+  task look calls find_order() then fails "no such order"
+  expect done
+  expect result.contains("cannot find")
+}

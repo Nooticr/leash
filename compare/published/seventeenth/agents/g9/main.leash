@@ -1,0 +1,127 @@
+use roles { owner }
+
+policy { limit tokens 200000 }
+
+type Design { features: List<Text>, unit_cents: Int, price_cents: Int, why: Text }
+type Vote { agree: Bool, objection: Text }
+
+api market  { url: "https://market.example"  tool demand(feature: Text) -> Text get "/demand/{feature}" "How much buyers want a feature." }
+api plant   { url: "https://plant.example"   tool build_cost(feature: Text) -> Int get "/cost/{feature}" "What a feature costs to build, in cents." }
+api ledger  { url: "https://ledger.example"  tool margin(unit: Int, price: Int) -> Text get "/margin/{unit}/{price}" "The margin at a price." }
+
+agent dispatcher { provider: http  url: "http://127.0.0.1:21100/turn"  system: "You receive requests. Give the task to whoever is best suited to begin; when it comes back to you, hand in the final design."  can: ["speaking with the user"] }
+agent researcher { provider: http  url: "http://127.0.0.1:21100/turn"  system: "You are a market researcher."  can: ["what buyers want"]  tools: [demand] }
+agent engineer   { provider: http  url: "http://127.0.0.1:21100/turn"  system: "You are an engineer."  can: ["what can be built, and its cost"]  tools: [build_cost] }
+agent financier  { provider: http  url: "http://127.0.0.1:21100/turn"  system: "You model costs and prices."  can: ["price and margin"]  tools: [margin] }
+
+workflow swarm(request: Text) -> Design {
+  on fail transient { retry 1 }
+  on fail { retry 1  notify owner "a member of the swarm failed: {failure_reason}"  abort }
+  on error { notify owner "the swarm did not settle: {failure_reason}" }
+
+  ideas = for who in [researcher, engineer, financier] parallel 3 {
+    task first_idea -> idea: Text { by: who  goal: "Your first idea, in two sentences, for: {request}"  ensure idea.words <= 60 }
+    yield idea
+  }
+
+  final = repeat up to 3 until votes.all(v => v.agree) {
+    let still = (previous(votes) ?? []).filter(v => !v.agree).map(v => v.objection)
+    task design -> d: Design {
+      by:       dispatcher
+      goal:     "Agree on a design for: {request}\nFirst ideas: {ideas}\nObjections that stand: {still}"
+      handoffs: [researcher, engineer, financier] up to 9
+      within:   10m
+      ensure d.price_cents > d.unit_cents else "it is sold for more than it costs"
+      ensure d.features.len >= 1
+    }
+    votes = for who in [researcher, engineer, financier] parallel 3 {
+      task vote -> v: Vote { by: who  goal: "Do you stand behind this design? {d}"  ensure v.agree || v.objection != "" else "say what is wrong" }
+      yield v
+    }
+    say "round {round}: {work(design).log}"
+    yield d
+  }
+  return final
+}
+
+// The time limit of the whole: whatever the swarm is at, the user has an answer after half an hour.
+workflow in_time(request: Text) -> Text {
+  answer = race {
+    run swarm(request) -> d
+    yield "{d.features.join(", ")} at {d.price_cents}: {d.why}"
+  } or {
+    wait 30m
+    yield "not settled in half an hour"
+  }
+  return answer
+}
+
+test "after half an hour it is over, settled or not" {
+  run in_time(request: "a bicycle lamp") as owner
+  task first_idea returns "An idea."
+  task design takes 9m returns { features: ["dynamo"], unit_cents: 900, price_cents: 1000, why: "simple" }
+  task vote takes 5m returns { agree: false, objection: "no" }
+  later 31m
+  expect result == "not settled in half an hour"
+}
+
+test "each hands to any other, and the design comes back through the dispatcher" {
+  run swarm(request: "a bicycle lamp") as owner
+  task first_idea when who == researcher returns "Commuters want to be seen."
+  task first_idea when who == engineer returns "One LED and a dynamo."
+  task first_idea returns "Under twenty euros."
+  task design
+    hands over to researcher "Begin with what buyers want."
+    then calls demand(feature: "brake light")
+    then hands over to engineer "They want a brake light: can it be built?"
+    then calls build_cost(feature: "brake light")
+    then hands over to financier "900 cents a piece. Does it pay?"
+    then hands over to engineer "Only below 700. Leave the dynamo out?"
+    then hands over to researcher "With a battery it is 650. Do they accept it?"
+    then hands over to dispatcher "They do. It is settled."
+    then returns { features: ["brake light", "battery"], unit_cents: 650, price_cents: 1900, why: "buyers, cost and margin agree" }
+  tool demand returns "high"
+  tool build_cost returns 900
+  task vote returns { agree: true, objection: "" }
+  expect done
+  expect result.unit_cents == 650
+  expect said "(financier, to engineer) Only below 700"
+  expect event task.handed 6 times
+  expect asked dispatcher in design
+}
+
+test "an objection opens another round, and it is told" {
+  run swarm(request: "a bicycle lamp") as owner
+  task first_idea returns "An idea."
+  task design when round == 1 returns { features: ["dynamo"], unit_cents: 900, price_cents: 1000, why: "simple" }
+  task design when round == 2
+    hands over to financier "The margin was refused."
+    then returns { features: ["battery"], unit_cents: 650, price_cents: 1900, why: "it pays" }
+  task vote when who == financier && round == 1 returns { agree: false, objection: "the margin is too thin" }
+  task vote returns { agree: true, objection: "" }
+  expect result.features == ["battery"]
+  expect told design "the margin is too thin"
+}
+
+test "no consensus after three rounds: it stops, and somebody hears of it" {
+  run swarm(request: "a bicycle lamp") as owner
+  task first_idea returns "An idea."
+  task design returns { features: ["dynamo"], unit_cents: 900, price_cents: 1000, why: "simple" }
+  task vote when who == engineer returns { agree: false, objection: "it cannot be built" }
+  task vote returns { agree: true, objection: "" }
+  expect failed "after 3 round(s)"
+  expect notified owner "did not settle"
+}
+
+test "it changes hands nine times and no more" {
+  run swarm(request: "a bicycle lamp") as owner
+  task first_idea returns "An idea."
+  task design
+    hands over to engineer "1" then hands over to researcher "2" then hands over to engineer "3"
+    then hands over to researcher "4" then hands over to engineer "5" then hands over to researcher "6"
+    then hands over to engineer "7" then hands over to researcher "8" then hands over to engineer "9"
+    then hands over to researcher "10"
+    then returns { features: ["dynamo"], unit_cents: 900, price_cents: 1000, why: "simple" }
+  task vote returns { agree: true, objection: "" }
+  expect event task.handed 9 times
+}

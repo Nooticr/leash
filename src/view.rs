@@ -55,6 +55,8 @@ struct Node {
     looped: Option<Loop>,
     /// A loop that is one step among others: its steps as children.
     is_loop: Option<Loop>,
+    /// A workflow run by itself again: unfolded once it is under way.
+    deeper: bool,
     children: Vec<Node>,
 }
 
@@ -69,6 +71,7 @@ impl Node {
             ensures: 0,
             looped: None,
             is_loop: None,
+            deeper: false,
             children: vec![],
         }
     }
@@ -77,10 +80,7 @@ impl Node {
 fn workflow_node(f: &File, w: &Workflow, addr: String, depth: usize) -> Node {
     let mut n = Node::new(addr.clone(), &w.name, Kind::Workflow);
     n.label = w.body.label.clone();
-    // A workflow run by `run` from itself is not unfolded twice.
-    if depth < 12 {
-        n.children = steps(f, &w.body.steps, &addr, "", depth + 1);
-    }
+    n.children = steps(f, &w.body.steps, &addr, "", depth + 1);
     // `prepare { for lead in leads parallel 5 { ... } }`: the loop is the
     // workflow's whole work, so its progress goes on the workflow's line.
     if n.children.len() == 1 && n.children[0].is_loop.is_some() {
@@ -136,6 +136,13 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
                 n.note = "spawned: a run of its own".into();
                 out.push(n);
             }
+            // One that goes back to itself is unfolded as it is played.
+            Step::Run(r) if r.deeper => {
+                let addr = format!("{addr}.{}{idx}", r.num);
+                let mut n = Node::new(addr, &r.target, Kind::Workflow);
+                n.deeper = true;
+                out.push(n);
+            }
             Step::Run(r) => {
                 if let Some(target) = f.workflow(&r.target) {
                     out.push(workflow_node(
@@ -149,7 +156,7 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
             Step::Ask(a) => {
                 let mut n = Node::new(
                     format!("{addr}.{}{idx}", a.num),
-                    &format!("ask {}", a.role),
+                    &format!("ask {}", a.roles()),
                     Kind::Ask,
                 );
                 n.label = a.label.clone();
@@ -169,20 +176,51 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
                 n.note = w.time.clone();
                 out.push(n);
             }
+            Step::WaitHeld(w) => {
+                let mut n = Node::new(format!("{addr}.{}{idx}", w.num), "wait", Kind::Wait);
+                n.note = match w.open {
+                    true => w.awaited(),
+                    false => format!("{}, at most {}", w.awaited(), w.timeout),
+                };
+                out.push(n);
+            }
             Step::WaitSignal(w) => {
                 let mut n = Node::new(format!("{addr}.{}{idx}", w.num), "wait", Kind::Wait);
-                n.note = format!("for {}, at most {}", w.signal, w.timeout);
+                n.note = match w.open {
+                    true => format!("for {}", w.signals()),
+                    false => format!("for {}, at most {}", w.signals(), w.timeout),
+                };
                 out.push(n);
             }
             Step::Parallel(list, _) | Step::Seq(list) => {
                 out.extend(steps(f, list, addr, idx, depth))
             }
             Step::Hold(h) => {
-                let mut n = Node::new(format!("{addr}.{}{idx}", h.num), "hold", Kind::Wait);
-                n.note = h.names();
+                let word = if h.whole { "together" } else { "hold" };
+                let mut n = Node::new(format!("{addr}.{}{idx}", h.num), word, Kind::Wait);
+                n.note = match h.whole {
+                    true => "all of it, or none".into(),
+                    false => h.names(),
+                };
                 out.push(n);
                 for b in s.blocks() {
                     out.extend(steps(f, b, addr, idx, depth));
+                }
+            }
+            Step::Undo(u) => {
+                let mut n = Node::new(format!("{addr}.{}{idx}", u.num), "undo", Kind::Call);
+                n.note = "if it fails or is stopped".into();
+                out.push(n);
+                out.extend(steps(f, &u.steps, addr, idx, depth));
+            }
+            Step::Race(r) => {
+                for (k, way) in r.ways.iter().enumerate() {
+                    out.extend(steps(f, way, addr, &format!("{idx}[{k}]"), depth));
+                }
+            }
+            Step::Branches(b) => {
+                for (k, one) in b.list.iter().enumerate() {
+                    out.extend(steps(f, &one.steps, addr, &format!("{idx}[{k}]"), depth));
                 }
             }
             Step::If(i) => {
@@ -195,11 +233,46 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
                 n.is_loop = Some(Loop {
                     def: l.def,
                     letter: c,
-                    parallel: l.parallel,
-                    what: format!("for each {}", l.var),
+                    parallel: l.parallel.as_ref().and_then(crate::ast::Width::fixed),
+                    what: match l.again {
+                        Some(_) => l.called(),
+                        None => format!("for each {}", l.var),
+                    },
                     repeat: false,
                 });
                 n.children = steps(f, &l.steps, addr, &format!("{idx}[{c}]"), depth);
+                out.push(n);
+            }
+            Step::Stages(g) => {
+                let c = letter(addr, idx);
+                let mut n = Node::new(format!("{addr}{idx}"), "stages", Kind::Workflow);
+                n.is_loop = Some(Loop {
+                    def: g.def,
+                    letter: c,
+                    parallel: None,
+                    what: g.called(),
+                    repeat: true,
+                });
+                for (k, s) in g.list.iter().enumerate() {
+                    let at = format!("{idx}[{c}][{k}]");
+                    n.children.extend(steps(f, &s.steps, addr, &at, depth));
+                }
+                out.push(n);
+            }
+            Step::Listen(l) => {
+                let c = letter(addr, idx);
+                let mut n = Node::new(format!("{addr}{idx}"), "listen", Kind::Workflow);
+                n.is_loop = Some(Loop {
+                    def: l.def,
+                    letter: c,
+                    parallel: None,
+                    what: l.called(),
+                    repeat: true,
+                });
+                for (k, ear) in l.ears.iter().enumerate() {
+                    let at = format!("{idx}[{c}][{k}]");
+                    n.children.extend(steps(f, &ear.steps, addr, &at, depth));
+                }
                 out.push(n);
             }
             Step::Repeat(r) => {
@@ -245,7 +318,11 @@ fn with_kind(kind: &Value, reason: String) -> String {
 #[derive(Debug, Clone, Default)]
 struct St {
     status: Status,
+    /// Its place by name (`main/reply`), as the pieces of an answer say it.
+    path: String,
     attempt: u64,
+    /// How often it went to another agent: those are no tries.
+    handed: u64,
     started: Option<u64>,
     ended: Option<u64>,
     /// Why the last attempt was refused, while the task is tried again.
@@ -255,6 +332,8 @@ struct St {
     agent: Option<String>,
     tool: Option<String>,
     ensures_passed: usize,
+    /// The run its result is from, when an earlier one had it.
+    reused: Option<String>,
     ask: Option<Value>,
     answered: Option<String>,
     // What an opened task shows.
@@ -289,6 +368,7 @@ pub struct View {
     started: Option<u64>,
     credits: i64,
     tools: BTreeMap<String, u64>,
+    call_keys: std::collections::HashSet<String>,
     /// What the hooks did: `on finalize`, `on error`, `notify`.
     hooks: Vec<(bool, String)>,
     /// Lines the program said, not yet printed above the tree.
@@ -302,8 +382,15 @@ pub struct View {
     explain: bool,
     /// The steps on screen, in order, as last drawn: what ↑↓ move through.
     rows: Vec<String>,
+    /// `--stream yes`: what each step's model is writing, by the step's path,
+    /// and whether that answer is whole (what comes next begins another).
+    writing: HashMap<String, (String, bool)>,
+    /// Esc was pressed with nothing open: pressed again soon, the run stops.
+    leaving: Option<u64>,
     /// The plan of each workflow offered to agents as a tool, by its path.
     offered: HashMap<String, Node>,
+    /// The plan of each workflow that a run of itself goes back to (`depth`).
+    deeper: HashMap<String, Node>,
     /// What a workflow an agent made is compiled with, to draw it: the
     /// program as read, and where it works.
     made: File,
@@ -336,6 +423,7 @@ impl View {
             started: None,
             credits: 0,
             tools: BTreeMap::new(),
+            call_keys: Default::default(),
             hooks: vec![],
             said: vec![],
             outcome: None,
@@ -345,9 +433,14 @@ impl View {
             opened: None,
             explain: false,
             rows: vec![],
+            writing: HashMap::new(),
+            leaving: None,
             offered: crate::offered::offered(file)
                 .iter()
                 .filter_map(|(_, full)| file.workflow(full))
+                .map(|w| (w.name.clone(), workflow_node(file, w, NOWHERE.into(), 1)))
+                .collect(),
+            deeper: crate::deep::again(file)
                 .map(|w| (w.name.clone(), workflow_node(file, w, NOWHERE.into(), 1)))
                 .collect(),
             called: HashMap::new(),
@@ -374,6 +467,45 @@ impl View {
         }
     }
 
+    /// What a model is writing, as it comes: shown under its step.
+    pub fn piece(&mut self, p: &crate::host::Piece) {
+        let (text, whole) = self.writing.entry(p.path.clone()).or_default();
+        if std::mem::take(whole) {
+            text.clear();
+        }
+        match p.kind {
+            "tool" => {
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                text.push_str(&format!("→ {}\n", p.text));
+            }
+            _ => text.push_str(&p.text),
+        }
+        // The screen shows its end.
+        if text.len() > 16_000 {
+            let mut at = text.len() - 8_000;
+            while !text.is_char_boundary(at) {
+                at += 1;
+            }
+            text.drain(..at);
+        }
+    }
+
+    /// Whether Esc was just pressed a second time: the run is to stop.
+    fn leaves(&mut self, k: &Key) -> bool {
+        let asked = self.leaving.take();
+        if *k != Key::Esc || self.opened.is_some() || self.selected.is_some() {
+            return false;
+        }
+        let now = now_ms();
+        if asked.is_some_and(|at| now.saturating_sub(at) < 5_000) {
+            return true;
+        }
+        self.leaving = Some(now);
+        false
+    }
+
     pub fn apply(&mut self, ev: &Value) {
         let kind = ev["kind"].as_str().unwrap_or("");
         let addr = ev["addr"].as_str().unwrap_or("").to_string();
@@ -393,12 +525,13 @@ impl View {
                 st.status = Status::Running;
                 st.started.get_or_insert(ts);
             }
-            "workflow.done" | "call.done" | "wait.done" | "lock.taken" | "lock.timeout" => {
+            "workflow.done" | "undo.ready" | "call.done" | "wait.done" | "lock.taken"
+            | "together.kept" | "lock.timeout" | "until.held" | "until.timeout" => {
                 let st = self.steps.entry(addr).or_default();
                 st.status = Status::Done;
                 st.ended = Some(ts);
             }
-            "wait.started" | "lock.waiting" => {
+            "wait.started" | "lock.waiting" | "until.waiting" => {
                 let st = self.steps.entry(addr).or_default();
                 st.status = Status::Running;
                 st.attempt = st.attempt.max(1);
@@ -417,9 +550,11 @@ impl View {
             }
             "task.started" => {
                 let st = self.steps.entry(addr).or_default();
+                st.path = s(&ev["path"]);
                 st.status = Status::Running;
                 st.started.get_or_insert(ts);
-                st.attempt = d["attempt"].as_u64().unwrap_or(1);
+                let n = d["attempt"].as_u64().unwrap_or(1);
+                st.attempt = n.saturating_sub(st.handed).max(1);
                 st.agent = d["agent"].as_str().map(String::from);
                 st.turns = 0;
                 st.tool = None;
@@ -436,11 +571,13 @@ impl View {
                 st.calls.clear();
                 st.checks.clear();
             }
-            "task.attempt_failed" => {
+            "task.attempt_failed" | "task.attempt_interrupted" if crate::journal::fell(ev) => {
                 let st = self.steps.entry(addr).or_default();
                 st.refused = Some(with_kind(&d["kind"], s(&d["reason"])));
             }
             "task.attempt_interrupted" => {}
+            "task.handed" if d["person"] == true => {}
+            "task.handed" => self.steps.entry(addr).or_default().handed += 1,
             "task.attempt_resumed" => {
                 let st = self.steps.entry(addr).or_default();
                 if st.status == Status::Waiting {
@@ -474,7 +611,9 @@ impl View {
                     n.note = match (d["made"].as_str(), who) {
                         (Some("workflow"), Some(a)) => format!("written by {a}"),
                         (Some("task"), Some(a)) => format!("made by {a}"),
-                        (_, Some(a)) => format!("started as a tool by {a}"),
+                        (_, Some(a)) => {
+                            format!("{} {a}", crate::offered::begun_by(&s(&d["key"])))
+                        }
                         _ => "started as a tool".into(),
                     };
                     self.called.entry(addr).or_default().push(n);
@@ -502,9 +641,13 @@ impl View {
                 st.ask = None;
             }
             "agent.turn" => {
-                self.credits += 1;
+                if let Some(w) = self.writing.get_mut(ev["path"].as_str().unwrap_or("")) {
+                    w.1 = true;
+                }
+                let asked = d["replayed"] != true;
+                self.credits += i64::from(asked);
                 let st = self.steps.entry(addr).or_default();
-                st.turns += 1;
+                st.turns += u64::from(asked);
                 st.tokens.0 += d["input_tokens"].as_u64().unwrap_or(0);
                 st.tokens.1 += d["output_tokens"].as_u64().unwrap_or(0);
                 if let Some(w) = d["text"].as_str().filter(|w| !w.trim().is_empty()) {
@@ -513,7 +656,11 @@ impl View {
             }
             "tool.called" => {
                 let tool = s(&d["tool"]);
-                *self.tools.entry(tool.clone()).or_default() += 1;
+                // One read back from the record is the same call, made once.
+                let new = d["key"]
+                    .as_str()
+                    .is_none_or(|k| self.call_keys.insert(k.into()));
+                *self.tools.entry(tool.clone()).or_default() += u64::from(new);
                 let st = self.steps.entry(addr).or_default();
                 st.calls
                     .push((format!("{tool}({})", short(&d["args"], 60)), None));
@@ -521,6 +668,13 @@ impl View {
                     st.calls.remove(0);
                 }
                 st.tool = Some(tool);
+            }
+            // The calls that only read, sent together: each is on record
+            // when its place in the turn comes.
+            "tools.together" => {
+                let names = d["tools"].as_array().into_iter().flatten().map(&s);
+                let names: Vec<String> = names.collect();
+                self.steps.entry(addr).or_default().tool = Some(names.join(", "));
             }
             "tool.returned" => {
                 if let Some(c) = self.steps.entry(addr).or_default().calls.last_mut() {
@@ -535,6 +689,10 @@ impl View {
             "ensure.failed" => {
                 let st = self.steps.entry(addr).or_default();
                 st.checks.push((s(&d["ensure"]), false, s(&d["why"])));
+            }
+            "task.reused" => {
+                let st = self.steps.entry(addr).or_default();
+                st.reused = Some(s(&d["run"]));
             }
             "should.unmet" => {
                 let st = self.steps.entry(addr).or_default();
@@ -563,12 +721,20 @@ impl View {
                 }
                 let st = self.steps.entry(addr).or_default();
                 let (answer, by) = (s(&d["answer"]), s(&d["by"]));
-                st.answered = Some(format!("{by} said {answer}"));
+                // What was given, where a value was; else the answer itself.
+                let given = &d["value"];
+                let optional = st.ask.as_ref().map(|q| q["context"]["optional"] == true);
+                let declined = answer == "reject" && optional == Some(true);
+                st.answered = Some(match (answer.as_str(), given.is_null()) {
+                    ("provide", false) => format!("{by}: {}", short(given, 48)),
+                    _ if declined => format!("{by} gave none"),
+                    _ => format!("{by} said {answer}"),
+                });
                 st.ask = None;
                 if st.status == Status::Waiting {
                     // A question of its own (`ask owner -> ok`) ends with
                     // its answer; a task asked about goes on as answered.
-                    st.status = if answer == "reject" {
+                    st.status = if answer == "reject" && !declined {
                         st.failed = Some(format!("rejected by {by}"));
                         Status::Failed
                     } else {
@@ -586,14 +752,14 @@ impl View {
                 let st = self.steps.entry(addr).or_default();
                 st.ask = None;
             }
-            "loop.expanded" => {
+            "loop.expanded" | "loop.grew" => {
                 let def = d["def"].as_u64().unwrap_or(0) as u32;
-                self.loops.insert(
-                    (addr, def),
-                    (d["count"].as_u64().unwrap_or(0), d["parallel"].as_u64()),
-                );
+                let had = self.loops.get(&(addr.clone(), def)).and_then(|l| l.1);
+                let parallel = d["parallel"].as_u64().or(had);
+                self.loops
+                    .insert((addr, def), (d["count"].as_u64().unwrap_or(0), parallel));
             }
-            "repeat.round" => {
+            "repeat.round" | "listen.round" => {
                 let def = d["def"].as_u64().unwrap_or(0) as u32;
                 let r = self.rounds.entry((addr, def)).or_default();
                 *r = (*r).max(d["round"].as_u64().unwrap_or(0));
@@ -626,7 +792,10 @@ impl View {
                     one_line(&s(&d["message"]))
                 ),
             )),
-            "said" => self.said.push(s(&d["text"])),
+            "said" => self.said.push(match d["name"].as_str() {
+                Some(name) => format!("{name}: {}", s(&d["text"])),
+                None => s(&d["text"]),
+            }),
             _ => {}
         }
     }
@@ -643,6 +812,7 @@ impl View {
         fresh.selected = self.selected.take();
         fresh.opened = self.opened.take();
         fresh.explain = self.explain;
+        fresh.writing = std::mem::take(&mut self.writing);
         *self = fresh;
     }
 
@@ -973,6 +1143,9 @@ impl<'v> Draw<'v> {
                         }
                     ));
                 }
+                if let Some(run) = &st.reused {
+                    beside.push(format!("result of run {run}, used again"));
+                }
                 if let Some(a) = &st.answered {
                     beside.push(a.clone());
                 }
@@ -1044,6 +1217,19 @@ impl<'v> Draw<'v> {
                 self.lines.push(l);
             }
         }
+        // What its model is writing now: the last lines of it.
+        let writing = self.v.writing.get(&st.path).map(|w| w.0.trim_end());
+        if let (Status::Running, true, Some(text)) = (st.status, self.live, writing) {
+            let wide = self.width.saturating_sub(inner.chars().count() + 4).max(20);
+            let mut lines: Vec<String> = text.lines().flat_map(|l| wrap(l, wide)).collect();
+            lines.drain(..lines.len().saturating_sub(WRITING_LINES));
+            for line in lines {
+                let mut l = Line::default();
+                l.push(format!("{inner}   "), C::Dim);
+                l.push(line, C::Plain);
+                self.lines.push(l);
+            }
+        }
         if let Some(q) = &st.ask {
             self.ask_box(q, &inner, &st);
         }
@@ -1063,6 +1249,15 @@ impl<'v> Draw<'v> {
         if folded {
             return;
         }
+        // One that is itself again is unfolded once it is under way.
+        let again = (n.deeper && st.status != Status::Pending)
+            .then(|| v.deeper.get(&n.name))
+            .flatten()
+            .map(|plan| readdress(plan, NOWHERE, &addr));
+        let (n, subst, looped) = match &again {
+            Some(whole) => (whole, &[][..], whole.looped.as_ref()),
+            None => (n, subst, looped),
+        };
         if let Some(l) = looped {
             self.items_of(n, &addr, l, &inner, subst);
         } else {
@@ -1118,7 +1313,10 @@ impl<'v> Draw<'v> {
                 all_done = false;
             }
         }
-        if all_done {
+        // An item that only says lines, or looks at a value, leaves no step of
+        // its own: once the run is done, it is.
+        let over = matches!(self.v.outcome, Some(Ok(_)));
+        if all_done || over && any == Status::Pending {
             Status::Done
         } else {
             any
@@ -1151,7 +1349,7 @@ impl<'v> Draw<'v> {
 
     /// The items of a loop: those under way in full, the others counted.
     fn items_of(&mut self, n: &Node, wf_addr: &str, l: &Loop, inner: &str, subst: &[(char, u64)]) {
-        let (count, _) = self.items(wf_addr, l);
+        let (count, width) = self.items(wf_addr, l);
         if count == 0 {
             // Not begun: the steps of one item, as the plan has them.
             let kids = &n.children;
@@ -1217,7 +1415,7 @@ impl<'v> Draw<'v> {
                 Row::More(w) => {
                     let mut row = Line::default();
                     row.push(branch, C::Dim);
-                    let slot = if l.parallel.unwrap_or(1) > 1 {
+                    let slot = if width.unwrap_or(1) > 1 {
                         " · waiting for a slot"
                     } else {
                         ""
@@ -1451,11 +1649,22 @@ impl<'v> Draw<'v> {
         msg.push(one_line(q["message"].as_str().unwrap_or("")), C::Bold);
         self.lines.push(msg);
         let ctx = &q["context"];
-        if let Some(e) = ctx["last_error"].as_str() {
+        for (lead, why) in [
+            ("last refusal: ", "last_error"),
+            ("not taken: ", "not_taken"),
+        ] {
+            if let Some(e) = ctx[why].as_str() {
+                let mut l = Line::default();
+                bar(&mut l);
+                l.push(lead, C::Dim);
+                l.push(one_line(e), C::Red);
+                self.lines.push(l);
+            }
+        }
+        for m in ctx["must"].as_array().into_iter().flatten() {
             let mut l = Line::default();
             bar(&mut l);
-            l.push("last refusal: ", C::Dim);
-            l.push(one_line(e), C::Red);
+            l.push(one_line(m.as_str().unwrap_or("")), C::Dim);
             self.lines.push(l);
         }
         // What the person is shown: a list item by item, else the value.
@@ -1478,6 +1687,32 @@ impl<'v> Draw<'v> {
                     }
                 }
                 Value::Null => {}
+                // A text is there to be read, whole if it can be.
+                Value::String(t) => {
+                    let wide = w.saturating_sub(2);
+                    let lines: Vec<String> = (t.lines())
+                        .flat_map(|x| match x.trim() {
+                            "" => vec![String::new()],
+                            _ => wrap(x, wide),
+                        })
+                        .collect();
+                    let more = lines.len().saturating_sub(SHOWN_LINES);
+                    for line in lines.into_iter().take(SHOWN_LINES) {
+                        let mut l = Line::default();
+                        bar(&mut l);
+                        l.push(line, C::Plain);
+                        self.lines.push(l);
+                    }
+                    if more > 0 {
+                        let mut l = Line::default();
+                        bar(&mut l);
+                        l.push(
+                            format!("+ {more} more line(s): `leash pending` prints them"),
+                            C::Dim,
+                        );
+                        self.lines.push(l);
+                    }
+                }
                 other => {
                     let mut l = Line::default();
                     bar(&mut l);
@@ -1491,8 +1726,13 @@ impl<'v> Draw<'v> {
         self.lines.push(blank);
         let mut choices = Line::default();
         bar(&mut choices);
-        for (i, c) in q["choices"].as_array().into_iter().flatten().enumerate() {
+        let all: Vec<&Value> = q["choices"].as_array().into_iter().flatten().collect();
+        for (i, c) in all.iter().enumerate() {
             let c = c.as_str().unwrap_or("");
+            // Nothing to pick: it is answered in place.
+            if all.len() == 1 && c == "provide" {
+                break;
+            }
             let key = c.chars().next().unwrap_or(' ');
             choices.push(
                 format!(" {key} "),
@@ -1515,6 +1755,12 @@ impl<'v> Draw<'v> {
         self.lines.push(bottom);
     }
 }
+
+/// How much of what a model is writing is shown under its step.
+const WRITING_LINES: usize = 8;
+
+/// How many lines of a text put to a person are shown in the question.
+const SHOWN_LINES: usize = 24;
 
 /// A text cut into lines of at most `w` characters, at spaces.
 fn wrap(s: &str, w: usize) -> Vec<String> {
@@ -1666,10 +1912,17 @@ impl View {
             d.lines.push(self.status_line(tick));
             if self.keys {
                 let mut l = Line::default();
-                l.push(
-                    "↑↓ pick a step · ⏎ open it · e its prompt and goal · esc close",
-                    C::Dim,
-                );
+                let soon = |at| now.saturating_sub(at) < 5_000;
+                match self.leaving.is_some_and(soon) {
+                    true => l.push(
+                        "esc again stops the run for good: it winds up, and does not go on",
+                        C::Amber,
+                    ),
+                    false => l.push(
+                        "↑↓ pick a step · ⏎ open it · e its prompt and goal · esc close, or stop the run",
+                        C::Dim,
+                    ),
+                };
                 d.lines.push(l);
             }
         }
@@ -1943,7 +2196,12 @@ pub struct Keyboard {
 impl Keyboard {
     /// `None` where there is no terminal to read keys from. `on_stop` is
     /// what ctrl-c prints once the terminal is given back, before leaving.
-    pub fn start(view: Arc<Mutex<View>>, on_stop: String) -> Option<Keyboard> {
+    /// `on_cancel`: Esc, pressed twice with nothing open, stops the run.
+    pub fn start(
+        view: Arc<Mutex<View>>,
+        on_stop: String,
+        on_cancel: Box<dyn Fn() -> Result<(), String> + Send>,
+    ) -> Option<Keyboard> {
         let saved = stty(&["-g"])?;
         stty(&["-icanon", "-echo", "-isig", "min", "1", "time", "0"])?;
         let asking = Arc::new(AtomicBool::new(false));
@@ -1955,12 +2213,19 @@ impl Keyboard {
                 return;
             };
             let mut buf = [0u8; 64];
+            let mut held: Vec<u8> = vec![];
             loop {
-                let n = match tty.read(&mut buf) {
+                match tty.read(&mut buf) {
                     Ok(0) | Err(_) => return,
-                    Ok(n) => n,
+                    Ok(n) => held.extend(&buf[..n]),
                 };
-                for k in keys_of(&buf[..n]) {
+                // A letter of several bytes may be cut where the read ends.
+                let whole = match std::str::from_utf8(&held) {
+                    Err(e) if e.error_len().is_none() => e.valid_up_to(),
+                    _ => held.len(),
+                };
+                let now: Vec<u8> = held.drain(..whole).collect();
+                for k in keys_of(&now) {
                     if k == Key::CtrlC {
                         stty(&[&restore]);
                         // Below what is on screen, never over it.
@@ -1972,7 +2237,17 @@ impl Keyboard {
                             return;
                         }
                     } else {
-                        seen.lock().unwrap_or_else(|e| e.into_inner()).key(&k);
+                        let see = || seen.lock().unwrap_or_else(|e| e.into_inner());
+                        let leaves = see().leaves(&k);
+                        if leaves {
+                            let said = match on_cancel() {
+                                Ok(()) => "told to stop".to_string(),
+                                Err(m) => format!("not stopped: {m}"),
+                            };
+                            see().said.push(said);
+                        } else {
+                            see().key(&k);
+                        }
                     }
                 }
             }

@@ -1,0 +1,49 @@
+// WDP34, 35: a precondition on what a task needs. It can be said on a workflow (`require`, over its inputs) and on
+// a call of a tool (`gate`, over inputs, notes and figures); not on a `task` or an `ask` (try/34b, try/34c).
+use roles { owner }
+agent robot { provider: local  model: hub::text::qwen_0_5b }
+notes site { countdown: Int = 10 }
+api pad { url: "http://127.0.0.1:27100"  tool ignite(engine: Text) -> Text once post "/logbook" "Starts the engine." }
+
+// WDP34: the backup is made only when the tape is there; the case kills, skips, or uses a default.
+workflow run_backup(tape_loaded: Text?) -> Text {
+  require tape_loaded != none else "a tape is loaded"
+  task back_up -> said: Text { by: robot  goal: "Back up to {tape_loaded ?? ""}"  ensure said.words >= 1 }
+  return said
+}
+workflow night(tape: Text?) -> Text { run run_backup(tape) -> r  return r }
+workflow night_skips(tape: Text?) -> Text { run run_backup(tape) -> r { on fail { skip } }  return r ?? "no backup, on to the next" }
+workflow night_default(tape: Text = "the spare") -> Text { run run_backup(tape) -> r  return r }
+
+// WDP35: rocket initiation when the countdown is 2.
+workflow rocket_initiation(countdown: Int) -> Text {
+  require countdown == 2 else "countdown is 2, not {countdown}"
+  return "lift off"
+}
+workflow launch(at: Int) -> Text { run rocket_initiation(at) -> r { on fail { skip } }  return r ?? "held" }
+workflow ignition(engine: Text) -> Text {
+  gate tool_call pad.ignite { require site.countdown == 2 }
+  call ignite(engine: engine) -> r: Text
+  return r
+}
+// WDP35, delayed until it holds: a loop of the program's own, that looks once a minute.
+workflow delayed(from: Int) -> Text {
+  repeat up to 20 until count <= 2 { let count = (previous(count) ?? from + 1) - 1  if count > 2 { wait 1m } }
+  run rocket_initiation(2) -> r
+  return r
+}
+
+test "no tape: the case is stopped, the task never begins" {
+  run night(tape: none) as owner
+  expect failed "a tape is loaded"
+  expect event task.done 0 times
+}
+test "no tape: skipped" { run night_skips(tape: none) as owner  expect result == "no backup, on to the next"  expect event task.done 0 times }
+test "a tape" { run night_skips(tape: "t1") as owner  task back_up returns "saved to t1"  expect result == "saved to t1" }
+test "a default" { run night_default() as owner  task back_up returns "saved"  expect told back_up "the spare" }
+test "countdown 5: held" { run launch(at: 5) as owner  expect result == "held" }
+test "countdown 2: lift off" { run launch(at: 2) as owner  expect result == "lift off" }
+test "a caller from outside is refused" { run rocket_initiation(countdown: 9) as owner  expect refused "not 9" }
+test "the gate is shut" { run ignition(engine: "1") as owner  tool ignite returns "on"  expect failed  expect called ignite 0 times }
+test "the gate is open" { run ignition(engine: "1") as owner  given site.countdown = 2  tool ignite returns "on"  expect result == "on" }
+test "delayed" { run delayed(from: 4) as owner  expect result == "lift off" }

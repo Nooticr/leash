@@ -1,0 +1,45 @@
+use roles { owner }
+type Pet { id: Int, name: Text }
+api store {
+  url: "http://127.0.0.1:21301"
+  key: STORE_KEY
+  headers { "X-Team": "pets" }
+  timeout: 5s
+  tool pet(id: Int) -> Pet get "/v2/pet/{id}" "One pet: output content, held to a type."
+  tool pet_raw(id: Int) -> HttpReply get "/v2/pet/{id}" "Output response: the status, the type and the body."
+  tool by_status(status: Text) -> List<Pet> get "/v2/pet/findByStatus" "A query."
+  tool put_it(name: Text, tags: List<Text>) -> Json put "/echo" "A body."
+  tool patch_it(id: Text, doc: Json) -> Json patch "/echo?of={id}" body doc "A body whole."
+  tool drop(id: Text) -> Json once delete "/echo" "Deletes."
+  tool moved() -> HttpReply get "/moved" "A redirect, read."
+  tool moved_hard() -> Json get "/moved" "A redirect that is a failure."
+  tool form(a: Text) -> Json once post "/echo" as form "A form."
+}
+workflow all() -> Text {
+  call pet(id: 3) -> p: Pet
+  call pet_raw(id: 404) -> r: HttpReply
+  call by_status(status: "available") -> l: List<Pet>
+  call put_it(name: "a", tags: ["x", "y"]) -> e1: Json
+  call patch_it(id: "7", doc: { deep: [1, 2] }) -> e2: Json
+  call drop(id: "9") -> e3: Json
+  call form(a: "b c") -> e4: Json
+  say "{p.name} {r.status} {r.body} {l.len}"
+  say e1.to_json
+  say e2.to_json
+  say e3.to_json
+  say e4.to_json
+  return "ok"
+}
+workflow redirect() -> Text {
+  call moved() -> m: HttpReply
+  return "{m.status} {m.location ?? ""} {m.body}"
+}
+workflow redirect_fails() -> Json {
+  call moved_hard() -> m: Json
+  return m
+}
+test "a pet" {
+  run redirect() as owner
+  tool moved returns HttpReply { status: 302, body: "", type: "text/plain", location: "/v2/pet/5" }
+  expect result.starts_with("302 /v2/pet/5")
+}

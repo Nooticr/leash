@@ -9,7 +9,10 @@ are exact and pure: the same values give the same answer, on every machine,
 and none of them calls a model or reaches the network. (`read`, `files` and
 `file_exists` read the program's own directory, nothing else.) `uuid()` is not one
 of them, since it is new each time: it is a step, [`let id =
-uuid()`](../ch12-04-locks.md#a-name-nobody-else-has-uuid).
+uuid()`](../ch12-04-locks.md#a-name-nobody-else-has-uuid). Nor are [`random(1, 6)` and
+`run_id()`](../ch12-04-locks.md#a-number-drawn-randoma-b-and-the-runs-own-name-run_id), nor `now()`, the
+moment a step is reached: [`let at =
+now()`](time.md#the-moment-a-step-is-reached-now).
 
 Several of them are the same as a method, for whoever prefers to write it
 that way: `div_round(a, b)` is `a.div_round(b)`, `date_in(t)` is
@@ -358,7 +361,10 @@ test "json_at follows a path" {
 ### `csv_rows(text: Text) -> List<List<Text>>`
 
 The rows of a CSV text **under its header** (the first row is left out),
-each a list of its fields. Fields are separated by commas; a field in double
+each a list of its fields. Fields are separated by commas, or by the
+semicolons or tabs that the header has more of: a spreadsheet writes
+semicolons where the comma is in the numbers, as in most of Europe. (A first
+line `sep=;`, which Excel understands, says so itself.) A field in double
 quotes is read whole, commas and line breaks included, and `""` in it is one
 quote. Spaces around a field that is not quoted are taken off. Blank lines
 are left out.
@@ -372,6 +378,7 @@ test "csv_rows" {
   run main()
   expect csv_rows("name,city\nAna,Lyon\n\n\"Lima, Mia\",Porto") == [["Ana", "Lyon"], ["Lima, Mia", "Porto"]]
   expect csv_rows("a\n\"say \"\"hi\"\"\"") == [["say \"hi\""]]
+  expect csv_rows("name;due\nAna;12,50") == [["Ana", "12,50"]]
 }
 ```
 
@@ -398,7 +405,8 @@ from the column of its name. Column names are matched capitals aside, with
 spaces and dashes read as `_`: the column `Unit Price` fills the field
 `unit_price`. A column the type does not have is left aside. A field with
 `?` may have no column, or an empty cell, and is then `none`. A field of type
-`Int` takes a whole number, a `Bool` a yes or a no (see
+`Int` takes a whole number, a `Number` one with decimals (`12.5`; `12,50` too
+where semicolons stand between the fields), a `Bool` a yes or a no (see
 [Bool](bool.md#a-bool-from-outside)), a choice type one of its words. A
 missing column or a cell of the wrong kind stops the run, naming the row and
 the field: `` `Row.from_csv`, row 1, `unit_price`: `x` is not a whole number ``.
@@ -421,11 +429,13 @@ test "from_csv fills records by column name" {
 
 ### `Type.from_json(text: Text) -> Type`
 
+`List<Type>.from_json(text)` gives a list of them, from a text that is a JSON list.
+
 A JSON text as a value of a declared type, held to it: a field missing, a
 field of the wrong type, or a text that is not JSON stops the run with the
 reason (`` `Row.from_json`: the text is not JSON: … ``). To read a part of a
 larger JSON text, give it [`json_at`](#json_attext-text-path-text---text)
-first.
+first, or read the text as a [`Json`](json.md), which `from_json` takes too.
 
 ```leash
 type Rate { code: Text, per_100: Int }
@@ -438,8 +448,49 @@ main(answer: Text = "{\"rate\": {\"code\": \"USD\", \"per_100\": 92}}") {
 test "from_json holds the text to the type" {
   run main()
   expect Rate.from_json("{\"code\": \"USD\", \"per_100\": 92}").per_100 == 92
+  expect List<Rate>.from_json("[{\"code\": \"USD\", \"per_100\": 92}]").len == 1
 }
 ```
+
+### `Type.from_xml(text: Text) -> Type`
+
+`List<Type>.from_xml(text)` gives a list of them, from the elements inside the first one, which
+are all of one name. `Json.from_xml(text)` gives the document as it is, under the name of its first element.
+
+An XML document as a value of a declared type, read by the names of the fields:
+
+- A field is the element of its name, or, where there is none, the attribute.
+- A list is every element of that name, in their order.
+- `text`, where there is no element called so, is the words of the element itself.
+- A field that may be none is none where the document lacks it. Another that is missing stops the
+  run, and so do a field of the wrong type and a text that is not well formed.
+- Prefixes count for nothing (`<cbc:ID>` is `ID`), and `line_no` is found under `line-no` too.
+
+```leash
+type Line { sku: Text, qty: Int }
+type Order { id: Text, total: Money, line: List<Line>, note: Text? }
+
+main(document: Text) -> Text {
+  let order = Order.from_xml(document)
+  return "{order.id}: {order.line.len} lines, {order.total}"
+}
+
+test "from_xml reads a document by the type" {
+  run main(document: """
+    <order id="A-7">
+      <total currency="EUR">18.5</total>
+      <line sku="k1" qty="2"/>
+      <line><sku>k2</sku><qty>1</qty></line>
+    </order>
+  """)
+  expect result == "A-7: 2 lines, 18.50 EUR"
+  expect Json.from_xml("<a b='1'><c>2</c></a>").at("a.@b") == "1"
+  expect List<Line>.from_xml("<all><l><sku>x</sku><qty>1</qty></l></all>").len == 1
+}
+```
+
+To take a few words out of a long document, or out of one that is not well formed, ask
+[the text itself](text.md#xml-and-feeds). [`to_xml`](index.md#to_xmlself-root-text---text) writes one.
 
 ### `labelled(text: Text, label: Text) -> Text?`
 
@@ -463,6 +514,47 @@ test "labelled" {
 
 ---
 
+## Who answers to whom
+
+For a program that says who its [`people`](../ch11-08-people.md#who-the-people-are) are, each with an `under`: the name of whoever
+they answer to. Both stop the run for a name that is none of them.
+
+### `above(who: Text) -> List<Text>`
+
+Everyone over one of the people: their own boss first, then that one's, and so on. Empty for whoever is at the top.
+
+### `under(who: Text) -> List<Text>`
+
+Everyone who answers to one of the people, those who do directly first.
+
+```leash
+use roles { owner, clerk, manager }
+
+type Staff { name: Text, role: Text, under: Text? }
+
+fn staff() -> List<Staff> {
+  [
+    Staff { name: "ana", role: "clerk", under: "mo" },
+    Staff { name: "bo", role: "clerk", under: "mo" },
+    Staff { name: "mo", role: "manager", under: "zoe" },
+    Staff { name: "zoe", role: "owner", under: none },
+  ]
+}
+
+people: staff()
+
+main(who: Text = "ana") {
+  say "{who} answers to {above(who).join(", then ")}"
+}
+
+test "up and down" {
+  run main()
+  expect above("ana") == ["mo", "zoe"]
+  expect above("zoe").is_empty
+  expect under("zoe") == ["mo", "ana", "bo"]
+}
+```
+
 ## Files of the program
 
 These read the program's own directory, given a path from there. A path
@@ -472,7 +564,11 @@ worked out, as the run gets there.
 ### `read(path: Text) -> Text`
 
 A file as text: a text file as it is, a PDF by the text it shows, a Word
-`.docx` by its paragraphs. A file that is not there stops the run
+`.docx` by its paragraphs, a workbook (`.xlsx`, `.ods`) of one sheet as CSV.
+One of several sheets is not guessed at: [`sheet`](#sheetpath-text-name-text---text)
+names it. A text file is UTF-8, or UTF-16 that says so in its first two bytes;
+one in other letters stops the run, which names
+[`read_as`](#read_aspath-text-letters-text---text). A file that is not there stops the run
 (`` `read`: `nope.txt`: No such file or directory ``); ask
 [`file_exists`](#file_existspath-text---bool) first when it may not be.
 
@@ -485,6 +581,71 @@ main {
 test "read what is there" {
   run main()
   expect read("main.leash").starts_with("main {")
+}
+```
+
+### `read_as(path: Text, letters: Text) -> Text`
+
+A text file written in other letters than UTF-8, as older programs of Windows
+write them: `"windows-1252"` for Western Europe, `"windows-1250"` for Central
+Europe, `"shift_jis"`, `"gbk"` and the others that the
+[Encoding Standard](https://encoding.spec.whatwg.org/#names-and-labels) names.
+A file that is UTF-8 is read as UTF-8 whatever is named, so the program goes
+on the day the other one is brought up to date.
+
+```leash
+type Client { nom: Text, solde: Number }
+
+main {
+  let clients = if file_exists("clients.csv") { Client.from_csv(read_as("clients.csv", "windows-1252")) } else { [] }
+  say "{clients.len} clients"
+}
+
+test "the letters are named, and UTF-8 is read as it is" {
+  run main()
+  expect read_as("main.leash", "windows-1252") == read("main.leash")
+}
+```
+
+### `sheet(path: Text, name: Text) -> Text`
+
+One sheet of a workbook, `.xlsx` or `.ods`, as CSV: for
+[`Type.from_csv`](#typefrom_csvtext-text---listtype),
+[`csv_rows`](#csv_rowstext-text---listlisttext) and
+[`csv_header`](#csv_headertext-text---listtext). Each cell is what it holds,
+and not how the sheet shows it: a day is `2026-03-14`, a moment
+`2026-03-15T09:30:00`, an amount `1250.5`, a yes `true`, a formula what it last
+came to. An empty cell is an empty field, in its own column. A name that no
+sheet has stops the run and lists those there are. The old `.xls` is not read:
+save it as `.xlsx`.
+
+```leash
+type Client { name: Text, since: Text, balance: Number, vip: Bool }
+
+main(book: Text = "clients.xlsx") {
+  let clients = if file_exists(book) { Client.from_csv(sheet(book, "Clients")) } else { [] }
+  for c in clients.filter(c => c.vip) { say "{c.name}, since {c.since}" }
+}
+
+test "no workbook yet" {
+  run main()
+  expect done
+}
+```
+
+### `sheets(path: Text) -> List<Text>`
+
+The names of a workbook's sheets, in their order, hidden ones too.
+
+```leash
+main(book: Text = "clients.xlsx") {
+  let names = if file_exists(book) { sheets(book) } else { [] }
+  say "{names.len} sheets: {names.join(", ")}"
+}
+
+test "no workbook yet" {
+  run main()
+  expect done
 }
 ```
 
@@ -572,7 +733,7 @@ The policy speaks of them as `leash.calc`, `leash.read_file`, and so on.
 | `find_files` | `pattern: Text` | `List<Text>` | the paths that match, `*` for any characters |
 | `grep` | `text: Text, path: Text` | `Text` | `path:line: text` for each line that holds the text |
 | `file_exists` | `path: Text` | `Bool` | whether a file or folder exists |
-| `run_python` | `code: Text` | `Text` | runs Python the model writes, with no network and 15 seconds, and answers what it printed |
+| `run_python` | `code: Text` | `Text` | runs Python the model writes, with 15 seconds and no network unless [`sandbox`](../appendix-01-reference.md#sandbox) says otherwise, and answers what it printed. The program may give it `args`, `stdin` and `env`, and read a [`ProcessReply`](../ch08-01-declaring.md#programs-of-the-machine) |
 | `moderate` | `text: Text` | `Text` | asks the moderation service the program names: `ok`, or `flagged` and why |
 | `injection_scan` | `text: Text` | `Text` | asks the service the program names whether a text holds orders for a model |
 
@@ -586,7 +747,8 @@ a date, `2027-04-05 - 2027-03-30` a number of days, `weekday(2027-04-05)` a
 day's name. Every answer is exact: numbers are held as fractions, so
 `(1340 - 26.80) * 1.17` is `1536.444`, and `7 / 2` is `3.5`. That last one
 differs from `7 / 2` in a program, which is whole division and gives 3: the
-tool is for a model's arithmetic in decimals, the program keeps whole numbers.
+tool is for a model's arithmetic, and a program that wants 3.5 divides a
+[`Number`](number.md), `7.0 / 2`.
 
 ```leash
 use tools { calc, sum, word_count, char_count, first_words, contains }

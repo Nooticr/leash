@@ -29,7 +29,7 @@ the program marks what came from outside, and the compiler refuses any path
 by which that text could reach a tool that acts, or private data could
 reach a tool that sends it out.
 
-This chapter has three sections:
+This chapter has four sections:
 
 - [Declaring tools](ch08-01-declaring.md): `api` and `tools` blocks,
   contracts, `once`, `require` and `fails`, the engine's own tools, programs
@@ -42,6 +42,17 @@ This chapter has three sections:
 - [Protecting data](ch08-03-data.md): `pii` and `secret`, the task that can
   leak, `mask` and `deny ... to model/tool` in the policy, and `egress`, the
   hosts the engine may speak to.
+- [Agents that buy](ch08-04-buying.md): shops, proof that a person agreed, services
+  paid by the call, sign-ins, and payments abroad that wait for outside checks.
+- [On a person's own account](ch08-06-accounts.md): people who sign in to a service
+  once, and agents that act for each of them there.
+- [With a key the run is given](ch08-07-given-keys.md): the key, or the sign-in, of
+  whoever begins the run, given on to the next service and written down nowhere.
+- [Databases](ch08-08-databases.md): tools that are queries, and changes made once for
+  certain, which an agent may use and never write.
+- [Agents that work together](ch08-05-together.md): what an agent brings to every
+  task it does, a task that goes from one agent to another, and agents that talk
+  with one of them leading.
 
 The running example is the shop's support desk from
 [Custom types](ch07-00-custom-types.md), now given a shop to act on: an API

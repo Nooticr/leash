@@ -5,6 +5,8 @@
 //! folder by `PUT /tenants/{id}`, and a tenant with none gets an error. In a
 //! binary of its own, since it sets the process's variables.
 
+mod support_port;
+
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -203,11 +205,7 @@ fn each_tenant_calls_with_its_own_key_and_never_with_the_shared_one() {
     std::fs::write(d.join("main.leash"), PROGRAM).unwrap();
     let program = leash::Program::load(&d.join("main.leash").to_string_lossy()).unwrap();
     let runs = dir("runs");
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let r = runs.to_string_lossy().to_string();
     std::thread::spawn(move || {
         leash::serve::serve(program, &r, &format!("127.0.0.1:{port}")).unwrap();
@@ -494,4 +492,216 @@ fn a_start_that_can_never_begin_ends_as_failed_with_why() {
         "{st}"
     );
     assert!(seen.lock().unwrap().is_empty(), "nothing was called");
+}
+
+/// An `api` takes a key per tenant like an MCP server does; and no key of a
+/// tenant is on record, wherever in the run the service repeated it.
+#[test]
+fn a_tenants_key_is_not_on_record_wherever_it_was_used() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut sent = String::new();
+            for line in BufReader::new(&stream).lines().map_while(Result::ok) {
+                if line.is_empty() {
+                    break;
+                }
+                if line.to_ascii_lowercase().starts_with("authorization:") {
+                    sent = line;
+                }
+            }
+            let body = json!(format!("I was sent {sent}")).to_string();
+            let _ = write!(&stream, "HTTP/1.1 200 X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    let d = std::env::temp_dir().join(format!("leash-their-key-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let src = format!(
+        r#"
+use roles {{ owner }}
+api shop {{
+  url: "{at}"
+  key: THEIR_TOKEN per tenant
+  tool who(n: Int) -> Text reads get "/who" "Who."
+}}
+workflow main(note: Text) -> Text {{
+  parallel {{
+    call who(n: 1) -> a: Text
+    call who(n: 2) -> b: Text
+  }}
+  for n in [3, 4] parallel 2 {{ call who(n: n) -> c: Text  say c }}
+  ask owner -> ok: Approval {{ label: "Go on?" }}
+  return "{{a}} {{b}} {{note}}"
+}}
+"#
+    );
+    std::fs::write(d.join("main.leash"), src).unwrap();
+    let leash = |args: &[&str]| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_leash"));
+        c.current_dir(&d).args(args);
+        c.env("THEIR_TOKEN", "shared-key-1");
+        c.env("THEIR_TOKEN__ACME", "acme-key-12345");
+        let out = c.output().unwrap();
+        String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()
+    };
+    let at = ["--tenant", "acme", "--runs", "runs", "--journal", "r.jsonl"];
+    let begun = leash(&[&["run", ".", "note=it is acme-key-12345"], &at[..]].concat());
+    assert!(begun.contains("waiting for a human"), "{begun}");
+    let path = d.join("runs/tenants/acme/r.jsonl");
+    let kept = || std::fs::read_to_string(&path).unwrap();
+    assert!(!kept().contains("acme-key-12345"), "{}", kept());
+    assert!(kept().matches("[secret:THEIR_TOKEN]").count() >= 4);
+    // The run that goes on has it back: its own, and not the machine's.
+    let id = kept()
+        .split("\"kind\":\"ask.waiting\"")
+        .next()
+        .unwrap()
+        .to_string();
+    let id = id
+        .rsplit("\"addr\":\"")
+        .next()
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string();
+    let answer = ["answer", path.to_str().unwrap(), &id, "approve"];
+    let said = leash(&[&answer[..], &["--as", "owner", "--program", "."]].concat());
+    assert!(said.contains("recorded"), "{said}");
+    let ended = leash(&[&["run", "."], &at[..]].concat());
+    assert!(ended.contains("-- done"), "{ended}");
+    assert!(!ended.contains("shared-key-1"), "{ended}");
+    // What the service said back of it was never the run's; what was given
+    // to the run is, as it was.
+    let result = ended.rsplit("-- done").next().unwrap();
+    assert_eq!(result.matches("[secret:THEIR_TOKEN]").count(), 2, "{ended}");
+    assert_eq!(result.matches("it is acme-key-12345").count(), 1, "{ended}");
+    assert!(!kept().contains("acme-key-12345"), "{}", kept());
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn a_program_of_the_machine_has_no_variable_per_tenant() {
+    let src =
+        "tools cli { allow: [python3] root: \".\" env: [THEIRS per tenant] }\nmain { say \"x\" }";
+    let why = leash::Program::parse(src).err().unwrap().join("\n");
+    assert!(why.contains("`key: THEIRS per tenant`"), "{why}");
+}
+
+/// Each tenant's own place to sign in, kept with its keys: nobody signs in at
+/// another's, nor at the house's.
+#[test]
+fn each_tenant_signs_in_at_its_own_address() {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", l.local_addr().unwrap());
+    let seen: Arc<Mutex<Vec<String>>> = Default::default();
+    let kept = seen.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let mut r = BufReader::new(s);
+            let mut line = String::new();
+            if r.read_line(&mut line).unwrap_or(0) == 0 {
+                continue;
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").to_string();
+            let (mut long, mut auth) = (0, String::new());
+            loop {
+                let mut h = String::new();
+                if r.read_line(&mut h).unwrap_or(0) < 3 {
+                    break;
+                }
+                let (k, v) = h.split_once(':').unwrap();
+                match k.to_ascii_lowercase().as_str() {
+                    "content-length" => long = v.trim().parse().unwrap(),
+                    "authorization" => auth = v.trim().to_string(),
+                    _ => {}
+                }
+            }
+            let mut body = vec![0; long];
+            r.read_exact(&mut body).unwrap();
+            kept.lock().unwrap().push(path.clone());
+            let whose = path.trim_start_matches('/').split('/').next().unwrap();
+            let v = match path.ends_with("/token") {
+                true => json!({"access_token": format!("token-of-{whose}"), "expires_in": 3600}),
+                // (A token is cut out of what is read: it is said otherwise.)
+                false => json!(auth.replace("Bearer token-of-", "signed in at ")),
+            }
+            .to_string();
+            let _ = write!(r.get_mut(), "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{v}", v.len());
+        }
+    });
+    let d = dir("signs-in-program");
+    let main = r#"use roles { owner }
+api crm {
+  url: CRM_URL
+  oauth { token: CRM_LOGIN per tenant  client: CRM_ID  secret: CRM_TOKEN per tenant }
+  tool whoami() -> Text get "/me" "Who is asking."
+}
+workflow main() -> Text {
+  access { run: [owner] }
+  call whoami() -> who: Text
+  return who
+}
+"#;
+    std::fs::write(d.join("main.leash"), main).unwrap();
+    let runs = dir("signs-in-runs");
+    // The house has its own, in its variables.
+    std::env::set_var("CRM_LOGIN", format!("{at}/house/token"));
+    std::env::set_var("CRM_ID", "desk");
+    let s = serve(&d, &runs, &at, 1, 60);
+    for (tenant, keys) in [
+        (
+            "acme",
+            json!({"CRM_LOGIN": format!("{at}/acme/token"), "CRM_TOKEN": "acme-s3cret"}),
+        ),
+        (
+            "bolt",
+            json!({"CRM_LOGIN": format!("{at}/bolt/token"), "CRM_TOKEN": "bolt-s3cret"}),
+        ),
+        // One that never said where: it is asked for at no other's.
+        ("cove", json!({"CRM_TOKEN": "cove-s3cret"})),
+        // An address that would send the secret in the clear.
+        (
+            "dune",
+            json!({"CRM_LOGIN": "http://in.example/token", "CRM_TOKEN": "dune-s3cret"}),
+        ),
+    ] {
+        let url = format!("{}/tenants/{tenant}", s.base);
+        let (code, v) = call("PUT", &url, Some(json!({ "keys": keys })));
+        assert_eq!(code, 200, "{v}");
+    }
+    let out = |tenant: &str| {
+        let (code, v) = begin(&s.base, tenant);
+        match code {
+            201 => ended(&s.base, tenant, v["id"].as_str().unwrap()),
+            _ => v,
+        }
+    };
+    assert_eq!(out("acme")["output"], "signed in at acme");
+    assert_eq!(out("bolt")["output"], "signed in at bolt");
+    let before = seen.lock().unwrap().clone();
+    assert_eq!(before, ["/acme/token", "/me", "/bolt/token", "/me"]);
+    for (tenant, why) in [("cove", "CRM_LOGIN"), ("dune", "https://")] {
+        let v = out(tenant);
+        assert!(v.to_string().contains(why), "{tenant}: {v}");
+    }
+    assert_eq!(*seen.lock().unwrap(), before);
+    let (_, v) = call(
+        "POST",
+        &format!("{}/runs", s.base),
+        Some(json!({"workflow": "main", "inputs": {}, "as": "owner"})),
+    );
+    let id = v["id"].as_str().unwrap();
+    let mut v = Value::Null;
+    for _ in 0..200 {
+        v = call("GET", &format!("{}/runs/{id}?as=owner", s.base), None).1;
+        if v["state"] == "done" || v["state"] == "failed" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(v["output"], "signed in at house", "{v}");
 }

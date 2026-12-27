@@ -1,0 +1,98 @@
+// 36/37 commencement on creation and on allocation, 38 piled, 39 chained, 42 simultaneous.
+use roles { desk, cleaner }
+
+type Room { id: Text, floor: Int }
+
+agent cleaner_a { provider: http  url: "http://agent.invalid" }
+agent cleaner_b { provider: http  url: "http://agent.invalid" }
+
+queue rooms: Room by id
+lock mop
+
+// 36: the task is made, given to its agent and begun in one move. 39: the next begins when it is done.
+workflow rescue(place: Text) -> Text {
+  task locate -> where_: Text { by: cleaner_a  goal: "Where is {place}?"  ensure where_.words <= 9 }
+  task send -> team: Text { by: cleaner_b  goal: "Send a team to {where_}"  ensure team.words <= 9 }
+  ask desk -> ok: Text { label: "Team on its way?"  show: team }
+  return "{team}, {ok}"
+}
+
+// A case: a guest leaves, and the room is to be cleaned.
+workflow checkout(room: Room) -> Text {
+  add rooms room "guest left"
+  return "out"
+}
+
+// 38: one cleaner takes room after room, from whichever case, one run of them at a time; 37: what is
+// ready begins it by itself.
+workflow clean() -> Text {
+  on ready rooms as cleaner
+  access { run: [cleaner] decide: [cleaner] }
+  let done = hold mop {
+    let did = for r in rooms.ready {
+      ask cleaner -> how: Text { label: "Room done?"  show: r.id }
+      close rooms r done "{how}"
+      yield "{r.id} {how}"
+    }
+    yield did.join(", ")
+  }
+  return done
+}
+
+// 42: two tasks and two rooms at the same time, one agent.
+workflow both() -> Text {
+  agent: cleaner_a
+  parallel {
+    task hall -> h: Text { goal: "Clean the hall"  ensure h.words <= 9 }
+  } and {
+    task bar -> b: Text { goal: "Clean the bar"  ensure b.words <= 9 }
+  }
+  return "{h} {b}"
+}
+
+workflow two_rooms(which: List<Text>) -> Text {
+  let did = for r in rooms.ready parallel 2 {
+    ask cleaner -> how: Text { label: "Room done?"  show: r.id }
+    close rooms r done
+    yield "{r.id} {how}"
+  }
+  return did.join(", ")
+}
+
+test "36/39: each task begins as soon as the one before is done, with no one asking for it" {
+  run rescue(place: "the hut") as desk
+  task locate takes 5m returns "north ridge"
+  task send takes 5m returns "team two"
+  later 6m
+  expect event task.started in send
+  later 6m
+  expect event ask.waiting
+  answer ok with provide "yes" as desk
+  expect result == "team two, yes"
+}
+
+test "37/38: the rooms of two cases, one after the other, each begun when the one before is done" {
+  run checkout(room: Room { id: "101", floor: 1 }) as desk
+  run checkout(room: Room { id: "102", floor: 1 }) as desk
+  run clean() as cleaner who "cleo"
+  answer how with provide "clean" as cleaner who "cleo"
+  expect event ask.waiting 2 times
+  answer how with provide "spotless" as cleaner who "cleo"
+  expect result == "101 clean, 102 spotless"
+}
+
+test "42: two tasks of one agent run side by side" {
+  run both() as desk
+  task hall takes 10m returns "hall clean"
+  task bar takes 10m returns "bar clean"
+  later 11m
+  expect result == "hall clean bar clean"
+}
+
+test "42: two rooms in hand at once, closed in the other order" {
+  given queue rooms has [{ id: "1", floor: 1 }, { id: "2", floor: 1 }]
+  run two_rooms(which: []) as cleaner
+  answer how when r.id == "2" with provide "b" as cleaner
+  answer how when r.id == "1" with provide "a" as cleaner
+  expect result == "1 a, 2 b"
+}

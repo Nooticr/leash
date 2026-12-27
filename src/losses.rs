@@ -29,10 +29,13 @@ pub fn unread(f: &File) -> Vec<(usize, String)> {
 
 fn walk(steps: &[Step], out: &mut Vec<(usize, String)>) {
     for s in steps {
-        if let Step::For(f) = s {
-            if let Some(n) = f.isolated.as_ref().filter(|n| !n.starts_with('_')) {
-                out.push((f.line, n.clone()));
-            }
+        let lost = match s {
+            Step::For(f) => f.isolated.as_ref(),
+            Step::Race(r) => r.isolated.as_ref(),
+            _ => None,
+        };
+        if let Some(n) = lost.filter(|n| !n.starts_with('_')) {
+            out.push((s.line(), n.clone()));
         }
         if let Step::Workflow(w) = s {
             walk(&w.body.steps, out);
@@ -49,7 +52,7 @@ pub fn warnings(f: &File) -> Vec<(usize, String)> {
         .into_iter()
         .map(|(line, n)| {
             let why = format!(
-                "nothing reads `{n}`, what this `isolated` loop lost: a step that fails here is told by no report. Read it, or name it `_{n}` if the loss does not matter"
+                "nothing reads `{n}`, what this `isolated` block lost: a step that fails here is told by no report. Read it, or name it `_{n}` if the loss does not matter"
             );
             (line, why)
         })

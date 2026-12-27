@@ -839,6 +839,10 @@ Now "best" is refused by a check the engine computes, before the critic is
 asked or paid. The refusal's `else` words, or what it measured, go into the
 store as a lesson like any other.
 
+`leash learn` adds checks. To look for better *words* for the goal, measured
+against an eval, see [`leash tune`](ch14-02-evals.md#other-words-measured-leash-tune):
+what it finds is a proposal too, approved and applied the same way.
+
 Neither a model nor a run ever changes the program. The store changes only
 the examples a writer is shown. The checks and the criteria change only when
 the owner applies a proposal, and each change is a line the owner has read,

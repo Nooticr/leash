@@ -57,6 +57,7 @@ workflow main(
     limit:    30 per hour
     origins:  ["https://app.example.com"]
     wait:     20s
+    a2a:      yes
   }
   access { run: [owner, client]  decide: [owner] }
   agent: sdr(seller)

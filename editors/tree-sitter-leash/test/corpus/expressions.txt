@@ -148,3 +148,131 @@ main {
       (let_statement
         (identifier)
         (raw_string)))))
+
+================================================================================
+A field named by a word of the language
+================================================================================
+
+main {
+  let m = Message { text: "a", private: true, public: false }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (clause
+    (identifier)
+    (block
+      (let_statement
+        (identifier)
+        (struct_expression
+          (type_identifier)
+          (block
+            (field
+              (field_name
+                (identifier))
+              (string
+                (string_content)))
+            (field
+              (field_name
+                (identifier))
+              (boolean))
+            (field
+              (field_name
+                (identifier))
+              (boolean))))))))
+
+================================================================================
+A list read from a JSON text
+================================================================================
+
+main {
+  let rates = List<Rate>.from_json(text)
+  let less = List < Rate
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (clause
+    (identifier)
+    (block
+      (let_statement
+        (identifier)
+        (call_expression
+          (field_expression
+            (generic_type
+              (type_identifier)
+              (type_identifier))
+            (field_identifier))
+          (arguments
+            (identifier))))
+      (let_statement
+        (identifier)
+        (binary_expression
+          (type_identifier)
+          (type_identifier))))))
+
+============================================================
+an amount of money, in a condition and between parentheses
+============================================================
+
+fn fee(sum: Money) -> Int {
+  match sum {
+    "new" => if sum < 100 EUR { 0 } else { 3 }
+    "old" if sum < (12.50 EUR) => 2
+  }
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (block
+      (clause
+        (match_expression
+          (identifier)
+          (match_block
+            (match_arm
+              (string
+                (string_content))
+              (if_expression
+                (binary_expression
+                  (identifier)
+                  (amount))
+                (block
+                  (clause
+                    (integer)))
+                (block
+                  (clause
+                    (integer)))))
+            (match_arm
+              (string
+                (string_content))
+              (binary_expression
+                (identifier)
+                (parenthesized_expression
+                  (amount)))
+              (integer))))))))
+
+============================================================
+A value that is named `match`
+============================================================
+
+let x = match ?? "none"
+
+------------------------------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (binary_expression
+      (identifier)
+      (string
+        (string_content)))))

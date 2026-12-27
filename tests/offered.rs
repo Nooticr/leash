@@ -3,6 +3,8 @@
 //! policy, untrusted text, rings and depth, a person asked inside it, and
 //! tests that script it.
 
+mod support_port;
+
 use leash::board::FileBoard;
 use leash::host::{open_spec, Call, Host, Msg, ToolCall, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program};
@@ -173,6 +175,44 @@ fn play(p: &Program, host: &Studio, j: &str, d: &Path) -> Outcome {
 
 // ------------------------------------------------- what the agent is shown
 
+/// A workflow done in steps that ask nobody anything is a tool like another:
+/// the model is not told that it may wait for a person.
+#[test]
+fn a_workflow_done_at_once_is_a_tool_like_another() {
+    let src = |policy: &str, body: &str| {
+        format!(
+            r#"use roles {{ owner }}
+agent a {{ provider: anthropic  model: "m"  key: K }}
+api shop {{ url: "https://shop.example"  tool look(q: Text) -> Text reads get "/x" "Looks." }}
+{policy}
+/// Doubles a number.
+workflow double(n: Int) -> Int {{ {body} }}
+main() -> Int {{
+  agent: a
+  on fail {{ notify owner "x" then abort }}
+  task t -> out: Int {{ goal: "g"  tools: [double]  ensure out > 0 }}
+  return out
+}}"#
+        )
+    };
+    let at_once = |policy: &str, body: &str| {
+        let p = accepted(&src(policy, body));
+        leash::offered::at_once(&p.file, p.file.workflow("double").unwrap())
+    };
+    let held = "policy { approve tool_call shop.look by owner }";
+    let calls = "call look(q: \"{n}\") -> said: Text  return said.len";
+    assert!(at_once("", "return n * 2"));
+    assert!(at_once("", "if n > 2 { fail \"too many\" }  return n * 2"));
+    assert!(at_once("", calls));
+    assert!(!at_once(held, calls));
+    assert!(at_once(held, "return n * 2"));
+    assert!(!at_once("", "wait 5m  return n"));
+    assert!(!at_once(
+        "",
+        "ask owner -> ok: Approval { label: \"Go?\" }  return n"
+    ));
+}
+
 #[test]
 fn the_agent_is_offered_the_workflow_as_a_tool_with_a_schema_of_its_inputs() {
     let p = accepted(STUDIO);
@@ -198,12 +238,13 @@ fn the_agent_is_offered_the_workflow_as_a_tool_with_a_schema_of_its_inputs() {
     assert!(matches!(play(&p, &host, &j, &d), Outcome::Done(_)));
     let offered = host.offered.lock().unwrap().clone();
     let tools = &offered.iter().find(|(t, _)| t == "produce").unwrap().1;
-    // Shown to the model as a workflow: by its name and in its description.
+    // Shown to the model by the name it has in the program, and as a workflow
+    // in its description.
     let banner = tools
         .iter()
-        .find(|t| t.name == "workflow_make_banner")
+        .find(|t| t.name == "make_banner")
         .expect("offered");
-    assert!(!tools.iter().any(|t| t.name == "make_banner"));
+    assert!(!tools.iter().any(|t| t.name.starts_with("workflow_")));
     assert!(
         banner
             .description
@@ -226,6 +267,22 @@ fn the_agent_is_offered_the_workflow_as_a_tool_with_a_schema_of_its_inputs() {
     // Ordinary tools are shown as they are.
     assert!(tools.iter().any(|t| t.name == "read_products"));
     assert_eq!(banner.schema["required"], json!(["theme"]));
+}
+
+/// What `///` says of an input is told to the agent, as of a field.
+#[test]
+fn the_agent_is_told_what_an_input_is_for() {
+    let p = accepted(&STUDIO.replace(
+        "make_banner(theme: Text,",
+        "make_banner(\n  theme: Text, /// what it is about, in a word\n ",
+    ));
+    let c = p.file.contract("workflow.make_banner").unwrap();
+    let schema = leash::expr::contract_schema(c, &p.file);
+    assert_eq!(
+        schema["properties"]["theme"]["description"], "what it is about, in a word",
+        "{schema}"
+    );
+    assert!(schema["properties"]["size"]["description"].is_null());
 }
 
 #[test]
@@ -324,7 +381,7 @@ fn a_workflow_that_fails_is_a_tool_error_the_agent_reads() {
     let host = Studio::new(vec![(
         "produce",
         vec![
-            ("workflow_make_banner", json!({"theme": "winter"})),
+            ("make_banner", json!({"theme": "winter"})),
             ("submit", json!({"out": "no banner: old.png"})),
         ],
     )]);
@@ -335,8 +392,7 @@ fn a_workflow_that_fails_is_a_tool_error_the_agent_reads() {
     assert!(
         host.told()
             .iter()
-            .any(|t| t.contains("`workflow_make_banner` failed")
-                && t.contains("no winter palette yet")),
+            .any(|t| t.contains("`make_banner` failed") && t.contains("no winter palette yet")),
         "{:?}",
         host.told()
     );
@@ -354,7 +410,7 @@ fn arguments_that_do_not_fit_the_inputs_start_nothing() {
     let host = Studio::new(vec![(
         "produce",
         vec![
-            ("workflow_make_banner", json!({"theme": 3})),
+            ("make_banner", json!({"theme": 3})),
             ("submit", json!({"out": "old.png"})),
         ],
     )]);
@@ -366,7 +422,7 @@ fn arguments_that_do_not_fit_the_inputs_start_nothing() {
     assert!(
         host.told()
             .iter()
-            .any(|t| t.contains("`workflow_make_banner` was not called")),
+            .any(|t| t.contains("`make_banner` was not called")),
         "{:?}",
         host.told()
     );
@@ -382,7 +438,7 @@ fn a_crash_after_the_workflow_ended_does_not_start_it_again() {
             (
                 "produce",
                 vec![
-                    ("workflow_make_banner", json!({"theme": "autumn"})),
+                    ("make_banner", json!({"theme": "autumn"})),
                     ("submit", json!({"out": "out/b.png"})),
                 ],
             ),
@@ -440,7 +496,7 @@ fn a_crash_while_the_workflow_runs_goes_on_where_it_stood() {
             (
                 "produce",
                 vec![
-                    ("workflow_make_banner", json!({"theme": "autumn"})),
+                    ("make_banner", json!({"theme": "autumn"})),
                     ("submit", json!({"out": "out/c.png"})),
                 ],
             ),
@@ -501,8 +557,8 @@ fn the_policy_asks_a_person_before_the_workflow_starts() {
         (
             "produce",
             vec![
-                ("workflow_make_banner", json!({"theme": "autumn"})),
-                ("workflow_make_banner", json!({"theme": "autumn"})),
+                // Asked for once: the turn is read back after the yes.
+                ("make_banner", json!({"theme": "autumn"})),
                 ("submit", json!({"out": "out/b.png"})),
             ],
         ),
@@ -539,8 +595,8 @@ fn a_limit_counts_the_workflows_started() {
         (
             "produce",
             vec![
-                ("workflow_make_banner", json!({"theme": "autumn"})),
-                ("workflow_make_banner", json!({"theme": "winter"})),
+                ("make_banner", json!({"theme": "autumn"})),
+                ("make_banner", json!({"theme": "winter"})),
                 ("submit", json!({"out": "out/b.png"})),
             ],
         ),
@@ -649,7 +705,7 @@ fn a_workflow_cannot_offer_itself() {
     );
     refused(
         &src,
-        "workflow `make_banner` is offered as a tool to a task it starts itself",
+        "workflow `make_banner` runs itself: it would never end (make_banner -> make_banner)",
     );
 }
 
@@ -659,7 +715,7 @@ fn a_workflow_cannot_offer_itself_through_another() {
         "  task draw -> out: Text {\n    goal: \"A banner: {theme}, {size}.\"",
         "  run main(theme) -> again\n  task draw -> out: Text {\n    goal: \"A banner: {theme}, {again}.\"",
     );
-    refused(&src, "is offered as a tool to a task it starts itself");
+    refused(&src, "runs itself: it would never end");
 }
 
 #[test]
@@ -690,10 +746,7 @@ fn who_may_run_the_workflow_is_held() {
         "workflow make_banner(theme: Text, size: Text = \"1200x628\") -> Text {\n  agent: a",
         "workflow make_banner(theme: Text, size: Text = \"1200x628\") -> Text {\n  agent: a\n  access { run: [owner] }",
     );
-    refused(
-        &src,
-        "only owner may run it, but this workflow can be started by anyone",
-    );
+    refused(&src, "only owner may run it, but `");
     accepted(&src.replace(
         "  on fail { retry 1",
         "  access { run: [owner]  decide: [owner] }\n  on fail { retry 1",
@@ -719,7 +772,7 @@ fn a_person_asked_inside_the_workflow_parks_the_task_until_answered() {
         (
             "produce",
             vec![
-                ("workflow_make_banner", json!({"theme": "autumn"})),
+                ("make_banner", json!({"theme": "autumn"})),
                 ("submit", json!({"out": "out/b.png"})),
             ],
         ),
@@ -755,6 +808,143 @@ fn a_person_asked_inside_the_workflow_parks_the_task_until_answered() {
         host.asked()
     );
     assert!(host.told().iter().any(|t| t.contains("out/b.png")));
+}
+
+/// Charges a card and then fails, asks a person, and is called once more.
+const TILL: &str = r#"
+agent a { provider: http url: "http://agent.invalid" }
+use roles { owner }
+tools bank {
+  url: "http://bank.invalid/mcp"
+  tool charge(card: Text) -> Text once "Charge a card."
+}
+
+/// Charges a card, and prints the receipt.
+workflow pay(card: Text) -> Text {
+  call charge(card: card) -> receipt: Text
+  ensure receipt.contains("printed") else "the receipt could not be printed"
+  return receipt
+}
+
+/// Asks the owner a question.
+workflow check(question: Text) -> Text {
+  access { run: [owner]  decide: [owner] }
+  ask owner -> said: Text { label: "A question from the agent"  show: question }
+  return said
+}
+
+workflow main(collection: Text = "autumn") -> Text {
+  agent: a
+  access { run: [owner]  decide: [owner] }
+  task handle -> out: Text {
+    goal: "Charge the card, then ask the owner."
+    tools: [pay, check]
+    ensure !out.is_blank
+  }
+  return out
+}
+"#;
+
+fn till(calls: Vec<(&'static str, Value)>) -> Studio {
+    Studio::new(vec![("handle", calls)])
+}
+
+fn reply(j: &str, word: &str) {
+    let open = leash::pending(j).unwrap();
+    let id = open[0]["data"]["id"].as_str().unwrap();
+    leash::answer(j, id, "provide", Some(json!(word)), "owner").unwrap();
+}
+
+#[test]
+fn a_workflow_that_failed_is_not_begun_again_when_the_run_goes_on() {
+    let p = accepted(TILL);
+    let host = till(vec![
+        ("pay", json!({"card": "4242"})),
+        ("check", json!({"question": "One?"})),
+        ("check", json!({"question": "Two?"})),
+        ("submit", json!({"out": "Done."})),
+    ]);
+    let d = dir("till");
+    let j = d.join("run.jsonl").to_string_lossy().to_string();
+    for word in ["no", "neither"] {
+        assert!(matches!(play(&p, &host, &j, &d), Outcome::Waiting));
+        assert_eq!(host.sent.lock().unwrap().len(), 1, "one charge");
+        reply(&j, word);
+    }
+    let out = play(&p, &host, &j, &d);
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    assert_eq!(host.sent.lock().unwrap().len(), 1, "one charge");
+    // Each time the agent was told what it was told the first time.
+    let failed = |t: &&String| t.contains("the receipt could not be printed");
+    let told = host.told();
+    let told: Vec<&String> = told.iter().filter(failed).collect();
+    assert!(
+        !told.is_empty() && told.iter().all(|t| t == &told[0]),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_workflow_that_failed_begins_afresh_when_the_agent_asks_again() {
+    let p = accepted(TILL);
+    let host = till(vec![
+        ("pay", json!({"card": "4242"})),
+        ("pay", json!({"card": "4242"})),
+        ("check", json!({"question": "Again?"})),
+        ("pay", json!({"card": "4242"})),
+        ("submit", json!({"out": "Done."})),
+    ]);
+    let d = dir("till-again");
+    let j = d.join("run.jsonl").to_string_lossy().to_string();
+    let began = || {
+        let evs = events(&j);
+        let pays = |e: &&Value| e["kind"] == "workflow.called" && e["data"]["workflow"] == "pay";
+        evs.iter().filter(pays).count()
+    };
+    assert!(matches!(play(&p, &host, &j, &d), Outcome::Waiting));
+    assert_eq!(began(), 2);
+    reply(&j, "yes");
+    let out = play(&p, &host, &j, &d);
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    // The two before the question are read back; the one after it is new.
+    assert_eq!(began(), 3);
+}
+
+#[test]
+fn a_workflow_that_failed_is_not_begun_again_after_a_crash() {
+    let p = accepted(TILL);
+    let d = dir("till-crash");
+    let j = d.join("run.jsonl").to_string_lossy().to_string();
+    let host = till(vec![
+        ("pay", json!({"card": "4242"})),
+        ("submit", json!({"out": "Done."})),
+    ]);
+    play(&p, &host, &j, &d);
+    // The process died before the agent was told that it had failed.
+    let text = std::fs::read_to_string(&j).unwrap();
+    let kept: Vec<&str> = text
+        .lines()
+        .take_while(|l| !l.contains("\"tool.returned\",\"k\":\"1.1|"))
+        .collect();
+    assert!(
+        kept.last().unwrap().contains("workflow.returned"),
+        "{kept:?}"
+    );
+    let cut = d.join("cut.jsonl").to_string_lossy().to_string();
+    std::fs::write(&cut, format!("{}\n", kept.join("\n"))).unwrap();
+    let host = till(vec![("submit", json!({"out": "Done."}))]);
+    let out = play(&p, &host, &cut, &d);
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    assert_eq!(
+        host.sent.lock().unwrap().len(),
+        0,
+        "charged before the crash"
+    );
+    let told = host.told();
+    assert!(
+        told.iter().any(|t| t.contains("could not be printed")),
+        "{told:?}"
+    );
 }
 
 // ------------------------------------------------- tests that script it
@@ -823,13 +1013,44 @@ fn the_example_toolbox_checks_and_its_tests_pass() {
 
 // ------------------------------------------------- the name the model sees
 
+/// Its own, but for one named as a tool of the engine is; and `workflow_`
+/// before any of them, as models were once shown it, is read the same.
+#[test]
+fn a_workflow_named_as_a_tool_of_the_engine_is_told_from_it() {
+    let src = r#"
+use roles { owner }
+agent helper { provider: anthropic  model: "claude-haiku-5-5" }
+/// Adds one.
+workflow calc(a: Int) -> Int { return a + 1 }
+/// Takes one.
+workflow less(a: Int) -> Int { return a - 1 }
+workflow main(q: Text) -> Text {
+  agent: helper
+  task t -> r: Text { goal: "Answer {q}"  tools: [calc, less]  ensure r.words < 9  on fail { notify owner "x"  abort } }
+  return r
+}
+test "both" {
+  run main(q: "a") as owner
+  task t calls calc(a: 1) calls workflow_less(a: 3) then returns "3 and 2"
+  expect begun calc
+  expect begun less
+  expect result == "3 and 2"
+}
+"#;
+    let r = &accepted(src).test()[0];
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    let mut tools = r.said[0].tools.clone();
+    tools.sort();
+    assert_eq!(tools, ["less", "workflow_calc"]);
+}
+
 #[test]
 fn a_test_scripts_the_call_by_the_name_the_model_sees() {
     let src = STUDIO.to_string()
         + r#"
 test "called as the model sees it" {
   run main() as owner
-  task produce calls workflow_make_banner(theme: "autumn") returns "out/b.png"
+  task produce calls make_banner(theme: "autumn") returns "out/b.png"
   task draw returns "out/b.png"
   expect done
   expect begun make_banner
@@ -843,7 +1064,7 @@ test "called as the model sees it" {
     // and the call as the model makes it.
     let produce = r.said.iter().find(|x| x.task == "produce").unwrap();
     assert!(
-        produce.tools.contains(&"workflow_make_banner".to_string()),
+        produce.tools.contains(&"make_banner".to_string()),
         "{:?}",
         produce.tools
     );
@@ -853,7 +1074,7 @@ test "called as the model sees it" {
         produce.tools
     );
     assert!(
-        produce.answer.contains("workflow_make_banner("),
+        produce.answer.contains("make_banner("),
         "{}",
         produce.answer
     );
@@ -876,7 +1097,7 @@ fn the_answer_comes_back_under_the_name_the_call_was_made_by() {
         (
             "produce",
             vec![
-                ("workflow_make_banner", json!({"theme": "autumn"})),
+                ("make_banner", json!({"theme": "autumn"})),
                 ("submit", json!({"out": "out/b.png"})),
             ],
         ),
@@ -918,7 +1139,7 @@ fn played(name: &str, ask: bool) -> (Program, String, PathBuf) {
         (
             "produce",
             vec![
-                ("workflow_make_banner", json!({"theme": "autumn"})),
+                ("make_banner", json!({"theme": "autumn"})),
                 ("submit", json!({"out": "out/b.png"})),
             ],
         ),
@@ -1221,11 +1442,7 @@ fn the_server_lists_the_runs_that_called_a_workflow() {
     let runs = d.join("served-runs");
     std::fs::create_dir_all(&runs).unwrap();
     std::fs::copy(&done, runs.join("r1.jsonl")).unwrap();
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let program = accepted(STUDIO);
     let r = runs.to_string_lossy().to_string();
     std::thread::spawn(move || {
@@ -1257,4 +1474,131 @@ fn the_server_lists_the_runs_that_called_a_workflow() {
         .is_empty());
     // Without it, the runs as before.
     assert_eq!(get("")["runs"].as_array().unwrap().len(), 1);
+}
+
+/// A workflow that reads the shared notes, begun by another with `run` or by
+/// an agent as a tool, reads them as it begins; what it wrote is what the
+/// one that began it holds after.
+#[test]
+fn shared_notes_read_as_a_workflow_begins() {
+    let src = r#"
+use roles { owner }
+agent boss { provider: local  model: hub::text::qwen_0_5b }
+notes office { started: List<Text> = []  last: Text = "" }
+
+/// What has been started.
+workflow list_all() -> Text {
+  return "started: {office.started.join(", ")}"
+}
+
+/// Starts one.
+workflow start(what: Text) -> Text {
+  note office.started += what
+  note office.last = what
+  return "{office.started.len} started"
+}
+
+workflow assistant(q: Text) -> Text {
+  agent: boss
+  task answer -> said: Text { goal: "{q}"  tools: [list_all, start]  ensure said.exists }
+  return said
+}
+
+workflow by_run(q: Text) -> Text {
+  access { decide: [owner] }
+  let before = office.started.len
+  run start(q) -> one
+  run list_all() -> two
+  ask owner -> ok: Bool { label: "On?" }
+  note office.last = "{q} and on"
+  run start("c") -> three
+  return "{before} {one} {two} {three} {office.last} {office.started.len}"
+}
+
+test "offered to an agent" {
+  given office.started = ["a", "b"]
+  run assistant(q: "what is started?") as owner
+  task answer calls start(what: "x") calls list_all() returns "Two."
+  expect done
+  expect event notes.read in list_all
+  expect office.started == ["a", "b", "x"]
+}
+
+test "by run" {
+  given office.started = ["a"]
+  run by_run(q: "b") as owner
+  answer ok with provide true
+  expect result == "1 2 started started: a, b 3 started c 3"
+  expect office.last == "c"
+}
+"#;
+    for r in Program::parse(src).unwrap().test() {
+        assert!(r.failures.is_empty(), "{}: {:?}", r.name, r.failures);
+    }
+    // Notes of its own belong to the runs a workflow begins itself.
+    let own = src
+        .replace(
+            "workflow list_all() -> Text {",
+            "workflow list_all() -> Text {\n  notes { n: Int = 0 }\n  note n = n + 1",
+        )
+        .replace("  run list_all() -> two\n", "  let two = \"\"\n");
+    let said = match Program::parse(&own) {
+        Ok(_) => panic!("accepted:\n{own}"),
+        Err(e) => e.join("\n"),
+    };
+    assert!(
+        said.contains("is offered to an agent as a tool, and keeps notes"),
+        "{said}"
+    );
+}
+
+/// A tool that fails ends the attempt where the policy has a section for the
+/// kind of its failure: so does a workflow that failed of it.
+#[test]
+fn a_section_for_a_kind_takes_what_failed_inside_a_workflow_used_as_a_tool() {
+    let src = r#"use roles { owner }
+agent a { provider: openai  model: "gpt-5-mini" }
+api demo { url: "https://demo.example"  tool direct(q: Text) -> Text get "/x" "Look it up." }
+
+/// Look it up, by a workflow.
+workflow wrapped(q: Text) -> Text {
+  call direct(q: q) -> r: Text
+  return r
+}
+
+workflow main(which: Text) -> Text {
+  agent: a
+  on fail transient { notify owner "it is down"  abort }
+  on fail { notify owner "failed"  abort }
+  task go -> t: Text { goal: "x"  tools: [direct, wrapped]  ensure t.exists }
+  return t
+}
+
+test "the tool itself" {
+  run main(which: "a") as owner
+  task go calls direct(q: "x") then returns "made up"
+  tool direct fails "503 down"
+  expect failed "503"
+  expect notified owner "it is down"
+}
+
+test "a workflow that failed of it" {
+  run main(which: "a") as owner
+  task go calls wrapped(q: "x") then returns "made up"
+  tool direct fails "503 down"
+  expect failed "503"
+  expect notified owner "it is down"
+  expect event agent.turn 1 time
+}
+
+test "one of another kind is told to the agent" {
+  run main(which: "a") as owner
+  task go calls wrapped(q: "x") then returns "not there"
+  tool direct fails "404 no such thing"
+  expect result == "not there"
+}
+"#;
+    for r in accepted(src).test() {
+        assert!(r.failures.is_empty(), "{}: {:?}", r.name, r.failures);
+    }
 }

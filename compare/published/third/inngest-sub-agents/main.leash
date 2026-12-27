@@ -1,0 +1,225 @@
+// Delegate tasks to sub-agents: synchronous, in the background, and scheduled.
+use roles { owner }
+
+agent parent {
+  provider:  openai
+  url:       "http://127.0.0.1:7832/v1"
+  model:     "big"
+  max_turns: 30
+  system:    "You are a helpful agent. Work on the task yourself, or delegate parts of it."
+}
+
+agent sub {
+  provider:  openai
+  url:       "http://127.0.0.1:7832/v1"
+  model:     "small"
+  max_turns: 20
+  system:    "You are a focused sub-agent. Complete the following task and return a clear, concise result."
+}
+
+api desk {
+  url: "http://127.0.0.1:7831"
+  tool search(query: Text) -> Text                             get  "/search"      "Search the web."
+  tool read_file(path: Text) -> Text                           get  "/files"       "Read a file."
+  tool write_file(path: Text, content: Text) -> Text           put  "/files"       "Write a file."
+  tool notify_user(session: Text, response: Text) -> Text once post "/notify"      "Tell the user of a session."
+}
+
+api callbacks {
+  tool deliver(to: Url, response: Text) -> Text once post "{to}" "Posts a sub-agent's result to a webhook."
+}
+
+type TaskReceived { task: Text, session_id: Text, callback_url: Url? }
+type ReplyTo { type: Text, url: Url }
+type Spawn {
+  task: Text
+  session_id: Text
+  parent_session_id: Text?
+  is_async: Bool?
+  reply_to: ReplyTo?
+}
+type SubResult { response: Text, iterations: Int }
+type Completed { session_id: Text, parent_session_id: Text, response: Text }
+
+signal task_received: TaskReceived
+signal sub_agent_spawn: Spawn
+signal sub_agent_completed: Completed
+
+workflow sub_agent(job: Spawn) -> SubResult {
+  on signal sub_agent_spawn as owner
+  agent: sub
+  on fail { retry 1  notify owner "Sub-agent {job.session_id} failed: {failure_reason}"  abort }
+  // The cap of turns ends the loop softly: what the sub-agent had said so far is its response.
+  task work_on -> handed: Text? {
+    goal:  "Task: {job.task}"
+    tools: [search, read_file, write_file]
+    empty: ok
+    ensure (handed ?? "").words <= 5000 else "concise"
+    on fail output { skip }
+  }
+  let response = handed ?? work(work_on).so_far
+  let reply_to = job.reply_to
+  if job.is_async ?? false {
+    if reply_to != none {
+      if reply_to.type == "webhook" {
+        call deliver(to: reply_to.url, response: response) -> sent: Text { on fail { retry 3 abort } }
+      }
+    }
+    if job.parent_session_id != none {
+      emit sub_agent_completed(Completed { session_id: job.session_id, parent_session_id: job.parent_session_id, response: response })
+    }
+  }
+  return SubResult { response: response, iterations: work(work_on).calls.len + 1 }
+}
+
+/// Delegate a task to a sub-agent that will work on it independently and return a result.
+/// Use this for tasks that require deep research, many tool calls, or focused work
+/// that would clutter the current conversation.
+workflow delegate_task(
+  brief: Text,               /// A clear, self-contained description of the task. Include all necessary context — the sub-agent does not have access to this conversation's history.
+  parent_session_id: Text
+) -> Text {
+  let at = uuid()
+  let sub_session = "sub-{parent_session_id}-{at}"
+  results = for one in [brief] isolated as lost {
+    run sub_agent(Spawn { task: one, session_id: sub_session }) -> r
+    yield r.response
+  }
+  if !lost.is_empty {
+    return "Sub-agent failed: {lost.at(1).1}. You may need to handle this task directly."
+  }
+  let answer = results.first ?? ""
+  return if answer.exists { answer } else { "(no response from sub-agent)" }
+}
+
+/// Delegate a long-running task to a sub-agent that works on it in the background. The user is
+/// told of the result later; you do not get it.
+workflow delegate_background_task(
+  brief: Text,               /// A clear, self-contained description of the task.
+  parent_session_id: Text,
+  callback_url: Url?
+) -> Text {
+  let at = uuid()
+  let reply_to: ReplyTo? = if callback_url != none { ReplyTo { type: "webhook", url: callback_url } } else { none }
+  emit sub_agent_spawn(Spawn {
+      task: brief, session_id: "sub-{parent_session_id}-{at}", parent_session_id: parent_session_id,
+      is_async: true, reply_to: reply_to
+  })
+  return "Task delegated. The sub-agent is working on it in the background."
+}
+
+type Response { response: Text }
+
+workflow parent_agent(received: TaskReceived) -> Response {
+  on signal task_received as owner
+  agent: parent
+  task converse -> handed: Text? {
+    goal:  "{received.task}"
+    tools: [search, read_file, write_file,
+      delegate_task(parent_session_id: received.session_id),
+      delegate_background_task(parent_session_id: received.session_id, callback_url: received.callback_url)]
+    ensure handed.exists
+    on fail output { skip }
+  }
+  return Response { response: handed ?? work(converse).so_far }
+}
+
+/// Another function hears that a sub-agent is done, and tells the user.
+workflow deliver_sub_agent_result(done: Completed) -> Text {
+  on signal sub_agent_completed as owner
+  call notify_user(session: done.parent_session_id, response: done.response) -> told: Text
+  return told
+}
+
+/// Once, tomorrow at nine.
+workflow schedule_daily_report(report_url: Url) -> Text {
+  let at = uuid()
+  wait until today.add_days(1).moment_at("09:00", "UTC")
+  emit sub_agent_spawn(Spawn {
+      task: "Generate the daily analytics summary report.", session_id: "scheduled-{at}",
+      is_async: true, reply_to: ReplyTo { type: "webhook", url: report_url }
+  })
+  return "scheduled"
+}
+
+/// Every day at nine.
+workflow daily_report() -> Text {
+  schedule cron "0 9 * * *" as owner
+  let at = uuid()
+  emit sub_agent_spawn(Spawn {
+      task: "Generate the daily analytics summary report.", session_id: "scheduled-{at}",
+      is_async: true
+  })
+  return "sent"
+}
+
+test "the parent delegates, waits, and uses the answer" {
+  clock "2027-01-01T10:00:00Z"
+  run parent_agent(received: TaskReceived { task: "Compare Postgres and MySQL", session_id: "s1" }) as owner
+  task converse calls search(query: "databases") calls delegate_task(brief: "Research Postgres 17 and list what is new") returns "Postgres 17 has faster vacuum, so take Postgres."
+  tool search returns "two databases"
+  task work_on calls read_file(path: "pg.md") returns "Postgres 17: faster vacuum."
+  tool read_file returns "notes on vacuum"
+  expect done
+  expect result.response.contains("faster vacuum")
+  expect begun delegate_task(brief: "Research Postgres 17 and list what is new", parent_session_id: "s1")
+  expect told work_on "Research Postgres 17"
+  expect !emitted sub_agent_spawn
+}
+
+test "a sub-agent that fails twice is told to the parent, who goes on" {
+  run delegate_task(brief: "Dig deep", parent_session_id: "s1") as owner
+  task work_on fails "500 boom" then fails "500 boom"
+  expect done
+  expect result.starts_with("Sub-agent failed: ")
+  expect result.ends_with("You may need to handle this task directly.")
+  expect event task.started in work_on 2 times
+}
+
+test "the background sub-agent answers at once, and the webhook gets the result" {
+  run parent_agent(received: TaskReceived { task: "Write the report", session_id: "s1", callback_url: "https://app.example/cb" }) as owner
+  task converse calls delegate_background_task(brief: "Write the full report on Q4") returns "It is on its way."
+  expect done
+  expect result.response == "It is on its way."
+  expect emitted sub_agent_spawn
+
+  run sub_agent(job: Spawn { task: "Write the full report on Q4", session_id: "sub-s1-1", parent_session_id: "s1", is_async: true, reply_to: ReplyTo { type: "webhook", url: "https://app.example/cb" } }) as owner
+  task work_on returns "The Q4 report."
+  tool deliver returns "ok"
+  expect done
+  expect called deliver(to: "https://app.example/cb", response: "The Q4 report.")
+  expect emitted sub_agent_completed
+  expect result.iterations == 1
+
+  run deliver_sub_agent_result(done: Completed { session_id: "sub-s1-1", parent_session_id: "s1", response: "The Q4 report." }) as owner
+  tool notify_user returns "told"
+  expect called notify_user(session: "s1", response: "The Q4 report.")
+}
+
+test "the report is asked for tomorrow at nine" {
+  clock "2027-01-01T10:00:00Z"
+  run schedule_daily_report(report_url: "https://app.example/report") as owner
+  later 22h
+  expect waiting
+}
+
+test "the report is asked for tomorrow at nine, and not before" {
+  clock "2027-01-01T10:00:00Z"
+  run schedule_daily_report(report_url: "https://app.example/report") as owner
+  later 23h
+  expect done
+  expect emitted sub_agent_spawn
+}
+
+test "a webhook that is down is tried again" {
+  run sub_agent(job: Spawn { task: "Write", session_id: "sub-s1-1", is_async: true, reply_to: ReplyTo { type: "webhook", url: "https://app.example/cb" } }) as owner
+  task work_on returns "The Q4 report."
+  tool deliver fails "503 down" then returns "ok"
+  expect done
+}
+
+test "a sub-agent with nothing to say" {
+  run delegate_task(brief: "Dig deep", parent_session_id: "s1") as owner
+  task work_on returns ""
+  expect result == "(no response from sub-agent)"
+}

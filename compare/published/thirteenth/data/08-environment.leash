@@ -1,0 +1,140 @@
+// WDP8 and 15 to 26: data to and from what is outside. Also played for real with `leash serve` on this file (journals
+// in live/08) against stub/stub.py, by requests of my own (their log: stub/log.jsonl).
+use roles { owner, sensor, auditor }
+use tools { read_file }
+
+agent reviewer { provider: openai  model: "stub"  url: "http://127.0.0.1:27100/v1" }
+
+type Quote { cents: Int, at: Text }
+type Telemetry { car: Text, rpm: Int }
+type Loan { id: Text, margin: Int }
+type Doing { car: Text, laps: Int, rpms: List<Int> }
+type Mileage { trip: Text, km: Int }
+type Snapshot { permits: List<Text>, costed: Int }
+
+signal telemetry: Telemetry
+signal loan_seen: Loan
+
+api market {
+  url: "http://127.0.0.1:27100"
+  tool cattle_price(breed: Text) -> Quote get "/cattle/{breed}" "The price of the day."
+  tool loans() -> List<Loan> get "/loans" "The loans of the exchange."
+  tool record_mileage(m: Mileage) -> Text once post "/logbook" body m "Writes a trip in the corporate logbook."
+  tool store(s: Snapshot) -> Text post "/warehouse" body s "Keeps a snapshot in the data warehouse."
+}
+tools machine { allow: [cat, wc]  root: "."  paths: any  timeout: 10s }
+handlers audit { url: "http://127.0.0.1:27100/hooks"  use: [case_began, case_ended, event_seen] }
+
+// Workflow-level data.
+notes mining { permits: List<Text> = [] }
+team { goal: "costs known"  metric costed: Int = 0 }
+
+// WDP8: a file, a program of the machine, a service.
+workflow system_monitoring() -> Text {
+  call read_file(path: "sensor.txt") -> room: Text
+  call cat(args: ["/proc/sys/kernel/ostype"]) -> os: Text
+  call cattle_price(breed: "angus") -> q: Quote
+  return "{room.trim} / {os.trim} / {q.cents}"
+}
+
+// WDP15, 16, 20: a task asks the market, and passes its result to the logbook. WDP19: the case, by its
+// hooks, whatever its steps are.
+workflow determine_cost(breed: Text, heads: Int) -> Int {
+  before workflow { call case_began }
+  on event tool.returned { call event_seen }
+  on finalize { call case_ended }
+  call cattle_price(breed: breed) -> q: Quote
+  let cost = q.cents * heads
+  call record_mileage(m: Mileage { trip: breed, km: heads }) -> kept: Text
+  post costed += 1
+  return cost
+}
+
+// WDP17, 21: what the sensors say while the case is busy or waits. WDP18, 22: what others may ask of it.
+workflow review_performance(car: Text, laps: Int) -> Doing {
+  shows Doing
+  access { run: [owner]  watch: [owner, auditor]  decide: [owner] }
+  show Doing { car: car, laps: 0, rpms: [] }
+  wait 4s                                   // busy: what arrives now is kept for it
+  all = repeat until round == laps {
+    let before = previous(rpms) ?? []
+    wait for signal telemetry where t.car == car timeout 5m -> t
+    let rpms = if t == none { before } else { before + [t.rpm] }
+    show Doing { car: car, laps: round, rpms: rpms }
+    yield rpms
+  }
+  return Doing { car: car, laps: laps, rpms: all }
+}
+
+// WDP17 for a task that is at work: `tell`.
+workflow review_by_agent(car: Text) -> Text {
+  agent: reviewer
+  access { run: [owner]  watch: [owner, auditor]  decide: [owner] }
+  task look -> report: Text { goal: "Review the performance of {car}"  ensure report.words >= 2 }
+  return report
+}
+
+// WDP21, by the id of the case and typed: a service that answers a question put to its role.
+workflow evaluate_fitness(who: Text) -> Int {
+  ask sensor -> pulse: Int { label: "The next measurement?"  show: who }
+  return pulse * 2
+}
+
+// WDP23: global data goes out on a clock. WDP24: it is asked for on a clock, and when the server begins.
+workflow save_to_warehouse() -> Text {
+  schedule at start as owner
+  schedule every 1m as owner
+  call store(s: Snapshot { permits: mining.permits, costed: costed }) -> said: Text
+  return said
+}
+watch l: Loan in loans() every 1m as owner by l.id changed from start emit loan_seen(l)
+workflow keep_loan(l: Loan) -> Text {
+  on signal loan_seen as owner
+  note mining.permits += "loan {l.id} at {l.margin}"
+  return l.id
+}
+
+// WDP25, 26: written and read from outside, at /notes/mining and /team.
+workflow develop_mining_leases() -> Text { return mining.permits.join(", ") }
+
+test "a price is asked for, a result is passed on, and the case tells the audit" {
+  run determine_cost(breed: "angus", heads: 3) as owner
+  tool cattle_price returns "{\"cents\": 100, \"at\": \"now\"}"
+  tool record_mileage returns "kept"
+  expect result == 300
+  expect called cattle_price(breed: "angus") then record_mileage
+  expect called case_began
+  expect called case_ended
+  expect costed == 1
+}
+test "three readings, whenever they come" {
+  run review_performance(car: "7", laps: 2) as owner
+  signal telemetry(Telemetry { car: "9", rpm: 1 })
+  signal telemetry(Telemetry { car: "7", rpm: 9000 })
+  signal telemetry(Telemetry { car: "7", rpm: 9100 })
+  expect result == Doing { car: "7", laps: 2, rpms: [9000, 9100] }
+}
+test "a file and a service, in one workflow" {
+  run system_monitoring() as owner
+  tool cat returns "Linux\n"
+  tool cattle_price returns "{\"cents\": 41200, \"at\": \"now\"}"
+  expect result == "21.5 degrees / Linux / 41200"
+}
+test "an answer from outside enters the case, and only as a number" {
+  run evaluate_fitness(who: "Ana") as owner
+  answer pulse with provide 61 as sensor
+  expect result == 122
+}
+test "global data goes to the warehouse" {
+  run save_to_warehouse() as owner
+  given mining.permits = ["p1", "p2"]
+  given costed = 4
+  tool store returns "ok"
+  expect called store(s: Snapshot { permits: ["p1", "p2"], costed: 4 })
+}
+test "the watch asks, and says each loan that is new or changed" {
+  run watch_loan_seen() as owner
+  tool loans returns "[{\"id\":\"L1\",\"margin\":97},{\"id\":\"L2\",\"margin\":80}]"
+  expect emitted loan_seen(id: "L2", margin: 80)
+  expect begun keep_loan 2 times
+}

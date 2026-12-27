@@ -1,0 +1,98 @@
+// Fast/slow retries: ten quick attempts for a blip, then one every five
+// minutes, for as long as the downstream is away.
+
+use roles { owner, app }
+
+policy { limit rounds unlimited }
+
+team {
+  goal: "The downstream answers, or on-call knows that it does not"
+  metric slow_attempts: Int = 0
+}
+
+api downstream {
+  url:     DOWNSTREAM_URL
+  timeout: 30s
+  tries:   1
+  tool call_downstream(request: Text) -> Text post "/call" "Hands the request to the downstream, and gives its answer."
+}
+
+workflow fast_slow_retry(request: Text, give_up_hours: Int = 0) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+
+  // Phase 1: at most 10 attempts, 1s, 1.5s, 2.25s ... apart, never more than 30s
+  call call_downstream(request: request) -> fast: Text? {
+    within: 30s
+    on fail when true { retry 9 backoff 1s by 1.5 up to 30s }
+    on fail { skip }
+  }
+  if fast != none { return fast }
+
+  let at = now()
+  say "WARN Fast retries exhausted — switching to slow retry phase (request: {request}, attempts: {work(fast).attempts}, at: {at}, last: {work(fast).failed ?? ""})"
+
+  // Phase 2: every 5 minutes, until it answers
+  slow = race {
+    found = repeat until answer != none {
+      post slow_attempts += 1
+      call call_downstream(request: request) -> answer: Text? {
+        within: 30s
+        on fail { retry 0  skip }
+      }
+      if answer == none { wait 5m }
+      yield answer
+    }
+    yield found
+  } or {
+    // 0 hours: no bound (a wait is ten years at most)
+    wait (if give_up_hours > 0 { give_up_hours } else { 87600 }) * 1h
+    fail "{request}: no answer in {give_up_hours} hours"
+  }
+  return slow                  // never none here: the loop ends on an answer
+}
+
+test "the first attempt is answered" {
+  run fast_slow_retry(request: "r-1") as app
+  tool call_downstream returns "ok r-1"
+  expect result == "ok r-1"
+  expect !said "Fast retries exhausted"
+}
+
+test "a blip: the tenth attempt is still a fast one" {
+  run fast_slow_retry(request: "r-1") as app
+  tool call_downstream fails "503 busy" then fails "503 busy" then fails "503 busy" then fails "400 odd" then fails "503 busy" then fails "503 busy"
+    then fails "503 busy" then fails "503 busy" then fails "503 busy" then returns "ok r-1"
+  expect result == "ok r-1"
+  expect event tool.called 10 times
+  expect !said "Fast retries exhausted"
+}
+test "an outage of an hour: ten fast, then one every five minutes" {
+  run fast_slow_retry(request: "r-1") as app
+  clock "2027-01-10T09:00:00Z"
+  tool call_downstream fails "503 down"
+  later 1h
+  expect waiting
+  expect said "Fast retries exhausted — switching to slow retry phase (request: r-1, attempts: 10"
+  expect event tool.called 23 times      // 10 fast, then at 0, 5, 10 ... 60 minutes
+}
+test "it comes back" {
+  run fast_slow_retry(request: "r-1") as app
+  tool call_downstream fails "503 a" then fails "503 a" then fails "503 a" then fails "503 a" then fails "503 a" then fails "503 a"
+    then fails "503 a" then fails "503 a" then fails "503 a" then fails "503 a"
+    then fails "503 slow 1" then fails "401 slow 2" then returns "back"
+  expect result == "back"
+  expect slow_attempts == 3
+}
+test "cancelled in the fast phase, it does not go on to the slow one" {
+  run fast_slow_retry(request: "r-1") as app
+  tool call_downstream takes 20s fails "503 down"
+  cancel as owner "not needed"
+  expect cancelled
+  expect !said "Fast retries exhausted"
+}
+test "an outer bound" {
+  run fast_slow_retry(request: "r-1", give_up_hours: 2) as app
+  tool call_downstream fails "503 down"
+  later 3h
+  expect failed "no answer in 2 hours"
+}

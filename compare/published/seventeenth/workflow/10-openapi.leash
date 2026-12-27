@@ -1,0 +1,15 @@
+use roles { owner }
+/// Each operation is declared by hand: the document is not read.
+api petstore {
+  url: "http://127.0.0.1:21301/v2"
+  tool findPetsByStatus(status: Text) -> List<Json> get "/pet/findByStatus" "Finds pets by status."
+}
+main(status: Text = "available") -> Text {
+  call findPetsByStatus(status: status) -> pets: List<Json>
+  return pets.filter_map(p => p.at("name")?.text).join(", ")
+}
+test "the pets that are available" {
+  run main() as owner
+  tool findPetsByStatus when status == "available" returns [{ id: 1, name: "Milou" }]
+  expect result == "Milou"
+}

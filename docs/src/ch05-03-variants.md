@@ -13,7 +13,7 @@ Agents that share most of their settings are written once. `from` names the
 agent a new one starts from; what the new one writes replaces what the base
 says, and everything else is the base's.
 
-*Listing 5-22: four agents from one (desk/main.leash)*
+*Listing 5-24: four agents from one (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -59,17 +59,63 @@ main(mail: Text = "Where is my parcel?") {
 
 What goes together is replaced together: a `model:` is the model whole, and
 `price { }` and `on fail { }` are replaced as blocks, never merged. `none`
-works for `thinking`, `tool_calls`, `max_tokens`, `max_turns`, `key`,
+works for `thinking`, `tool_calls`, `interface`, `max_tokens`, `max_turns`, `key`,
 `system`, `price`, `timeout`, `temperature`, `top_p`, `seed`, `stop`,
 `voice`, `size`, `language` and `serve`. A `policy for` the base, and
 `quarantined`, are inherited and cannot be taken off.
+
+To keep what the base says and add to it, write `+=` in the place of `:`. It is there
+for `system`, `tools`, `knows` and `can`:
+
+*Listing 5-22d: a desk like the other, with more to say and one tool more*
+
+```leash
+api shop {
+  url: "https://shop.example"
+  tool invoices(who: Text) -> Text reads get "/invoices/{who}" "The invoices of a customer."
+  tool refund(invoice: Text) -> Text once post "/refunds/{invoice}" "Gives the money of an invoice back."
+}
+
+agent desk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  system:   "You answer the customers of a lamp shop."
+  tools:    [invoices]
+}
+
+agent desk_fr from desk {
+  system += "Answer in French."
+  tools  += [refund]
+}
+
+main(question: Text) -> Text {
+  task reply -> answer: Text {
+    by: desk_fr
+    goal: "Answer: {question}"
+    ensure answer.words <= 80
+  }
+  return answer
+}
+
+test "it has the tools of both" {
+  run main(question: "Remboursez la facture 7")
+  task reply calls invoices(who: "ana") then calls refund(invoice: "7") then returns "C'est fait."
+  tool invoices returns "7"
+  tool refund returns "ok"
+  expect result == "C'est fait."
+}
+```
+
+The words come after the base's, with a blank line between. A list takes what is not
+in it yet. `parameters`, `metadata`, `headers`, `skills` and the
+[house rules](ch05-01-declaring.md#house-rules) always add up, with no `+=`.
 
 The base is a whole agent, with a `provider`, that tasks can use like any
 other; it is not a template with holes. Its inputs are the new agent's first
 inputs, and the new one may take more after them. Two things are refused: a
 chain that comes back to itself, and an input the base already has.
 
-*Listing 5-23: a chain that comes back*
+*Listing 5-25: a chain that comes back*
 
 ```leash,fails
 agent a from b { thinking: off }
@@ -85,7 +131,7 @@ main(name: Text = "Ana") {
 main.leash:2:7: agent `b` starts from `a`, which starts from `b` again: a -> b -> a
 ```
 
-*Listing 5-24: an input taken twice*
+*Listing 5-26: an input taken twice*
 
 ```leash,fails
 agent writer(shop: Text) { provider: local  model: hub::text::qwen_0_5b  system: "You write for {shop}." }
@@ -112,7 +158,7 @@ models is seven one-line agents and seven one-line evals; see
 does every task that names none, and the others are reached by a task's `by:`
 or by an `escalate to`, in this workflow and in those inside it.
 
-*Listing 5-25: a writer and a reviewer (desk/main.leash)*
+*Listing 5-27: a writer and a reviewer (desk/main.leash)*
 
 ```leash
 agent junior(shop: Text) { provider: local  model: hub::text::qwen_0_5b  system: "You write for {shop}." }
@@ -140,6 +186,138 @@ around bound it. A task may also give an agent its own values,
 agent what an earlier task found. Naming `agents:` twice, or one agent twice
 in the list, is refused. `agent: x` is the same as `agents: [x]`.
 
+### What the one before did: `work(task)`
+
+`check` is given the draft, and nothing of how it came to be. For a note that is
+enough. A desk that takes over a customer wants to know what the last one
+looked up, or it looks it up again. `work(look)` is what the agent of the task `look`
+did:
+
+*Listing 5-28: refunds sees what billing found (desk/main.leash)*
+
+```leash
+agent billing { provider: local  model: hub::text::qwen3_4b }
+agent refunds { provider: local  model: hub::text::qwen3_4b }
+
+api books {
+  url: "https://books.example.com"
+  tool find_invoice(customer: Text) -> Text  get "/invoices/{customer}"  "The last invoices of a customer."
+}
+
+main(customer: Text = "ana", asks: Text = "I was billed twice.") -> Text {
+  agents: [billing, refunds]
+  task look -> found: Text {
+    goal:  "Say in a sentence what went wrong for {customer}: {asks}"
+    tools: [find_invoice]
+    ensure found.words <= 40
+  }
+  task settle -> reply: Text {
+    by:   refunds
+    goal: "Billing says: {found}\n\nWhat billing did:\n{work(look).log}\n\nWrite to {customer}."
+    ensure reply.contains("Ana")
+    ensure reply.words <= 60
+  }
+  return reply
+}
+
+test "refunds sees what billing found" {
+  run main()
+  tool find_invoice returns "INV-7 40.00, INV-8 40.00"
+  task look calls find_invoice(customer: "ana") returns "INV-7 was sent twice."
+  task settle returns "Dear Ana, the second invoice is cancelled."
+  expect told settle "answered INV-7 40.00, INV-8 40.00"
+  expect done
+}
+```
+
+```text
+ok    refunds sees what billing found  (16 events)
+1 test(s), 0 failed
+```
+
+Its fields, for the steps after the task:
+
+- **`log`** is all of it as a text, for the next agent to read: what the first one said, each
+  call it made and what was answered (`called books.find_invoice with
+  {"customer":"ana"}: answered INV-7 40.00, INV-8 40.00`).
+- **`calls`** is the same calls as a list, for the program: each with its `tool`, `input`,
+  `answer` and `ok`. The tool goes by its whole name, `books.find_invoice` for one of the set `books`, and `workflow.banner` for a workflow used as one. `work(look).calls.len > 0` asks whether it looked at all.
+  A long answer ends in `…`: `log` has the first 4,000 characters of it, `calls` the first
+  20,000. What must be whole, the program reads itself (`call`), or the agent hands in.
+- **`so_far`** is the answer, or as much of it as was written when [the task was
+  stopped](ch11-05-side-by-side.md#what-the-one-that-was-stopped-had-written).
+- **`failed`** is why it gave nothing, where the task may be gone on without (`on fail { skip }`),
+  and `none` when it gave its result. **`attempts`** is how often it was tried,
+  and **`turns`** how many times its model answered, over all of them.
+- **`by`** is the agent that did it, for a later task that should go to [the same
+  one](ch12-05-who.md#the-one-who-did-the-first-part-worktaskby).
+
+What an agent did is as untrusted as what it read. If `find_invoice` answers words somebody
+outside wrote (`untrusted`), a call that acts cannot be given `work(look).log`, as it could
+not be given the answer itself ([Text from outside](ch08-03-data.md)).
+
+### What was said before: `history`
+
+A chat is a task for each thing the person says. What was said until then goes in
+`history:`, and the model is sent it as a conversation: a message of the person, the answer
+it gave, and so on, then the task.
+
+*Listing 5-29: a chat that a second agent takes over (desk/main.leash)*
+
+```leash
+use roles { owner }
+agent front   { provider: local  model: hub::text::qwen3_4b  system: "You are the front desk." }
+agent refunds { provider: local  model: hub::text::qwen3_4b  system: "You settle refunds." }
+
+type Turn { user: Text, assistant: Text }
+
+main(text: Text, turns: List<Turn> = [], desk: Agent = front) -> Text {
+  agent: desk
+  on fail { retry 1  notify owner "A customer waits for an answer"  abort }
+  task reply -> answer: Text {
+    history: turns.take_last(20)
+    goal:    "{text}"
+    ensure answer.words <= 80
+  }
+  return answer
+}
+
+test "the second desk reads what the first one said" {
+  run main(
+    text: "Then I want my money back.",
+    turns: [Turn { user: "My vase came broken.", assistant: "I am sorry. We can send another." }],
+    desk: refunds
+  )
+  task reply returns "You will have it within five days."
+  expect told reply "My vase came broken."
+  expect told reply "We can send another."
+  expect !told reply "front desk"
+}
+```
+
+The list is oldest first. Its records say what was said and what was answered (`user`,
+`assistant`), or who says it and what (`role`, one of `"user"` and `"assistant"`, and
+`text`); they may have other fields. The turns of a [session](ch12-01-memory.md) are such a
+list, so `history: chat` is all a conversation kept by the engine needs.
+
+Models take the two sides in turns. Two records in a row of the same side (a person who wrote twice before
+the answer came) are sent as one message, the second text under the first.
+
+A record may hold what its agent called as well, in a field `calls`. Made of
+`work(look).calls`, a `List<TaskCall>`, it is sent as the calls they were, each with its
+answer: the desk that takes over reads what the first one looked up, and does not ask
+again. In a list with `role` and `text`, it stands in the records of the assistant:
+
+```leash,fragment
+type Side = "user" | "assistant"
+type Said { role: Side, text: Text, calls: List<TaskCall> }
+
+let so_far = turns + [Said { role: "assistant", text: answer, calls: work(reply).calls }]
+```
+
+Say in the goal only what is new. What stands in `history` is sent once, and on a Claude
+model the next turn reads it back at a fraction of its price.
+
 ## `escalate to`: handing a failed task up
 
 A small model is cheap and fast and sometimes not good enough. The usual
@@ -151,7 +329,7 @@ of an `on fail`:
 on fail { [retry <N>]  escalate to <agent>[(<values>)]  ...  notify <role> "..."  abort }
 ```
 
-*Listing 5-26: a small model, and a big one behind it (desk/main.leash)*
+*Listing 5-30: a small model, and a big one behind it (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -223,7 +401,7 @@ climbs to another agent, the question is asked again for that agent:
   the task has with it, its `escalate to` where it goes next, its `notify`
   who hears.
 - If the new agent says nothing, the task goes on under the policy that
-  brought it there. In Listing 5-26, `big` has no `on fail`, so the rest of
+  brought it there. In Listing 5-30, `big` has no `on fail`, so the rest of
   `small`'s plays: `big` gets as many attempts as `small` had, then the owner
   is told.
 
@@ -232,7 +410,7 @@ a tool call, or a shut gate, ends the task without climbing: a bigger model
 would not change that answer. Agents that hand a task round in a ring are
 refused:
 
-*Listing 5-27: two agents that escalate to each other*
+*Listing 5-31: two agents that escalate to each other*
 
 ```leash,fails
 use roles { owner }
@@ -265,7 +443,7 @@ workflow's names in a workflow's. `on fail` itself, with `retry`, `notify`,
 agents, a record can have one for a field, and a task or a person can choose
 one. That is how a workflow works with an agent its caller chooses.
 
-*Listing 5-28: a review by whichever agent is handed in (desk/main.leash)*
+*Listing 5-32: a review by whichever agent is handed in (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -346,7 +524,7 @@ on the `on fail` of whatever agent it is given; the compiler then follows the
 value back through the whole program, to every agent it may be, and checks
 each:
 
-*Listing 5-29: a review that rests on its checker's on fail*
+*Listing 5-33: a review that rests on its checker's on fail*
 
 ```leash,fails
 use roles { owner }

@@ -1,0 +1,66 @@
+// O30 Retry policy: when and when not, delay, backoff (constant, linear, exponential), jitter, limits of number and time, by name.
+use roles { owner }
+api pets {
+  url: PETS_URL
+  tries: 1                                             // what is tried again is what the policy says, and nothing else
+  tool get(case: Text) -> Text get "/{case}" "A pet."
+  tool put(case: Text) -> Text post "/{case}" "A pet put."
+}
+failures constant    { on fail transient { retry 3 backoff 400ms by 1 }                       on fail { notify owner "{failure_status}: not tried again" abort } }
+failures linear      { on fail transient { retry 3 backoff 300ms plus 300ms }                 on fail { notify owner "given up: {failure_reason}" abort } }
+failures exponential { on fail transient { retry 4 backoff 200ms by 3 up to 1s }              on fail { notify owner "given up: {failure_reason}" abort } }
+failures jittered    { on fail transient { retry 3 backoff 200ms by 1 jitter 100ms to 600ms } on fail { notify owner "given up: {failure_reason}" abort } }
+failures timed       { on fail transient { retry unlimited for 2s backoff 300ms by 1 }        on fail { notify owner "given up: {failure_reason}" abort } }
+// `when` and `exceptWhen`: a condition over what failed, of whatever kind.
+failures choosy {
+  on fail when failure_status == "503" && !failure_reason.contains("closed for good") { retry 3 backoff 100ms by 1 }
+  on fail when failure_status == "404" { retry 1 backoff 100ms by 1 }                  // no other policy would try this one again
+  on fail { notify owner "given up: {failure_reason}" abort }
+}
+
+workflow one(case: Text) -> Text    { call get(case: case) -> x: Text { on fail as constant }     return x }
+workflow two(case: Text) -> Text    { call get(case: case) -> x: Text { on fail as linear }       return x }
+workflow three(case: Text) -> Text  { call get(case: case) -> x: Text { on fail as exponential }  return x }
+workflow four(case: Text) -> Text   { call get(case: case) -> x: Text { on fail as jittered }     return x }
+workflow five(case: Text) -> Text   { call get(case: case) -> x: Text { on fail as timed }        return x }
+workflow six(case: Text) -> Text    { call get(case: case) -> x: Text { on fail as choosy }       return x }
+// Each try has a time of its own; and the same for a block of steps, begun again as a whole.
+workflow seven(case: Text) -> Text  { call get(case: case) -> x: Text { within: 500ms  on fail transient { retry 2 backoff 200ms by 1 }  on fail { abort } }  return x }
+workflow eight(case: Text) -> Text {
+  got = try {
+    call put(case: "a") -> a: Text
+    call get(case: case) -> b: Text
+    yield "{a} {b}"
+  } on fail transient { retry 2 backoff 200ms by 1 } on fail { abort }
+  return got
+}
+
+test "it works the third time" {
+  run one(case: "c") as owner
+  tool get fails "503 busy" then fails "503 busy" then returns "Rex"
+  later 1m
+  expect result == "Rex"
+}
+test "no more than three times again" {
+  run one(case: "c") as owner
+  tool get fails "503 busy"
+  later 1m
+  expect failed "busy"
+}
+test "not for what will not work" {
+  run one(case: "c") as owner
+  tool get fails "400 bad" then returns "Rex"
+  expect failed "bad"
+}
+test "except when" {
+  run six(case: "c") as owner
+  tool get fails "503 closed for good" then returns "Rex"
+  later 1m
+  expect failed "closed for good"
+}
+test "when" {
+  run six(case: "c") as owner
+  tool get fails "404 not yet" then returns "Rex"
+  later 1m
+  expect result == "Rex"
+}

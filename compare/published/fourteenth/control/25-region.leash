@@ -1,0 +1,29 @@
+use roles { owner, clerk }
+
+type Claim { id: Text }
+signal evidence_closed: Claim
+
+// 25 Cancel region: the tasks that read the evidence database, wherever they stand.
+// (a) where each task of the region is a branch of its own: two that do not touch each other are stopped by one step.
+workflow prosecution(id: Text) -> Text {
+  parallel charges { ask owner -> x: Text { label: "Draw up the charges" show: id } }
+  and fingerprints after charges { ask clerk -> f: Text { label: "Look up the fingerprints (evidence)" show: id } }
+  and witnesses { ask owner -> w: Text { label: "Hear the witnesses" show: id } }
+  and photos after witnesses { ask clerk -> p: Text { label: "Look up the photos (evidence)" show: id } }
+  and closing after fingerprints, photos { ask owner -> c: Text { label: "Close the file" show: id } }
+  and shut while fingerprints, photos {
+    wait for signal evidence_closed where e.id == id -> e
+    stop fingerprints, photos
+  }
+  return "{x} {f ?? "-"} {w} {p ?? "-"} {c}"
+}
+test "25 one under way and one not yet begun are withdrawn, the rest goes on" {
+  run prosecution(id: "P") as owner
+  answer x with provide "charges"
+  later 1m
+  signal evidence_closed(Claim { id: "P" })
+  answer w with provide "witnesses"
+  answer c with provide "closed"
+  expect event ask.waiting 4 times
+  expect result == "charges - witnesses - closed"
+}

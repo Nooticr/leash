@@ -1,0 +1,73 @@
+// 8 Capability-Based Distribution: an engineer with an aeronautics degree, an Airbus accreditation, more than 10 years.
+// 10 Organisational Distribution: the expenditure is authorised by the manager of who claimed it.
+// Neither is known to the language: both tables are records the program writes, and it searches them itself.
+use roles { office, partner, manager_north, manager_south }
+
+agent ada  { provider: http  url: "http://agent.invalid" }
+agent ben  { provider: http  url: "http://agent.invalid" }
+agent cleo { provider: http  url: "http://agent.invalid" }
+
+type Engineer { who: Agent, degree: Text, accredited: List<Text>, years: Int }
+
+fn engineers() -> List<Engineer> = [
+  Engineer { who: ada,  degree: "aeronautics", accredited: ["Boeing"], years: 20 },
+  Engineer { who: ben,  degree: "aeronautics", accredited: ["Airbus"], years: 12 },
+  Engineer { who: cleo, degree: "chemistry",   accredited: ["Airbus"], years: 30 },
+]
+
+workflow airframe(plane: Text, least_years: Int = 10) -> Text {
+  on fail { notify office "{plane} is not examined"  abort }
+  let able = engineers().filter(e => e.degree == "aeronautics" && e.accredited.contains("Airbus") && e.years > least_years)
+  if able.is_empty { fail "nobody can examine {plane}" }
+  let best = able.sort_by(e => e.years).at(able.len)
+  task examine -> found: Text { by: best.who  goal: "Examine the airframe of {plane}"  ensure found.words <= 20 }
+  return found
+}
+
+type Region = "north" | "south"
+fn region_of() -> Map<Text, Region> = Map { "ana": "north", "bo": "south" }
+
+workflow expenditure(claimed_by: Text, cents: Int) -> Text {
+  access { run: [office]  decide: [manager_north, manager_south] }
+  let region = region_of().get(claimed_by)
+  if region == none { fail "{claimed_by} has no manager" }
+  if region == "north" {
+    ask manager_north -> ok_n: Approval { label: "Authorise this expenditure?"  show: cents }
+  } else {
+    ask manager_south -> ok_s: Approval { label: "Authorise this expenditure?"  show: cents }
+  }
+  return "{cents} for {claimed_by}"
+}
+
+workflow audit(of: Text) -> Text {
+  access { run: [office]  decide: [partner] }
+  ask partner -> ok: Approval { label: "Review this audit"  show: of }
+  return "{of} reviewed"
+}
+
+test "only ben has all three" {
+  run airframe(plane: "F-GKXA") as office
+  task examine returns "No crack found."
+  expect asked ben in examine
+  expect !asked ada
+  expect !asked cleo
+}
+test "nobody has them" {
+  run airframe(plane: "F-GKXA", least_years: 15) as office
+  expect failed "nobody can examine"
+}
+test "ana's claim goes to the manager of the north" {
+  run expenditure(claimed_by: "ana", cents: 900) as office
+  answer ok_n with approve as manager_north
+  expect done
+}
+test "bo's to the manager of the south" {
+  run expenditure(claimed_by: "bo", cents: 900) as office
+  answer ok_s with approve as manager_south
+  expect done
+}
+test "an audit is a partner's" {
+  run audit(of: "Nord") as office
+  answer ok with approve as partner
+  expect done
+}

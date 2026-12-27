@@ -1,0 +1,79 @@
+// Four small workflows one goes back in. The going back itself is not in the program:
+// it is `leash history` and `leash fork`, or GET /runs/{id}/history and POST /runs/{id}/fork.
+//
+//   joke    generate_topic -> write_joke
+//   greet   ask_human -> final_step
+//   form    ask_name -> ask_age -> final
+//   outer   a workflow in a workflow: step_a -> step_b, each a question
+
+use roles { owner }
+
+agent writer {
+  provider: openai
+  model:    "stand-in"
+  url:      MODEL_URL
+  on fail { retry 1  notify owner "No joke"  abort }
+}
+
+type Joke { topic: Text, joke: Text }
+
+workflow joke() -> Joke {
+  agent: writer
+  task generate_topic -> topic: Text {
+    goal: "TOPIC: something ordinary to joke about, in a few words"
+    ensure topic.words >= 1 && topic.words <= 8
+  }
+  task write_joke -> joke: Text {
+    goal: "JOKE: one line about {topic}"
+    ensure joke.words >= 3 && joke.words <= 40
+    ensure joke != topic
+  }
+  return Joke { topic: topic, joke: joke }
+}
+
+workflow greet(value: List<Text> = []) -> List<Text> {
+  ask owner -> name: Text { label: "What is your name?" }
+  let hello = value + ["Hello, {name}!"]
+  return hello + ["Done"]
+}
+
+workflow form(value: List<Text> = []) -> List<Text> {
+  ask owner -> name: Text { label: "What is your name?" }
+  let named = value + ["name:{name}"]
+  ask owner -> age: Text { label: "How old are you?" }
+  let aged = named + ["age:{age}"]
+  return aged + ["final"]
+}
+
+workflow outer(value: List<Text> = []) -> List<Text> {
+  run form(value) -> inner
+  return inner + ["outer"]
+}
+
+test "a topic, then a joke about it" {
+  run joke() as owner
+  task generate_topic returns "socks in the dryer"
+  task write_joke when topic == "socks in the dryer" returns "Why do socks in the dryer disappear? They elope!"
+  expect result.joke.contains("socks")
+}
+
+test "no joke comes: the run fails, and the topic is kept for going back" {
+  run joke() as owner
+  task generate_topic returns "socks in the dryer"
+  task write_joke fails "400 bad request"
+  expect failed
+  expect event task.done in generate_topic
+}
+
+test "the question is asked, and answered" {
+  run greet(value: ["forked"]) as owner
+  answer name with provide "Bob"
+  expect result == ["forked", "Hello, Bob!", "Done"]
+}
+
+test "two questions, one after the other, in a workflow in a workflow" {
+  run outer() as owner
+  answer name with provide "Alice"
+  answer age with provide "30"
+  expect result == ["name:Alice", "age:30", "final", "outer"]
+}

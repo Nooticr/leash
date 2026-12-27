@@ -1,0 +1,87 @@
+// E02 Publish-Subscribe Channel, E12 Event Message, E50 Wire Tap, E03 again
+use roles { owner, weather, desk }
+
+type WeatherEvent { id: Text, place: Text, temp: Int }
+signal weather_said: WeatherEvent kept 7d
+type Nothing {}
+signal wakeup: Nothing                          // an event with nothing in it
+
+notes seen { screen: List<Text> = []  history: List<Text> = []  tap: List<Text> = []  wakes: Int = 0 }
+
+workflow station(e: WeatherEvent) -> Text {
+  access { run: [owner, weather] }
+  emit weather_said(e)
+  return "said"
+}
+
+// Two subscribers, each with its own copy.
+workflow screen(e: WeatherEvent) -> Text {
+  on signal weather_said as desk
+  note seen.screen += "{e.place}: {e.temp}"
+  return "shown {e.place}: {e.temp}"
+}
+
+workflow history(e: WeatherEvent) -> Text {
+  on signal weather_said as desk
+  note seen.history += e.id
+  return "kept {e.id}"
+}
+
+// Eavesdropping: a third, that changes nothing for the others.
+workflow tap(e: WeatherEvent) -> Text {
+  on signal weather_said as owner
+  note seen.tap += e.to_json
+  return "logged {e.id}"
+}
+
+workflow ring() -> Text { emit wakeup(Nothing {})  return "rung" }
+workflow wake(n: Nothing) -> Int { on signal wakeup as desk  note seen.wakes += 1  return seen.wakes }
+
+test "every subscriber gets it, once" {
+  run station(e: WeatherEvent { id: "e1", place: "Rome", temp: 21 }) as weather
+  expect emitted weather_said(place: "Rome") 1 times
+  expect begun screen(e: WeatherEvent { id: "e1", place: "Rome", temp: 21 }) 1 times
+  expect begun history(e: WeatherEvent { id: "e1", place: "Rome", temp: 21 }) 1 times
+  expect begun tap(e: WeatherEvent { id: "e1", place: "Rome", temp: 21 }) 1 times
+}
+
+test "an event may be empty" {
+  run ring() as owner
+  expect emitted wakeup 1 times
+  expect begun wake 1 times
+}
+
+// The page's Google Cloud Pub/Sub: a topic, two subscriptions, and two subscribers that compete on one of them.
+type Msg { id: Text, body: Text }
+signal topic_c: Msg
+queue subscription_xy: Msg by id
+queue subscription_z:  Msg by id
+
+workflow to_xy(m: Msg) -> Text { on signal topic_c as desk  add subscription_xy m "from topic_c"  return m.id }
+workflow to_z(m: Msg) -> Text  { on signal topic_c as desk  add subscription_z m "from topic_c"  return m.id }
+
+fn head(xs: List<Text>) -> Text = xs.first ?? "nothing"
+
+workflow subscriber_x() -> Text {
+  got = for m in subscription_xy.ready limit 1 { close subscription_xy m done "x"  yield m.id }
+  return head(got)
+}
+workflow subscriber_y() -> Text {
+  got = for m in subscription_xy.ready limit 1 { close subscription_xy m done "y"  yield m.id }
+  return head(got)
+}
+workflow subscriber_z() -> Text {
+  got = for m in subscription_z.ready limit 1 { close subscription_z m done "z"  yield m.id }
+  return head(got)
+}
+
+test "a copy for each subscription, one subscriber for each copy" {
+  run to_xy(m: Msg { id: "m3", body: "hi" }) as desk
+  run to_z(m: Msg { id: "m3", body: "hi" }) as desk
+  run subscriber_x() as owner
+  expect result == "m3"
+  run subscriber_y() as owner
+  expect result == "nothing"
+  run subscriber_z() as owner
+  expect result == "m3"
+}

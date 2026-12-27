@@ -1,0 +1,65 @@
+// WCP 34 Static Partial Join, 35 Cancelling Partial Join, 36 Dynamic Partial Join, for multiple instances
+use roles { owner, clerk, police }
+
+signal sample_taken: Text
+signal no_more: Text
+
+// 34: ten examined; at seven the next task begins; the other three are finished, and wake nothing
+workflow examine(samples: List<Text>) -> Text {
+  all = for s in samples parallel 10 {
+    ask clerk -> r: Text { label: "Examine"  show: s }
+    yield "{s}{r}"
+  } once 7 as early {
+    say "seven are in: {early.join(",")}"
+  }
+  return "{all.len} in the end"
+}
+
+test "34 at six nothing, at seven the next task, once; three are still open" {
+  run examine(samples: ["a","b","c","d","e","f","g","h","i","j"]) as owner
+  answer r when s != "c" && s != "h" && s != "j" with provide "1"
+  expect waiting
+  expect said "seven are in: a1,b1,d1,e1,f1,g1,i1"
+  expect event ask.waiting 10 times
+}
+
+test "34 six do nothing" {
+  run examine(samples: ["a","b","c","d","e","f","g","h","i","j"]) as owner
+  answer r when s == "a" || s == "b" || s == "c" || s == "d" || s == "e" || s == "f" with provide "1"
+  expect waiting
+  expect !said "seven"
+}
+
+test "34 the rest completes, without a second firing" {
+  run examine(samples: ["a","b","c","d","e","f","g","h","i","j"]) as owner
+  answer r with provide "1"
+  answer r with provide "1"
+  answer r with provide "1"
+  answer r with provide "1"
+  answer r with provide "1"
+  answer r with provide "1"
+  answer r with provide "1"
+  answer r with provide "1"
+  answer r with provide "1"
+  answer r with provide "1"
+  expect result == "10 in the end"
+  expect event said 1 times
+}
+
+// 35: the same, the rest is cancelled
+workflow samples(n: Int) -> Text {
+  got = for s in range(1, n) parallel 500 first 400 {
+    ask clerk -> r: Text { label: "Process the sample"  show: s }
+    yield s
+  }
+  say "analyse {got.len}"
+  return "{got.len}"
+}
+
+test "35 at 400 the other hundred are withdrawn, and the next task follows" {
+  run samples(n: 500) as owner
+  answer r when s <= 400 with provide "ok"
+  expect result == "400"
+  expect event ask.waiting 500 times
+  expect event ask.done 400 times
+}

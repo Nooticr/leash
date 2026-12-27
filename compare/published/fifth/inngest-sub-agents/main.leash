@@ -1,0 +1,249 @@
+// A parent agent that hands work to sub-agents: it waits for one, or lets it
+// go on by itself and post its answer where the caller said.
+
+use roles { owner, app }
+
+use tools { read_file, write_file }
+
+// The built-in `web_search` is marked untrusted, and an agent that reads it may not
+// be offered `write_file` or a delegation. This one is not marked.
+api web {
+  url: SEARCH_URL
+  timeout: 30s
+  tool search(query: Text) -> Text get "/search" "Searches the web: titles, addresses and a few words of each."
+}
+
+type TaskReceived { session: Text, message: Text, callback: Url }
+type Spawned { session: Text, parent: Text, task: Text, reply_to: Url? }
+type Answer { response: Text?, iterations: Int }
+type Completed { session: Text, parent: Text, response: Text }
+
+signal task_received: TaskReceived         // agent/task.received
+signal sub_agent_spawn: Spawned        // agent/sub-agent.spawn
+signal sub_agent_completed: Completed  // agent/sub-agent.completed
+
+agent parent {
+  provider: openai
+  url: MODEL_URL
+  key: MODEL_KEY
+  model: "gpt-5.2"
+  system: "You are a helpful assistant."
+  max_turns: 30
+}
+
+agent worker(job: Text, rounds: Int) {
+  provider: openai
+  url: MODEL_URL
+  key: MODEL_KEY
+  model: "gpt-5.2-mini"
+  system: "You are a focused sub-agent. Complete the following task and return a clear, concise result.\n\nTask: {job}"
+  max_turns: rounds
+}
+
+api reply {
+  timeout: 30s
+  tool post_result(to: Url, response: Text) -> Text? once post "{to}" "Posts the answer of a sub-agent where it was asked for."
+}
+
+api users {
+  url: NOTIFY_URL
+  timeout: 30s
+  tool notify_user(session: Text, response: Text) -> Text? once post "/notify" "Tells the user of a session."
+}
+
+// The sub-agent. It has no tool to delegate. Out of rounds, it gives what it said last.
+workflow sub_agent(job: Text, session: Text, rounds: Int = 20) -> Answer {
+  task work_it -> response: Text? {
+    by: worker(job, rounds)
+    goal: "Complete the task."
+    tools: [search, read_file, write_file]
+    ensure response == none || response.len <= 200000
+    on fail output when failure_reason.contains("no result after") { notify owner "{session}: out of rounds"  skip }
+    on fail { retry 1  notify owner "{session} failed: {failure_reason}"  abort }
+  }
+  let out_of_rounds = work(work_it).failed != none
+  return Answer { response: if out_of_rounds { work(work_it).so_far } else { response }, iterations: work(work_it).turns }
+}
+
+/// Delegate a task to a sub-agent that will work on it independently and return a result. Use this for tasks that require deep research, many tool calls, or focused work that would clutter the current conversation.
+workflow delegate_task(
+  /// A clear, self-contained description of the task. Include all necessary context: the sub-agent does not have access to this conversation's history.
+  job: Text,
+  session: Text
+) -> Text {
+  let at = now()
+  run sub_agent(job: job, session: "sub-{session}-{at}") -> done { on fail { skip } }
+  if done == none {
+    return "Sub-agent failed: {work(done).failed ?? "no reason"}. You may need to handle this task directly."
+  }
+  let words = done.response ?? ""
+  return if words == "" { "(no response from sub-agent)" } else { words }
+}
+
+/// Delegate a task to a sub-agent that works on it in the background; its result is delivered elsewhere.
+workflow delegate_background_task(
+  /// A clear, self-contained description of the task.
+  job: Text,
+  session: Text,
+  callback: Url
+) -> Text {
+  let at = now()
+  spawn background(Spawned { session: "sub-{session}-{at}", parent: session, task: job, reply_to: callback }) -> id
+  return "Task delegated. The sub-agent is working on it in the background."
+}
+
+workflow background(s: Spawned) -> Answer {
+  on signal sub_agent_spawn as app
+  run sub_agent(job: s.task, session: s.session, rounds: 30) -> done
+  if s.reply_to != none {
+    call post_result(to: s.reply_to, response: done.response ?? "") -> sent: Text? {
+      on fail transient { retry 5 backoff 10s up to 10m }
+      on fail { notify owner "the answer of {s.session} could not be posted: {failure_reason}"  abort }
+    }
+  } else {
+    emit sub_agent_completed(Completed { session: s.session, parent: s.parent, response: done.response ?? "" })
+  }
+  return done
+}
+
+workflow deliver(c: Completed) -> Text {
+  on signal sub_agent_completed as app
+  call notify_user(session: c.parent, response: c.response) -> told: Text? {
+    on fail transient { retry 5 backoff 10s up to 10m }
+    on fail { notify owner "{c.parent} was not told: {failure_reason}"  abort }
+  }
+  return "told"
+}
+
+type Said { response: Text? }
+
+workflow parent_agent(r: TaskReceived) -> Said {
+  on signal task_received as app
+  let message = r.message          // `goal: "{message}"` would show the model all of `r`, the callback too
+  task answer -> response: Text? {
+    by: parent
+    goal: "{message}"
+    tools: [
+      search, read_file, write_file,
+      delegate_task(session: r.session),
+      delegate_background_task(session: r.session, callback: r.callback)
+    ]
+    ensure response == none || response.len <= 200000
+    on fail output when failure_reason.contains("no result after") { notify owner "{r.session}: out of rounds"  skip }
+    on fail { retry 2  notify owner "{r.session} failed: {failure_reason}"  abort }
+  }
+  if work(answer).failed != none { return Said { response: work(answer).so_far } }
+  return Said { response: response }
+}
+
+fn report() -> Text = "Generate the daily analytics summary report."
+
+// Tomorrow at nine, the daily report.
+workflow report_tomorrow(reports: Url) -> Answer {
+  wait until today.add_days(1).moment_at("09:00", "UTC")
+  run background(Spawned { session: "daily-report", parent: "daily-report", task: report(), reply_to: reports }) -> done
+  return done
+}
+
+// The same, every day.
+workflow report_daily(reports: Url = "https://reports.example.org/hook") -> Answer {
+  schedule cron "0 9 * * *" zone "UTC" as owner
+  run background(Spawned { session: "daily-report", parent: "daily-report", task: report(), reply_to: reports }) -> done
+  return done
+}
+
+test "the parent waits for a sub-agent and answers with what it found" {
+  run parent_agent(r: TaskReceived { session: "s1", message: "Which is the capital of France?", callback: "https://app.example.org/hook" }) as app
+  task answer calls delegate_task(job: "Find the capital of France") returns "It is Paris."
+  task work_it calls search(query: "capital France") returns "Paris"
+  tool search returns "Paris is the capital."
+  expect told answer "Which is the capital of France?"
+  expect result == Said { response: "It is Paris." }
+}
+
+test "a sub-agent that fails twice: the parent reads why, and goes on by itself" {
+  run delegate_task(job: "Find it", session: "s1") as app
+  task work_it fails "400 the model is down" then fails "400 the model is down"
+  expect result.contains("Sub-agent failed: ")
+  expect result.contains("the model is down")
+  expect result.contains("You may need to handle this task directly.")
+  expect notified owner "the model is down"
+}
+
+test "a sub-agent that fails once is tried again" {
+  run delegate_task(job: "Find it", session: "s1") as app
+  task work_it fails "400 bad" then returns "Found."
+  expect result == "Found."
+}
+
+test "an empty answer" {
+  run delegate_task(job: "Find it", session: "s1") as app
+  task work_it returns none
+  expect result == "(no response from sub-agent)"
+}
+
+test "an answer of no letters" {
+  run delegate_task(job: "Find it", session: "s1") as app
+  task work_it returns ""
+  expect result == "(no response from sub-agent)"
+}
+
+test "in the background: told at once, and it goes on" {
+  run delegate_background_task(job: "Write the report", session: "s1", callback: "https://app.example.org/hook") as app
+  expect result == "Task delegated. The sub-agent is working on it in the background."
+  expect begun background 1 time
+}
+
+test "its answer is posted, and a failed post does not run the agent again" {
+  run background(s: Spawned { session: "sub-s1-x", parent: "s1", task: "Write the report", reply_to: "https://app.example.org/hook" }) as app
+  task work_it returns "The report."
+  tool post_result fails "503 busy" then returns "ok"
+  expect called post_result(to: "https://app.example.org/hook", response: "The report.")
+  expect done
+  expect event task.done in work_it 1 time
+}
+
+test "with nowhere to post, an event says it, and another workflow tells the user" {
+  run background(s: Spawned { session: "sub-s1-x", parent: "s1", task: "Write the report" }) as app
+  task work_it returns "The report."
+  expect emitted sub_agent_completed(session: "sub-s1-x", parent: "s1", response: "The report.")
+  run deliver(c: Completed { session: "sub-s1-x", parent: "s1", response: "The report." }) as app
+  tool notify_user returns "ok"
+  expect called notify_user(session: "s1", response: "The report.")
+}
+
+test "tomorrow at nine" {
+  clock "2027-03-01T15:00:00Z"
+  run report_tomorrow(reports: "https://reports.example.org/hook") as owner
+  later 18h
+  task work_it returns "The report."
+  tool post_result returns "ok"
+  expect called post_result(to: "https://reports.example.org/hook")
+}
+
+test "not before nine" {
+  clock "2027-03-01T15:00:00Z"
+  run report_tomorrow(reports: "https://reports.example.org/hook") as owner
+  later 17h
+  expect waiting
+}
+
+test "every day" {
+  run report_daily() as owner
+  task work_it returns "The report."
+  tool post_result returns "ok"
+  expect called post_result(to: "https://reports.example.org/hook")
+}
+
+test "the parent hands on in the background, and answers without waiting" {
+  run parent_agent(r: TaskReceived { session: "s1", message: "Write the yearly report.", callback: "https://app.example.org/hook" }) as app
+  task answer calls delegate_background_task(job: "Write the yearly report") returns "You will have it soon."
+  expect begun background 1 time
+  expect result == Said { response: "You will have it soon." }
+}
+
+test "a parent whose model fails three times" {
+  run parent_agent(r: TaskReceived { session: "s1", message: "Hello", callback: "https://app.example.org/hook" }) as app
+  task answer fails "400 bad" then fails "400 bad" then fails "400 bad"
+  expect failed
+}

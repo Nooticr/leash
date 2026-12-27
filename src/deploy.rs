@@ -126,6 +126,9 @@ pub fn declare(file: &mut File, sources: &[String]) {
             ("reasons".to_string(), Type::List(Box::new(text))),
         ];
         file.types.push(TypeDecl {
+            held: Default::default(),
+            guards: vec![],
+            from: None,
             name: TYPE.to_string(),
             params: vec![],
             origin: None,
@@ -142,6 +145,7 @@ pub fn declare(file: &mut File, sources: &[String]) {
         name: SIGNAL.to_string(),
         ty: Type::Named(TYPE.to_string()),
         priority: None,
+        kept: None,
         line: 0,
     });
 }
@@ -258,7 +262,7 @@ fn verdict(program: &Program, runs: &Path, id: &str, from: &str) -> Verdict {
         Err(why) => stays(&workflow, why),
         Ok(p) if p.waiting.is_empty() => stays(
             &workflow,
-            vec!["it is not waiting at a question or a `wait` (it was cut short, or is held): it goes on from where it is, on its own version".into()],
+            vec!["it is not waiting at a question, a `wait` or a signal (it was cut short, or is held): it goes on from where it is, on its own version".into()],
         ),
         Ok(p) => Verdict {
             run: id.to_string(),

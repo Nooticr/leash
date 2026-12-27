@@ -1,0 +1,169 @@
+use roles { owner, assessor, assessor_b, purchaser, clerk }
+
+// Patterns 19, 20, 25: cancel task, cancel case, cancel region.
+type Word { about: Text }
+signal called_off: Word
+signal database_down: Word
+
+api world {
+  url: "http://127.0.0.1:27010"
+  tool act(what: Text) -> Text post "/act" "Does one step."
+  tool read(what: Text) -> Text get "/read" reads "Reads something for a while."
+}
+
+// 19: two assessors; the first who answers, the other's task is withdrawn.
+workflow damage(claim: Text) -> Text {
+  assessed = race {
+    ask assessor -> a: Text { label: "Assess the damage"  show: claim }
+    yield a
+  } or {
+    ask assessor_b -> b: Text { label: "Assess the damage"  show: claim }
+    yield b
+  }
+  call act(what: "pay {assessed}") -> paid: Text
+  return assessed
+}
+
+test "19 cancel task: the second assessor's task is withdrawn, and not marked done" {
+  run damage(claim: "C") as owner
+  tool act returns "paid"
+  answer b with provide "900"
+  expect event ask.waiting 2 times
+  expect event ask.done 1 times
+  expect called act(what: "pay 900") 1 times
+  expect result == "900"
+}
+
+// 19: the purchaser may call off the inspection while it is under way; the case goes on.
+workflow inspection(house: Text) -> Text {
+  seen = race {
+    call read(what: "the walls") -> walls: Text
+    call read(what: "the roof") -> roof: Text
+    say "inspected"
+    yield "inspected"
+  } or {
+    wait for signal called_off where w.about == house timeout 30d -> w
+    yield "called off"
+  }
+  call act(what: "go on, {seen}") -> on: Text
+  return seen
+}
+
+test "19 cancel task: called off half-way" {
+  run inspection(house: "H") as owner
+  tool read takes 1h returns "fine"
+  tool act returns "ok"
+  later 30m
+  signal called_off(Word { about: "H" })
+  expect called read 1 times
+  expect !said "inspected"
+  expect called act(what: "go on, called off") 1 times
+  expect result == "called off"
+}
+
+// 20: the whole case, with a workflow run inside it.
+workflow survey(claim: Text) -> Text {
+  ask clerk -> photos: Text { label: "Send the photos"  show: claim }
+  return photos
+}
+
+workflow claim(id: Text) -> Text {
+  parallel {
+    run survey(id) -> photos
+  } and {
+    call read(what: "the policy") -> policy: Text
+    if policy == "expired" { fail "the policy has expired" }
+  }
+  call act(what: "pay") -> paid: Text
+  return paid
+}
+
+test "20 cancel case: from outside, all of it stops, and it did not complete" {
+  run claim(id: "C") as owner
+  tool read returns "valid"
+  cancel as owner "the purchaser withdrew"
+  expect cancelled
+  expect !called act
+  expect event ask.waiting 1 times
+  expect !event ask.done
+}
+
+test "20 cancel case: from inside, a branch that fails stops the others" {
+  run claim(id: "C") as owner
+  tool read returns "expired"
+  expect failed
+  expect !called act
+  expect !event ask.done
+}
+
+// 25: the evidence database is down: the tasks that read it are stopped, the others go on. They are
+// not neighbours in the process, so each stands in a `race` of its own with the signal. One signal
+// is taken by one wait of a run and not by the other, so each task of the region needs its own.
+workflow prosecution(id: Text) -> List<Text> {
+  let me = id
+  parallel {
+    one = race {
+      call read(what: "evidence for the charge") -> r1: Text
+      yield r1
+    } or {
+      wait for signal database_down where w1.about == "{me} charge" timeout 30d -> w1
+      yield "withdrawn"
+    }
+    call act(what: "write the charge") -> charge: Text
+  } and {
+    call act(what: "book a room") -> room: Text
+    two = race {
+      call read(what: "evidence for the hearing") -> r2: Text
+      yield r2
+    } or {
+      wait for signal database_down where w2.about == "{me} hearing" timeout 30d -> w2
+      yield "withdrawn"
+    }
+  }
+  return [one, two, charge, room]
+}
+
+test "25 cancel region: two tasks apart are withdrawn, by a signal each, the others are done" {
+  run prosecution(id: "P") as owner
+  tool read takes 5h returns "seen"
+  tool act returns "ok"
+  later 1h
+  signal database_down(Word { about: "P charge" })
+  signal database_down(Word { about: "P hearing" })
+  expect called read 2 times
+  expect called act 2 times
+  expect result == ["withdrawn", "withdrawn", "ok", "ok"]
+}
+
+// 25, neighbours: one `race` round them, with a task beside that is left alone.
+workflow waybill(id: Text) -> Text {
+  parallel {
+    call read(what: "the prices") -> prices: Text
+  } and {
+    booked = race {
+      call act(what: "lodge the freight") -> lodged: Text
+      parallel {
+        call read(what: "the consignment") -> c: Text
+      } and {
+        ask clerk -> signed: Text { label: "Sign the waybill"  show: id }
+      }
+      yield "booked"
+    } or {
+      wait for signal called_off where w.about == id timeout 30d -> w
+      yield "withdrawn"
+    }
+  }
+  return "{booked}, {prices}"
+}
+
+test "25 cancel region: a group of neighbours is withdrawn, and the task beside it goes on" {
+  run waybill(id: "W") as owner
+  tool act returns "ok"
+  tool read when what == "the prices" takes 5h returns "12.00"
+  tool read when what == "the consignment" takes 9h returns "steel"
+  later 1h
+  signal called_off(Word { about: "W" })
+  later 4h
+  expect !event ask.done
+  expect result == "withdrawn, 12.00"
+}

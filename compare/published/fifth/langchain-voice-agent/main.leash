@@ -1,0 +1,149 @@
+// A sandwich shop that answers by voice: one recording in, one recording out.
+//
+// The language has no socket to a speech service and no sound that flows, so a turn of the
+// conversation is a request: what the customer said, whole, then the answer, whole.
+
+use roles { owner, customer }
+
+agent ear {
+  provider: openai
+  url: STT_URL
+  key: ASSEMBLYAI_API_KEY
+  does: speech_to_text
+  model: "universal-streaming"
+  on fail transient { retry 2 backoff 500ms }
+  on fail { notify owner "A customer was not understood"  abort }
+}
+
+agent shop {
+  provider: openai
+  url: "https://generativelanguage.googleapis.com/v1beta/openai"
+  model: "gemini-4-hydrogen"
+  key: GOOGLE_API_KEY
+  system: """
+    You are a helpful sandwich shop assistant. Your goal is to take the user's order.
+    Be concise and friendly.
+    Do NOT use emojis, special characters, or markdown.
+    Your responses will be read by a text-to-speech engine.
+    """
+  on fail transient { retry 2 backoff 500ms }
+  on fail { retry 1  notify owner "The shop could not answer"  abort }
+}
+
+type CartesiaVoice { mode: Text, id: Text }
+type CartesiaFormat { container: Text, encoding: Text, sample_rate: Int }
+
+api cartesia {
+  url: CARTESIA_URL
+  key: CARTESIA_API_KEY
+  headers { "Cartesia-Version": "2025-04-16" }
+  tool speak(model_id: Text, transcript: Text, voice: CartesiaVoice, output_format: CartesiaFormat) -> Audio reads
+  post "/tts/bytes" "Say a text aloud."
+}
+
+/// What is said while an answer is on its way waits for its turn.
+lock turn(conversation: Text)
+
+session talk by conversation { window 200 turns  keep 1d }
+
+/// Add an item to the customer's sandwich order.
+workflow add_to_order(item: Text, quantity: Int) -> Text { return "Added {quantity} x {item} to the order." }
+
+/// Confirm the final order with the customer.
+workflow confirm_order(order_summary: Text) -> Text { return "Order confirmed: {order_summary}. Sending to kitchen." }
+
+workflow heard(said: Audio) -> Text {
+  task hear -> words: Text {
+    by: ear
+    reads: [said]
+    ensure words.len <= 4000
+  }
+  return words
+}
+
+/// One turn: what the customer says, and what the shop answers.
+workflow main(
+  /// The same for all the turns of one conversation, and nobody else's
+  conversation: Text,
+  /// What the customer says
+  said: Audio,
+) -> Audio? {
+  label: "Order a sandwich"
+  expose "/voice" as customer { open: yes  wait: 1m  page: yes  limit: 60 per minute }
+  access { run: [customer, owner]  decide: [owner] }
+  agent: shop
+
+  // A task that hears may not hand in a `Text?`, and fails on silence: a workflow of its own takes the failure.
+  run heard(said) -> words { on fail { skip } }
+  if words == none { return none }
+
+  hold turn(conversation) {
+    task answer -> reply: Text {
+      history: talk
+      goal: "{words}"
+      reads: [talk(conversation)]
+      remembers: talk(conversation) { user: words, assistant: reply }
+      tools: [add_to_order, confirm_order]
+      ensure reply.len <= 2000 else "it is said aloud: keep it short"
+    }
+  }
+  if reply.is_blank { return none }
+
+  call speak(
+    model_id: "sonic-3",
+    transcript: reply,
+    voice: CartesiaVoice { mode: "id", id: "f6ff7c0c-e396-40a9-a70b-f7607edb6937" },
+    output_format: CartesiaFormat { container: "wav", encoding: "pcm_s16le", sample_rate: 24000 }
+  ) -> sound: Audio { quiet: 20s  on fail transient { retry 2 backoff 500ms }  on fail { abort } }
+  return sound
+}
+
+// ---- tests -------------------------------------------------------------------------------------
+
+test "an order over two turns, remembered, and confirmed" {
+  tool speak returns "out/files/speak-1.wav"
+  run main(conversation: "c-1", said: "one.wav") as customer
+  task hear returns "Two turkey sandwiches please."
+  task answer calls add_to_order(item: "turkey sandwich", quantity: 2) returns "Two turkey sandwiches. Anything else?"
+  expect result == "out/files/speak-1.wav"
+  expect called speak(transcript: "Two turkey sandwiches. Anything else?")
+
+  run main(conversation: "c-1", said: "two.wav") as customer
+  task hear returns "That is all."
+  task answer when talk.len == 1 calls confirm_order(order_summary: "2 x turkey sandwich") returns "Thank you, it is on its way."
+  expect talk.first.len == 2
+}
+
+test "another conversation knows nothing of the first" {
+  tool speak returns "out/files/speak-1.wav"
+  run main(conversation: "c-1", said: "one.wav") as customer
+  task hear returns "Two turkey sandwiches please."
+  task answer returns "Two turkey sandwiches."
+  run main(conversation: "c-2", said: "one.wav") as customer
+  task hear returns "What did I order?"
+  task answer when talk.is_empty returns "Nothing yet."
+  expect called speak(transcript: "Nothing yet.")
+}
+
+test "silence is not answered" {
+  run main(conversation: "c-1", said: "hum.wav") as customer
+  task hear returns ""
+  expect done
+  expect result == none
+  expect !called speak
+}
+
+test "the voice is down" {
+  run main(conversation: "c-1", said: "one.wav") as customer
+  task hear returns "Hello."
+  task answer returns "Hello."
+  tool speak fails "401 bad key"
+  expect failed "bad key"
+}
+
+test "the two tools" {
+  run add_to_order(item: "BLT", quantity: 1) as owner
+  expect result == "Added 1 x BLT to the order."
+  run confirm_order(order_summary: "1 x BLT") as owner
+  expect result == "Order confirmed: 1 x BLT. Sending to kitchen."
+}

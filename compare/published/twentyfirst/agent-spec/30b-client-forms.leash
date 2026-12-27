@@ -1,0 +1,17 @@
+// The other ways a client says who it is: a metadata document's address as its name; a signed statement; explicit addresses; an api, with userinfo.
+use roles { member }
+type Me { sub: Text }
+oauth house {
+  account: per person
+  token: "http://127.0.0.1:30203/auth/token"  authorize: "http://127.0.0.1:30203/auth/authorize"  revoke: "http://127.0.0.1:30203/auth/revoke"  renew: "http://127.0.0.1:30203/auth/token"
+  client: CLIENT_DOC  signs: CLIENT_KEY  kid: "k1"
+  scopes: ["openid", "notes.read"]
+}
+api userinfo { url: "http://127.0.0.1:30201/api"  oauth: house  tool whoami() -> Json reads get "/userinfo" "Who has signed in." }
+main(user: Text) -> Json {
+  access { run: [member] }
+  connect house for user "To know your name" timeout 2d
+  call whoami() -> me: Json
+  return me
+}
+test "who it is" { run main(user: "u-1") as member  tool whoami returns { sub: "s1" }  expect done }

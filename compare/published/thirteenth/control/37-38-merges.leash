@@ -1,0 +1,107 @@
+use roles { owner }
+
+// Patterns 37 and 38: the local and the general synchronizing merge.
+api world {
+  url: "http://127.0.0.1:27010"
+  tool act(what: Text) -> Text post "/act" "Does one step."
+}
+
+type Step { run: Text, at: Text }
+signal step: Step
+
+// 37, nested: each branch says by itself whether it is active, and the end of the block merges them.
+workflow nested(b: Bool, c: Bool) -> Text {
+  call act(what: "A") -> r: Text
+  parallel { if b { call act(what: "B") -> rb: Text } }
+  and      { if c { call act(what: "C") -> rc: Text } }
+  call act(what: "E") -> e: Text
+  return e
+}
+
+test "37 local merge, nested: one active, and the merge waits for that one only" {
+  run nested(b: false, c: true) as owner
+  tool act when what == "C" takes 1h returns "ok"
+  tool act returns "ok"
+  later 1h
+  expect !called act(what: "B")
+  expect called act(what: "C") then act(what: "E")
+  expect done
+}
+
+test "37 local merge, nested: both active, and it waits for the slower" {
+  run nested(b: true, c: true) as owner
+  tool act when what == "B" takes 1h returns "ok"
+  tool act when what == "C" takes 3h returns "ok"
+  tool act returns "ok"
+  later 2h
+  expect waiting
+  expect !called act(what: "E")
+}
+
+// 37, not nested: D merges the active ones of A and B, E the active ones of B and C. `start` and
+// `await` refuse to overlap (probe/refused/37-start-overlap.leash), so each branch sends a "true or
+// false token" of its own, the page's figure 55 written by hand.
+workflow token(me: Text, name: Text, active: Bool, to: List<Text>) -> Text {
+  if active { call act(what: name) -> r: Text }
+  for t in to { emit step(Step { run: me, at: t }) }
+  return name
+}
+
+workflow merged(me: Text, name: Text, wanted: Int) -> Text {
+  for i in range(1, wanted) {
+    race { wait for signal step where s.run == me && s.at == name -> s } or { wait 365d }
+  }
+  call act(what: name) -> r: Text
+  return name
+}
+
+workflow overlapping(a: Bool, b: Bool, c: Bool) -> Text {
+  let me = run_id()
+  parallel { run token(me, "A", a, ["D"]) }
+  and      { run token(me, "B", b, ["D", "E"]) }
+  and      { run token(me, "C", c, ["E"]) }
+  and      { run merged(me, "D", 2) }
+  and      { run merged(me, "E", 2) }
+  return "done"
+}
+
+test "37 local merge, not nested, by tokens of the program's own: D goes on while C is at work" {
+  run overlapping(a: false, b: true, c: true) as owner
+  tool act when what == "B" takes 1h returns "ok"
+  tool act when what == "C" takes 5h returns "ok"
+  tool act returns "ok"
+  later 1h
+  later 1h
+  expect waiting
+  expect called act(what: "B") then act(what: "D")
+  expect !called act(what: "E")
+}
+
+// 38: a branch may go back before the merge and come again. Only as one block: the way back becomes
+// a loop inside its branch, so that the end of the block cannot come before it.
+workflow with_a_way_back(b: Bool, c: Bool) -> Text {
+  parallel {
+    if b {
+      repeat until again == "no" {
+        call act(what: "B") -> rb: Text
+        call act(what: "back?") -> again: Text
+        if again != "no" { call act(what: "F") -> rf: Text }
+      }
+    }
+  } and {
+    if c { call act(what: "C") -> rc: Text }
+  }
+  call act(what: "E") -> e: Text
+  return e
+}
+
+test "38 general merge, rewritten as one block: E once, after the last time B comes round" {
+  run with_a_way_back(b: true, c: true) as owner
+  tool act when what == "back?" returns "yes" then returns "no"
+  tool act when what == "C" takes 1m returns "ok"
+  tool act returns "ok"
+  later 1h
+  expect called act(what: "B") then act(what: "F") then act(what: "B") then act(what: "E")
+  expect called act(what: "E") 1 times
+  expect done
+}

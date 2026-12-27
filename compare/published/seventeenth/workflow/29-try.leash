@@ -1,0 +1,41 @@
+use roles { owner, support }
+type Pet { id: Int, name: Text }
+type Lost { status: Text, reason: Text }
+signal not_found: Lost
+api petstore {
+  url: "http://127.0.0.1:21301/v2"
+  tool getPet(petId: Int) -> Pet get "/pet/{petId}" "One pet."
+  tool buyPet(petId: Int, name: Text, status: Text) -> Json once put "/pet/{petId}" "Buys it."
+}
+/// The page's example: a 404 is caught, anything else ends the run
+main(petId: Int) -> Text {
+  call getPet(petId: petId) -> pet: Pet? {
+    on fail when failure_status == "404" { skip }
+    on fail { abort }
+  }
+  if pet.exists {
+    call buyPet(petId: petId, name: pet.name, status: "sold")
+    return "sold {pet.name}"
+  }
+  emit not_found(Lost { status: "404", reason: work(pet).failed ?? "" })
+  return "not found"
+}
+test "caught: said, and nothing is bought" {
+  run main(petId: 404) as owner
+  tool getPet fails "404 no pet"
+  expect emitted not_found(status: "404")
+  expect called buyPet 0 times
+  expect result == "not found"
+}
+test "another error is not caught" {
+  run main(petId: 1) as owner
+  tool getPet fails "401 no"
+  expect failed
+  expect !emitted not_found
+}
+test "no error" {
+  run main(petId: 1) as owner
+  tool getPet returns Pet { id: 1, name: "Milou" }
+  tool buyPet returns { ok: true }
+  expect called buyPet(status: "sold")
+}

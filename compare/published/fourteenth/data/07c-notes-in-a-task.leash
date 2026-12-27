@@ -1,0 +1,14 @@
+// 7 Workflow Data read by a task declared at the top of the file.
+use roles { owner }
+agent a { provider: http  url: "http://agent.invalid" }
+notes tariff { high: Int = 300 }
+team { metric loading: Int = 10 }
+task price(risk: Text) -> cents: Int { goal: "Price {risk}: high is {tariff.high}, loading {loading}"  ensure cents >= tariff.high + loading else "not under the tariff" }
+main() -> Int { agent: a  run price(risk: "fire") -> c  return c }
+test "the task reads the matrix" {
+  given tariff.high = 500
+  run main() as owner
+  task price returns 505 then returns 510
+  expect result == 510
+  expect told price "high is 500, loading 10"
+}

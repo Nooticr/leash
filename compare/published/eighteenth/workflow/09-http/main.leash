@@ -1,0 +1,69 @@
+use roles { owner }
+
+type Pet { id: Int, name: Text, status: Text }
+
+policy { egress allow ["http://127.0.0.1"] }
+
+api pets {
+  url: PETS_URL
+  key: PETS_KEY
+  headers { "Accept": "application/json"  "X-From": PETS_FROM }
+  tool find(id: Int, trace: Text as header "X-Trace", fields: List<Text>? = none) -> Pet get "/pet/{id}" "Its content, of a type."
+  tool find_raw(id: Int) -> Text reads get "/pet/{id}" "Its body, as it came."
+  tool find_reply(id: Int) -> HttpReply reads get "/pet/{id}" "The whole response."
+  tool add(pet: Json, dry: Bool as query "dry_run" = false) -> Json post "/pet" body pet "A new one."
+  tool put_one(id: Int, name: Text) -> Json put "/pet/{id}" "Another name."
+  tool patch_one(id: Int, name: Text) -> Json patch "/pet/{id}" "Another name."
+  tool drop(id: Int) -> HttpReply delete "/pet/{id}" "Gone."
+  tool there(id: Int) -> HttpReply head "/pet/{id}" "Whether it is there."
+  tool may(id: Int) -> HttpReply options "/pet/{id}" "What may be asked."
+  tool moved(id: Int) -> Text reads get "/moved/{id}" "A redirect is an error."
+  tool moved_ok(id: Int) -> HttpReply reads get "/moved/{id}" "A redirect is an answer."
+  tool ask(more: Map<Text, Text>) -> Json reads get "/echo" "A query worked out."
+}
+
+/// An address worked out while it runs.
+api anywhere {
+  tool fetch(to: Url) -> Text reads get "{to}" "Whatever is there."
+}
+
+main(id: Int) -> Text {
+  call find(id: id, trace: "t{id}", fields: ["id", "name"]) -> pet: Pet
+  call find_raw(id: id) -> raw: Text
+  call find_reply(id: id) -> r: HttpReply
+  return "{pet.name} | {raw} | {r.status} {r.type ?? "-"} {r.headers?.get("x-rate") ?? "-"} {r.body}"
+}
+
+workflow writes() -> Text {
+  call add(pet: { name: "rex", tags: [1, "x"] }, dry: true) -> a: Json
+  call put_one(id: 1, name: "bo") -> b: Json
+  call patch_one(id: 1, name: "bo") -> c: Json
+  call drop(id: 1) -> d: HttpReply
+  call there(id: 1) -> e: HttpReply
+  call may(id: 1) -> f: HttpReply
+  return "{a.to_json} {b.to_json} {c.to_json} {d.status} {e.status} {e.headers?.get("content-length") ?? "-"} {f.headers?.get("allow") ?? "-"}"
+}
+
+workflow moves(as_error: Bool) -> Text {
+  if as_error { call moved(id: 1) -> t: Text  return t }
+  call moved_ok(id: 1) -> r: HttpReply
+  return "{r.status} to {r.location ?? "-"}"
+}
+
+workflow maps(more: Map<Text, Text>) -> Json { call ask(more: more) -> j: Json  return j }
+workflow at(to: Url) -> Text { call fetch(to: to) -> t: Text  return t }
+
+test "a pet, three ways" {
+  run main(id: 7) as owner
+  tool find returns Pet { id: 7, name: "tom", status: "available" }
+  tool find_raw returns "\{\"id\": 7}"
+  tool find_reply returns HttpReply { status: 200, body: "\{}", type: "application/json" }
+  expect result.starts_with("tom | \{\"id\": 7} | 200 application/json - ")
+  expect called find(id: 7, trace: "t7")
+}
+
+test "not there" {
+  run main(id: 8) as owner
+  tool find fails "404 no such pet"
+  expect failed "404"
+}

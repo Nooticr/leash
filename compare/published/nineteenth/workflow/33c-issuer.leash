@@ -1,0 +1,4 @@
+use roles { owner }
+api good { url: "http://127.0.0.1:22400"  oauth { token: "http://127.0.0.1:22400/oauth/token?iss=https://login.good.example" client: CID secret: CSEC issued_by: ["https://login.good.example"] }  tool g1() -> Text get "/whoami" "Who." }
+api bad  { url: "http://127.0.0.1:22400"  oauth { token: "http://127.0.0.1:22400/oauth/token?iss=https://login.evil.example" client: CID secret: CSEC issued_by: ["https://login.good.example"] }  tool b1() -> Text get "/whoami" "Who." }
+main(which: Text) -> Text { access { run: [owner] } if which == "good" { call g1() -> r: Text  return r.len.to_text }  call b1() -> r2: Text  return r2 }

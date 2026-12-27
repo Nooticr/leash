@@ -1,0 +1,118 @@
+// The case: go on, remove it (or some of what is left in it), remove all of the process. Recovery: nothing, roll back, compensate.
+use roles { boss, clerk }
+api agency {
+  url: "https://agency.example"
+  key: AGENCY_KEY
+  tool book(what: Text) -> Text    post "/book"    "Books one part of a trip"
+  tool unbook(what: Text) -> Text  post "/unbook"  "Cancels what was booked"
+  tool pay(who: Text) -> Text      post "/pay"     "Takes the money"
+}
+
+type Seat { id: Text }
+signal stop_all: Text
+
+// CWC, NIL: one item fails, the others and the case go on
+workflow checks(ids: List<Text>) -> Text {
+  done = for id in ids parallel 5 isolated as lost {
+    ask clerk -> ok: Approval { label: "Right?"  show: id }
+    yield id
+  }
+  return "{done.join(",")} lost {lost.len}"
+}
+test "CWC, NIL: a no to one item leaves the others and the case" {
+  run checks(ids: ["a", "b", "c"]) as boss
+  answer ok when id == "b" with reject as clerk who ana
+  answer ok when id == "a" with approve as clerk who ana
+  answer ok when id == "c" with approve as clerk who ana
+  expect result == "a,c lost 1"
+}
+
+// RCC: some of what is left in the case, or all of it
+workflow claim(id: Text) -> Text {
+  parallel visit {
+    ask clerk -> seen: Text { label: "Visit"  show: id }
+  } and price {
+    ask clerk -> cents: Int { label: "Price"  show: id }
+  } and mail {
+    ask clerk -> false_one: Bool { label: "Is the claim false?"  show: id }
+    if false_one { stop visit, price }
+  }
+  return "{seen ?? "no visit"}, {cents ?? 0}"
+}
+test "RCC: the selected items are withdrawn, the case goes on" {
+  run claim(id: "C") as boss
+  answer seen with claim as clerk who ana
+  answer false_one with provide true as clerk who bo
+  expect result == "no visit, 0"
+}
+test "RCC: the whole case, from outside" {
+  run claim(id: "C") as boss
+  answer seen with claim as clerk who ana
+  cancel as boss "sent by mistake"
+  expect cancelled
+}
+
+// RAC from inside: only runs that are named one by one, of a workflow that says `one per`
+workflow order(id: Text) -> Text {
+  one per id
+  ask clerk -> ok: Text { label: "Pack it"  show: id }
+  return ok
+}
+workflow recall(ids: List<Text>) -> Int {
+  n = for id in ids {
+    cancel order(id) "recalled" -> stopped
+    if stopped { yield id }
+  }
+  return n.len
+}
+test "RAC: those the program can name" {
+  given order("a") running
+  given order("b") running
+  run recall(ids: ["a", "b"]) as boss
+  expect cancelled order("a") "recalled"
+  expect cancelled order("b") "recalled"
+}
+
+// COM: what was done is made good, the last first; RBK: only as far as each step says how
+workflow trip(who: Text) -> Text {
+  call book(what: "hotel") -> h: Text
+  undo { call unbook(what: "hotel") }
+  call book(what: "flight") -> f: Text
+  undo { call unbook(what: "flight") }
+  call pay(who: who) -> p: Text
+  return "{h} {f} {p}"
+}
+test "COM: both bookings are cancelled, the flight first" {
+  run trip(who: "Ana") as boss
+  tool book returns "booked"
+  tool pay fails "402 card declined"
+  tool unbook returns "cancelled"
+  expect failed "card declined"
+  expect called unbook 2 times
+}
+
+// RBK: back to a point of the case, by a part of its own that fails, undoes itself, and is played again
+workflow attempt(who: Text, n: Int) -> Text {
+  call book(what: "hotel{n}") -> h: Text
+  undo { call unbook(what: "hotel{n}") }
+  ask clerk -> fits: Bool { label: "Does this hotel suit?"  show: h }
+  ensure fits else "{h} does not suit"
+  return h
+}
+workflow until_it_suits(who: Text) -> Text {
+  hotel = repeat up to 3 until got != none {
+    run attempt(who, round) -> got { on fail { skip } }
+    yield got
+  }
+  return hotel ?? "none"
+}
+test "RBK: the first booking is undone, and the case is back before it" {
+  run until_it_suits(who: "Ana") as boss
+  tool book when what == "hotel1" returns "Ritz"
+  tool book when what == "hotel2" returns "Plaza"
+  tool unbook returns "cancelled"
+  answer fits with provide false as clerk who ana
+  answer fits with provide true as clerk who ana
+  expect called unbook 1 times
+  expect result == "Plaza"
+}

@@ -1,0 +1,72 @@
+// O32 What comes next: go on, leave this block, end the workflow, go to a task by its name.
+use roles { owner }
+
+type OrderKind = "electronic" | "physical" | "unknown"
+
+api svc {
+  url: "http://127.0.0.1:22200"
+  tool validate() -> Text once post "/validate" "x"
+  tool fulfill() -> Text once post "/fulfill" "x"
+  tool pack() -> Text once post "/pack" "x"
+  tool schedule_shipping() -> Text once post "/schedule" "x"
+  tool warn() -> Text once post "/warn" "x"
+}
+
+// the page's own example: a switch whose cases go to tasks by name, each of which ends with `then: exit`.
+workflow process(kind: OrderKind) -> Text {
+  match kind {
+    "electronic" => { call validate()  call fulfill() }
+    "physical"   => { call pack()  call schedule_shipping() }
+    "unknown"    => { call warn() }
+  }
+  return "processed"
+}
+
+// `exit`: a block of its own inside the workflow; its `return` leaves the block, and the workflow goes on
+workflow leave_block(n: Int) -> Text {
+  workflow block(k: Int = n) -> size: Text {
+    if k > 3 { return "big" }
+    say "looked at more closely"
+    let size = "small"
+  }
+  say "after the block: {size}"
+  return size
+}
+
+// `end`, from inside a loop in a branch
+workflow end_early(ns: List<Int>) -> Text {
+  for n in ns {
+    if n == 0 { return "ended at a zero" }
+    if n < 0 { continue }
+    say "n {n}"
+  }
+  say "after the loop"
+  return "went through"
+}
+
+// `then: <task>`, forwards and backwards among tasks: there is no such step, so a loop goes round a match on the name of the next one
+type Step = "draft" | "review" | "publish" | "archive" | "end"
+
+workflow by_name(refusals: Int) -> Text {
+  let trace = repeat up to 20 until next == "end" untold {
+    let at: Step = previous(next) ?? "draft"
+    let seen = (previous(seen) ?? []) + [at.to_text]
+    let next: Step = match at {
+      "draft"   => "review"
+      "review"  => if seen.count(s => s == "review") <= refusals { "draft" } else if refusals > 2 { "archive" } else { "publish" }
+      "publish" => "end"
+      "archive" => "end"
+      "end"     => "end"
+    }
+    say at
+    yield seen
+  }
+  return trace.join(" > ")
+}
+
+test "electronic" { run process(kind: "electronic") as owner  tool validate returns "ok"  tool fulfill returns "ok"  expect called validate then fulfill  expect !called pack }
+test "unknown" { run process(kind: "unknown") as owner  tool warn returns "ok"  expect called warn 1 times }
+test "the block is left, the workflow goes on" { run leave_block(n: 5) as owner  expect !said "looked at"  expect said "after the block: big" }
+test "the block is played whole" { run leave_block(n: 1) as owner  expect said "looked at"  expect said "after the block: small" }
+test "the workflow ends from inside" { run end_early(ns: [1, -1, 0, 5]) as owner  expect result == "ended at a zero"  expect !said "n 5"  expect !said "after the loop" }
+test "round by name" { run by_name(refusals: 1) as owner  expect result == "draft > review > draft > review > publish" }

@@ -1,0 +1,31 @@
+// Pattern 14, Case to Case: "During execution of a case of the Re-balance Portfolio workflow the best price
+// identified for each security is passed to other cases currently executing."
+use roles { owner, broker }
+
+type Best { security: Text, cents: Int, found_by: Text }
+signal best_price: Best
+
+notes mine per run { best: Map<Text, Int> = {} }
+
+workflow rebalance(portfolio: Text, security: Text) -> Text {
+  parallel work {
+    ask broker -> found: Int { label: "The best price you find?"  show: { portfolio: portfolio, security: security } }
+    emit best_price(Best { security: security, cents: found, found_by: portfolio })
+    ask broker -> ok: Approval { label: "Trade?"  show: { portfolio: portfolio, known: mine.best } }
+  } and hears while work {                       // what the others find reaches this case while it works
+    repeat until false {
+      wait for signal best_price where p.found_by != portfolio -> p
+      note mine.best = mine.best.with("{p.security} from {p.found_by}", p.cents)
+    }
+  }
+  return "{portfolio}: {mine.best}"
+}
+
+test "what one case finds is passed to the two others under way, and to the case it is for" {
+  run rebalance(portfolio: "P1", security: "NORD") as owner
+  run rebalance(portfolio: "P2", security: "SUD") as owner
+  answer found when portfolio == "P2" with provide 420 as broker
+  expect emitted best_price(cents: 420)
+  answer ok with approve as broker
+  expect result == "P2: {}"
+}

@@ -1,0 +1,80 @@
+// C7: the one who has a user task cannot do it; a message says so, and it is given to somebody else:
+// whom, a service says (1), rules say (2), or an expression of the program (3). And without any message: `leash away`.
+use roles { owner, clerk, manager }
+
+type Staff { name: Text, role: Text, can: List<Text>, under: Text? }
+import "staff.json" as staff: List<Staff>
+people: staff
+
+type How = "service" | "rules" | "expression"
+type Gone { task: Text, who: Text, how: How }
+signal unavailable: Gone
+
+api hr { url: "http://127.0.0.1:21680"  key: HR_KEY  tool stand_in(of: Text) -> Text reads get "/standin/{of}" "Who does the work of somebody." }
+
+// the rules: the first that fits; "" where none does
+fn by_rules(staff: List<Staff>, language: Text, gone: Text) -> Text {
+  let able = staff.filter(p => p.role == "clerk" && p.name != gone && p.can.contains(language))
+  able.first?.name ?? ""
+}
+fn others(staff: List<Staff>, gone: Text) -> List<Text> = staff.filter(p => p.role == "clerk" && p.name != gone).map(p => p.name)
+
+workflow letter(id: Text, language: Text, who: Text) -> Text {
+  race {
+    ask clerk(who) -> answer: Text { label: "What shall we write?"  show: { id: id, language: language }  timeout 5d then abort }
+    return "{answer} ({work(answer).who})"
+  } or {
+    // a boundary event that does not end the task, as often as it comes
+    repeat until false {
+      wait for signal unavailable where g.task == id -> g
+      next = match g.how {
+        "service" => { call stand_in(of: g.who) -> n: Text  yield n }
+        "rules" => { yield by_rules(staff, language, g.who) }
+        "expression" => { let n = least_busy(others(staff, g.who))  yield n }
+      }
+      if next == "" { pass answer to manager "nobody can take {id}" }
+      else { pass answer to next "{g.who} cannot do it" }
+    }
+  }
+  return "never: the second way has no end"
+}
+
+test "1: a service says who" {
+  run letter(id: "L1", language: "French", who: "ana") as owner
+  answer answer with claim as clerk who ana
+  answer answer with draft "Bonj" as clerk who ana
+  signal unavailable({ task: "L1", who: "ana", how: "service" })
+  tool stand_in when of == "ana" returns "cy"
+  answer answer with provide "Bonjour" as clerk who ana refused "cy"
+  answer answer with provide "Bonjour" as clerk who cy
+  expect result == "Bonjour (cy)"
+}
+test "2: rules say who, and where none fits it is the manager's" {
+  run letter(id: "L1", language: "French", who: "ana") as owner
+  signal unavailable({ task: "L2", who: "ana", how: "rules" })
+  signal unavailable({ task: "L1", who: "ana", how: "rules" })
+  answer answer with provide "x" as clerk who cy refused
+  answer answer with provide "Salut" as clerk who bo
+  expect result == "Salut (bo)"
+}
+test "2b: nobody" {
+  run letter(id: "L1", language: "Greek", who: "ana") as owner
+  signal unavailable({ task: "L1", who: "ana", how: "rules" })
+  answer answer with provide "x" as clerk who bo refused "manager"
+  answer answer with provide "Yassou" as manager who mo
+  expect result == "Yassou (mo)"
+}
+test "3: worked out by the program, twice" {
+  run letter(id: "L1", language: "French", who: "ana") as owner
+  signal unavailable({ task: "L1", who: "ana", how: "expression" })
+  signal unavailable({ task: "L1", who: "bo", how: "expression" })
+  answer answer with provide "Salut" as clerk who ana
+  expect result == "Salut (ana)"
+}
+test "no message at all: Ana is away, Bo stands in" {
+  run letter(id: "L1", language: "French", who: "ana") as owner
+  answer answer with claim as clerk who ana
+  away ana for 3d cover bo
+  answer answer with provide "Salut" as clerk who bo
+  expect result == "Salut (bo)"
+}

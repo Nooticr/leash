@@ -1,0 +1,56 @@
+// O31 Wait for a time, given here or worked out.
+use roles { owner }
+
+workflow written() -> Text {
+  access { run: [owner] }
+  let a = now("ms")
+  wait 1d2h3m4s500ms
+  let b = now("ms")
+  return "{a.time_until(b)}"
+}
+workflow given(pause: Duration = 15m) -> Text {
+  access { run: [owner] }
+  let a = now("ms")
+  wait pause
+  let b = now("ms")
+  return "{a.time_until(b)}"
+}
+workflow worked_out(iso: Text, n: Int) -> Text {
+  access { run: [owner] }
+  let d = iso.to_duration
+  if d == none { fail "{iso} is no duration" as validation code "bad_duration" }
+  let a = now("ms")
+  wait d * n
+  let b = now("ms")
+  return "{a.time_until(b)}"
+}
+
+test "days, hours, minutes, seconds, milliseconds" {
+  run written() as owner
+  clock "2027-01-01T00:00:00Z"
+  later 1d
+  expect waiting
+  later 3h
+  expect result == "1d2h3m4s500ms"
+}
+test "its own value" { run given() as owner  clock "2027-01-01T00:00:00Z"  later 15m  expect result == "15m" }
+test "given in ISO 8601" { run given(pause: "PT2H30M") as owner  clock "2027-01-01T00:00:00Z"  later 2h  expect waiting  later 30m  expect result == "2h30m" }
+test "worked out" { run worked_out(iso: "P1DT12H", n: 2) as owner  clock "2027-01-01T00:00:00Z"  later 71h expect waiting  later 1h  expect result == "3d" }
+test "half a second" { run worked_out(iso: "PT0.5S", n: 1) as owner  clock "2027-01-01T00:00:00Z"  expect result == "500ms" }
+test "a week" { run worked_out(iso: "P1W", n: 1) as owner  clock "2027-01-01T00:00:00Z"  later 7d  expect result == "7d" }
+test "a month" { run worked_out(iso: "P1M", n: 1) as owner  expect failed "P1M is no duration" }
+test "a year" { run worked_out(iso: "P1Y", n: 1) as owner  expect failed "P1Y is no duration" }
+
+// A calendar month is no fixed length: it is waited for by the date.
+workflow a_month(n: Int) -> Text {
+  access { run: [owner] }
+  let a = now()
+  let at = "{a.day_in("UTC").add_months(n)}T{a.time_in("UTC")}:00Z"
+  wait until at
+  let b = now()
+  return "{a} {b}"
+}
+test "a month from now" { run a_month(n: 1) as owner  clock "2027-01-31T10:00:00Z"  later 27d  expect waiting  later 1d  expect result == "2027-01-31T10:00:00Z 2027-02-28T10:00:00Z" }
+
+fn read(t: Text) -> Text { t.to_duration?.in_units ?? "none" }
+workflow reads() -> Text { access { run: [owner] } return "{read("P0.5D")} {read("PT1.5H")} {read("P1Y2M3DT4H")} {read("P2W3D")} {read("PT1H30M")} {read("90s")} {read("P")}" }

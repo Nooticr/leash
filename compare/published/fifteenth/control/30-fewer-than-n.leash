@@ -1,0 +1,14 @@
+use roles { owner }
+workflow w(p: Bool, q: Bool, r: Bool) -> Text {
+  parallel a if p { ask owner -> x: Text { label: "a" } }
+  and b if q { ask owner -> y: Text { label: "b" } }
+  and c if r { ask owner -> z: Text { label: "c" } }
+  and next after 2 of a, b, c { let made = "next {x ?? "-"} {y ?? "-"} {z ?? "-"}" }
+  let n = made
+  return n ?? "never"
+}
+test "only one active: `after 2 of` is never played, and only the journal says so" {
+  run w(p: true, q: false, r: false) as owner
+  answer x with provide "X"
+  expect result == "never"
+}

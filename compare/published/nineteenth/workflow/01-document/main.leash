@@ -1,0 +1,29 @@
+program petshop.order_pet {
+  leash:    "2.0"
+  version:  "1.4.0-rc.1+build.7"
+  title:    "Order a pet"
+  summary:  "Orders **one** pet.\n\n- finds it\n- pays"
+  tags:     { region: "eu", tier: 2, live: true }
+  metadata: { team: "payments", contacts: ["ana", "bo"], limits: { max: 3, soft: none } }
+}
+
+use roles { owner }
+
+/// Orders one pet, by its name.
+workflow order(pet: Text) -> Text {
+  version: "2.1.0"
+  tags: { region: "us" }
+  metadata: { cost_centre: 12 }
+  let me = this_run()
+  return "{pet} by {me.program ?? "-"} {me.version ?? "-"} [{me.tags.join(", ")}] {me.metadata}"
+}
+
+test "a run knows what document it is of" {
+  run order(pet: "Rex") as owner
+  expect result.contains("petshop.order_pet")
+  expect result.contains("region=us")
+  expect result.contains("tier=2")
+  expect result.contains("live=true")
+  expect result.contains("2.1.0")
+  expect result.contains("ana")
+}

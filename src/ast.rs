@@ -7,8 +7,21 @@ use serde_json::Value;
 pub enum Type {
     Text,
     Int,
+    /// A number that need not be whole, worked out in decimal.
+    Number,
     Bool,
     Url,
+    /// An amount of money with its currency (`18.50 EUR`): exact, and
+    /// never put together with an amount in another one (see `money`).
+    Money,
+    /// How long something lasts (`90s`, `1h30m`), held as the text that
+    /// writes it (see `span`).
+    Duration,
+    /// A key or a token that the run is given, held as a name that says
+    /// nothing of it (see `secrets`).
+    Secret,
+    /// Any JSON value, for what the program writes no type for (see `json`).
+    Json,
     /// A recording, by the path of its file: what a model that reads a
     /// text aloud hands in, and what one that writes down speech is given.
     Audio,
@@ -442,10 +455,15 @@ impl Choice {
     }
 }
 
+/// `retry unlimited`: more attempts than waits of a second would see the end of
+/// in a week, and never without a wait between them.
+pub const UNLIMITED: u32 = 1_000_001;
+
 #[derive(Debug, Clone)]
 pub enum Action {
     Log(String),
     Notify(String, Vec<Part>),
+    /// How many more attempts; `retry unlimited` is `UNLIMITED` of them.
     Retry(u32),
     /// `escalate to senior`, or `escalate to senior(company, "high")`: once
     /// an agent is out of attempts, the task is given to this one, with all
@@ -453,18 +471,173 @@ pub enum Action {
     /// played from there.
     Escalate(AgentRef),
     Ask(String, Vec<Part>, Vec<Choice>),
+    /// `on error { emit invalid(order) }`: a hook says a signal.
+    Emit(Emit),
     Abort,
     /// Hands control to a Rust closure the host registered under this name.
     Call(String),
     /// In an `on fail` list: from here to the next marker, the actions are for
     /// these failure kinds alone (`on fail auth { ... }`). The plain actions
-    /// come before the first marker.
-    Kind(Vec<crate::failure::FailKind>, usize),
+    /// come before the first marker. With no kind named, for all of them;
+    /// with a condition (`on fail transient when failure_status == "503"`),
+    /// for the failures it holds for.
+    Kind(Vec<crate::failure::FailKind>, usize, Option<Only>),
     /// `wait 1h` in an `on fail <kind>`: held that long before each retry.
     /// With no duration, as long as the service asked, or a minute.
-    Wait(Option<String>),
-    /// `retry 3 backoff 2s`: the first wait before a retry, doubled each time.
-    Backoff(String),
+    Wait(Option<Pause>),
+    /// `retry 3 backoff 2s`: what is waited before each retry.
+    Backoff(Box<Backoff>),
+    /// `retry 2 in place`: a task whose result was refused is tried again in
+    /// the conversation it stood in: the agent reads why, with all it said and
+    /// all its tools answered before it, and mends what it handed in.
+    InPlace,
+    /// `retry for 10m backoff 2s`: no try begins once so long has gone by
+    /// since the first wait began.
+    For(Pause),
+    /// `skip`: the run goes on without it, its value `none`.
+    Skip,
+}
+
+/// The longest a run may be parked, for a moment, a question or a signal: ten
+/// years, in milliseconds. A record of it is all there is to keep.
+pub const PARKED_MS: i64 = 3_650 * 86_400_000;
+
+/// `backoff 2s by 3 up to 1m jitter`: the first wait, how many times longer
+/// each is than the one before it (twice, where nothing is said), the
+/// longest one, and whether each is cut by up to half, differently for each
+/// step.
+#[derive(Debug, Clone)]
+pub struct Backoff {
+    pub first: Pause,
+    /// In hundredths: `by 1.5` is 150.
+    pub by: Option<u32>,
+    /// `plus 5s`: each is so much longer than the one before it.
+    pub plus: Option<Pause>,
+    pub most: Option<Pause>,
+    pub jitter: Jitter,
+}
+
+/// A time that the tries of a policy take: as it is written, and how it is
+/// worked out where it is not one duration (`backoff n * 1s`).
+#[derive(Clone)]
+pub struct Pause {
+    pub said: String,
+    pub how: Lasts,
+}
+
+/// One written out is spelled as its text: a program's fingerprint does not
+/// move with how the compiler holds it.
+impl std::fmt::Debug for Pause {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.how {
+            Lasts::Fixed => write!(f, "{:?}", self.said),
+            how => write!(f, "{:?}{how:?}", self.said),
+        }
+    }
+}
+
+impl std::fmt::Display for Pause {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.said)
+    }
+}
+
+impl Action {
+    /// The times it says that are worked out as they are needed.
+    pub fn pauses_mut(&mut self) -> Vec<&mut Pause> {
+        let mut all = match self {
+            Action::Wait(p) => p.iter_mut().collect(),
+            Action::For(p) => vec![p],
+            Action::Backoff(b) => {
+                let mut all = vec![&mut b.first];
+                all.extend(b.plus.iter_mut().chain(b.most.iter_mut()));
+                if let Jitter::Between(least, most) = &mut b.jitter {
+                    all.extend([&mut **least, &mut **most]);
+                }
+                all
+            }
+            _ => vec![],
+        };
+        all.retain(|p| !matches!(p.how, Lasts::Fixed));
+        all
+    }
+
+    pub fn pauses(&self) -> Vec<&Pause> {
+        let mut all = match self {
+            Action::Wait(p) => p.iter().collect(),
+            Action::For(p) => vec![p],
+            Action::Backoff(b) => {
+                let mut all = vec![&b.first];
+                all.extend(b.plus.iter().chain(b.most.iter()));
+                if let Jitter::Between(least, most) = &b.jitter {
+                    all.extend([&**least, &**most]);
+                }
+                all
+            }
+            _ => vec![],
+        };
+        all.retain(|p| !matches!(p.how, Lasts::Fixed));
+        all
+    }
+}
+
+/// What tells apart the waits of runs that failed together.
+#[derive(Debug, Clone, Default)]
+pub enum Jitter {
+    #[default]
+    None,
+    /// `jitter`: up to half off each wait.
+    Half,
+    /// `jitter full`: anything from no wait at all to the whole of it.
+    Full,
+    /// `jitter decorrelated`: anything from the first wait to `by` times the
+    /// one before it.
+    Loose,
+    /// `jitter 1s to 5s`: so much more, at the least and at the most.
+    Between(Box<Pause>, Box<Pause>),
+}
+
+impl Backoff {
+    /// `backoff 2s by 1.5 up to 1m jitter`, as it is written.
+    pub fn written(&self) -> String {
+        let mut out = format!("backoff {}", self.first);
+        if let Some(by) = self.by {
+            let part = format!("{}.{:02}", by / 100, by % 100);
+            let part = part.trim_end_matches('0').trim_end_matches('.');
+            out.push_str(&format!(" by {part}"));
+        }
+        if let Some(plus) = &self.plus {
+            out.push_str(&format!(" plus {plus}"));
+        }
+        if let Some(most) = &self.most {
+            out.push_str(&format!(" up to {most}"));
+        }
+        match &self.jitter {
+            Jitter::None => {}
+            Jitter::Half => out.push_str(" jitter"),
+            Jitter::Full => out.push_str(" jitter full"),
+            Jitter::Loose => out.push_str(" jitter decorrelated"),
+            Jitter::Between(a, b) => out.push_str(&format!(" jitter {a} to {b}")),
+        }
+        out
+    }
+}
+
+/// A policy with a name. Where it is used, it is written in at once: what
+/// reads the program finds its sections there as if they stood there.
+#[derive(Debug, Clone)]
+pub struct NamedFailures {
+    pub name: String,
+    pub acts: Vec<Action>,
+    pub line: usize,
+}
+
+/// `when failure_reason.contains("deadlock")`: the failures a section of an
+/// `on fail` is for, and the condition as written.
+#[derive(Debug, Clone)]
+pub struct Only {
+    pub cond: Expr,
+    pub src: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -490,6 +663,26 @@ pub enum Hook {
     Gate(String, Expr, String),
 }
 
+impl Hook {
+    /// The signals it says.
+    pub fn says(&self) -> impl Iterator<Item = &Emit> {
+        let acts: &[Action] = match self {
+            Hook::Before(_, acts)
+            | Hook::After(_, acts)
+            | Hook::OnFail(acts, _)
+            | Hook::OnEvent(_, acts)
+            | Hook::OnError(acts)
+            | Hook::OnCancel(acts)
+            | Hook::OnFinalize(acts) => acts,
+            Hook::Gate(..) => &[],
+        };
+        acts.iter().filter_map(|a| match a {
+            Action::Emit(e) => Some(e),
+            _ => None,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Budget {
     pub credits: Option<i64>,
@@ -501,7 +694,59 @@ pub struct Access {
     pub run: Vec<String>,
     pub watch: Vec<String>,
     pub decide: Vec<String>,
+    /// One of `Access::OWN`, where it is said by itself: `cancel: [manager]`;
+    /// with the question it is said of, `answer finalise`.
+    pub own: Vec<(String, Vec<String>)>,
     pub line: usize,
+}
+
+impl Access {
+    /// What a workflow may leave to some roles by itself. Unsaid, stopping a
+    /// run, holding it, going back in it and speaking to its agents are for
+    /// those who run it or decide in it.
+    pub const OWN: [&'static str; 10] = [
+        "cancel", "pause", "tell", "fork", "answer", "pass", "release", "suspend", "offered",
+        "taken",
+    ];
+
+    /// Those that are of a question, and may be said of one alone:
+    /// `answer finalise: [director]`.
+    pub const OF_A_QUESTION: [&'static str; 6] =
+        ["answer", "pass", "release", "suspend", "offered", "taken"];
+
+    pub fn own(&self, what: &str) -> Option<&[String]> {
+        let said = self.own.iter().find(|(w, _)| w == what);
+        said.map(|(_, roles)| roles.as_slice())
+    }
+
+    /// Who may do so with this question: as said of it, or of all.
+    pub fn of_question(&self, what: &str, question: &str) -> Option<&[String]> {
+        self.own(&format!("{what} {question}"))
+            .or_else(|| self.own(what))
+    }
+
+    /// The questions a line of it is said of, each with what is said.
+    pub fn questions(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.own.iter().filter_map(|(k, _)| k.split_once(' '))
+    }
+
+    /// The roles that may `cancel`, `pause`, `tell` or `fork`, each once:
+    /// none where anyone may.
+    pub fn who(&self, what: &str) -> Vec<&String> {
+        let mut out: Vec<&String> = vec![];
+        let all: Vec<&String> = match (self.own(what), what) {
+            (Some(own), _) => own.iter().collect(),
+            (None, "tell") if !self.decide.is_empty() => self.decide.iter().collect(),
+            (None, "tell") => self.run.iter().collect(),
+            _ => self.run.iter().chain(&self.decide).collect(),
+        };
+        for r in all {
+            if !out.contains(&r) {
+                out.push(r);
+            }
+        }
+        out
+    }
 }
 
 /// `writer`, or `writer(company, "warm")`: an agent, and what it is given.
@@ -566,6 +811,15 @@ pub fn actions_mut<'a>(acts: &'a mut [Action], out: &mut Vec<&'a mut Expr>) {
         match a {
             Action::Notify(_, msg) | Action::Ask(_, msg, _) => parts_mut(msg, out),
             Action::Escalate(r) => out.extend(r.args.iter_mut()),
+            Action::Emit(e) => out.extend(e.exprs_mut()),
+            Action::Kind(_, _, Some(when)) => out.push(&mut when.cond),
+            Action::Wait(_) | Action::For(_) | Action::Backoff(_) => {
+                for p in a.pauses_mut() {
+                    if let Lasts::Times(e, _) | Lasts::Until(e) = &mut p.how {
+                        out.push(e);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -620,7 +874,50 @@ impl Body {
                 Hook::Gate(_, e, _) => out.push(e),
             }
         }
+        out.extend(self.one_per.iter_mut().map(|o| &mut o.on));
+        for r in &mut self.requires {
+            out.extend([&mut r.on, &mut r.says]);
+        }
+        for l in &mut self.listens {
+            let on = l.skip.iter_mut().chain(l.urgent.iter_mut());
+            out.extend(on.map(|(_, cond, _)| cond));
+            out.extend(l.joins.iter_mut().map(|(cond, _)| cond));
+            out.extend(l.enough.iter_mut().map(|(cond, _)| cond));
+        }
+        for l in &mut self.ready_listens {
+            out.extend(l.skip.iter_mut().map(|(_, cond, _)| cond));
+        }
+        for l in &mut self.when_listens {
+            out.push(&mut l.on);
+            out.extend(l.looks.iter_mut().filter_map(|q| q.key.as_mut()));
+        }
         out
+    }
+}
+
+impl Task {
+    /// Whether the run may go on without it, its value `none` then.
+    pub fn may_be_left(&self) -> bool {
+        !self.unless.is_empty() || self.on_fail.as_deref().is_some_and(crate::failure::skips)
+    }
+
+    /// Whether this agent is offered this tool of the task: one of the
+    /// task's own, or one that the agent brings.
+    pub fn offers(&self, tool: &str, agent: &str) -> bool {
+        let its = self.theirs.iter().find(|(n, _)| n == tool);
+        its.is_none_or(|(_, who)| who.iter().any(|w| w == agent))
+    }
+
+    /// The tools this agent is offered when it does the task.
+    pub fn tools_of(&self, agent: &str) -> Vec<String> {
+        let its = |n: &&String| self.offers(n, agent);
+        self.tools.iter().filter(its).cloned().collect()
+    }
+
+    /// The tools the task names itself, whoever does it.
+    pub fn tools_named(&self) -> Vec<String> {
+        let own = |n: &&String| !self.theirs.iter().any(|(x, _)| x == *n);
+        self.tools.iter().filter(own).cloned().collect()
     }
 }
 
@@ -634,13 +931,29 @@ impl Step {
                 if let Some(by) = &mut t.by {
                     out.extend(by.args.iter_mut());
                 }
+                if let Some(h) = &mut t.hands {
+                    out.extend(h.to.iter_mut().flat_map(|r| &mut r.args));
+                    let people = h.people.iter_mut().chain(&mut h.leader);
+                    let people = people.flat_map(|(_, p)| p);
+                    out.extend(people.filter_map(|p| p.who.as_mut()));
+                }
                 if let Some(parts) = &mut t.system {
                     parts_mut(parts, &mut out);
                 }
                 parts_mut(&mut t.goal, &mut out);
+                out.extend(t.unless.iter_mut().map(|u| &mut u.on));
+                out.extend(t.history.iter_mut().map(|(e, _)| e));
+                out.extend(t.conversation.iter_mut().map(|(e, _)| e));
                 out.extend(t.fixes.iter_mut().map(|(e, _)| e));
+                let limits = t.within.iter_mut().chain(&mut t.quiet);
+                out.extend(limits.filter_map(|w| w.how.value_mut()));
                 out.extend(t.example.iter_mut().map(|(e, _)| e));
                 out.extend(t.kept.exprs_mut());
+                for f in &mut t.fixed {
+                    out.extend(f.args.iter_mut().map(|(_, e)| e));
+                }
+                let sometimes = t.tools_when.iter_mut().chain(&mut t.without);
+                out.extend(sometimes.filter_map(|s| s.when.as_mut().map(|(e, _)| e)));
                 for e in &mut t.ensures {
                     e.exprs_mut(&mut out);
                 }
@@ -653,23 +966,96 @@ impl Step {
                 }
             }
             Step::Workflow(w) => out.extend(w.params.iter_mut().filter_map(|p| p.default.as_mut())),
-            Step::Run(r) => out.extend(r.args.iter_mut()),
+            Step::Run(r) => {
+                out.extend(r.args.iter_mut());
+                let whom = r.whom.iter_mut().flat_map(|(_, p)| p);
+                out.extend(whom.filter_map(|p| p.who.as_mut()));
+            }
             Step::Ask(a) => {
+                let later = a.moves.iter_mut().flat_map(|m| &mut m.people);
+                let also = a.also.iter_mut().flat_map(|(_, p)| p);
+                let named = a.people.iter_mut().chain(also).chain(later);
+                out.extend(named.filter_map(|p| p.who.as_mut()));
                 out.extend(a.show.iter_mut());
+                out.extend(a.press.exprs_mut());
+                for (e, _) in &mut a.ensures {
+                    e.exprs_mut(&mut out);
+                }
                 if let Some((_, acts)) = &mut a.timeout {
                     actions_mut(acts, &mut out);
                 }
             }
-            Step::For(f) => out.push(&mut f.iter),
+            Step::For(f) => {
+                out.push(&mut f.iter);
+                out.extend(f.first.iter_mut());
+                let trips = f.trip.iter_mut().map(|t| &mut t.n);
+                for n in f.parallel.iter_mut().chain(trips) {
+                    if let Width::Of(e, _) = n {
+                        out.push(e);
+                    }
+                }
+                for m in f.more.iter_mut() {
+                    out.extend(m.cond.iter_mut());
+                    if let Some(MoreUntil::Holds(e, _)) = &mut m.until {
+                        out.push(e);
+                    }
+                }
+                if let Some(a) = &mut f.again {
+                    actions_mut(&mut a.acts, &mut out);
+                }
+            }
             Step::If(i) => out.push(&mut i.cond),
-            Step::Repeat(r) => out.push(&mut r.until),
+            Step::Repeat(r) => {
+                if let Width::Of(e, _) = &mut r.max {
+                    out.push(e);
+                }
+                out.push(&mut r.until);
+            }
+            Step::Listen(l) => {
+                out.extend(l.until.iter_mut().map(|(e, _)| e));
+                let times = l.timeout.iter_mut().chain(&mut l.quiet);
+                out.extend(times.filter_map(|(t, _)| t.value_mut()));
+            }
+            Step::Stages(g) => {
+                out.extend(g.args.iter_mut().map(|(_, e)| e));
+                out.extend(g.most.iter_mut().map(|(e, _)| e));
+                let inputs = g.list.iter_mut().flat_map(|s| &mut s.params);
+                out.extend(inputs.filter_map(|p| p.default.as_mut()));
+            }
+            Step::Go(g) => out.extend(g.args.iter_mut().map(|(_, e)| e)),
             Step::Ensure(e, ..) => e.exprs_mut(&mut out),
             Step::Return(e, _) | Step::Yield(e, _) | Step::Let(_, e, _, _) => out.push(e),
-            Step::Call(c) => out.extend(c.args.iter_mut().map(|(_, e)| e)),
+            Step::Call(c) => {
+                out.extend(c.args.iter_mut().map(|(_, e)| e));
+                let limits = c.within.iter_mut().chain(&mut c.quiet);
+                out.extend(limits.filter_map(|w| w.how.value_mut()));
+                if let Some(acts) = &mut c.on_fail {
+                    actions_mut(acts, &mut out);
+                }
+            }
             Step::Say(s) => parts_mut(&mut s.text, &mut out),
-            Step::Fail(parts, _) => parts_mut(parts, &mut out),
-            Step::Emit(e) => out.push(&mut e.value),
-            Step::WaitSignal(w) => out.extend(w.cond.iter_mut()),
+            Step::Fail(f) => match &mut f.why {
+                Why::Words(parts, _, named) => {
+                    parts_mut(parts, &mut out);
+                    for said in named.code.iter_mut().chain(&mut named.title) {
+                        parts_mut(said, &mut out);
+                    }
+                }
+                Why::Failure(e) => out.push(e),
+            },
+            Step::Emit(e) => out.extend(e.exprs_mut()),
+            Step::WaitSignal(w) => {
+                out.extend(w.long.value_mut());
+                out.extend(w.cond.iter_mut());
+            }
+            Step::WaitHeld(w) => {
+                out.extend(w.long.value_mut());
+                out.push(&mut w.cond);
+                out.extend(w.looks.iter_mut().filter_map(|l| l.key.as_mut()));
+                if let Some(why) = w.connect.as_mut().and_then(|c| c.why.as_mut()) {
+                    parts_mut(why, &mut out);
+                }
+            }
             Step::Follow(f) => {
                 out.push(&mut f.until);
                 if let Some(w) = &mut f.wake {
@@ -712,15 +1098,13 @@ impl Step {
                 }
                 KeepOp::Hand {
                     item,
-                    notify,
+                    late,
                     reason,
                     work,
                     ..
                 } => {
                     out.push(item);
-                    if let Some((_, m)) = notify {
-                        out.push(m);
-                    }
+                    out.extend(late.iter_mut().flat_map(|l| l.exprs_mut()));
                     out.extend(reason.iter_mut());
                     out.extend(work.exprs_mut());
                 }
@@ -729,18 +1113,86 @@ impl Step {
                     out.push(reason);
                 }
                 KeepOp::Propose { because, .. } => out.push(because),
-                KeepOp::Look { key, .. } => out.push(key),
-                KeepOp::Take { .. } | KeepOp::Count { .. } => {}
+                KeepOp::Look { key, .. } | KeepOp::Forget { key, .. } => out.push(key),
+                KeepOp::Recall { read, .. } => {
+                    out.push(&mut read.key);
+                    out.extend(read.filter.iter_mut().map(|(e, _)| e));
+                }
+                KeepOp::Remember { write } => {
+                    out.push(&mut write.key);
+                    out.extend(write.fields.iter_mut().map(|(_, e, _)| e));
+                }
+                KeepOp::Show { value } => out.push(value),
+                KeepOp::Stand { which, .. } => out.push(which),
+                KeepOp::Stop { which, reason, .. } => {
+                    out.push(which);
+                    out.extend(reason.iter_mut());
+                }
+                KeepOp::StopEvery { reason, .. } => out.extend(reason.iter_mut()),
+                KeepOp::Move(m) => out.extend(m.exprs_mut()),
+                KeepOp::Tell { which, text, .. } => out.extend([which, text]),
+                KeepOp::Take { fit, limit, .. } => {
+                    out.extend(fit.iter_mut().map(|f| &mut f.cond));
+                    if let Some(Width::Of(e, _)) = limit {
+                        out.push(e);
+                    }
+                }
+                KeepOp::Count { .. } => {}
             },
-            Step::Hold(h) => out.extend(h.on.iter_mut().flat_map(|o| o.args.iter_mut())),
-            Step::Wait(_)
-            | Step::Uuid(_)
-            | Step::Parallel(..)
+            Step::Hold(h) => {
+                out.extend(h.on.iter_mut().flat_map(|o| o.args.iter_mut()));
+                out.extend(h.within.iter_mut().flat_map(|w| w.how.value_mut()));
+            }
+            Step::Wait(w) => out.extend(w.how.value_mut()),
+            Step::Made(u) => out.extend(u.args.iter_mut()),
+            Step::Branches(b) => {
+                for one in &mut b.list {
+                    out.extend(one.cond.iter_mut().map(|(e, _)| e));
+                    if let After::Some { n, .. } | After::Items { n, .. } = &mut one.after {
+                        out.push(n);
+                    }
+                }
+            }
+            Step::Parallel(..)
+            | Step::Race(_)
+            | Step::Undo(_)
             | Step::Seq(_)
             | Step::Break(_)
-            | Step::Continue(_) => {}
+            | Step::Continue(_)
+            | Step::Noted(_)
+            | Step::Stop(_) => {}
         }
         out
+    }
+
+    /// The same number, to change it; of the steps an `around` may hold.
+    pub fn num_mut(&mut self) -> Option<&mut usize> {
+        match self {
+            Step::Run(r) => Some(&mut r.num),
+            Step::Call(c) => Some(&mut c.num),
+            Step::Say(s) => Some(&mut s.num),
+            Step::Wait(w) => Some(&mut w.num),
+            Step::Emit(e) => Some(&mut e.num),
+            Step::Post(p) => Some(&mut p.num),
+            Step::Keep(k) => Some(&mut k.num),
+            Step::Made(m) => Some(&mut m.num),
+            _ => None,
+        }
+    }
+
+    /// Its number among the blocks of its workflow.
+    pub fn seq_mut(&mut self) -> Option<&mut usize> {
+        match self {
+            Step::For(f) => Some(&mut f.seq),
+            Step::If(i) => Some(&mut i.seq),
+            Step::Repeat(r) => Some(&mut r.seq),
+            Step::Race(r) => Some(&mut r.seq),
+            Step::Listen(l) => Some(&mut l.seq),
+            Step::Stages(g) => Some(&mut g.seq),
+            Step::Branches(b) => Some(&mut b.seq),
+            Step::Ensure(_, _, seq, _) => Some(seq),
+            _ => None,
+        }
     }
 
     /// The lists of steps this step holds in its own workflow.
@@ -752,7 +1204,13 @@ impl Step {
             Step::Follow(f) => vec![&mut f.look, &mut f.steps],
             Step::Watch(w) => vec![&mut w.look],
             Step::Parallel(steps, _) | Step::Seq(steps) => vec![steps],
+            Step::Branches(b) => b.list.iter_mut().map(|b| &mut b.steps).collect(),
+            Step::Race(r) => r.ways.iter_mut().collect(),
+            Step::Listen(l) => l.ears.iter_mut().map(|e| &mut e.steps).collect(),
+            Step::Stages(g) => g.list.iter_mut().map(|s| &mut s.steps).collect(),
             Step::Hold(h) => std::iter::once(&mut h.steps).chain(&mut h.els).collect(),
+            Step::Undo(u) => vec![&mut u.steps],
+            Step::Task(t) if !t.needs.is_empty() => vec![&mut t.needs],
             _ => vec![],
         }
     }
@@ -929,9 +1387,37 @@ impl Expr {
     }
 }
 
+/// What a program, a workflow or a task says of itself for whoever looks
+/// after it (`crate::marks`). It changes nothing of a run.
+#[derive(Debug, Clone, Default)]
+pub struct Marks {
+    /// `version: "1.4.0"`
+    pub version: Option<String>,
+    /// `tags: ["orders", "eu"]`
+    pub tags: Vec<String>,
+    /// `metadata: { team: "payments", desk: 12 }`
+    pub metadata: Vec<(String, serde_json::Value)>,
+}
+
+/// What a step says of itself for its place in a trace: boxed, for few do.
+pub type Facts = Option<Box<serde_json::Map<String, serde_json::Value>>>;
+
+/// `program shop.orders { version: "1.4.0"  title: "Orders"  ... }`
+#[derive(Debug, Clone, Default)]
+pub struct ProgramDecl {
+    pub name: String,
+    pub title: Option<String>,
+    pub summary: Option<String>,
+    /// `leash: "2.9"`: the earliest version of Leash that plays it.
+    pub leash: Option<String>,
+    pub marks: Marks,
+    pub line: usize,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Body {
     pub label: Option<String>,
+    pub marks: Marks,
     /// The agents that work in this workflow, each with what it is given:
     /// `agent: writer(company)`, or `agents: [small(company), senior]`. The
     /// first performs the tasks below, unless a task names another (`by:`).
@@ -945,12 +1431,15 @@ pub struct Body {
     pub access: Option<Access>,
     pub autonomy: Option<Autonomy>,
     pub hooks: Vec<Hook>,
+    pub arounds: Vec<Around>,
     /// When the workflow begins on its own, with nobody starting it.
     pub schedules: Vec<Schedule>,
     /// The signals that begin it.
     pub listens: Vec<Listen>,
     /// Where it is reached from outside: `expose "/sdr" as visitor { ... }`.
     pub exposes: Vec<Expose>,
+    /// `route get "/orders/{id}" as visitor { ... }`.
+    pub routes: Vec<Route>,
     /// `notes { last_run: Text = "" }`: what the workflow keeps from one run
     /// to the next.
     pub notes: Vec<NoteDecl>,
@@ -960,10 +1449,115 @@ pub struct Body {
     /// `on ready fixes as ops`: a run begins when work carried in that queue
     /// is ready.
     pub ready_listens: Vec<ReadyListen>,
+    pub when_listens: Vec<WhenListen>,
+    /// `one per user`: one run at a time lives for each value of it.
+    pub one_per: Option<OnePer>,
+    /// `conversation: chat`: what its steps say is one conversation, which
+    /// each task is given (`crate::talk`). Written into its steps, and gone
+    /// from here, before the program is checked.
+    pub conversation: Option<Conversation>,
+    /// `require n > 0 else "..."`: what its inputs must meet for a run to
+    /// begin.
+    pub requires: Vec<Require>,
+    /// `depth: 4`: it runs itself, and so many of it may stand inside one
+    /// another. With the line.
+    pub depth: Option<(usize, usize)>,
+    /// `calls { ... }`: what its calls do that do not say so themselves.
+    /// They have it already; this is where it was said.
+    pub calls: Option<Calls>,
+    /// `shows State`: the type of what its runs `show`, and the line.
+    pub shows: Option<(Type, usize)>,
     pub steps: Vec<Step>,
     /// A fingerprint of everything in the body that is not a step: its
     /// settings and its hooks.
     pub frame: u32,
+}
+
+/// `conversation: chat(ticket.id)`, in a workflow's head.
+#[derive(Debug, Clone)]
+pub struct Conversation {
+    /// The `session` that keeps it.
+    pub session: String,
+    /// What it is of, and as written. Without one it is the run's own.
+    pub key: Option<(Expr, String)>,
+    /// Why what is said in it may be followed (`.vouch("...")`).
+    pub vouched: Option<String>,
+    pub line: usize,
+}
+
+/// What a task is of the conversation its workflow shares.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Talks {
+    /// It stands apart, or there is none.
+    #[default]
+    No,
+    /// One of several candidates: it is given what was said, and adds nothing.
+    Reads,
+    /// What it was asked and what it answered are of it.
+    Yes,
+    /// It picks one of the list of this name: the one picked is.
+    Picks(String),
+}
+
+/// `one per user`, in a workflow: what its runs are of, worked out of its
+/// inputs. While one lives, no other begins for the same.
+#[derive(Debug, Clone)]
+pub struct OnePer {
+    pub on: Expr,
+    pub src: String,
+    pub line: usize,
+}
+
+/// `require lines.any else skip`, in a task: with this not so, the run goes on
+/// without it, and what it would have made is `none`.
+#[derive(Debug, Clone)]
+pub struct Unless {
+    pub on: Expr,
+    pub src: String,
+    /// How many of the task's `needs` stand before it.
+    pub after: usize,
+    pub line: usize,
+}
+
+/// `require n > 0 else "it is {n}"`, in a workflow: a condition over its
+/// inputs, and what is said when they do not meet it.
+#[derive(Debug, Clone)]
+pub struct Require {
+    pub on: Expr,
+    pub src: String,
+    pub says: Expr,
+    pub line: usize,
+}
+
+/// What a page says of itself (`page: yes { ... }`, `page: chat { ... }`).
+/// Of a chat, what it shows before the first message: words of its own, a few
+/// messages to begin with, and what stands in the empty box. Of one that
+/// people sign in to (`signed_in`), how the place they sign in at knows it
+/// (`src/page_sign_in.rs`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Opens {
+    pub hello: Option<String>,
+    pub ideas: Vec<String>,
+    pub placeholder: Option<String>,
+    /// The page's name there: that of `signed_in ... for`, if it says none.
+    pub client: Option<Told>,
+    /// The variable that holds its secret there. None: a client that has none.
+    pub secret: Option<String>,
+    /// What is asked of the place besides who they are and how they are
+    /// called.
+    pub scopes: Vec<String>,
+    /// How long they stay signed in on the page.
+    pub lasts: Option<String>,
+}
+
+impl Opens {
+    /// Whether it says anything of signing in.
+    pub fn signs_in(&self) -> bool {
+        self.client.is_some()
+            || self.secret.is_some()
+            || !self.scopes.is_empty()
+            || self.lasts.is_some()
+    }
 }
 
 /// `expose "/sdr" as visitor { key: SDR_KEY  limit: 60 per minute }`, in a
@@ -983,6 +1577,12 @@ pub struct Expose {
     pub key: Option<String>,
     /// `open: yes`: anyone who can reach the server may call it.
     pub open: bool,
+    /// `signed_in: "https://login.example.com" for "desk"`: those who signed
+    /// in there may call it, each known by what they signed in with.
+    pub signed_in: Option<SignedIn>,
+    /// A page of the program that has scripts of its own (`scripts: [...]`)
+    /// may call it: they ask the server they came from.
+    pub from_pages: bool,
     /// `limit: 60 per minute`: requests one caller may make, and in what
     /// time (`minute`, `hour` or `day`).
     pub limit: Option<(i64, String)>,
@@ -991,14 +1591,380 @@ pub struct Expose {
     pub origins: Vec<String>,
     /// `wait: 30s`: how long a caller that asks to wait is kept waiting.
     pub wait: Option<String>,
+    /// `a2a: yes`: it is an agent to others too, which find its card and
+    /// speak Agent2Agent to it.
+    pub a2a: bool,
+    /// `ag_ui: yes`: a page written for the Agent User Interaction protocol
+    /// (CopilotKit and others) talks to it, at its own path.
+    pub ag_ui: bool,
+    /// `mcp: yes`: it is a tool to assistants, which call it over the Model
+    /// Context Protocol at the server's `/mcp`.
+    pub mcp: bool,
+    /// `page: yes`: a browser sent to its path is given a page to use it on:
+    /// a form for its inputs, what the run says and asks, and its result.
+    pub page: bool,
+    /// `page: chat`: that page is a conversation, each message a run.
+    pub chat: bool,
+    /// `page: chat { hello: "…"  try: ["…"]  placeholder: "…" }`: what the
+    /// page says before anything was said.
+    pub opens: Opens,
+    /// `files: ["reports"]`: folders of the program whose files its runs may
+    /// hand their caller, beside those the engine made.
+    pub files: Vec<String>,
+    /// `streams: [answer, helper.note]`: the tasks whose words its caller is
+    /// sent while they are written, before their checks have read them.
+    pub streams: Vec<String>,
+    /// What stands before its path at the server that is asked: that of a
+    /// member (`/members/desk`) or of a tenant. The program does not say it.
+    pub under: String,
+    /// Who asks, once what they signed in with is checked. The program does
+    /// not say it.
+    pub who: Option<std::sync::Arc<crate::signed::Person>>,
+    /// The one run its caller came with a pass to (`pass.rs`).
+    pub pass: Option<String>,
     pub line: usize,
 }
 
+/// `signed_in: "https://login.example.com" for "desk" tenant "org_id"
+/// claims: { person: "sub" }`: where the callers of an endpoint sign in, and
+/// what is read from the token they come with (`src/signed.rs`).
+#[derive(Debug, Clone, Default)]
+pub struct SignedIn {
+    /// The place that signs their tokens: its address, or the variable that
+    /// holds it.
+    pub issuer: Told,
+    /// The program, as that place knows it (`aud`).
+    pub audience: Told,
+    /// The claim that says of which tenant of the server a person is.
+    pub tenant: Option<String>,
+    /// The inputs that are read from the token, each from which claim: they
+    /// are known, and no caller's to give. `SignedIn::BEARER` in the place of
+    /// a claim is the token itself (`claims: { token: bearer }`).
+    pub claims: Vec<(String, String)>,
+    /// `introspect: { client: DESK_CLIENT  secret: DESK_SECRET }`: the place
+    /// is asked whether a token is good (`src/signed/asked.rs`).
+    pub introspect: Option<Introspect>,
+    pub line: usize,
+}
+
+impl SignedIn {
+    pub const BEARER: &'static str = "\u{0}bearer";
+}
+
+/// How a door asks the place its callers sign in at about their token.
+#[derive(Debug, Clone, Default)]
+pub struct Introspect {
+    /// This program's name there, and the variable that holds its secret.
+    pub client: Told,
+    pub secret: String,
+    /// Where it is asked, if the place does not say it itself.
+    pub at: Option<Told>,
+    /// How long an answer holds: 30 s, if it does not say.
+    pub keep: Option<String>,
+    pub line: usize,
+}
+
+impl Introspect {
+    /// The variables it names.
+    pub fn vars(&self) -> Vec<&str> {
+        let told = [Some(&self.client), self.at.as_ref()];
+        let told = told.into_iter().flatten().filter_map(Told::var);
+        told.chain([self.secret.as_str()]).collect()
+    }
+
+    /// With the values in hand: none where one of them is not set.
+    pub fn now(&self) -> Option<crate::signed::asked::Asking> {
+        let keep = self.keep.as_deref().and_then(crate::expr::duration_ms);
+        Some(crate::signed::asked::Asking {
+            client: self.client.now()?,
+            secret: Told::Var(self.secret.clone()).now()?,
+            at: match &self.at {
+                Some(at) => Some(at.now()?),
+                None => None,
+            },
+            keep: std::time::Duration::from_millis(keep.unwrap_or(30_000) as u64),
+        })
+    }
+}
+
+/// A text written in the program, or the NAME of the variable that holds it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Told {
+    Text(String),
+    Var(String),
+    /// `SIGN_IN_URL per tenant`: what each tenant says of its own. Here, what
+    /// the variable holds is that of the program itself.
+    Own(String),
+}
+
+impl Default for Told {
+    fn default() -> Told {
+        Told::Text(String::new())
+    }
+}
+
+impl Told {
+    pub fn var(&self) -> Option<&str> {
+        match self {
+            Told::Var(v) | Told::Own(v) => Some(v),
+            Told::Text(_) => None,
+        }
+    }
+
+    /// The text, or what the variable holds now: none where it is not set.
+    pub fn now(&self) -> Option<String> {
+        match self {
+            Told::Text(t) => Some(t.clone()).filter(|t| !t.is_empty()),
+            Told::Var(v) | Told::Own(v) => std::env::var(v)
+                .ok()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty()),
+        }
+    }
+}
+
 impl Expose {
+    /// Whether an input is read from what the caller signed in with.
+    pub fn knows(&self, input: &str) -> bool {
+        self.signed_in
+            .iter()
+            .any(|s| s.claims.iter().any(|(name, _)| name == input))
+    }
+
+    /// Where its callers find it on their server.
+    pub fn at(&self) -> String {
+        format!("{}{}", self.under, self.path)
+    }
+
+    /// The same, as it was asked for.
+    pub fn found_under(&self, under: &str) -> Expose {
+        Expose {
+            under: under.to_string(),
+            ..self.clone()
+        }
+    }
+
     /// The endpoint's name: its path without the first stroke, `sdr`, or
     /// `sales_sdr` for `/sales/sdr`.
     pub fn name(&self) -> String {
         self.path.trim_matches('/').replace(['/', '-'], "_")
+    }
+}
+
+/// How a route answers: with the result as JSON, as a page, or as plain text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Reply {
+    #[default]
+    Json,
+    Html,
+    Text,
+}
+
+/// `route post "/orders/{id}" as visitor { open: yes  body: order }`, in a
+/// workflow: a plain address of the web. A request begins a run, and what the
+/// run returns is the answer itself.
+#[derive(Debug, Clone, Default)]
+pub struct Route {
+    /// Who may ask, how often, from which pages, and for how long it is
+    /// waited: as an endpoint says it. Its `path` is the method and the path,
+    /// `POST /orders/{id}`: two methods at one path are two doors.
+    pub door: Expose,
+    /// `get`, `post`, `put`, `patch` or `delete`.
+    pub method: String,
+    /// `/orders/{id}`: a part in braces is an input of the workflow.
+    pub path: String,
+    pub reply: Reply,
+    /// `body: order`: the input that is the whole body of the request.
+    pub body: Option<String>,
+    /// `headers: { browser: "User-Agent" }`: an input, and the header of the
+    /// request it is read from.
+    pub headers: Vec<(String, String)>,
+    /// `scripts: [chat]`: the imported texts that run in its page. No other
+    /// script does, whatever the page holds.
+    pub scripts: Vec<String>,
+}
+
+impl Route {
+    /// The parts of its path, and whether each is an input.
+    pub fn parts(&self) -> impl Iterator<Item = (&str, bool)> {
+        self.path.split('/').filter(|s| !s.is_empty()).map(|s| {
+            match s.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                Some(name) => (name, true),
+                None => (s, false),
+            }
+        })
+    }
+}
+
+/// `events shop { url: ...  source: "..."  send order_placed as "..." }`: where
+/// the signals of this program go besides, as CloudEvents.
+#[derive(Debug, Clone)]
+pub struct EventsDecl {
+    pub name: String,
+    pub url: Option<String>,
+    /// The NAME of the variable that holds the address.
+    pub url_var: Option<String>,
+    /// The NAME of the variable that holds the key.
+    pub key: Option<String>,
+    /// `header: "aeg-sas-key"`: where the key goes; unsaid, it is
+    /// `Authorization: Bearer`.
+    pub header: Option<String>,
+    /// `oauth { ... }`, `basic { ... }`, `digest { ... }`, or one of these by
+    /// its name (`oauth: erp`), in place of a key. It is held as an `api`
+    /// holds its own, under the name of the block, and so it is checked,
+    /// asked for, kept and renewed the same way.
+    pub door: Option<Box<Endpoint>>,
+    /// What an event says it is from, unless its signal says so itself.
+    pub source: String,
+    pub form: Form,
+    /// `asyncapi: "shop.yaml"`: what the broker's own document says of it.
+    pub document: Option<crate::asyncapi::Document>,
+    /// `ids: own`: an event has the id its signal was given, as it is, with
+    /// nothing before it; unsaid (`whole`), `order_placed/A-17`.
+    pub own_ids: bool,
+    /// `trail: shared`: an event says where its signal has been, and one that
+    /// comes goes on from what it says of that.
+    pub trail: bool,
+    /// `group: "desks"`: what several servers hear a broker under, each
+    /// message going to one of them.
+    pub group: Option<String>,
+    /// `subscribe: r"..."`: what is said first on a WebSocket that is heard.
+    pub subscribe: Vec<String>,
+    /// `data: avro`: what its values go as, and what a message is read as
+    /// that does not say what it holds. Unsaid, JSON.
+    pub data: Option<crate::coded::Sort>,
+    /// `registry: SCHEMAS_URL`: the schema registry its values are numbered
+    /// by, and the NAME of the variable that holds its address.
+    pub registry: Option<String>,
+    pub registry_var: Option<String>,
+    pub sends: Vec<Sends>,
+    /// What it hears (`hear "parcels/#" as carrier { ... }`) stands among the
+    /// webhooks of the program, each with its `heard`: here, how many.
+    pub hears: usize,
+    pub line: usize,
+}
+
+/// `send order_placed o as "com.example.order.placed" to "orders/{o.id}"`.
+#[derive(Debug, Clone)]
+pub struct Sends {
+    pub signal: String,
+    /// What the value is called in the place it goes to.
+    pub bind: Option<String>,
+    /// The `type` its events have: the signal's name when unsaid.
+    pub kind: Option<String>,
+    /// The topic, the queue or the subject, on a message broker.
+    pub to: Option<Expr>,
+    /// `headers { "x-order": o.id }`: those it has besides.
+    pub headers: Vec<(String, Expr)>,
+    pub line: usize,
+}
+
+/// How an event is put in a message: `form:` of an `events` block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Form {
+    /// All of it in the body.
+    #[default]
+    Whole,
+    /// Its attributes as headers, and its value as the body.
+    Headers,
+    /// Its value alone: no event to who hears it, only a message.
+    Plain,
+}
+
+impl EventsDecl {
+    /// How the events of a signal go, if they do.
+    pub fn sends(&self, signal: &str) -> Option<&Sends> {
+        self.sends.iter().find(|s| s.signal == signal)
+    }
+
+    /// The `type` of the events of a signal, if it is sent.
+    pub fn kind_of(&self, signal: &str) -> Option<&str> {
+        let s = self.sends(signal)?;
+        Some(s.kind.as_deref().unwrap_or(&s.signal))
+    }
+}
+
+/// `webhook "/github" from github key GITHUB_SECRET as robot { ... }`: where
+/// another service says that something happened. The server checks that the
+/// call is signed with the key, and the line that hears it says a signal.
+#[derive(Debug, Clone)]
+pub struct Webhook {
+    /// `/github`: where the service sends its calls.
+    pub path: String,
+    /// Whose way of signing it is: one of `webhook::SENDERS`; `header`
+    /// for a service that signs the body under a header of its own; `token`
+    /// for one that signs nothing, and sends the key itself in a header.
+    pub from: String,
+    /// `from header "X-Acme-Signature"`, `from token "X-Gitlab-Token"`: where
+    /// the signature is, or the key.
+    pub header: String,
+    /// `event: "X-Acme-Event"`, of a `from header`: the header that names
+    /// what happened. Unsaid, it is the `type` of the body.
+    pub event: Option<String>,
+    /// `id: "X-Acme-Delivery"`, of a `from header`: the header that names
+    /// the delivery, the same when it is sent again.
+    pub id: Option<String>,
+    /// The NAME of the variable that holds the key. Never the key.
+    pub key: String,
+    /// The role the signals are said as.
+    pub role: String,
+    /// `verify: WHATSAPP_VERIFY`: the variable that holds the word a service
+    /// says when it first looks at the address (`GET ?hub.challenge=...`).
+    pub verify: Option<String>,
+    /// Of an `events` block: what it hears at a message broker. No address of
+    /// the server is this one's then, and no key.
+    pub heard: Option<Hears>,
+    /// `trail: shared`: what comes goes on from where it says it has been.
+    pub trail: bool,
+    pub lines: Vec<Heard>,
+    pub line: usize,
+}
+
+/// `hear "parcels/#", "letters/#" as carrier { ... }`, in `events shop`.
+#[derive(Debug, Clone)]
+pub struct Hears {
+    pub block: String,
+    pub topics: Vec<String>,
+}
+
+impl Webhook {
+    /// Whether it is what this `events` block hears.
+    pub fn of(&self, block: &str) -> bool {
+        self.heard.as_ref().is_some_and(|h| h.block == block)
+    }
+
+    /// What it is, for whoever reads of it: `webhook "/github"`, or `events
+    /// shop, hear "parcels/#"`.
+    pub fn what(&self) -> String {
+        match &self.heard {
+            None => format!("webhook \"{}\"", self.path),
+            Some(_) => format!("events {}", self.path),
+        }
+    }
+}
+
+/// `on "pull_request" p: PullEvent where p.action == "opened" emit
+/// pr_opened(p.pull_request)`, in a `webhook`.
+#[derive(Debug, Clone)]
+pub struct Heard {
+    /// The events it hears, by the names the service gives them; none for
+    /// `on any`.
+    pub events: Vec<String>,
+    pub bind: String,
+    pub ty: Type,
+    /// With its text.
+    pub cond: Option<(Expr, String)>,
+    pub signal: String,
+    pub value: Expr,
+    /// `{ id: p.id }`: what the signal says beside its value.
+    pub said: Option<Box<crate::attributes::Said>>,
+    pub line: usize,
+}
+
+impl Heard {
+    /// Whether it hears events of this name.
+    pub fn names(&self, event: &str) -> bool {
+        self.events.is_empty() || self.events.iter().any(|e| e == event)
     }
 }
 
@@ -1011,7 +1977,17 @@ pub struct SignalDecl {
     /// `signal site_down: Alert priority urgent`: what `received.priority`
     /// reads for a signal of this name (`normal` if not said).
     pub priority: Option<String>,
+    /// `kept 30d`: how long one that nobody has taken is kept (else 7 days).
+    pub kept: Option<String>,
     pub line: usize,
+}
+
+impl SignalDecl {
+    /// How long one is kept, in ms.
+    pub fn kept_ms(&self) -> u64 {
+        let said = self.kept.as_deref().and_then(crate::expr::duration_ms);
+        said.map_or(crate::inbox::KEPT_MS, |ms| ms as u64)
+    }
 }
 
 /// `on signal signup_spike as owner`, in a workflow: it begins, as that role,
@@ -1019,10 +1995,23 @@ pub struct SignalDecl {
 #[derive(Debug, Clone)]
 pub struct Listen {
     pub signal: String,
+    /// `on signal order_placed and order_paid`: the others there must be, one
+    /// of each, for one run to begin. It is given each, in this order.
+    pub and: Vec<String>,
+    /// `where p.order == o.id`: which of them belong together, read of the
+    /// inputs they are given as, and its text.
+    pub joins: Option<(Expr, String)>,
+    /// `within 3d`: how far apart the first and the last of them may come. As
+    /// long as they are kept if unset.
+    pub within: Option<String>,
     pub role: String,
     /// `gather 2m`: the signals that arrive within this window of the first
     /// one begin one run, which is given the list. As written.
     pub gather: Option<String>,
+    /// `gather 1d until orders.len >= 100`: those gathered begin their run as
+    /// soon as this holds for them, read of the input they are given as; and
+    /// its text.
+    pub enough: Option<(Expr, String)>,
     /// `at most 6 per hour`: runs this listener may begin in an hour; what
     /// arrives over it is gathered into the next.
     pub cap: Option<i64>,
@@ -1035,6 +2024,36 @@ pub struct Listen {
     /// counted by `at most`. As `skip`: the name, the condition, its text.
     pub urgent: Option<(String, Expr, String)>,
     pub line: usize,
+}
+
+impl Listen {
+    /// The signals it hears, in the order of the inputs they are given as.
+    pub fn signals(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(&self.signal)
+            .chain(&self.and)
+            .map(String::as_str)
+    }
+
+    /// Whether what comes is kept until there is enough for a run: a run is
+    /// not begun by each.
+    pub fn gathers(&self) -> bool {
+        self.gather.is_some() || !self.and.is_empty()
+    }
+
+    /// The input of the workflow that this signal is given as.
+    pub fn input<'w>(&self, w: &'w Workflow, signal: &str) -> Option<&'w Param> {
+        w.params.get(self.signals().position(|s| s == signal)?)
+    }
+
+    /// As it is written, after `on signal`.
+    pub fn said(&self) -> String {
+        let joins = self.joins.as_ref();
+        let joins = joins.map_or(String::new(), |(_, src)| format!(" where {src}"));
+        let within = self.within.as_ref();
+        let within = within.map_or(String::new(), |d| format!(" within {d}"));
+        let all: Vec<&str> = self.signals().collect();
+        format!("{}{joins}{within}", all.join(" and "))
+    }
 }
 
 /// The `team` block: what every workflow of the program works towards, and
@@ -1065,26 +2084,198 @@ pub struct CallStep {
     pub args: Vec<(String, Expr)>,
     pub out_name: String,
     pub out_type: Type,
+    /// `{ on fail transient { retry 3 backoff 2s } }`, of the call itself: a
+    /// workflow's `on fail` is for its tasks.
+    pub on_fail: Option<Vec<Action>>,
+    pub within: Option<Within>,
+    pub quiet: Option<Within>,
+    /// The line of the `calls { ... }` whose `on fail` it has, when it says
+    /// none of its own.
+    pub shared: Option<usize>,
+    /// `metadata: { desk: "refunds" }`: said with what it did.
+    pub metadata: Facts,
     pub line: usize,
     pub num: usize,
     pub def: u32,
+}
+
+impl CallStep {
+    /// `call shop.tell(...)`, with no `-> name: Type`: what it answers is not
+    /// read, whatever it is.
+    pub fn unread(&self) -> bool {
+        self.out_name.contains('\u{b7}')
+    }
+
+    /// The name of the step where a person reads it.
+    pub fn shown(&self) -> &str {
+        self.out_name.split('\u{b7}').next().unwrap_or("")
+    }
+
+    /// `called`, with what the step says of itself.
+    pub fn on_record(&self, mut called: serde_json::Value) -> serde_json::Value {
+        if let Some(facts) = &self.metadata {
+            called["metadata"] = serde_json::Value::Object((**facts).clone());
+        }
+        called
+    }
+}
+
+/// `calls { within: 20s  on fail transient { retry 3 } }`, in a workflow: what
+/// every `call` of it has that does not say so itself.
+#[derive(Debug, Clone)]
+pub struct Calls {
+    pub on_fail: Option<Vec<Action>>,
+    pub within: Option<Within>,
+    pub quiet: Option<Within>,
+    pub line: usize,
+}
+
+impl Calls {
+    /// Gives it to the calls below, and says whether there is one.
+    pub fn give(&self, steps: &mut [Step]) -> bool {
+        let mut any = false;
+        for s in steps {
+            match s {
+                Step::Call(c) => {
+                    any = true;
+                    match (&mut c.on_fail, &self.on_fail) {
+                        (own @ None, Some(all)) => {
+                            *own = Some(all.clone());
+                            c.shared = Some(self.line);
+                        }
+                        // One that says how it ends (`skip`) and nothing of
+                        // trying again is tried again as the others are.
+                        (Some(own), Some(all)) => crate::failure::tries_of(own, all),
+                        _ => {}
+                    }
+                    if c.within.is_none() {
+                        c.within = self.within.clone();
+                    }
+                    if c.quiet.is_none() {
+                        c.quiet = self.quiet.clone();
+                    }
+                }
+                Step::Workflow(w) => any |= self.give(&mut w.body.steps),
+                s => {
+                    for b in s.blocks_mut() {
+                        any |= self.give(b);
+                    }
+                }
+            }
+        }
+        any
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct Say {
+    /// `notify owner "..."`: the role it is for. A `say` is for whoever
+    /// follows the run.
+    pub to: Option<String>,
+    /// `say plan: value`: the name a value is told under, for a program that
+    /// follows the run.
+    pub name: Option<String>,
     pub text: Vec<Part>,
+    /// It is said in the conversation its workflow shares.
+    pub talks: bool,
     pub line: usize,
     pub num: usize,
     pub def: u32,
 }
 
+impl Say {
+    /// The value told under a name.
+    pub fn value(&self) -> Option<(&str, &Expr)> {
+        match (&self.name, self.text.as_slice()) {
+            (Some(name), [Part::Expr(e)]) => Some((name, e)),
+            _ => None,
+        }
+    }
+
+    /// The word it is written with.
+    pub fn word(&self) -> &'static str {
+        match self.to {
+            Some(_) => "notify",
+            None => "say",
+        }
+    }
+
+    /// What it leaves on the journal.
+    pub fn event(&self) -> &'static str {
+        match self.to {
+            Some(_) => "notify.sent",
+            None => "said",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Wait {
-    /// As written: `30s`, `5m`.
+    /// As written: `30s`, `n * 30s`, `until day`.
     pub time: String,
+    pub how: Lasts,
+    /// No step of the program: the time that a `try within 10m` has.
+    pub limit: bool,
     pub line: usize,
     pub num: usize,
     pub def: u32,
+}
+
+/// `undo { call cancel(id: booking.id) }`: how what was done is put right.
+/// Its steps are played only if the workflow fails or is told to stop after
+/// it, the last one written down first.
+#[derive(Debug, Clone)]
+pub struct Undo {
+    pub steps: Vec<Step>,
+    /// `undo` alone: the steps, by their numbers, whose doing the engine
+    /// itself puts back as it was, for it is the one that keeps it: a note, a
+    /// memory, an item of a queue. `steps` holds nothing then.
+    pub back: Vec<usize>,
+    /// Every word of it that may be a name it reads: the values these have
+    /// where it stands are written down with it.
+    pub words: Vec<String>,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
+/// How long a `wait` is.
+#[derive(Debug, Clone)]
+pub enum Lasts {
+    /// `wait 30s`: `Wait.time` says it.
+    Fixed,
+    /// `wait n * 30s`: that many times the duration, worked out as the wait
+    /// begins.
+    Times(Expr, String),
+    /// `wait until day`: up to a date or a moment. One gone by is no wait.
+    Until(Expr),
+}
+
+impl Lasts {
+    /// The value it is worked out from, if it is.
+    pub fn value(&self) -> Option<&Expr> {
+        match self {
+            Lasts::Fixed => None,
+            Lasts::Times(e, _) | Lasts::Until(e) => Some(e),
+        }
+    }
+
+    pub fn value_mut(&mut self) -> Option<&mut Expr> {
+        match self {
+            Lasts::Fixed => None,
+            Lasts::Times(e, _) | Lasts::Until(e) => Some(e),
+        }
+    }
+}
+
+/// `within: 2m`, `within: item.seconds * 1s`: how long one attempt of a task,
+/// or one try of a call, may take; `quiet: 20s`: how long nothing at all may
+/// come of it.
+#[derive(Debug, Clone)]
+pub struct Within {
+    /// As written.
+    pub time: String,
+    pub how: Lasts,
 }
 
 /// `wait for signal customer_replied where reply.thread == tid timeout 3d ->
@@ -1097,14 +2288,118 @@ pub struct WaitSignal {
     /// the step names its result (`reply`), and the run's own values.
     pub cond: Option<Expr>,
     pub cond_src: String,
-    /// As written: `3d`. A wait for a signal always has an end.
+    /// As written: `3d`. A wait for a signal always has an end: in a way of
+    /// a `race` it may leave it to the other ways, and in a branch to one
+    /// that stops it (`open`); it then fails when the longest wait there is
+    /// has gone by.
     pub timeout: String,
+    /// `timeout days * 1d`: worked out as the wait begins.
+    pub long: Lasts,
+    pub open: bool,
+    /// `from now`: one said before the wait began is not heard.
+    pub fresh: bool,
     /// The name given the value: the signal's type with `?`, none when the
     /// time ran out.
     pub out_name: String,
+    /// `wait for signal order and payment where p.order == o.id ... -> o, p`:
+    /// the others there must be, each with its name. They come together, or
+    /// none of them does.
+    pub and: Vec<(String, String)>,
     pub line: usize,
     pub num: usize,
     pub def: u32,
+}
+
+impl WaitSignal {
+    /// Each signal it waits for, with the name it is given.
+    pub fn each(&self) -> impl Iterator<Item = (&str, &str)> {
+        let others = self.and.iter().map(|(s, n)| (s.as_str(), n.as_str()));
+        std::iter::once((self.signal.as_str(), self.out_name.as_str())).chain(others)
+    }
+
+    /// Its signals, as they are written: `order and payment`.
+    pub fn signals(&self) -> String {
+        let all: Vec<&str> = self.each().map(|(s, _)| s).collect();
+        all.join(" and ")
+    }
+
+    /// Its names, as they are written: `o, p`.
+    pub fn names(&self) -> String {
+        let all: Vec<&str> = self.each().map(|(_, n)| n).collect();
+        all.join(", ")
+    }
+
+    /// Its name in a plan: what the program calls what comes, or else the
+    /// signal itself (`listen` hears some it gives no name to).
+    pub fn called(&self) -> &str {
+        match self.out_name.starts_with('\u{b7}') {
+            true => &self.signal,
+            false => &self.out_name,
+        }
+    }
+}
+
+/// `fixes.status(id)`, or `fixes.figures()` (no key), or `loans(id)`, inside
+/// the condition of a `wait until`: how it stands each time the condition is
+/// asked, under the name put in its place.
+#[derive(Debug, Clone)]
+pub struct QueueRead {
+    /// The queue, or the memory.
+    pub queue: String,
+    pub key: Option<Expr>,
+    pub bind: String,
+}
+
+/// `wait until desk.free > 0 timeout 3d -> held`: until what the program
+/// keeps (its notes, its queues, the team's figures) is as the condition says.
+#[derive(Debug, Clone)]
+pub struct WaitHeld {
+    pub cond: Expr,
+    pub cond_src: String,
+    /// `connect calendar for user "To put it in your calendar." timeout 2d ->
+    /// done` waits so too: until that person is signed in at the service. What
+    /// it `looks` at is one connection, by the set and whose it is.
+    pub connect: Option<Connect>,
+    /// What the condition reads of a queue or of a memory: each stands in
+    /// `cond` as a name.
+    pub looks: Vec<QueueRead>,
+    /// As for a signal: how long at the most, and whether it may leave that
+    /// to the other ways of a `race`.
+    pub timeout: String,
+    pub long: Lasts,
+    pub open: bool,
+    /// Whether it held in time. With no name, one that did not fails.
+    pub out_name: Option<String>,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
+impl WaitHeld {
+    /// As a message names it.
+    pub fn shown(&self) -> String {
+        match self.connect {
+            Some(_) => self.cond_src.clone(),
+            None => format!("wait until {}", self.cond_src),
+        }
+    }
+
+    /// The same beside the word `wait`, as a plan has it.
+    pub fn awaited(&self) -> String {
+        match self.connect {
+            Some(_) => format!("to {}", self.cond_src),
+            None => format!("until {}", self.cond_src),
+        }
+    }
+}
+
+/// What a `connect` says beside whom it asks.
+#[derive(Debug, Clone)]
+pub struct Connect {
+    /// The tool set whose calls act on the account.
+    pub set: String,
+    /// What it is for, as the person reads it.
+    pub why: Option<Vec<Part>>,
 }
 
 /// `follow get_pr(id: pr.id) -> now: Pr every 30m for 2d until now.checks ==
@@ -1166,6 +2461,11 @@ pub struct Watch {
 pub struct Emit {
     pub signal: String,
     pub value: Expr,
+    /// `{ id: order.id  expires: 30m }`: what it says beside its value.
+    pub said: Option<Box<crate::attributes::Said>>,
+    /// `sent within 10s`: the step is done once the `events` blocks that send
+    /// the signal have handed it over, and fails when one could not in time.
+    pub sent: Option<Box<Within>>,
     pub line: usize,
     pub num: usize,
     pub def: u32,
@@ -1202,6 +2502,10 @@ pub struct NoteDecl {
 pub struct SharedNotes {
     pub name: String,
     pub notes: Vec<NoteDecl>,
+    /// `notes claim per run { … }`: the data of one case. Each run begins
+    /// with its own, the workflows it plays read and write the same, and
+    /// they are on its journal, not on the board.
+    pub per_run: bool,
     pub line: usize,
 }
 
@@ -1233,6 +2537,20 @@ pub struct QueueDecl {
     pub tries: Option<i64>,
     /// `evidence Receipt`: what an item is closed with, when it is not text.
     pub evidence: Option<Type>,
+    /// `for clerk, manager`: the people who may take, pass on, note on and
+    /// close its items themselves.
+    pub people: Vec<String>,
+    /// `seen by manager`: beside those, who may look at its items. Nobody
+    /// else may, where it says so.
+    pub seen: Vec<String>,
+    /// `begin at once`: whoever takes an item is at it from then on.
+    pub at_once: bool,
+    /// `release after 2h`: whoever has had an item in hand for so long has
+    /// it no more.
+    pub release: Option<Lapse>,
+    /// `expires in 30m to dead`: how long an item that says nothing else is
+    /// for anybody, and the queue it goes to then.
+    pub expires: Option<(String, Option<String>)>,
     pub line: usize,
 }
 
@@ -1262,6 +2580,30 @@ pub struct Work {
     pub next: Option<Expr>,
     pub evidence: Option<Expr>,
     pub comment: Option<Expr>,
+    /// What happens once `due` has passed.
+    pub late: Option<Late>,
+    /// `expires in 30m`: nobody takes it after that; and what happens then.
+    pub expires: Option<Due>,
+    pub gone: Option<Late>,
+    /// `assign ops`: written as a word, the name of an agent or a role.
+    pub assign_word: bool,
+    /// `then emit fixed(f)`: the signal said once it is closed, by whoever.
+    pub then: Option<(String, Expr)>,
+}
+
+/// `else notify owner "..." emit late(f)`: what happens, once, when a time
+/// that stands on an item passes. At least one of the two.
+#[derive(Debug, Clone, Default)]
+pub struct Late {
+    pub notify: Option<(String, Expr)>,
+    pub emit: Option<(String, Expr)>,
+}
+
+impl Late {
+    pub fn exprs_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
+        let both = [&mut self.notify, &mut self.emit];
+        both.into_iter().flatten().map(|(_, e)| e)
+    }
 }
 
 impl Work {
@@ -1273,6 +2615,9 @@ impl Work {
             && self.next.is_none()
             && self.evidence.is_none()
             && self.comment.is_none()
+            && self.late.is_none()
+            && self.expires.is_none()
+            && self.then.is_none()
     }
     /// Whether it says only what a helper may add: evidence and comments.
     pub fn helps_only(&self) -> bool {
@@ -1281,26 +2626,30 @@ impl Work {
             && self.assign.is_none()
             && self.stage.is_none()
             && self.next.is_none()
+            && self.late.is_none()
+            && self.expires.is_none()
+            && self.then.is_none()
     }
     pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
         let mut out: Vec<&mut Expr> = vec![];
         out.extend(self.priority.iter_mut());
-        if let Some(Due::At(e)) = &mut self.due {
-            out.push(e);
-        }
+        let times = [&mut self.due, &mut self.expires].into_iter().flatten();
+        out.extend(times.filter_map(Due::value_mut));
         out.extend(self.assign.iter_mut());
         out.extend(self.stage.iter_mut());
         out.extend(self.next.iter_mut());
         out.extend(self.evidence.iter_mut());
         out.extend(self.comment.iter_mut());
+        let times = [&mut self.late, &mut self.gone];
+        out.extend(times.into_iter().flatten().flat_map(|l| l.exprs_mut()));
+        out.extend(self.then.iter_mut().map(|(_, e)| e));
         out
     }
     pub fn exprs(&self) -> Vec<&Expr> {
         let mut out: Vec<&Expr> = vec![];
         out.extend(self.priority.iter());
-        if let Some(Due::At(e)) = &self.due {
-            out.push(e);
-        }
+        let times = [&self.due, &self.expires].into_iter().flatten();
+        out.extend(times.filter_map(Due::value));
         out.extend(self.assign.iter());
         out.extend(self.stage.iter());
         out.extend(self.next.iter());
@@ -1315,6 +2664,25 @@ impl Work {
 pub enum Due {
     At(Expr),
     In(String),
+    /// `due in n * 1h`: that many times the duration, from when it is said.
+    Times(Expr, String),
+}
+
+impl Due {
+    /// What it is worked out from.
+    pub fn value(&self) -> Option<&Expr> {
+        match self {
+            Due::At(e) | Due::Times(e, _) => Some(e),
+            Due::In(_) => None,
+        }
+    }
+
+    pub fn value_mut(&mut self) -> Option<&mut Expr> {
+        match self {
+            Due::At(e) | Due::Times(e, _) => Some(e),
+            Due::In(_) => None,
+        }
+    }
 }
 
 /// The priorities of an item, the most pressing first: what `.ready`
@@ -1332,11 +2700,53 @@ pub const RECEIVED: &str = "Received";
 pub struct ReadyListen {
     pub queue: String,
     pub role: String,
+    /// `skip j when j.kind != "letter"`: such an item begins no run.
+    pub skip: Option<(String, Expr, String)>,
     /// `ahead`: somebody waits for what is in the queue. Its runs are not
     /// refused by a window of the quota shorter than a day, and go before
     /// the tenant's others.
     pub ahead: bool,
     pub line: usize,
+}
+
+/// Which of the items that are ready a loop takes: its own name for one, the
+/// condition, and the condition as written.
+#[derive(Debug, Clone)]
+pub struct Fit {
+    pub name: String,
+    pub cond: Expr,
+    pub src: String,
+}
+
+/// `when desk.free < 3 as owner`, `on change desk.free as owner`, in a
+/// workflow: a run of it begins each time this comes to hold, or changes
+/// (`src/when.rs`).
+#[derive(Debug, Clone)]
+pub struct WhenListen {
+    /// `when`: a condition. Otherwise a value, or the name of a memory.
+    pub holds: bool,
+    pub on: Expr,
+    pub src: String,
+    /// What it reads of a queue: each stands in `on` as a name.
+    pub looks: Vec<QueueRead>,
+    pub role: String,
+    pub line: usize,
+}
+
+impl WhenListen {
+    pub fn word(&self) -> &'static str {
+        match self.holds {
+            true => "when",
+            false => "on change",
+        }
+    }
+    /// `on change customers`: the memory, each record of which tells.
+    pub fn memory<'f>(&self, file: &'f File) -> Option<&'f MemoryDecl> {
+        match &self.on {
+            Expr::Var(n) if !self.holds => file.memory(n),
+            _ => None,
+        }
+    }
 }
 
 /// When a deferred item is ready again.
@@ -1372,7 +2782,10 @@ pub enum KeepOp {
         item: Expr,
         until: Option<Until>,
         reason: Option<Expr>,
-        work: Work,
+        work: Box<Work>,
+        /// `add fixes fix replacing`: found again while it is open, the item
+        /// is this one, not what it was.
+        replacing: bool,
     },
     /// `close fixes f done`, `close fixes f blocked "why"`, `close fixes f
     /// done evidence receipt`.
@@ -1381,14 +2794,19 @@ pub enum KeepOp {
         item: Expr,
         done: bool,
         reason: Option<Expr>,
-        work: Work,
+        work: Box<Work>,
+        /// `anyway`: though somebody has it in hand.
+        anyway: bool,
     },
+    /// `release fine "the case has changed"`, `pass fixes f to "ben"`: the
+    /// program moves work that people have.
+    Move(Box<Moves>),
     /// `mark fixes f stage "waiting for approval" next "ask finance"`: what
     /// an open item is as work changes, and it is not taken.
     Mark {
         queue: String,
         item: Expr,
-        work: Work,
+        work: Box<Work>,
     },
     /// `hand fixes f to pricing within 1d done within 3d else notify owner
     /// "..."`: the item is carried in another employee's queue, with a time
@@ -1400,10 +2818,10 @@ pub enum KeepOp {
         item: Expr,
         accept: Option<String>,
         finish: Option<String>,
-        /// `else notify owner "..."`: who is told when a time passes.
-        notify: Option<(String, Expr)>,
+        /// `else notify owner "..." emit late(f)`: when a time passes.
+        late: Option<Late>,
         reason: Option<Expr>,
-        work: Work,
+        work: Box<Work>,
     },
     /// `refuse pricing p "not a price question"`: an item handed in is
     /// not taken on; it goes back to the queue it came from, if any.
@@ -1418,7 +2836,10 @@ pub enum KeepOp {
     Take {
         queue: String,
         bind: String,
-        limit: Option<i64>,
+        /// `limit 20`, `limit most`.
+        limit: Option<Width>,
+        /// `where j.kind == "letter"`: the others stay as they are.
+        fit: Option<Fit>,
     },
     /// `let s = reviews.status(key)`: what state the item of that key is
     /// in, and which workflow holds or closed it, without taking it.
@@ -1426,6 +2847,51 @@ pub enum KeepOp {
         queue: String,
         key: Expr,
         bind: String,
+    },
+    /// `show State { ... }`: what this run says of itself, for whoever asks
+    /// how it stands. The last one said counts.
+    Show { value: Expr },
+    /// `let a = account.status(user)`: how the run of that workflow stands,
+    /// by its id, or by what it is `one per` of.
+    Stand {
+        workflow: String,
+        which: Expr,
+        bind: String,
+    },
+    /// `cancel account(user) "asked to leave" -> stopped`: that run is told
+    /// to stop.
+    Stop {
+        workflow: String,
+        which: Expr,
+        reason: Option<Expr>,
+        bind: Option<String>,
+    },
+    /// `cancel every claim "the office is closed" -> stopped`: each run of
+    /// the workflow that has not ended is told to stop; how many were.
+    StopEvery {
+        workflow: String,
+        reason: Option<Expr>,
+        bind: Option<String>,
+    },
+    /// `tell account(user) "Look in France only" -> heard`: a word to the
+    /// agents at work in that run.
+    Tell {
+        workflow: String,
+        which: Expr,
+        text: Expr,
+        bind: Option<String>,
+    },
+    /// `recall users(id) -> found`, `recall docs similar(q) top 3 -> near`:
+    /// what is remembered now, read by the step itself.
+    Recall { read: KeptRef, bind: String },
+    /// `remember users(id) { name: name }`: these fields of what is
+    /// remembered, or one more turn of a session.
+    Remember { write: Remembers },
+    /// `forget users(id)`: nothing is remembered of it from here on.
+    Forget {
+        name: String,
+        key: Expr,
+        src: String,
     },
     /// `propose rule refunds auto when cents <= 5000 because "..."`: the
     /// run asks the roles that may change the rule; only a yes sets it.
@@ -1439,9 +2905,128 @@ pub enum KeepOp {
     },
 }
 
+/// What the program does with work that is in somebody's hands, or is put to
+/// them: a question that is open beside the step, or an item of a queue.
+#[derive(Debug, Clone)]
+pub struct Moves {
+    pub how: Moving,
+    pub of: Moved,
+    pub to: Option<MoveTo>,
+    /// As it was at first: with no draft of whoever had it.
+    pub fresh: bool,
+    pub reason: Option<Expr>,
+    /// Whether it was there to be moved.
+    pub bind: Option<String>,
+    /// The questions it may be, by the number of their step, and how many
+    /// loops each shares with this one (`moves::aim`).
+    pub aims: Vec<(usize, usize)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Moving {
+    /// Back to all it is for.
+    Release,
+    /// To somebody else.
+    Pass,
+    /// Whoever has it begins it again, from the start.
+    Restart,
+}
+
+impl Moving {
+    pub const ALL: [(&'static str, Moving); 3] = [
+        ("release", Moving::Release),
+        ("pass", Moving::Pass),
+        ("restart", Moving::Restart),
+    ];
+    pub fn word(self) -> &'static str {
+        let own = Moving::ALL.iter().find(|(_, m)| *m == self);
+        own.expect("each has its word").0
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Moved {
+    /// The question that gives this name.
+    Ask(String),
+    Item {
+        queue: String,
+        item: Expr,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub enum MoveTo {
+    /// Somebody of whom it is for; or, where it is a word and the program
+    /// has a role called so, that role.
+    One(Expr),
+    /// `manager(case.lead)`.
+    Role(String, Vec<AskedOf>),
+}
+
+impl MoveTo {
+    /// The role it goes to, and who of it: none where it goes to a person.
+    pub fn role<'a>(&'a self, roles: &[String]) -> Option<(&'a str, &'a [AskedOf])> {
+        match self {
+            MoveTo::Role(role, people) => Some((role, people)),
+            MoveTo::One(Expr::Var(w)) if roles.contains(w) => Some((w, &[])),
+            MoveTo::One(_) => None,
+        }
+    }
+}
+
+impl Moves {
+    pub fn exprs(&self) -> Vec<&Expr> {
+        let mut out: Vec<&Expr> = vec![];
+        if let Moved::Item { item, .. } = &self.of {
+            out.push(item);
+        }
+        match &self.to {
+            Some(MoveTo::One(e)) => out.push(e),
+            Some(MoveTo::Role(_, people)) => {
+                out.extend(people.iter().filter_map(|p| p.who.as_ref()))
+            }
+            None => {}
+        }
+        out.extend(&self.reason);
+        out
+    }
+    pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
+        let mut out: Vec<&mut Expr> = vec![];
+        if let Moved::Item { item, .. } = &mut self.of {
+            out.push(item);
+        }
+        match &mut self.to {
+            Some(MoveTo::One(e)) => out.push(e),
+            Some(MoveTo::Role(_, people)) => {
+                out.extend(people.iter_mut().filter_map(|p| p.who.as_mut()))
+            }
+            None => {}
+        }
+        out.extend(&mut self.reason);
+        out
+    }
+    /// The queue, where it is an item of one.
+    pub fn queue(&self) -> Option<&String> {
+        match &self.of {
+            Moved::Item { queue, .. } => Some(queue),
+            Moved::Ask(_) => None,
+        }
+    }
+    /// `release fine`, `pass fixes`.
+    pub fn said(&self) -> String {
+        let of = match &self.of {
+            Moved::Item { queue, .. } => queue,
+            Moved::Ask(name) => name,
+        };
+        format!("{} {of}", self.how.word())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Keep {
     pub op: KeepOp,
+    /// An `undo` alone stands under it: what it writes over is written down.
+    pub was: bool,
     pub line: usize,
     pub num: usize,
     pub def: u32,
@@ -1462,6 +3047,37 @@ impl Keep {
     pub fn op_work_exprs(&self) -> Vec<&Expr> {
         self.work().map(|w| w.exprs()).unwrap_or_default()
     }
+    /// What happens when a time it puts on an item passes.
+    pub fn lates(&self) -> impl Iterator<Item = &Late> {
+        let handed = match &self.op {
+            KeepOp::Hand { late, .. } => late.as_ref(),
+            _ => None,
+        };
+        handed
+            .into_iter()
+            .chain(self.work().and_then(|w| w.late.as_ref()))
+            .chain(self.work().and_then(|w| w.gone.as_ref()))
+    }
+    /// The signals said for it later: when a time passes, and when its item
+    /// is closed.
+    pub fn later_signals(&self) -> impl Iterator<Item = &(String, Expr)> {
+        let late = self.lates().filter_map(|l| l.emit.as_ref());
+        late.chain(self.work().and_then(|w| w.then.as_ref()))
+    }
+    /// Whether it speaks of runs, and needs no board to do so.
+    pub fn of_runs(&self) -> bool {
+        if let KeepOp::Move(m) = &self.op {
+            return matches!(m.of, Moved::Ask(_));
+        }
+        matches!(
+            self.op,
+            KeepOp::Show { .. }
+                | KeepOp::Stand { .. }
+                | KeepOp::Stop { .. }
+                | KeepOp::StopEvery { .. }
+                | KeepOp::Tell { .. }
+        )
+    }
     /// The event the journal holds when the step has been played.
     pub fn event(&self) -> &'static str {
         match self.op {
@@ -1470,11 +3086,35 @@ impl Keep {
             KeepOp::Close { .. } => "queue.closed",
             KeepOp::Take { .. } => "queue.taken",
             KeepOp::Look { .. } => "queue.looked",
+            KeepOp::Recall { ref read, .. } if read.similar.is_some() => "memory.recalled",
+            KeepOp::Recall { .. } => "memory.read",
+            KeepOp::Remember { .. } => "memory.written",
+            KeepOp::Forget { .. } => "memory.forgotten",
             KeepOp::Mark { .. } => "queue.marked",
             KeepOp::Hand { .. } => "queue.handed",
             KeepOp::Refuse { .. } => "queue.refused",
             KeepOp::Count { .. } => "queue.counted",
             KeepOp::Propose { .. } => "rule.proposed",
+            KeepOp::Show { .. } => "run.shown",
+            KeepOp::Stand { .. } => "run.looked",
+            KeepOp::Stop { .. } => "run.stopped",
+            KeepOp::StopEvery { .. } => "runs.stopped",
+            KeepOp::Move(_) => "work.moved",
+            KeepOp::Tell { .. } => "run.spoken",
+        }
+    }
+    /// The name it gives what it read, or did.
+    pub fn name_mut(&mut self) -> Option<&mut String> {
+        match &mut self.op {
+            KeepOp::Count { bind, .. }
+            | KeepOp::Take { bind, .. }
+            | KeepOp::Look { bind, .. }
+            | KeepOp::Stand { bind, .. }
+            | KeepOp::Recall { bind, .. } => Some(bind),
+            KeepOp::Stop { bind, .. }
+            | KeepOp::StopEvery { bind, .. }
+            | KeepOp::Tell { bind, .. } => bind.as_mut(),
+            _ => None,
         }
     }
     /// What the step is called in a plan and in the journal's addresses.
@@ -1493,11 +3133,20 @@ impl Keep {
             KeepOp::Close { queue, .. } => format!("close {queue}"),
             KeepOp::Take { queue, .. } => format!("take {queue}"),
             KeepOp::Look { queue, .. } => format!("look {queue}"),
+            KeepOp::Recall { read, .. } => format!("recall {}", read.name),
+            KeepOp::Remember { write } => format!("remember {}", write.name),
+            KeepOp::Forget { name, .. } => format!("forget {name}"),
             KeepOp::Mark { queue, .. } => format!("mark {queue}"),
             KeepOp::Hand { queue, .. } => format!("hand {queue}"),
             KeepOp::Refuse { queue, .. } => format!("refuse {queue}"),
             KeepOp::Count { queue, .. } => format!("count {queue}"),
             KeepOp::Propose { rule, .. } => format!("propose {rule}"),
+            KeepOp::Show { .. } => "show".into(),
+            KeepOp::Stand { workflow, .. } => format!("status {workflow}"),
+            KeepOp::Stop { workflow, .. } => format!("cancel {workflow}"),
+            KeepOp::StopEvery { workflow, .. } => format!("cancel every {workflow}"),
+            KeepOp::Move(m) => m.said(),
+            KeepOp::Tell { workflow, .. } => format!("tell {workflow}"),
         }
     }
     pub fn says(&self) -> &'static str {
@@ -1508,6 +3157,9 @@ impl Keep {
             KeepOp::Close { .. } => "closes an item, done or blocked",
             KeepOp::Take { .. } => "takes the items that are ready",
             KeepOp::Look { .. } => "reads the state of an item, without taking it",
+            KeepOp::Recall { .. } => "reads what is remembered",
+            KeepOp::Remember { .. } => "writes what is remembered, for the runs to come",
+            KeepOp::Forget { .. } => "forgets what was remembered",
             KeepOp::Mark { .. } => "says what an open item is as work",
             KeepOp::Hand { .. } => {
                 "hands an item to another queue, with times to take and finish it"
@@ -1515,6 +3167,12 @@ impl Keep {
             KeepOp::Refuse { .. } => "refuses an item handed in, back to where it came from",
             KeepOp::Count { .. } => "reads a queue's work figures, from its history",
             KeepOp::Propose { .. } => "proposes a change to a rule; a person decides",
+            KeepOp::Show { .. } => "says how the run stands, for whoever asks",
+            KeepOp::Stand { .. } => "reads how another run stands",
+            KeepOp::Stop { .. } => "tells another run to stop",
+            KeepOp::StopEvery { .. } => "tells every run of a workflow to stop",
+            KeepOp::Move(_) => "moves work that people have in hand, or are asked for",
+            KeepOp::Tell { .. } => "says something to the agents of another run",
         }
     }
 }
@@ -1529,8 +3187,10 @@ pub enum Policy {
     /// `limit tool_call mail.* to 20`: calls per run.
     LimitCalls(String, i64, usize),
     /// `limit total shop.refund.cents to 100000`: what one input of a tool
-    /// adds up to over the calls of a run: the tool, the input, the most.
-    LimitTotal(String, String, i64, usize),
+    /// adds up to over the calls of a run: the tool, the input, the most,
+    /// and the currency of an input that is an amount of money (the most is
+    /// then in its smallest unit).
+    LimitTotal(String, String, i64, usize, Option<String>),
     /// `limit turns 300`: model turns per run.
     LimitTurns(i64, usize),
     /// `limit tokens input 200000`, `limit tokens output 20000`, `limit
@@ -1553,6 +3213,9 @@ pub enum Policy {
     /// `keep journals 90d`: a finished run's journal is deleted this long
     /// after the run last wrote to it (`leash prune`, and the server).
     KeepJournals(String, usize),
+    /// `keep journals last 100`: of each workflow, so many finished runs at
+    /// most; an older one is deleted.
+    KeepLast(usize, usize),
     /// `keep notes 180d`, `keep carried 30d`: how long what workflows keep
     /// between runs is kept (`notes`: since last written; `carried`: closed
     /// items, since they were closed).
@@ -1603,8 +3266,9 @@ pub enum Window {
 pub enum Counting {
     /// Calls to the tools a pattern speaks of.
     Calls(String),
-    /// What one whole-number input of one tool adds up to: tool, input.
-    Total(String, String),
+    /// What one input of one tool adds up to: tool, input, and the currency
+    /// of an input that is an amount of money.
+    Total(String, String, Option<String>),
     /// Model turns.
     Turns,
     /// Money in a currency, in millionths: currency, the amount as written.
@@ -1624,6 +3288,9 @@ pub struct Counted {
     pub key: Option<(String, Expr, String)>,
     /// `for support`, or the agent of the `policy for` block it is in.
     pub agent: Option<String>,
+    /// `else wait`: what does not fit waits until it does, where a limit
+    /// refuses it otherwise.
+    pub wait: bool,
     pub line: usize,
 }
 
@@ -1643,6 +3310,9 @@ pub struct Duty {
     /// not made and the agent goes on without it, told why; without `skip`
     /// a timeout is a no.
     pub skip: Option<String>,
+    /// `refused skip`, with words for the agent or none: a no does not fail
+    /// the task. The call is not made, and the agent hears why and goes on.
+    pub refused: Option<String>,
     /// `queued`: the call is not awaited. It is handed to a run of its own
     /// that asks the person and makes the call on a yes; this run goes on.
     pub queued: bool,
@@ -1806,11 +3476,16 @@ pub struct RuleArm {
     pub timeout: Option<String>,
     /// `timeout 24h skip "why"`: past the timeout the call is let go.
     pub skip: Option<String>,
+    /// `refused skip`: a no is told to the agent, which goes on without it.
+    pub refused: Option<String>,
     /// `queued`: the question is not awaited; a run of its own asks it and
     /// makes the call on a yes.
     pub queued: bool,
     /// `queued as asked`: whoever approves the call may not change its inputs.
     pub as_asked: bool,
+    /// `auto otherwise even untrusted`: the calls this arm lets go without a
+    /// person may be asked for by an agent that reads text from outside.
+    pub untrusted: bool,
     pub line: usize,
 }
 
@@ -1848,6 +3523,9 @@ pub struct RuleBound {
     pub when: Option<(Expr, String)>,
     pub tools: Vec<String>,
     pub untrusted: bool,
+    /// `in one run`: what that role loosens holds for the run whose question
+    /// it answers, and is never the program's setting.
+    pub one_run: bool,
     pub line: usize,
 }
 
@@ -1858,6 +3536,9 @@ impl RuleBound {
     /// As written, after the role: `up to auto for shop.refund when cents <= 100`.
     pub fn said(&self) -> String {
         let mut s = format!("up to {}", self.up_to.word());
+        if self.one_run {
+            s.push_str(" in one run");
+        }
         match self.tools.as_slice() {
             [] => {}
             [one] => s.push_str(&format!(" for {one}")),
@@ -1922,6 +3603,17 @@ pub struct Sandbox {
     /// How long one piece of code may run, as written (`60s`). 15 seconds
     /// if unset.
     pub timeout: Option<String>,
+    /// The memory a piece of code may take, and what one file it writes may
+    /// weigh, in bytes: 2 GB and 16 MB if unset.
+    pub memory: Option<u64>,
+    pub file: Option<u64>,
+    /// `network: ["pypi.org"]`: the hosts the code may speak to, and through
+    /// the engine alone (`way_out.rs`). None if unset.
+    pub network: Vec<String>,
+    /// `network: [...] untrusted`: anyone may write what the code reads there.
+    pub untrusted: bool,
+    /// The policy's `egress` for whoever runs the code, put there for a call.
+    pub egress: crate::egress::Rules,
     pub line: usize,
 }
 
@@ -1978,6 +3670,9 @@ pub struct Schedule {
     /// that is its own and never changes, so that a hundred thousand
     /// tenants do not all begin at nine o'clock sharp.
     pub spread: Option<String>,
+    /// `late 12h`: how long after its moment a run may still begin, when no
+    /// server was there at that moment. A quarter of an hour if unset.
+    pub late: Option<String>,
     /// `schedule shift pricing ...` or `... in shift pricing`: the shift it
     /// belongs to, whose hours a tenant may set (`shift.rs`).
     pub shift: Option<String>,
@@ -2004,8 +3699,13 @@ pub enum When {
     Cron(String),
     /// A duration, counted from the hour: `every 15m` is :00, :15, :30, :45.
     Every(String),
+    /// That long after the last run it began has ended; the first, when a
+    /// server starts and it never began one.
+    After(String),
     /// Once, at a date and time.
     At(String),
+    /// Each time a server starts with the program.
+    Start,
 }
 
 impl When {
@@ -2013,7 +3713,9 @@ impl When {
         match self {
             When::Cron(c) => format!("cron \"{c}\""),
             When::Every(d) => format!("every {d}"),
+            When::After(d) => format!("after {d}"),
             When::At(t) => format!("at \"{t}\""),
+            When::Start => "at start".into(),
         }
     }
 }
@@ -2045,7 +3747,12 @@ impl Schedule {
         } else {
             String::new()
         };
-        format!("{when}{zone} as {}{with}{spread}{cond}", self.role)
+        let late = self
+            .late
+            .as_ref()
+            .map(|d| format!(" late {d}"))
+            .unwrap_or_default();
+        format!("{when}{zone} as {}{with}{spread}{late}{cond}", self.role)
     }
 }
 
@@ -2060,6 +3767,9 @@ pub struct Param {
     /// `email: Text pii(email)`, `token: Text secret`, `note: Text untrusted
     /// spotlight datamark`: what else the program says of what comes in.
     pub labels: Labels,
+    /// What a `///` comment says of it, before it or after it on its line:
+    /// shown to whoever gives it (a form, a model, a caller's schema).
+    pub doc: Option<String>,
 }
 
 /// How untrusted text is marked in what a model reads (SPEC §3,
@@ -2195,8 +3905,93 @@ pub struct Workflow {
     pub rests: Vec<String>,
 }
 
+/// What a task offers only sometimes: a tool (`refund when verified`), or a
+/// form of its result it may not hand in (`Handoff when last`).
+#[derive(Debug, Clone)]
+pub struct Sometimes {
+    pub name: String,
+    /// The condition, and its words. Always, when nothing is said.
+    pub when: Option<(Expr, String)>,
+    pub line: usize,
+}
+
+/// `handoffs: [billing, tech] up to 4`: whom the agent at work may hand the
+/// task to, who goes on in the same conversation. `speakers: [critic, writer]
+/// up to 10`: whom the task's agent, which leads, may give the floor to.
+#[derive(Debug, Clone)]
+pub struct Hands {
+    pub to: Vec<AgentRef>,
+    /// `handoffs: [triage -> billing, billing -> tech]`: who may hand it to
+    /// whom. None said: each to every other.
+    pub links: Vec<Link>,
+    /// `speakers: [critic, manager(case.lead)]`: the roles among those who may
+    /// be given the floor, each with the people of it that are named.
+    pub people: Whom,
+    /// `led by manager`: a person says who speaks next, and when the talk is
+    /// over; then the task's agent does it.
+    pub leader: Option<(String, Vec<AskedOf>)>,
+    /// `timeout 1d`: how long a person who has the floor, or who gives it,
+    /// is waited for. The talk goes on without them.
+    pub timeout: Option<String>,
+    /// How many times it changes hands at most.
+    pub most: u32,
+    /// Only the task's own agent says who goes on, and hands in: whoever it
+    /// names speaks once, and the floor is its own again.
+    pub led: bool,
+    pub line: usize,
+    /// The task as whoever is given the floor has it, made when first asked.
+    pub floor: std::sync::OnceLock<Box<Task>>,
+}
+
+/// `triage -> billing` among the `handoffs` of a task.
+#[derive(Debug, Clone)]
+pub struct Link {
+    /// Who hands it over; None: whoever has it (a name with no arrow).
+    pub from: Option<AgentRef>,
+    /// To whom: its place in `Hands::to`.
+    pub to: usize,
+}
+
+impl Task {
+    /// People take part in it: it may wait for one of them.
+    pub fn people(&self) -> Option<&Hands> {
+        self.hands.as_ref().filter(|h| h.asked().next().is_some())
+    }
+}
+
+impl Hands {
+    /// The roles whose people take part, and who of each.
+    pub fn asked(&self) -> impl Iterator<Item = (&str, &[AskedOf])> {
+        let all = self.people.iter().chain(&self.leader);
+        all.map(|(role, people)| (role.as_str(), people.as_slice()))
+    }
+
+    /// Everyone of them that is named, and as which role.
+    pub fn named(&self) -> impl Iterator<Item = (&str, &AskedOf)> {
+        named_in(&self.people).chain(
+            self.leader
+                .iter()
+                .flat_map(|(role, people)| people.iter().map(move |p| (role.as_str(), p))),
+        )
+    }
+}
+
+/// A tool of a task with some of its inputs given by the program.
+#[derive(Debug, Clone)]
+pub struct Fixed {
+    pub tool: String,
+    pub args: Vec<(String, Expr)>,
+    pub line: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct Task {
+    /// `require note != none else "..."`, `else skip`, `else wait timeout 3d`:
+    /// what holds before it begins. Those that fail are an `ensure` here, and
+    /// those that wait a `wait until`; those that leave the task out stand in
+    /// `unless`, each with how many of these it comes after.
+    pub needs: Vec<Step>,
+    pub unless: Vec<Unless>,
     pub name: String,
     pub out_name: String,
     pub out_type: Type,
@@ -2205,7 +4000,42 @@ pub struct Task {
     pub by: Option<AgentRef>,
     pub system: Option<Vec<Part>>,
     pub goal: Vec<Part>,
+    /// `prompt: "..."` in place of `goal:`: the model is sent these words as
+    /// they are, with nothing of the engine's beside them (what it can read,
+    /// the checks, how to hand in, `calc`), and what it answers in words is
+    /// the result where the result is a text.
+    pub exact: bool,
+    /// `history: chat`: what was said before, sent as the messages they
+    /// were, and the value as written (`crate::history`).
+    pub history: Option<(Expr, String)>,
+    /// `conversation: chat.id`: the conversation a `remote` agent goes on in,
+    /// by the name that agent gave it, and the value as written.
+    pub conversation: Option<(Expr, String)>,
+    /// What it is of the conversation its workflow shares.
+    pub talks: Talks,
+    /// `tools: [refund when verified]`: the tools of the task that are
+    /// offered under a condition.
+    pub tools_when: Vec<Sometimes>,
+    /// `questions: reply`: the workflow of the program that answers what a
+    /// `remote` agent asks while it is at the task. It is one of `tools`.
+    pub questions: Option<String>,
+    /// `without: [Handoff when last]`: the shapes, or the choices, of its
+    /// result that the agent may not hand in (`crate::narrow`).
+    pub without: Vec<Sometimes>,
     pub tools: Vec<String>,
+    /// Of these, the ones an agent brings with it (`agent billing { tools:
+    /// [refund] }`), each with the agents that do: nobody else who does the
+    /// task is offered them.
+    pub theirs: Vec<(String, Vec<String>)>,
+    /// The task's own that agents bring too: who is only given the floor has
+    /// these, and none of the task's others.
+    pub both: Vec<(String, Vec<String>)>,
+    /// Whom the task may be handed to while it is done.
+    pub hands: Option<Hands>,
+    /// `tools: [refund(customer: order.customer)]`: what the program gives
+    /// a tool itself. The agent is not told of these inputs, and what it
+    /// calls the tool with cannot change them.
+    pub fixed: Vec<Fixed>,
     /// Values the agent is given besides those its text mentions.
     pub reads: Vec<String>,
     /// `requires: [add_note]`: tools the agent must have called, and been
@@ -2229,6 +4059,10 @@ pub struct Task {
     /// it is checked, each in turn. For what a program does exactly and an
     /// agent does not: trimming, cutting to a length, lower case.
     pub fixes: Vec<(Expr, String)>,
+    /// `within: 2m`: how long one attempt may take.
+    pub within: Option<Within>,
+    /// `quiet: 20s`: how long its model, or a tool of it, may say nothing.
+    pub quiet: Option<Within>,
     /// `example: "Tools that last!"`: one result of the right form, shown
     /// to the agent. A small model follows one example better than a
     /// paragraph of rules.
@@ -2236,9 +4070,19 @@ pub struct Task {
     /// `empty: ok`: a text with nothing in it is a result this task may
     /// hand in. Without it, it is not.
     pub allow_empty: bool,
+    /// `trace: no`: nothing of it is in the run's trace, which goes to a
+    /// service of somebody else's. The journal has it.
+    pub untraced: bool,
+    /// `metadata: { desk: "refunds" }`: said with what it did.
+    pub metadata: Vec<(String, serde_json::Value)>,
     /// `unchecked: ok`: what this task hands in is meant to be taken as it
     /// comes. Without it, a run says at its end which texts no check read.
     pub unchecked_ok: bool,
+    /// `reuse: 30d`: the result is given again, to any run, for as long,
+    /// when the task, its agent and all it reads are the same (`reuse.rs`).
+    pub reuse: Option<String>,
+    /// `reuse: 30d at most 200`: how many results are kept, the last ones.
+    pub reuse_most: Option<usize>,
     pub ensures: Vec<Ensure>,
     /// `best of 3 by expert "..."`: several candidates, one picked.
     pub best: Option<BestOf>,
@@ -2273,6 +4117,27 @@ pub struct TaskKept {
     pub learns: Option<Learns>,
 }
 
+impl Task {
+    /// Whether the words this agent answers in are the result: a `prompt:`
+    /// whose task hands in a text. Not of a model that is shown its tools in
+    /// words and answers in JSON, once there is one to show.
+    pub fn in_words(&self, agent: &AgentDecl) -> bool {
+        let text = match &self.out_type {
+            Type::Optional(inner) => **inner == Type::Text,
+            t => *t == Type::Text,
+        };
+        let shaped = agent.provider == "local" || agent.answers_json();
+        self.exact
+            && text
+            && agent.does.is_none()
+            && agent.provider != "remote"
+            && !(shaped
+                && !(self.tools_of(&agent.name).is_empty()
+                    && self.hands.is_none()
+                    && agent.skills.is_empty()))
+    }
+}
+
 impl TaskKept {
     pub fn is_empty(&self) -> bool {
         self.reads.is_empty() && self.remembers.is_empty() && self.knows.is_empty()
@@ -2280,7 +4145,11 @@ impl TaskKept {
     /// Every expression written in it: the keys, the values, the queries.
     pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
         let mut out = vec![];
-        out.extend(self.reads.iter_mut().map(|r| &mut r.key));
+        for r in &mut self.reads {
+            out.push(&mut r.key);
+            out.extend(r.when.iter_mut());
+            out.extend(r.filter.iter_mut().map(|(e, _)| e));
+        }
         for r in &mut self.remembers {
             out.push(&mut r.key);
             out.extend(r.fields.iter_mut().map(|(_, e, _)| e));
@@ -2309,7 +4178,33 @@ pub struct KeptRef {
     /// `chat(t) leaving`: the turns that left a `summarized` session's
     /// window and wait for this task to summarize them.
     pub leaving: bool,
+    /// `chat(t) when forked`: where it does not hold, the task is given
+    /// what it would be if nothing were kept.
+    pub when: Option<Expr>,
+    /// `chat(t).vouch("why")`: why what is kept may be read beside tools
+    /// that act.
+    pub vouched: Option<String>,
+    /// `docs where docs.owner == user`: only the subjects of which it holds,
+    /// each read by the memory's name, and as written.
+    pub filter: Option<(Expr, String)>,
+    /// Several subjects, nearest to no text: the last written first.
+    pub any: bool,
     pub line: usize,
+}
+
+impl KeptRef {
+    /// As it was written, but for `when`.
+    pub fn shown(&self) -> String {
+        let mut out = match self.similar {
+            None => format!("{}({})", self.name, self.src),
+            Some(_) if self.any => self.name.clone(),
+            Some(_) => format!("{} similar({})", self.name, self.src),
+        };
+        if let Some((_, src)) = &self.filter {
+            out.push_str(&format!(" where {src}"));
+        }
+        out
+    }
 }
 
 /// `remembers: customer(c.id) { language, last_issue: r.summary }`: what the
@@ -2334,6 +4229,9 @@ pub struct Knows {
     pub source: String,
     pub top: usize,
     pub about: Option<(Expr, String)>,
+    /// The agent that brings it (`agent billing { knows: [tariffs] }`): it is
+    /// looked up when that agent does the task, and for it alone.
+    pub of: Option<String>,
     pub line: usize,
 }
 
@@ -2355,6 +4253,9 @@ pub struct MemoryDecl {
     /// `recall by embedder`: subjects may be recalled by what they mean
     /// (`reads: [customer similar(q) top 3]`), compared by this agent.
     pub recall: Option<String>,
+    /// `recall by embedder of problem, title`: the fields that are compared.
+    /// None written, the whole record is.
+    pub recall_of: Vec<String>,
     pub line: usize,
 }
 
@@ -2385,6 +4286,8 @@ pub struct QuotaDecl {
     pub concurrent: Option<i64>,
     /// The tenant's share among the ready runs of all tenants (1 by default).
     pub weight: i64,
+    /// `weight tenant.share`: a field of the tenant's own profile.
+    pub weight_of: Option<String>,
     pub line: usize,
 }
 
@@ -2432,6 +4335,12 @@ pub struct SessionDecl {
     /// until a task that reads them (`chat(t) leaving`) has passed its
     /// checks, instead of being let go.
     pub summarized: bool,
+    /// `calls`: a turn holds beside what was said the calls that its agent
+    /// made, and what they answered.
+    pub calls: bool,
+    /// `names`: a turn says who spoke (`from`) and which agent answered
+    /// (`by`), and another agent is told both.
+    pub names: bool,
     /// Declared as `lessons NAME { ... }`: its turns are examples of what
     /// was refused, kept by the engine for the task that learns from them,
     /// keyed by the task's name.
@@ -2506,11 +4415,51 @@ pub struct Run {
     /// `spawn`: a run of its own, begun and not waited for. The name it
     /// gives is that run's id.
     pub background: bool,
+    /// `begin again(state: s)`: this run ends here, and a new one of the same
+    /// workflow goes on in its place. `background` is true as well: what
+    /// begins is a run of its own. It gives no name.
+    pub again: bool,
+    /// It goes back to a workflow it may stand in (`depth`): what is drawn
+    /// of the program stops there. Filled once the program is whole.
+    pub deeper: bool,
+    /// `person: clerk(handler)` of the workflow it stands in: whom a question
+    /// to that role is for in what it plays, where that says nothing itself.
+    pub whom: Whom,
+    /// `metadata: { desk: "refunds" }`: said with what it did.
+    pub metadata: Facts,
 }
+
+/// `around call when step.name != "clock.now" { ... proceed ... }`: steps
+/// played before and after each step of a kind (`crate::around`). They are
+/// written into the workflow before it is checked, and none is left then.
+#[derive(Debug, Clone)]
+pub struct Around {
+    /// `call`, `task`; `step` for any.
+    pub kinds: Vec<String>,
+    pub when: Option<(Expr, String)>,
+    /// What stands before `proceed`, and after it.
+    pub before: Vec<Step>,
+    pub after: Vec<Step>,
+    pub line: usize,
+}
+
+impl Around {
+    pub fn called(&self) -> String {
+        format!("around {}", self.kinds.join(", "))
+    }
+}
+
+/// Roles, and who of each: `clerk(handler)`.
+pub type Whom = Vec<(String, Vec<AskedOf>)>;
 
 #[derive(Debug, Clone)]
 pub struct AskStep {
     pub role: String,
+    /// `ask clerk(case.handler, not starter)`: which people of the role.
+    pub people: Vec<AskedOf>,
+    /// `ask clerk(case.handler), manager`: the other roles it is put to from
+    /// the start, each with the people of it that are named.
+    pub also: Whom,
     pub out_name: String,
     pub out_type: Type,
     pub label: Option<String>,
@@ -2519,12 +4468,186 @@ pub struct AskStep {
     /// `else admin after 4h`: unanswered that long, the question is put to
     /// this role as well, on record, once.
     pub backup: Option<(String, String)>,
+    /// `pass to manager after 1d`: unanswered that long, it is these people's
+    /// to answer and nobody else's, in whoever's hands it was. In the order
+    /// of time.
+    pub moves: Vec<AskMove>,
+    /// `release after 2h`: whoever took it and has not answered so long after
+    /// has it no more.
+    pub release: Option<Lapse>,
+    /// `suspend up to 5d`: whoever has it may have its time stand still, for
+    /// no longer than that in all.
+    pub suspend: Option<String>,
+    /// `begin at once`: whoever has it is at it, and one that names a single
+    /// person is theirs from when it is put.
+    pub at_once: bool,
+    /// `early: yes`: put as its workflow begins, and answered from then on,
+    /// though the run comes to it later.
+    pub early: bool,
+    /// `priority high`, `due in 2d`: where it stands on a worklist.
+    pub press: Work,
     /// `teaches: describe`: what the person says of `show` is kept as an
     /// example for the task of that name (its `learns` store).
     pub teaches: Option<(String, usize)>,
+    /// The question and its answer are said in the conversation its workflow
+    /// shares, unless it says `conversation: none`.
+    pub talks: bool,
+    pub apart: Option<usize>,
+    /// `ensure n >= 1 && n <= 90 else "Between 1 and 90"`: what an answer
+    /// must be, beyond its type. One that is not is asked for again.
+    pub ensures: Vec<(Ensure, usize)>,
     pub line: usize,
     pub num: usize,
     pub def: u32,
+}
+
+/// Everyone that is named, and as which role.
+pub fn named_in(whom: &Whom) -> impl Iterator<Item = (&str, &AskedOf)> {
+    whom.iter()
+        .flat_map(|(role, people)| people.iter().map(move |p| (role.as_str(), p)))
+}
+
+/// `release after 2h`, `release fresh after 2h`: how long somebody may have
+/// work in hand, and whether what they wrote goes with it.
+#[derive(Debug, Clone)]
+pub struct Lapse {
+    pub after: String,
+    pub fresh: bool,
+}
+
+/// `pass to manager(case.lead) after 1d`, in a question.
+#[derive(Debug, Clone)]
+pub struct AskMove {
+    pub role: String,
+    pub people: Vec<AskedOf>,
+    pub after: String,
+    /// `pass to manager fresh after 1d`: with no draft of whoever had it.
+    pub fresh: bool,
+}
+
+impl AskStep {
+    /// Everyone it names, whenever it is theirs.
+    pub fn named(&self) -> impl Iterator<Item = (&str, &AskedOf)> {
+        self.groups()
+            .flat_map(|(role, people)| people.iter().map(move |p| (role, p)))
+    }
+
+    /// The roles it is put to from the start, and who of each.
+    pub fn asked(&self) -> impl Iterator<Item = (&str, &[AskedOf])> {
+        let also = self.also.iter().map(|(r, p)| (r.as_str(), p.as_slice()));
+        std::iter::once((self.role.as_str(), self.people.as_slice())).chain(also)
+    }
+
+    /// Those, and the roles it goes to in time.
+    pub fn groups(&self) -> impl Iterator<Item = (&str, &[AskedOf])> {
+        let later = self.moves.iter();
+        self.asked()
+            .chain(later.map(|m| (m.role.as_str(), m.people.as_slice())))
+    }
+
+    /// `clerk, manager`.
+    pub fn roles(&self) -> String {
+        let all: Vec<&str> = self.asked().map(|(r, _)| r).collect();
+        all.join(", ")
+    }
+}
+
+/// What a person does with an item of a queue, in a test.
+#[derive(Debug, Clone)]
+pub struct ItemHand {
+    pub queue: String,
+    /// One of `people::ON_ITEM`.
+    pub what: String,
+    pub id: Expr,
+    /// Who it is passed on to, why it is closed, or what is noted.
+    pub said: Option<Expr>,
+    pub blocked: bool,
+    pub evidence: Option<Expr>,
+    pub by: By,
+    /// Written above the first `run` of its test: done before it begins.
+    pub early: bool,
+    pub line: usize,
+}
+
+impl ItemHand {
+    pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
+        let more = self.said.iter().chain(&self.evidence);
+        std::iter::once(&self.id).chain(more)
+    }
+    pub fn exprs_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
+        let more = self.said.iter_mut().chain(&mut self.evidence);
+        std::iter::once(&mut self.id).chain(more)
+    }
+}
+
+/// `given calendar for "u-7" not connected` and `connect calendar for "u-7"`,
+/// in a test.
+#[derive(Debug, Clone)]
+pub struct SignsLine {
+    pub set: String,
+    /// None: whoever is not named by another line.
+    pub who: Option<String>,
+    /// Whether they are signed in from now on.
+    pub is: bool,
+    pub line: usize,
+}
+
+/// `away "ana" until "2027-01-05" cover "ben"`, `away "ana" for 3d`, `back
+/// "ana"`, in a test.
+#[derive(Debug, Clone)]
+pub struct AwayLine {
+    pub who: String,
+    pub until: Option<String>,
+    pub long: Option<String>,
+    pub cover: Option<String>,
+    pub fresh: bool,
+    pub back: bool,
+    /// Who says so.
+    pub by: Option<By>,
+    /// Written above the first `run` of its test: so before it begins.
+    pub early: bool,
+    pub line: usize,
+}
+
+/// One of the people a question names: `case.handler`, `starter`, `not
+/// work(first).who`.
+#[derive(Debug, Clone)]
+pub struct AskedOf {
+    pub not: bool,
+    /// None: whoever began the run.
+    pub who: Option<Expr>,
+    /// As it was written.
+    pub src: String,
+}
+
+/// How many items of a loop are played side by side, or how many rounds it
+/// may take.
+#[derive(Debug, Clone)]
+pub enum Width {
+    Fixed(i64),
+    /// Worked out as the loop begins, and as it was written.
+    Of(Expr, String),
+}
+
+/// The most items of a loop that are played at once.
+pub const SIDE_BY_SIDE: i64 = 1000;
+
+impl Width {
+    pub fn fixed(&self) -> Option<i64> {
+        match self {
+            Width::Fixed(n) => Some(*n),
+            Width::Of(..) => None,
+        }
+    }
+}
+
+impl std::fmt::Display for Width {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Width::Fixed(n) => write!(f, "{n}"),
+            Width::Of(_, src) => write!(f, "{src}"),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -2532,16 +4655,34 @@ pub struct For {
     pub bind: Option<String>,
     pub var: String,
     pub iter: Expr,
-    pub parallel: Option<i64>,
+    /// `parallel 5`, or `parallel window`: how many items are played side by
+    /// side. Absent, one after the other.
+    pub parallel: Option<Width>,
     /// `isolated as name`: an item that fails is set aside instead of
     /// failing the loop; `name` is given the list of (position, reason).
     pub isolated: Option<String>,
-    /// `isolated as lost with kind`: each item set aside carries the kind of
-    /// its failure as a third value, (position, reason, kind).
-    pub isolated_kind: bool,
+    /// What each item set aside carries.
+    pub isolated_with: Lost,
+    /// It is no loop: its steps are one piece of work, played again as this
+    /// says when they fail.
+    pub again: Option<Again>,
     /// When an `isolated` loop stops setting failures aside and fails
-    /// itself (`trip 5`, `trip 50%`, `trip never`).
-    pub trip: Trip,
+    /// itself (`trip 5`, `trip n in all or 50%`): at the first of these. With
+    /// none (or `trip never`), never.
+    pub trip: Vec<Trip>,
+    /// `first 3`: the loop ends once so many of its items have yielded
+    /// something, and those still under way are stopped.
+    pub first: Option<Expr>,
+    pub first_src: String,
+    /// `as it comes`: what it goes through is read from an answer that is
+    /// still being written (`crate::runtime`, `coming.rs`).
+    pub coming: bool,
+    /// `and each signal claim where claim.case == id`: every such signal is
+    /// one more item, for as long as an item of the loop is under way.
+    pub more: Option<More>,
+    /// `} once 3 as early { ... }` follows it: which items came in, and in
+    /// what order, is asked by the branch beside it.
+    pub counted: bool,
     pub steps: Vec<Step>,
     pub line: usize,
     pub seq: usize,
@@ -2549,29 +4690,386 @@ pub struct For {
     pub def: u32,
 }
 
+/// What `isolated as lost` tells of each item it set aside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lost {
+    /// (position, reason)
+    Why,
+    /// `with kind`: (position, reason, kind)
+    Kind,
+    /// `with failure`: (position, failure), a `Failure`.
+    Failure,
+}
+
+/// `run review(x) -> r { on fail { ... } }`, `r = try { ... } on fail { ... }`:
+/// what is done when a piece of work of several steps fails. What it had
+/// done is put right by its own `undo`s, then all of it is played again, or
+/// the run goes on without it, or ends. It is a `For` that counts its tries.
+#[derive(Debug, Clone)]
+pub struct Again {
+    pub acts: Vec<Action>,
+    /// What stands for `work(r)`: a name no program can write.
+    pub work: Option<String>,
+}
+
+/// The name `work(r)` is kept under, for the result `r` of such a piece.
+pub fn work_name(out: &str) -> String {
+    format!("_{out}_work")
+}
+
+impl Again {
+    /// Whether the run may go on without it, its value `none`.
+    pub fn skips(&self) -> bool {
+        crate::failure::skips(&self.acts)
+    }
+}
+
+impl For {
+    /// The workflow it runs, where it stands for `run review(x) -> r { on
+    /// fail { ... } }`; none for a `try`.
+    pub fn held_run(&self) -> Option<&Run> {
+        match (self.steps.first(), &self.again) {
+            (Some(Step::Run(r)), Some(_)) if r.out_name.starts_with('_') => Some(r),
+            _ => None,
+        }
+    }
+
+    /// Whether a failure of its steps is dealt with here, and does not end
+    /// the workflow by itself.
+    pub fn apart(&self) -> bool {
+        self.isolated.is_some() || self.again.is_some()
+    }
+
+    /// How a message names it: `run review`, `try`, `for lead`.
+    pub fn called(&self) -> String {
+        match (&self.again, self.held_run()) {
+            (_, Some(r)) => format!("run {}", r.target),
+            (Some(_), None) => "try".into(),
+            (None, _) => format!("for {}", self.var),
+        }
+    }
+}
+
+/// `and each signal claim where claim.case == id`, after what a loop goes
+/// through. The item is under the loop's own name in the condition.
+#[derive(Debug, Clone)]
+pub struct More {
+    pub signal: String,
+    pub cond: Option<Expr>,
+    pub cond_src: String,
+    pub until: Option<MoreUntil>,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
+/// When a loop that takes in items as they come takes no more of them.
+#[derive(Debug, Clone)]
+pub enum MoreUntil {
+    /// `until once`: as soon as the `once` that follows the loop has what it
+    /// asks for.
+    Once,
+    /// `until yard.closed`: as soon as this holds, of the notes as they stand
+    /// when the next would be taken.
+    Holds(Expr, String),
+}
+
+/// `parallel` with branches that say when they begin, or whether they do.
+#[derive(Debug, Clone)]
+pub struct Branches {
+    pub list: Vec<Branch>,
+    pub line: usize,
+    /// Which block of its workflow this is, as for an `if`.
+    pub seq: usize,
+    pub def: u32,
+}
+
+/// `report after news, prices if long { ... }`.
+#[derive(Debug, Clone)]
+pub struct Branch {
+    pub name: Option<String>,
+    pub after: After,
+    /// `while news, prices`: it goes on until all of these have ended, and is
+    /// then stopped.
+    pub during: Vec<usize>,
+    /// `if long`: asked as the branch would begin.
+    pub cond: Option<(Expr, String)>,
+    pub steps: Vec<Step>,
+    pub line: usize,
+    /// Its head as it is written: when it begins, and whether.
+    pub def: u32,
+    /// The branches whose results it reads, those it is after and those they
+    /// were after in turn; and whether each is sure to have been played.
+    pub sees: Vec<(usize, bool)>,
+    /// It may come to be left out, or stopped, and what it makes is then
+    /// `none`.
+    pub maybe: bool,
+    /// Another branch may `stop` it, or it goes on `while` others do.
+    pub stopped: bool,
+}
+
+/// `stop news, size`: branches of a `parallel` around this step that go no
+/// further. The others go on, and so does whoever said it.
+#[derive(Debug, Clone)]
+pub struct StopStep {
+    pub names: Vec<(String, StopAt)>,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
+/// The branch a `stop` names.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StopAt {
+    /// No `parallel` around the step has a branch of that name.
+    Unknown,
+    /// The step stands in it itself.
+    Own,
+    /// The block by its number in the workflow, and the branch of it.
+    Branch { seq: usize, lane: usize },
+}
+
+impl StopStep {
+    pub fn said(&self) -> String {
+        let names: Vec<&str> = self.names.iter().map(|(n, _)| n.as_str()).collect();
+        format!("stop {}", names.join(", "))
+    }
+}
+
+/// What a branch waits for before it begins.
+#[derive(Debug, Clone)]
+pub enum After {
+    /// Nothing: it begins with the block.
+    Start,
+    /// `after a, b`: these branches have ended, or were left out.
+    All(Vec<usize>),
+    /// `after 2 of a, b, c`: so many of them have ended.
+    Some {
+        of: Vec<usize>,
+        n: Expr,
+        src: String,
+    },
+    /// `for ... { ... } once 2 as early { ... }`: so many items of the loop,
+    /// which is the branch before it, have come in. What they yielded is
+    /// under the name. `once early.sum >= 100 as early`: as soon as what has
+    /// come in is such (`when`).
+    Items {
+        n: Expr,
+        src: String,
+        name: Option<String>,
+        when: bool,
+    },
+}
+
+impl Branch {
+    /// `early.sum >= 100` of a branch that begins once the items of the loop
+    /// before it are such.
+    pub fn items_src(&self) -> &str {
+        match &self.after {
+            After::Items { src, .. } => src,
+            _ => "",
+        }
+    }
+
+    /// Whether it waits, before it begins, for the branch of number `other`;
+    /// it is itself number `at`.
+    pub fn waits_for(&self, at: usize, other: usize) -> bool {
+        match &self.after {
+            After::Start => false,
+            After::All(of) | After::Some { of, .. } => of.contains(&other),
+            After::Items { .. } => at == other + 1,
+        }
+    }
+
+    /// Whether it begins later than the block, or perhaps not at all.
+    pub fn waits(&self) -> bool {
+        !matches!(self.after, After::Start) || self.cond.is_some()
+    }
+
+    /// `report after news, prices if long`, as it is written.
+    pub fn head(&self, all: &[Branch]) -> String {
+        let names = |l: &[usize]| -> String {
+            let of = l.iter().map(|i| all[*i].name.clone().unwrap_or_default());
+            of.collect::<Vec<_>>().join(", ")
+        };
+        let mut said: Vec<String> = self.name.iter().cloned().collect();
+        match &self.after {
+            After::Start => {}
+            After::All(of) => said.push(format!("after {}", names(of))),
+            After::Some { of, src, .. } => said.push(format!("after {src} of {}", names(of))),
+            After::Items { src, .. } => said.push(format!("once {src}")),
+        }
+        if !self.during.is_empty() {
+            said.push(format!("while {}", names(&self.during)));
+        }
+        if let Some((_, src)) = &self.cond {
+            said.push(format!("if {src}"));
+        }
+        said.join(" ")
+    }
+}
+
+/// `race { ... } or { ... }`: each way begins at the same moment. The first
+/// to come to its end is the one that counts; the others are told to stop,
+/// and what they were waiting for is waited for no more.
+#[derive(Debug, Clone)]
+pub struct Race {
+    pub bind: Option<String>,
+    pub ways: Vec<Vec<Step>>,
+    /// Where each way is written: the line of its brace.
+    pub lines: Vec<usize>,
+    /// `isolated as lost`: a way that fails is set aside, as an item of a
+    /// loop is, and the race goes on with the others.
+    pub isolated: Option<String>,
+    pub isolated_with: Lost,
+    /// `try within 10m { ... }`: the steps of the `try` against a wait that
+    /// ends in a failure. How long it is, as written.
+    pub limit: Option<String>,
+    pub line: usize,
+    /// Which block of its workflow this is, as for an `if`.
+    pub seq: usize,
+    pub def: u32,
+}
+
+/// `listen timeout 7d { on order -> o { ... } }`: takes the signals that come, one
+/// after the other in the order they came, and plays for each the steps
+/// written for its kind, until one that `ends` it has come, a condition
+/// holds, or the time is over.
+#[derive(Debug, Clone)]
+pub struct Hearing {
+    /// The list of what its steps yielded, in that order.
+    pub bind: Option<String>,
+    pub ears: Vec<Ear>,
+    /// `until heard.len >= 3`: asked after each has been dealt with.
+    pub until: Option<(Expr, String)>,
+    /// `timeout 7d`: how long in all, and as written.
+    pub timeout: Option<(Lasts, String)>,
+    /// `quiet 1h`: how long nothing may come.
+    pub quiet: Option<(Lasts, String)>,
+    /// `from now`: what came before it began is not for it.
+    pub fresh: bool,
+    pub line: usize,
+    /// Which block of its workflow this is, as for an `if`.
+    pub seq: usize,
+    /// Its head alone: what is done with the next may change while it waits.
+    pub def: u32,
+}
+
+/// One kind of signal a `listen` hears.
+#[derive(Debug, Clone)]
+pub struct Ear {
+    /// The wait for it, and what is done with each.
+    pub steps: Vec<Step>,
+    /// `until signal closed -> c`: with this one the listening is over.
+    pub ends: bool,
+}
+
+impl Ear {
+    /// The wait its steps begin with.
+    pub fn wait(&self) -> Option<&WaitSignal> {
+        match self.steps.first() {
+            Some(Step::WaitSignal(w)) => Some(w),
+            _ => None,
+        }
+    }
+
+    /// The word its line begins with.
+    pub fn word(&self) -> &'static str {
+        match self.ends {
+            true => "until signal",
+            false => "on",
+        }
+    }
+
+    /// What is done with each: all but the wait.
+    pub fn does(&self) -> &[Step] {
+        self.steps.get(1..).unwrap_or(&[])
+    }
+}
+
+impl Hearing {
+    /// `listen for order, refund`.
+    pub fn called(&self) -> String {
+        let all = self.ears.iter().filter(|e| !e.ends);
+        let names: Vec<String> = all.filter_map(|e| Some(e.wait()?.signals())).collect();
+        format!("listen for {}", names.join(", "))
+    }
+
+    /// What ends it, as written: `until signal closed, until heard.len >= 3,
+    /// timeout 7d`.
+    pub fn ends_on(&self) -> String {
+        let ends = self.ears.iter().filter(|e| e.ends);
+        let mut all: Vec<String> = ends
+            .filter_map(|e| Some(format!("until signal {}", e.wait()?.signals())))
+            .collect();
+        all.extend(self.until.iter().map(|(_, src)| format!("until {src}")));
+        all.extend(self.timeout.iter().map(|(_, t)| format!("timeout {t}")));
+        all.extend(self.quiet.iter().map(|(_, t)| format!("quiet {t}")));
+        all.join(", ")
+    }
+}
+
 /// When an `isolated` loop takes its failures for something every item will
 /// meet (a service that is down, a key revoked) rather than one item's: it
 /// stops beginning items and fails, instead of ending `done` with each item
 /// set aside in turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Trip {
-    /// `trip N`: N items that failed one after the other.
-    InARow(usize),
-    /// `trip P%`: once at least `TRIP_SHARE_AFTER` items have ended, P in a
-    /// hundred of them failed.
-    Share(u8),
-    /// `trip never`: every failure is the item's, as before there was a
-    /// breaker.
-    Never,
-}
-
-/// What an `isolated` loop that says nothing trips at: never, as before the
-/// breaker. Programs already rely on a failure every item meets being set
+///
+/// A loop that says nothing trips at none, as before the breaker. Programs already rely on a failure every item meets being set
 /// aside item by item: the SDR leaves a reply it could not read with the
 /// owner, defers each suppression the mail service refused to a retry, and
 /// leaves each close another run holds to that run. A breaker there would
 /// fail the run and skip those fallbacks, so a loop asks for one by name.
-pub const TRIP_DEFAULT: Trip = Trip::Never;
+#[derive(Debug, Clone)]
+pub struct Trip {
+    pub at: TripAt,
+    /// `trip over 20% of all`: so many may fail, and one more stops it.
+    pub over: bool,
+    /// Written, or worked out as the loop begins.
+    pub n: Width,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TripAt {
+    /// `trip N`: N items that failed one after the other.
+    InARow,
+    /// `trip N in all`: N items that failed, whatever passed between them.
+    InAll,
+    /// `trip P%`: once at least `TRIP_SHARE_AFTER` items have ended, P in a
+    /// hundred of them failed.
+    Share,
+    /// `trip P% of all`: P in a hundred of the items there are failed.
+    ShareOfAll,
+}
+
+impl TripAt {
+    pub fn is_share(self) -> bool {
+        matches!(self, TripAt::Share | TripAt::ShareOfAll)
+    }
+
+    /// As it is written, with its number.
+    pub fn said(self, n: &dyn std::fmt::Display) -> String {
+        match self {
+            TripAt::InARow => format!("{n}"),
+            TripAt::InAll => format!("{n} in all"),
+            TripAt::Share => format!("{n}%"),
+            TripAt::ShareOfAll => format!("{n}% of all"),
+        }
+    }
+}
+
+impl Trip {
+    /// As it is written, with this for its number.
+    pub fn said(&self, n: &dyn std::fmt::Display) -> String {
+        let over = if self.over { "over " } else { "" };
+        format!("{over}{}", self.at.said(n))
+    }
+}
+
+/// `trip 5 or 40%`, as the loop says it.
+pub fn trip_said(all: &[Trip]) -> String {
+    let each: Vec<String> = all.iter().map(|t| t.said(&t.n)).collect();
+    format!("trip {}", each.join(" or "))
+}
 
 /// How many items of a loop must have ended before `trip P%` is weighed.
 pub const TRIP_SHARE_AFTER: usize = 5;
@@ -2611,10 +5109,13 @@ pub struct IfStep {
 pub struct Repeat {
     pub bind: Option<String>,
     /// The rounds `up to` allows: 0 when the loop says none (`unbounded`).
-    pub max: i64,
+    pub max: Width,
     pub unbounded: bool,
     pub until: Expr,
     pub src: String,
+    /// `repeat until done untold { ... }`: its tasks are told nothing of the
+    /// loop, neither what it goes on until nor what its rounds gave.
+    pub untold: bool,
     pub steps: Vec<Step>,
     pub line: usize,
     pub seq: usize,
@@ -2630,10 +5131,35 @@ pub struct LockDecl {
     pub params: Vec<(String, Type)>,
     /// `at most 2`: how many runs may hold it at once.
     pub most: Option<i64>,
+    /// `guards balances`: what a step may only read or write while the run
+    /// holds it (`guards.rs`).
+    pub guards: Vec<String>,
+    /// `public lock`: the other members of the workspace may hold it too.
+    pub public: bool,
+    /// Whose it is, when it is the workspace's: a `public lock` of a member,
+    /// in the program of that member and in those that `use` it.
+    pub of: Option<LockOf>,
     pub line: usize,
 }
 
+/// The member that declares a lock of the workspace, and its place among the
+/// locks that member declares: the order every program takes them in.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LockOf {
+    pub member: String,
+    pub place: usize,
+}
+
 impl LockDecl {
+    /// Its name where it is held: `deploy`, and `finance::account` for one
+    /// every member of a workspace may hold.
+    pub fn named(&self) -> String {
+        match &self.of {
+            Some(of) => format!("{}::{}", of.member, self.name),
+            None => self.name.clone(),
+        }
+    }
+
     /// As it is declared, after the word: `account(id: Text)`, `gpu at most 2`.
     pub fn shown(&self) -> String {
         let key: Vec<String> = self
@@ -2646,7 +5172,11 @@ impl LockDecl {
             false => format!("({})", key.join(", ")),
         };
         let most = self.most.map(|n| format!(" at most {n}"));
-        format!("{}{key}{}", self.name, most.unwrap_or_default())
+        let guards = match self.guards.is_empty() {
+            true => String::new(),
+            false => format!(" guards {}", self.guards.join(", ")),
+        };
+        format!("{}{key}{}{guards}", self.name, most.unwrap_or_default())
     }
 }
 
@@ -2657,9 +5187,14 @@ impl LockDecl {
 pub struct Hold {
     /// `said = hold deploy { ... yield x }`: named for what it hands out.
     pub bind: Option<String>,
+    /// `together { ... }`: it holds no lock, and what its steps keep and say
+    /// is kept and said as one.
+    pub whole: bool,
     pub on: Vec<HoldOn>,
     /// `within 10m`: how long to wait for them (an hour, unsaid).
-    pub within: Option<String>,
+    pub within: Option<Within>,
+    /// `hold desk(one of team) -> who { ... }`: which of them it was.
+    pub who: Option<String>,
     pub steps: Vec<Step>,
     pub els: Option<Vec<Step>>,
     pub line: usize,
@@ -2674,28 +5209,200 @@ pub struct Hold {
 pub struct HoldOn {
     pub lock: String,
     pub args: Vec<Expr>,
+    /// `desk(one of team)`: which of `args` is a list, any one of which will
+    /// do.
+    pub one: Option<usize>,
     pub shared: bool,
 }
 
 impl Hold {
+    /// How long it waits for them, as written.
+    pub fn patience(&self) -> &str {
+        let said = self.within.as_ref().map(|w| w.time.as_str());
+        said.unwrap_or(crate::lock::PATIENCE)
+    }
+
+    /// How a message names it: `hold account`, `together`.
+    pub fn called(&self) -> String {
+        match self.whole {
+            true => "together".into(),
+            false => format!("hold {}", self.names()),
+        }
+    }
+
     /// The locks by their names, `shared` said: `account, prices shared`.
     pub fn names(&self) -> String {
         let each: Vec<String> = self
             .on
             .iter()
-            .map(|o| format!("{}{}", o.lock, if o.shared { " shared" } else { "" }))
+            .map(|o| {
+                let one = if o.one.is_some() { "(one of ...)" } else { "" };
+                format!("{}{one}{}", o.lock, if o.shared { " shared" } else { "" })
+            })
             .collect();
         each.join(", ")
     }
 }
 
-/// `let id = uuid()`.
+/// The name of a variable of the machine, by its looks: `BANK_MODEL`.
+pub fn is_variable(name: &str) -> bool {
+    let fits = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
+    name.starts_with(|c: char| c.is_ascii_uppercase()) && name.chars().all(fits)
+}
+
+/// What the engine makes for a run, once: a run played again reads it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Making {
+    /// `uuid()`: a name nothing else has.
+    Id,
+    /// `now()`: the moment the step is reached.
+    Moment,
+    /// `events()`: how much the run has on its record so far.
+    Length,
+    /// `random(1, 6)`: a whole number drawn between two, both included; or
+    /// `random(team)`: one of a list.
+    Chance,
+    /// `random(1, 100, seed: customer)`: the same for the same seed. The seed
+    /// is the first thing it is given.
+    Seeded,
+    /// `in_turn(team)`: one of a list, the one this step gave longest ago,
+    /// all runs together.
+    Turn,
+    /// `least_busy(team)`: one of a list, the one who has the least open now.
+    Least,
+    /// `worked(team)`: how much each of a list has open, and has done.
+    Worked,
+    /// `present(team)`: those of a list who are not away.
+    Present,
+    /// `run_id()`: the name the run goes by, as in `/runs/ID`.
+    Run,
+    /// `run_version()`: the plan of the program the run is of.
+    Version,
+    /// `this_run()`: what a run knows of itself (`crate::marks::THIS`).
+    This,
+    /// `env("CLAIMS_BUCKET", "claims")`: a setting of the machine it runs on.
+    Setting,
+    /// `seal(text, key: BOX_KEY)`: the text, for who holds the key.
+    Seal,
+    /// `unseal(sealed, key: BOX_KEY)`: the text again, or none.
+    Unseal,
+    /// `sign(text, key: BOX_KEY)`: a mark only who holds the key can make.
+    Sign,
+    /// `signed(text, mark, key: BOX_KEY)`: whether it is that mark.
+    Signed,
+    /// The key of the conversation a workflow shares (`crate::talk`): it is
+    /// given the session, and what the conversation is of where that is said.
+    Talk,
+}
+
+/// Those a step makes with a key (`crate::seals`).
+pub const WITH_A_KEY: [Making; 4] = [Making::Seal, Making::Unseal, Making::Sign, Making::Signed];
+
+impl Making {
+    pub fn word(self) -> &'static str {
+        match self {
+            Making::Id => "uuid",
+            Making::Moment => "now",
+            Making::Length => "events",
+            Making::Chance | Making::Seeded => "random",
+            Making::Turn => "in_turn",
+            Making::Least => "least_busy",
+            Making::Worked => "worked",
+            Making::Present => "present",
+            Making::Run => "run_id",
+            Making::Version => "run_version",
+            Making::This => "this_run",
+            Making::Setting => "env",
+            Making::Seal => "seal",
+            Making::Unseal => "unseal",
+            Making::Sign => "sign",
+            Making::Signed => "signed",
+            Making::Talk => "conversation",
+        }
+    }
+
+    pub fn event(self) -> &'static str {
+        match self {
+            Making::Id => "uuid.made",
+            Making::Moment => "now.read",
+            Making::Length => "events.counted",
+            Making::Chance | Making::Seeded => "random.drawn",
+            Making::Turn => "turn.given",
+            Making::Least => "least.given",
+            Making::Worked => "worked.counted",
+            Making::Present => "present.read",
+            Making::Run => "run.named",
+            Making::Version => "version.read",
+            Making::This => "run.described",
+            Making::Setting => "env.read",
+            Making::Seal => "text.sealed",
+            Making::Unseal => "text.unsealed",
+            Making::Sign => "text.signed",
+            Making::Signed => "mark.checked",
+            Making::Talk => "conversation.joined",
+        }
+    }
+
+    pub fn ty(self) -> Type {
+        match self {
+            Making::Length | Making::Chance | Making::Seeded => Type::Int,
+            Making::Unseal => Type::Optional(Box::new(Type::Text)),
+            Making::Signed => Type::Bool,
+            Making::Worked => {
+                let one = Type::Named(crate::staff::WORKED.to_string());
+                Type::List(Box::new(one))
+            }
+            Making::This => Type::Named(crate::marks::THIS.to_string()),
+            _ => Type::Text,
+        }
+    }
+}
+
+/// `let id = uuid()`, `let at = now()`, `let n = random(1, 6)`.
 #[derive(Debug, Clone)]
-pub struct Uuid {
+pub struct Made {
     pub name: String,
+    pub what: Making,
+    /// What it is given: the two ends of a `random`; the variable an `env`
+    /// reads, and what stands for it where it is not set.
+    pub args: Vec<Expr>,
+    /// The variables whose keys it is made with: more than one while a key is
+    /// being changed for another.
+    pub keys: Vec<KeyVar>,
     pub line: usize,
     pub num: usize,
     pub def: u32,
+}
+
+impl Made {
+    /// The list it gives some of (`present`).
+    pub fn some_of(&self) -> Option<&Expr> {
+        self.args.first().filter(|_| self.what == Making::Present)
+    }
+
+    /// The list it gives one of.
+    pub fn of_list(&self) -> Option<&Expr> {
+        match self.what {
+            Making::Chance | Making::Turn | Making::Least if self.args.len() == 1 => {
+                self.args.first()
+            }
+            Making::Seeded if self.args.len() == 2 => self.args.get(1),
+            _ => None,
+        }
+    }
+
+    /// `seed: customer`: what a draw is made of.
+    pub fn seed(&self) -> Option<&Expr> {
+        self.args.first().filter(|_| self.what == Making::Seeded)
+    }
+
+    /// The type of what is made; None: that of its list, or of the items of it.
+    pub fn ty(&self) -> Option<Type> {
+        match self.what {
+            _ if self.of_list().is_some() || self.some_of().is_some() => None,
+            what => Some(what.ty()),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -2713,6 +5420,14 @@ pub enum Step {
     /// `parallel { ... }`: different steps side by side. None reads what
     /// another produces; all of it is there once the block ends.
     Parallel(Vec<Step>, usize),
+    /// `parallel news { ... } and report after news if long { ... }`: the
+    /// same, where a branch waits for others, is played only if something
+    /// holds, or leaves the workflow with a `return`.
+    Branches(Branches),
+    /// `race { ... } or { ... }`.
+    Race(Race),
+    /// `stop news, size`.
+    Stop(StopStep),
     /// The check, its line, its number among the blocks of its workflow, and
     /// its fingerprint.
     Ensure(Ensure, usize, usize, u32),
@@ -2735,11 +5450,19 @@ pub enum Step {
     /// `wait 30s`: nothing happens for that long.
     Wait(Wait),
     /// `fail "..."`: the workflow stops here, failed, for this reason.
-    Fail(Vec<Part>, usize),
+    Fail(Fail),
     /// `emit signal(value)`: tells whoever listens that something happened.
     Emit(Emit),
     /// `wait for signal name where ... timeout 3d -> reply`
     WaitSignal(WaitSignal),
+    WaitHeld(Box<WaitHeld>),
+    /// `listen timeout 7d { on order -> o { ... } until signal closed }`
+    Listen(Box<Hearing>),
+    /// `stages at most 12 { draft { ... go to review(text: text) } ... }`
+    Stages(Box<Stages>),
+    /// `go to review(text: text)`: the stage around ends here, and the run
+    /// goes on at another.
+    Go(Go),
     /// `follow tool(...) -> now: T every 30m for 2d until ... { ... }`
     Follow(Follow),
     /// What a top-level `watch` plays, on its schedule.
@@ -2751,11 +5474,108 @@ pub enum Step {
     /// `hold account(id) { ... }`: steps played while no other run holds the
     /// same locks.
     Hold(Hold),
-    /// `let id = uuid()`: a name nothing else has, made once.
-    Uuid(Uuid),
+    /// `undo { ... }`
+    Undo(Undo),
+    /// `let id = uuid()`, `let at = now()`: made once by the engine.
+    Made(Made),
+    /// `with metadata { desk: "refunds" } wait 2d`: what the step after it
+    /// says of itself, where that step does not carry it.
+    Noted(Box<crate::noted::Noted>),
     /// Steps in order, in the scope around them: what runs between a `start`
     /// and its `await`, as one branch of a `Parallel`.
     Seq(Vec<Step>),
+}
+
+/// `essay = stages at most 12 { draft(notes: Text = "") { ... go to
+/// review(text: text) }  review(text: Text) { ... } }`: steps under names, of
+/// which one is played at a time. Each says where the run goes on (`go to`),
+/// forwards or back, and with what; one that comes to its end is the last.
+#[derive(Debug, Clone)]
+pub struct Stages {
+    /// What the last one yielded.
+    pub bind: Option<String>,
+    pub list: Vec<Stage>,
+    /// Where it begins, and what that one is given: `stages from review(text:
+    /// given)`. The first written, where nothing is said.
+    pub from: Option<String>,
+    pub args: Vec<(String, Expr)>,
+    /// `at most 12`: how many stages are played in all.
+    pub most: Option<(Expr, String)>,
+    pub line: usize,
+    /// Which block of its workflow this is, as for an `if`.
+    pub seq: usize,
+    /// Its head alone: a stage may change while another is played.
+    pub def: u32,
+}
+
+/// `review(text: Text) { ... }`
+#[derive(Debug, Clone)]
+pub struct Stage {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub steps: Vec<Step>,
+    pub line: usize,
+}
+
+/// `go to review(text: text)`: this stage is over, and that one begins.
+#[derive(Debug, Clone)]
+pub struct Go {
+    pub to: String,
+    pub args: Vec<(String, Expr)>,
+    pub line: usize,
+}
+
+impl Stages {
+    /// The place of a stage among the others.
+    pub fn at(&self, name: &str) -> Option<usize> {
+        self.list.iter().position(|s| s.name == name)
+    }
+
+    /// Whether a run may come back to a stage it was in.
+    pub fn circles(&self) -> bool {
+        (0..self.list.len()).any(|k| {
+            let (mut seen, mut next) = (vec![], vec![k]);
+            while let Some(i) = next.pop() {
+                let to = goes(&self.list[i].steps);
+                for j in to.iter().filter_map(|go| self.at(&go.to)) {
+                    if j == k {
+                        return true;
+                    }
+                    if !seen.contains(&j) {
+                        seen.push(j);
+                        next.push(j);
+                    }
+                }
+            }
+            false
+        })
+    }
+
+    /// Where it begins.
+    pub fn first(&self) -> usize {
+        let from = self.from.as_deref().and_then(|n| self.at(n));
+        from.unwrap_or(0)
+    }
+
+    /// `stages draft, review, ship`.
+    pub fn called(&self) -> String {
+        let names: Vec<&str> = self.list.iter().map(|s| s.name.as_str()).collect();
+        format!("stages {}", names.join(", "))
+    }
+}
+
+/// Every `go to` among these steps that is one of the stages they stand in,
+/// not of others written inside.
+pub fn goes(steps: &[Step]) -> Vec<&Go> {
+    let mut out = vec![];
+    for s in steps {
+        match s {
+            Step::Go(g) => out.push(g),
+            Step::Stages(_) => {}
+            _ => out.extend(s.blocks().into_iter().flat_map(goes)),
+        }
+    }
+    out
 }
 
 impl Step {
@@ -2769,11 +5589,100 @@ impl Step {
             Step::Follow(f) => vec![&f.look, &f.steps],
             Step::Watch(w) => vec![&w.look],
             Step::Parallel(steps, _) | Step::Seq(steps) => vec![steps],
+            Step::Branches(b) => b.list.iter().map(|b| b.steps.as_slice()).collect(),
+            Step::Race(r) => r.ways.iter().map(Vec::as_slice).collect(),
+            Step::Listen(l) => l.ears.iter().map(|e| e.steps.as_slice()).collect(),
+            Step::Stages(g) => g.list.iter().map(|s| s.steps.as_slice()).collect(),
+            Step::Undo(u) => vec![&u.steps],
+            Step::Task(t) if !t.needs.is_empty() => vec![&t.needs],
             Step::Hold(h) => std::iter::once(&h.steps)
                 .chain(&h.els)
                 .map(Vec::as_slice)
                 .collect(),
             _ => vec![],
+        }
+    }
+
+    /// The first wait among its steps that ends only when what it waits for
+    /// comes: its line, and how it is written with an end. A `race` has
+    /// another way that ends it, and a branch perhaps another that stops it.
+    pub fn waits_open(&self) -> Option<(usize, String)> {
+        match self {
+            Step::WaitSignal(w) if w.open => Some((
+                w.line,
+                format!(
+                    "wait for signal {} timeout 3d -> {}",
+                    w.signals(),
+                    w.names()
+                ),
+            )),
+            Step::WaitHeld(w) if w.open => Some((w.line, format!("{} timeout 3d", w.shown()))),
+            Step::Race(_) => None,
+            Step::Listen(l) if l.timeout.is_none() && l.quiet.is_none() => {
+                Some((l.line, "listen timeout 3d { ... }".to_string()))
+            }
+            Step::Listen(l) => {
+                let does = l.ears.iter().flat_map(Ear::does);
+                does.into_iter().find_map(Step::waits_open)
+            }
+            // Nor does a branch wait for ever that another may stop.
+            Step::Branches(b) => (b.list.iter().filter(|b| !b.stopped))
+                .flat_map(|b| &b.steps)
+                .find_map(Step::waits_open),
+            Step::Workflow(w) => w.body.steps.iter().find_map(Step::waits_open),
+            s => s.blocks().into_iter().flatten().find_map(Step::waits_open),
+        }
+    }
+
+    /// Whether its steps are played in branches, side by side.
+    pub fn parts(&self) -> bool {
+        match self {
+            Step::Parallel(..) | Step::Branches(_) | Step::Race(_) => true,
+            Step::For(f) => f.parallel.is_some(),
+            _ => false,
+        }
+    }
+
+    /// The number of the step in its workflow: what its address ends on.
+    /// Blocks and values have none.
+    pub fn num(&self) -> Option<usize> {
+        match self {
+            Step::Task(t) => Some(t.num),
+            Step::Workflow(w) => Some(w.num),
+            Step::Run(r) => Some(r.num),
+            Step::Ask(a) => Some(a.num),
+            Step::Call(c) => Some(c.num),
+            Step::Say(s) => Some(s.num),
+            Step::Wait(w) => Some(w.num),
+            Step::Emit(e) => Some(e.num),
+            Step::WaitSignal(w) => Some(w.num),
+            Step::WaitHeld(w) => Some(w.num),
+            Step::Follow(f) => Some(f.num),
+            Step::Watch(w) => Some(w.num),
+            Step::Post(p) => Some(p.num),
+            Step::Stop(s) => Some(s.num),
+            Step::Keep(k) => Some(k.num),
+            Step::Hold(h) => Some(h.num),
+            Step::Undo(u) => Some(u.num),
+            Step::Made(u) => Some(u.num),
+            Step::For(_)
+            | Step::If(_)
+            | Step::Repeat(_)
+            | Step::Parallel(..)
+            | Step::Branches(_)
+            | Step::Race(_)
+            | Step::Listen(_)
+            | Step::Stages(_)
+            | Step::Go(_)
+            | Step::Ensure(..)
+            | Step::Return(..)
+            | Step::Yield(..)
+            | Step::Break(_)
+            | Step::Continue(_)
+            | Step::Let(..)
+            | Step::Fail(..)
+            | Step::Noted(_)
+            | Step::Seq(_) => None,
         }
     }
 
@@ -2788,25 +5697,34 @@ impl Step {
             Step::For(f) => f.line,
             Step::If(i) => i.line,
             Step::Repeat(r) => r.line,
+            Step::Race(r) => r.line,
+            Step::Listen(l) => l.line,
+            Step::Stages(g) => g.line,
+            Step::Go(g) => g.line,
+            Step::Branches(b) => b.line,
             Step::Parallel(_, l)
             | Step::Ensure(_, l, _, _)
             | Step::Return(_, l)
             | Step::Yield(_, l)
             | Step::Break(l)
             | Step::Continue(l)
-            | Step::Let(_, _, l, _)
-            | Step::Fail(_, l) => *l,
+            | Step::Let(_, _, l, _) => *l,
+            Step::Fail(f) => f.line,
             Step::Call(c) => c.line,
             Step::Say(s) => s.line,
             Step::Wait(w) => w.line,
             Step::Emit(e) => e.line,
             Step::WaitSignal(w) => w.line,
+            Step::WaitHeld(w) => w.line,
             Step::Follow(f) => f.line,
             Step::Watch(w) => w.line,
             Step::Post(p) => p.line,
+            Step::Stop(s) => s.line,
             Step::Keep(k) => k.line,
             Step::Hold(h) => h.line,
-            Step::Uuid(u) => u.line,
+            Step::Undo(u) => u.line,
+            Step::Made(u) => u.line,
+            Step::Noted(x) => x.line,
             Step::Seq(steps) => steps.first().map(Step::line).unwrap_or(0),
         }
     }
@@ -2817,14 +5735,19 @@ impl Step {
         match self {
             Step::Task(t) => format!("task {}", t.name),
             Step::Workflow(w) => format!("workflow {}", w.name),
+            Step::Run(r) if r.again => "begin again".into(),
             Step::Run(r) if r.background => format!("spawn {}", r.target),
             Step::Run(r) => format!("run {}", r.target),
-            Step::Ask(a) => format!("ask {} -> {}", a.role, a.out_name),
-            Step::For(f) => format!("for {}", f.var),
+            Step::Ask(a) => format!("ask {} -> {}", a.roles(), a.out_name),
+            Step::For(f) => f.called(),
             Step::If(i) if i.arm => format!("match arm {}", i.src),
             Step::If(i) => format!("if {}", i.src),
             Step::Repeat(r) => format!("repeat until {}", r.src),
-            Step::Parallel(..) => "parallel".into(),
+            Step::Parallel(..) | Step::Branches(_) => "parallel".into(),
+            Step::Race(_) => "race".into(),
+            Step::Listen(l) => l.called(),
+            Step::Stages(g) => g.called(),
+            Step::Go(g) => format!("go to {}", g.to),
             Step::Ensure(e, ..) => format!("ensure {}", e.src()),
             Step::Return(..) => "return".into(),
             Step::Yield(..) => "yield".into(),
@@ -2832,34 +5755,205 @@ impl Step {
             Step::Continue(_) => "continue".into(),
             Step::Let(name, ..) => format!("let {name}"),
             Step::Fail(..) => "fail".into(),
+            Step::Call(c) if c.unread() => format!("call {}", c.tool),
             Step::Call(c) => format!("call {} -> {}", c.tool, c.out_name),
-            Step::Say(_) => "say".into(),
+            Step::Say(s) => s.word().into(),
             Step::Wait(w) => format!("wait {}", w.time),
             Step::Emit(e) => format!("emit {}", e.signal),
-            Step::WaitSignal(w) => format!("wait for signal {}", w.signal),
+            Step::WaitSignal(w) => format!("wait for signal {}", w.signals()),
+            Step::WaitHeld(w) => w.shown(),
             Step::Follow(_) => "follow".into(),
             Step::Watch(w) => format!("watch {}", w.signal),
             Step::Post(p) => format!("post {}", p.metric),
+            Step::Stop(s) => s.said(),
             Step::Keep(k) => k.label(),
-            Step::Hold(h) => format!("hold {}", h.names()),
-            Step::Uuid(u) => format!("let {}", u.name),
+            Step::Hold(h) => h.called(),
+            Step::Undo(_) => "undo".into(),
+            Step::Made(u) => format!("let {}", u.name),
+            Step::Noted(_) => "with metadata".into(),
             Step::Seq(_) => "steps".into(),
         }
     }
 }
 
+impl Step {
+    /// An `if`, a `race` or a `hold` with no name of its own: what its steps
+    /// yield is handed on to the block around it.
+    pub fn hands_on(&self) -> bool {
+        match self {
+            Step::If(i) => i.bind.is_none(),
+            Step::Race(r) => r.bind.is_none(),
+            Step::Hold(h) => h.bind.is_none(),
+            Step::For(f) => f.again.is_some() && f.bind.is_none(),
+            _ => false,
+        }
+    }
+}
+
+/// `fail ...`: why the workflow stops where it stands.
+#[derive(Debug, Clone)]
+pub struct Fail {
+    pub why: Why,
+    pub line: usize,
+}
+
+/// How the failure of a time limit begins, as the parser writes it.
+pub const NOT_WITHIN: &str = "it was not done within ";
+
+impl Fail {
+    /// The end of a `within` that ran out: the program wrote no `fail`.
+    pub fn of_a_limit(&self) -> bool {
+        matches!(&self.why, Why::Words(w, _, named)
+            if named.code.is_some()
+                && matches!(w.first(), Some(Part::Lit(l)) if l == NOT_WITHIN))
+    }
+}
+
+/// What a program calls a failure of its own: `code "out-of-stock"`, for who
+/// deals with it; `title "Out of stock"`, for who is shown it.
+#[derive(Debug, Clone, Default)]
+pub struct Named {
+    pub code: Option<Vec<Part>>,
+    pub title: Option<Vec<Part>>,
+}
+
+impl Named {
+    pub fn all(&self) -> impl Iterator<Item = &Vec<Part>> {
+        self.code.iter().chain(&self.title)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Why {
+    /// `fail "no stock of {sku}" as validation code "out-of-stock"`: the
+    /// words, the kind of failure it is, and the program's own name for it.
+    Words(Vec<Part>, Option<crate::failure::FailKind>, Named),
+    /// `fail work(paid).failure`, `fail out_of_stock(sku)`: a `Failure`, as
+    /// it was caught or made.
+    Failure(Expr),
+}
+
 /// Whether steps hand a value out of the block they stand in: a `yield` of
-/// their own, or of a `hold` among them with no name, which hands on what its
-/// steps do.
-/// `always`: whichever way a `hold` with an `else` goes.
+/// their own, or of an `if`, a `race` or a `hold` among them with no name,
+/// which hands on what its steps do.
+/// `always`: whichever way the `if` or the `hold` goes, whoever wins the race.
+/// A side that goes no further (`else { fail "..." }`) owes no value.
 pub fn yields(steps: &[Step], always: bool) -> bool {
     steps.iter().any(|s| match s {
         Step::Yield(..) => true,
-        Step::Hold(h) if h.bind.is_some() => false,
-        Step::Hold(_) if always => s.blocks().into_iter().all(|b| yields(b, true)),
-        Step::Hold(_) => s.blocks().into_iter().any(|b| yields(b, false)),
-        _ => false,
+        Step::Return(..) | Step::Fail(..) | Step::Break(_) | Step::Continue(_) => always,
+        Step::Go(_) => always,
+        Step::Run(r) if r.again => always,
+        // A `match`: what it looks at, and the `if`s it stands for.
+        Step::Seq(list) => yields(list, always),
+        s if !s.hands_on() => false,
+        // One that is gone on without gave nothing.
+        Step::For(f) if always && f.again.as_ref().is_some_and(Again::skips) => false,
+        s if always => s.blocks().into_iter().all(|b| yields(b, true)),
+        s => s.blocks().into_iter().any(|b| yields(b, false)),
     })
+}
+
+/// Whether these steps never come to their end: whatever is true, they
+/// return, or fail, or go on at another stage.
+pub fn ends(steps: &[Step]) -> bool {
+    match steps.last() {
+        Some(Step::Return(..) | Step::Fail(..) | Step::Go(_)) => true,
+        // A stage that comes to its end is the last.
+        Some(Step::Stages(g)) => g.list.iter().all(|s| ends(&s.steps)),
+        Some(Step::Run(r)) => r.again,
+        Some(Step::If(i)) => ends(&i.then) && ends(&i.els),
+        Some(Step::Hold(h)) => ends(&h.steps) && h.els.as_ref().is_none_or(|e| ends(e)),
+        // A `match`: what it looks at, and the `if`s it stands for.
+        Some(Step::Seq(list)) => ends(list),
+        // Whoever wins a race leaves; of branches, one that is always played.
+        Some(Step::Race(r)) => r.ways.iter().all(|w| ends(w)),
+        Some(Step::Branches(b)) => b.list.iter().any(|b| !b.maybe && ends(&b.steps)),
+        Some(Step::For(f)) => f.again.as_ref().is_some_and(|a| !a.skips()) && ends(&f.steps),
+        _ => false,
+    }
+}
+
+/// The first `begin again` among these steps, in whatever block it stands
+/// (not in a workflow written inside): its line.
+pub fn begins_again(steps: &[Step]) -> Option<usize> {
+    steps.iter().find_map(|s| match s {
+        Step::Run(r) if r.again => Some(r.line),
+        _ => s.blocks().into_iter().find_map(begins_again),
+    })
+}
+
+/// Whether a workflow of these steps returns somewhere: at its end, or in a
+/// block it leaves early (an `undo` is no way out).
+pub fn returns(steps: &[Step]) -> bool {
+    steps.iter().any(|s| match s {
+        Step::Return(..) => true,
+        Step::Run(r) => r.again,
+        Step::Undo(_) => false,
+        _ => s.blocks().into_iter().any(returns),
+    })
+}
+
+/// The same of a `return` alone.
+pub fn leaves(steps: &[Step]) -> bool {
+    steps.iter().any(|s| match s {
+        Step::Return(..) => true,
+        Step::Undo(_) => false,
+        _ => s.blocks().into_iter().any(leaves),
+    })
+}
+
+/// The same, where an `if` that yields on one side only is not enough and a
+/// `hold` that does is.
+pub fn yields_each_round(steps: &[Step]) -> bool {
+    steps.iter().any(|s| match s {
+        Step::Yield(..) => true,
+        Step::Seq(list) => yields_each_round(list),
+        s if !s.hands_on() => false,
+        Step::Hold(_) => s.blocks().into_iter().any(yields_each_round),
+        s => s.blocks().into_iter().all(yields_each_round),
+    })
+}
+
+/// What a type is held to beside its fields.
+#[derive(Debug, Clone, Default)]
+pub struct Held {
+    /// `type Percent = Int { require it >= 0 && it <= 100 else "..." }`: the
+    /// type every value of it is of.
+    pub is: Option<Type>,
+    /// The schema it is read from, where that is one of JSON Schema.
+    pub whole: Option<std::sync::Arc<crate::schema::Schema>>,
+    /// Its fields that may be none and must be there all the same, as `null`.
+    pub must: Vec<String>,
+    /// `gift: Bool = false`: what a field is where nothing says it, as it is
+    /// written.
+    pub defaults: Vec<(String, Expr)>,
+    /// The same, worked out (`crate::usual`).
+    pub usual: Vec<(String, serde_json::Value)>,
+}
+
+impl Held {
+    /// What the conditions of such a type call the value.
+    pub const IT: &'static str = "it";
+
+    /// What this field is where nothing says it.
+    pub fn usually(&self, field: &str) -> Option<&serde_json::Value> {
+        let its = self.usual.iter().find(|(f, _)| f == field);
+        its.map(|(_, v)| v)
+    }
+}
+
+impl TypeDecl {
+    /// Whether a value of its form may still be refused.
+    pub fn asks(&self) -> bool {
+        !self.guards.is_empty() || self.held.whole.is_some()
+    }
+
+    /// Whether a value of it says this field, of this type, or is none: it
+    /// may be none, or has a default.
+    pub fn may_leave(&self, field: &str, ty: &Type) -> bool {
+        matches!(ty, Type::Optional(_)) || self.held.defaults.iter().any(|(f, _)| f == field)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -2886,6 +5980,15 @@ pub struct TypeDecl {
     /// `enum Outcome { Sent(to: Text)  Skipped }`: the type is one of these
     /// shapes, each with what it carries. Empty for anything else.
     pub variants: Vec<Variant>,
+    /// `require age >= 0 else "an age is no less than zero"`: what the fields
+    /// of a value must hold to, beside being of their types. Each is a `rule`
+    /// that takes the fields.
+    pub guards: Vec<Guard>,
+    /// What it is besides: another type, or one that a schema holds.
+    pub held: Held,
+    /// `type Pet from "schemas/pet.json"`: the file it is read from. A program
+    /// read from its folder has the type written out here instead.
+    pub from: Option<String>,
     pub line: usize,
 }
 
@@ -3059,6 +6162,7 @@ impl Variant {
                 default: None,
                 untrusted: false,
                 labels: Default::default(),
+                doc: None,
             })
             .collect()
     }
@@ -3070,6 +6174,7 @@ impl Variant {
 pub struct Import {
     pub path: String,
     pub alias: Option<String>,
+    pub ty: Option<Type>,
     pub line: usize,
 }
 
@@ -3092,7 +6197,30 @@ pub struct PackageDecl {
     pub source: String,
     /// The tag, branch or full commit of a git package.
     pub at: Option<String>,
+    /// What it brings besides its code, where the program lets it.
+    pub brings: Option<Brings>,
     pub line: usize,
+}
+
+/// A set of tools a package brings: its name, those of its tools that the
+/// program calls otherwise, as (the package's name, the program's), and the
+/// line that says so.
+pub type BroughtSet = (String, Vec<(String, String)>, usize);
+
+/// `{ tools: [store]  agents: [care]  hosts: [...]  env: [...]  programs:
+/// [...]  folders: [...] }` after a package: the sets of tools and the agents of its own that
+/// it brings, by their paths in the package, and all that they may reach
+/// (`src/brings.rs`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Brings {
+    pub tools: Vec<BroughtSet>,
+    pub agents: Vec<(String, usize)>,
+    pub hosts: Vec<String>,
+    pub env: Vec<String>,
+    /// Programs of this machine, and images of containers.
+    pub programs: Vec<String>,
+    /// Folders and database files of the program's own folder.
+    pub folders: Vec<String>,
 }
 
 /// A package as the program was read with it: where its files were, and the
@@ -3104,6 +6232,12 @@ pub struct PackageUsed {
     pub at: Option<String>,
     pub commit: Option<String>,
     pub dir: std::path::PathBuf,
+    pub brings: Option<Brings>,
+    /// Where its own `policy` stands, which is not read with the program.
+    pub policy: Option<String>,
+    /// The line of the program that declares it, or 0 where another package
+    /// does.
+    pub line: usize,
 }
 
 /// `workspace shop { goal: "..." members: ["employees/care"] outside: [paid] }`:
@@ -3143,6 +6277,30 @@ pub struct LeftOut {
 pub struct TextFile {
     pub name: String,
     pub content: String,
+    /// `import "staff.json" as staff: List<Staff>`: a value of this type, and
+    /// not its words.
+    pub ty: Option<Type>,
+    pub value: serde_json::Value,
+    pub line: usize,
+}
+
+impl TextFile {
+    pub fn ty(&self) -> Type {
+        self.ty.clone().unwrap_or(Type::Text)
+    }
+}
+
+/// `people: staff`: who the people of a program are, by name, and the roles
+/// of each.
+#[derive(Debug, Clone, Default)]
+pub struct People {
+    /// An imported list, or a function that takes nothing and gives one
+    /// (`staff()`).
+    pub from: String,
+    pub call: bool,
+    pub all: Vec<(String, Vec<String>)>,
+    /// Whom each answers to, by name (their `under`), where the list says it.
+    pub under: Vec<(String, Vec<String>)>,
     pub line: usize,
 }
 
@@ -3200,6 +6358,14 @@ pub struct AgentDecl {
     pub top_p: Option<i64>,
     pub seed: Option<i64>,
     pub stop: Vec<String>,
+    /// `parameters: { frequency_penalty: 0.3 }`: what else its provider
+    /// takes, sent as it is written.
+    pub parameters: Vec<(String, serde_json::Value)>,
+    /// `metadata: { team: "care" }`: said of the agent, and never sent.
+    pub metadata: Vec<(String, serde_json::Value)>,
+    /// The settings written with `+=`: beside what the agent it starts from
+    /// says, and not in its place.
+    pub adds: Vec<String>,
     /// The house rules its own block wrote, those of the agent it starts
     /// from first.
     pub own_house: crate::house::HouseRules,
@@ -3237,6 +6403,9 @@ pub struct AgentDecl {
     pub url: Option<String>,
     /// The NAME of an environment variable on the server, never a secret.
     pub key: Option<String>,
+    /// `oauth: vertex`, `aws { ... }`: signed in to, instead of a `key`. A
+    /// set with the agent's name, and nothing of one but how it is entered.
+    pub door: Option<Box<Endpoint>>,
     pub system: Option<String>,
     /// `system: name`, where the name is an imported text.
     pub system_ref: Option<String>,
@@ -3250,6 +6419,9 @@ pub struct AgentDecl {
     /// a Claude model's own share of the input price, and the whole input
     /// price for any other model.
     pub cached_price: Option<i64>,
+    /// What a thousand web searches made by the provider cost, in the same
+    /// currency: `price { … searches: "10.00" }`. Unsaid, $10.
+    pub search_price: Option<i64>,
     /// `choices { model: ["claude-a", "claude-b"]  thinking: [low, high] }`:
     /// what a tenant may choose for this agent in place of its own
     /// (`choice.rs`), and the line it is written on.
@@ -3258,9 +6430,28 @@ pub struct AgentDecl {
     /// calls) or `json` (one JSON object in its answer, read by the engine),
     /// for small models and servers that have no tool calls of their own.
     pub tool_calls: Option<String>,
+    /// Which of OpenAI's two interfaces the agent is asked over: `chat`
+    /// (chat completions), as unsaid, or `responses` (`live/responses.rs`).
+    pub interface: Option<String>,
     pub max_tokens: Option<i64>,
     /// Model turns allowed for one attempt at a task.
     pub max_turns: Option<i64>,
+    /// `long_messages: digest over 8000 characters`: a longer text that the
+    /// task gives it, or that was said before, is summed up by that workflow
+    /// before the agent reads it.
+    pub long_messages: Option<crate::condense::Condense>,
+    /// `long_answers: digest over 8000 characters`: so is a longer answer of a
+    /// tool.
+    pub long_answers: Option<crate::condense::Condense>,
+    /// `long_conversation: digest over 60000 characters keep 3 turns`: so is
+    /// what was said and answered before the last turns.
+    pub long_conversation: Option<crate::condense::Condense>,
+    /// `tries: 1`: how many times one request is sent at most while the
+    /// provider is busy or briefly down.
+    pub tries: Option<u64>,
+    /// `can: ["French", "contracts"]`: what it is good for. Read by the
+    /// program (`who.can`), and by a model that chooses among the agents.
+    pub can: Vec<String>,
     /// `context: 8192`: how many tokens the model holds, what it is read and
     /// what it writes together. A local model served by the engine is
     /// started with it (`--ctx-size`); a turn that surely cannot fit is
@@ -3269,12 +6460,19 @@ pub struct AgentDecl {
     /// `tools: none`: a model that cannot call tools (its tasks may name
     /// none, and what a task needs of tools goes to an agent that can).
     pub no_tools: bool,
+    /// `tools: [refund, invoices]`: what it is offered in every task it does,
+    /// beside the task's own.
+    pub tools: Vec<String>,
+    /// `knows: [tariffs top 3]`: the same of what it looks things up in.
+    pub knows: Vec<Knows>,
     /// `model: huggingface("owner/name", "q4_k_m")`: a model fetched from
     /// the hub, for `provider: local`.
     pub source: Option<(String, String)>,
     /// `model: qwen`: a model the program names at its top
     /// (`let qwen = await huggingface::download(...)`).
     pub model_ref: Option<String>,
+    /// `model: BANK_MODEL`: the variable of the machine that names it.
+    pub model_var: Option<String>,
     /// How a local model is served: a command, with `{model}` and `{port}`.
     pub serve: Option<String>,
     /// `port: 8091`: the port a local model is served on, for something
@@ -3308,12 +6506,28 @@ pub struct AgentDecl {
     /// `max_file: "20 MB"`: the most one file shown to the model may weigh,
     /// in bytes.
     pub max_file: Option<u64>,
+    /// `headers { "X-Team": "growth" }`: what every request to its model, or
+    /// to a remote agent, says beside.
+    pub headers: Vec<Header>,
     /// `max_turn_files: "32 MB"`: the most the files shown in one turn may
     /// weigh together, in bytes.
     pub max_turn_files: Option<u64>,
+    /// The most one whole answer of its model may take, as written (`3m`).
     /// For a `remote` agent: how long a task waits for the run it began on
-    /// the other side, as written (`10m`). Ten minutes if unset.
+    /// the other side, ten minutes if unset.
     pub timeout: Option<String>,
+    /// `quiet: 30s`: a turn of its model from which nothing comes for that
+    /// long is given up.
+    pub quiet: Option<String>,
+    /// `poll: 10s`: how long a `remote` agent is left alone between two looks
+    /// at the task it was given.
+    pub poll: Option<String>,
+    /// `concurrent: 4`: the requests to its model under way at once, over
+    /// every run of this process. One more waits its turn.
+    pub concurrent: Option<u64>,
+    /// `rest: 10m after 5 failures`: left alone for a while when its service
+    /// does not work, whichever run finds out.
+    pub rest: Option<crate::rest::Rest>,
     /// `agent qwen35 from small { ... }`: the agent whose settings this one
     /// starts from, and the line it is named on. Settled when the files of
     /// a program are put together: afterwards every setting is the agent's own.
@@ -3335,31 +6549,458 @@ pub struct AgentDecl {
     /// it but answer in the program's own words (SPEC §3, *A quarantined
     /// agent*). The compiler holds it to that.
     pub quarantined: bool,
+    /// `record: result`: of its work, what it was asked, what it said and
+    /// what its tools answered are not written in the journal; what it hands
+    /// in is.
+    pub unrecorded: bool,
     /// `spotlight: datamark`: how untrusted text is marked in what this
     /// agent reads, where the text itself says nothing.
     pub spotlight: Option<Spot>,
     pub line: usize,
 }
 
+/// What stands for the name of a variable where the key comes with the run
+/// (`key: per run`): no variable has a blank in its name.
+pub const PER_RUN: &str = "per run";
+
+/// The NAME of a variable that holds a key, each tenant's own when
+/// `per tenant`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct KeyVar {
+    pub var: String,
+    pub per_tenant: bool,
+}
+
+/// `oauth { token: "https://…/token"  client: ID  secret: SECRET }`: how the
+/// engine signs in to a set's service, for a token it sends as a key
+/// (`src/oauth.rs`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OAuth {
+    /// The sign-in address, written out or in a variable of the machine:
+    /// where the secret is sent is the program's to say, never the service's.
+    /// Empty with an `issuer`.
+    pub token: Told,
+    /// The place where one signs in, which says itself where its sign-in
+    /// address is (OpenID Connect Discovery, RFC 8414).
+    pub issuer: Option<Told>,
+    /// `issuer: discover`: the server of the set says itself who signs people
+    /// in to it (RFC 9728). Until it has, there is no `issuer`.
+    pub discovers: bool,
+    pub client: KeyVar,
+    /// None: a client that keeps none, given a refresh token.
+    pub secret: Option<KeyVar>,
+    pub secret_in: SecretIn,
+    /// The private key that the client signs who it is with, in place of a
+    /// secret (`private_key_jwt`), and the name it has there.
+    pub signs: Option<KeyVar>,
+    pub kid: Option<String>,
+    /// `assertion: PARTNER_JWT`: a statement that somebody else has signed,
+    /// sent as it is, in place of one that it `signs`.
+    pub given: Option<KeyVar>,
+    pub refresh: Option<KeyVar>,
+    /// In somebody's name, with their password.
+    pub user: Option<KeyVar>,
+    pub password: Option<KeyVar>,
+    /// A token of somebody's, exchanged for one for this service (RFC 8693),
+    /// with the kind it is; and whose hands it is in.
+    pub subject: Option<(KeyVar, String)>,
+    pub actor: Option<(KeyVar, String)>,
+    /// `grant: assertion`: the signed statement is what is asked with
+    /// (RFC 7523, as the accounts of a service do).
+    pub assertion: bool,
+    pub scopes: Vec<String>,
+    pub audience: Vec<String>,
+    pub resource: Option<String>,
+    /// `body: json`: what is asked goes as JSON, not as a form.
+    pub json: bool,
+    /// `issued_by: ["https://..."]`: whose tokens are taken (`iss`).
+    pub issued_by: Vec<String>,
+    /// `account: per person`: each call acts on the account of the person it
+    /// is made for, who signs in once (`accounts.rs`).
+    pub each: bool,
+    /// Where people sign in, where no `issuer` says it; and where a token is
+    /// taken back once somebody leaves (RFC 7009).
+    pub authorize: Option<Told>,
+    /// `pkce: required`: only where the `issuer` says that it checks the
+    /// proof which goes with a person's sign-in.
+    pub pkce: bool,
+    pub revoke: Option<Told>,
+    /// `client: register`: the program asks the sign-in for a name (RFC 7591),
+    /// at the `register` address where no `issuer` says it.
+    pub registers: bool,
+    pub register: Option<Told>,
+    /// `renew: "https://..."`: where a refresh token is given for another
+    /// token, where that is not where the first one was asked for.
+    pub renew: Option<Told>,
+    /// `redirect: "/oauth/callback"`: where at the server a person comes back
+    /// to, for a service that was told of another place than `/connected`.
+    pub redirect: Option<String>,
+    /// `credentials: GOOGLE_CREDENTIALS`: the file that Google gives with an
+    /// account says who asks and where, or the path of it.
+    pub file: Option<KeyVar>,
+    /// `identity: google`, `identity: azure`: the one that the cloud gives
+    /// the machine this runs on (`src/identity.rs`).
+    pub identity: Option<&'static str>,
+    pub line: usize,
+}
+
+/// How a client's secret goes to the sign-in address.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum SecretIn {
+    /// In a header, and in the form where that is refused.
+    #[default]
+    Any,
+    Header,
+    Form,
+    /// It is not sent: a statement is signed with it (`client_secret_jwt`).
+    Signature,
+}
+
+impl OAuth {
+    /// The variables that hold what it signs in with.
+    pub fn vars(&self) -> Vec<&KeyVar> {
+        [
+            Some(&self.client).filter(|c| !c.var.is_empty()),
+            self.secret.as_ref(),
+            self.signs.as_ref(),
+            self.given.as_ref(),
+            self.refresh.as_ref(),
+            self.user.as_ref(),
+            self.password.as_ref(),
+            self.subject.as_ref().map(|(k, _)| k),
+            self.actor.as_ref().map(|(k, _)| k),
+            self.file.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    /// Whether a cloud says where one signs in, and the program does not.
+    pub fn of_a_cloud(&self) -> bool {
+        self.file.is_some() || self.identity.is_some()
+    }
+
+    /// The address that is said, of the sign-in or of who says where it is.
+    pub fn at(&self) -> &Told {
+        self.issuer.as_ref().unwrap_or(&self.token)
+    }
+
+    /// The same as it is now: empty where its variable is not set.
+    pub fn place(&self) -> String {
+        self.at().now().unwrap_or_default()
+    }
+
+    /// Where a person comes back to, at the address of the server.
+    pub fn back(&self) -> &str {
+        self.redirect.as_deref().unwrap_or(crate::accounts::BACK)
+    }
+
+    /// The addresses that are said.
+    pub fn addresses(&self) -> impl Iterator<Item = &Told> {
+        let all = [self.at()].into_iter();
+        all.chain(self.authorize.as_ref())
+            .chain(self.revoke.as_ref())
+            .chain(self.register.as_ref())
+            .chain(self.renew.as_ref())
+    }
+
+    /// The variables that hold them.
+    pub fn address_vars(&self) -> Vec<&str> {
+        self.addresses().filter_map(Told::var).collect()
+    }
+
+    /// The same, but for those that each tenant has its own of.
+    pub fn shared_vars(&self) -> impl Iterator<Item = &String> {
+        self.addresses().filter_map(|t| match t {
+            Told::Var(v) => Some(v),
+            _ => None,
+        })
+    }
+
+    /// The addresses that a call may fill in some of, as they are written
+    /// (`https://{shop}.example/token`): where it signs in, and what for.
+    pub fn written(&self) -> impl Iterator<Item = &str> {
+        let told = [Some(&self.token), self.issuer.as_ref(), self.renew.as_ref()];
+        let told = told.into_iter().flatten().filter_map(|t| match t {
+            Told::Text(t) => Some(t.as_str()),
+            _ => None,
+        });
+        told.chain(self.resource.as_deref())
+    }
+}
+
+/// `oauth erp { ... }`, `basic legacy { ... }`, `digest old { ... }` at the
+/// top of a file: a sign-in said once, for the sets that say `oauth: erp`
+/// (`src/signs.rs`).
+#[derive(Debug, Clone)]
+pub struct SignIn {
+    pub name: String,
+    pub how: How,
+    /// `documents: ["schemas.example.com"]`: the hosts whose documents
+    /// `leash fetch` reads signed in this way (`src/documents.rs`).
+    pub documents: Vec<String>,
+    pub line: usize,
+}
+
+impl SignIn {
+    /// As a set that signs in this way has it, under its own name.
+    pub fn door(&self) -> Endpoint {
+        let mut e = Endpoint {
+            name: format!("{} {}", self.how.word(), self.name),
+            line: self.line,
+            ..Default::default()
+        };
+        match &self.how {
+            How::OAuth(o) => e.oauth = Some(*o.clone()),
+            How::Login(l) => e.login = Some(l.clone()),
+            How::Signed(s) => e.signed = Some(s.clone()),
+        }
+        e
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum How {
+    OAuth(Box<OAuth>),
+    Login(Login),
+    Signed(Signed),
+}
+
+impl How {
+    /// The word it is written with.
+    pub fn word(&self) -> &'static str {
+        match self {
+            How::OAuth(_) => "oauth",
+            How::Login(l) if l.digest => "digest",
+            How::Login(_) => "basic",
+            How::Signed(s) => s.word,
+        }
+    }
+}
+
+/// `aws { id: AWS_ACCESS_KEY_ID  secret: AWS_SECRET_ACCESS_KEY }`, `oci { ...
+/// }`: each request is signed as it leaves (`src/clouds.rs`, which says what
+/// each of the two holds).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Signed {
+    pub word: &'static str,
+    /// What it is said with, each under its setting.
+    pub says: Vec<(&'static str, Written)>,
+    pub line: usize,
+}
+
+/// A setting that is written, or that a variable holds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Written {
+    Text(String),
+    Var(KeyVar),
+}
+
+impl Signed {
+    /// The variables it reads, each with its setting.
+    pub fn told(&self) -> impl Iterator<Item = (&'static str, &KeyVar)> {
+        self.says.iter().filter_map(|(k, s)| match s {
+            Written::Var(v) => Some((*k, v)),
+            Written::Text(_) => None,
+        })
+    }
+
+    pub fn vars(&self) -> impl Iterator<Item = &KeyVar> {
+        self.told().map(|(_, v)| v)
+    }
+}
+
+/// `oauth: erp` in a set: which one, and the word it was asked for with.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SignedBy {
+    pub word: String,
+    pub name: String,
+    pub line: usize,
+}
+
+/// `basic { user: SHOP_USER  password: SHOP_PASSWORD }`, `digest { ... }`: a
+/// service that is asked with a name and a password (`src/login.rs`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Login {
+    pub digest: bool,
+    /// The name: a variable, or as it is written.
+    pub user: KeyVar,
+    pub name: Option<String>,
+    pub password: KeyVar,
+    pub line: usize,
+}
+
+/// `mandate { key: KEY  kid: "buyer-1"  shop: "https://shop.example/.well-known/ucp"
+/// payee: "Shop Ltd" }`: purchases from a shop are signed for, on a
+/// person's yes (`src/ap2.rs`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Mandate {
+    pub key: KeyVar,
+    /// The name of the key in the buyer's profile.
+    pub kid: String,
+    /// The shop's profile, which lists the keys it signs with.
+    pub shop: String,
+    pub payee: String,
+    pub line: usize,
+}
+
+/// `x402 { wallet: KEY  network: "eip155:8453"  asset: "0x…"  currency: USD }`:
+/// how the engine pays a service by the call (`src/x402.rs`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct X402 {
+    pub wallet: KeyVar,
+    /// The one network and the one token it pays with.
+    pub network: String,
+    pub asset: String,
+    /// Of the token's smallest unit. 6 if unset.
+    pub decimals: u32,
+    /// The currency one of the token is counted as.
+    pub currency: String,
+    pub line: usize,
+}
+
+/// A header that every request to a service carries: its text, or the NAME of
+/// the variable of the machine that holds it.
+#[derive(Debug, Clone, Default)]
+pub struct Header {
+    pub name: String,
+    pub text: Option<String>,
+    pub var: Option<String>,
+}
+
+impl Header {
+    /// What it holds here: its text, or what its variable is set to.
+    pub fn value(&self) -> Option<String> {
+        self.text
+            .clone()
+            .or_else(|| std::env::var(self.var.as_deref()?).ok())
+    }
+}
+
+/// What stands for every tool of a set whose server says which they are
+/// (`use: all`), among the names of the set.
+pub const EVERY: &str = "*";
+
+/// The set of `notion.*`, every tool of it, where a task offers it.
+/// Whether a list of a set's tools (`reads: [search]`, `reads: all`) holds one.
+pub fn speaks_of(list: &[String], name: &str) -> bool {
+    list.iter().any(|n| n == name || n == EVERY)
+}
+
+pub fn set_of_every(name: &str) -> Option<&str> {
+    name.strip_suffix(EVERY)?.strip_suffix('.')
+}
+
+/// The file in which a service that speaks gRPC says what it does.
+#[derive(Debug, Clone, Default)]
+pub struct Proto {
+    /// As the program writes it: from the folder of the file it stands in.
+    pub path: String,
+    /// What it says, for a program that was read from its folder.
+    pub read: Option<crate::proto::Read>,
+    pub line: usize,
+}
+
+/// The OpenAPI document of a service whose operations a program's tools name.
+#[derive(Debug, Clone, Default)]
+pub struct Document {
+    /// As the program writes it: from the folder of the file it stands in.
+    pub path: String,
+    /// What it says, for a program that was read from its folder.
+    pub read: Option<crate::openapi::called::Read>,
+    pub line: usize,
+}
+
+/// `operation "getPetById"`: the request that the document describes under
+/// that name.
+#[derive(Debug, Clone, Default)]
+pub struct Operation {
+    pub id: String,
+    /// The operation as a tool, and the types it needs, as the document has
+    /// them.
+    pub made: Option<std::sync::Arc<File>>,
+    /// Which input of the program's is which of the operation's.
+    pub pairs: Vec<(String, String)>,
+    /// Why the two do not go together, whatever their types.
+    pub wrong: Vec<String>,
+}
+
+impl Operation {
+    /// The word a tool says it with; its method, until the document is read.
+    pub const WORD: &'static str = "operation";
+}
+
 /// A named set of tools or handlers and where they live.
 #[derive(Debug, Clone, Default)]
 pub struct Endpoint {
     pub name: String,
+    /// `metadata: { owner: "warehouse" }`: said of the set, and never sent.
+    pub metadata: Vec<(String, serde_json::Value)>,
     pub url: Option<String>,
     /// `url: PLATFORM_URL`: the NAME of a variable that holds the address.
     pub url_var: Option<String>,
+    /// `hosts: ["*.partner.example"]`, in an `api` whose addresses come with
+    /// the calls: where they may be, and so where its key may go.
+    pub hosts: Vec<String>,
     pub key: Option<String>,
     /// `key: NOOTICR_TOKEN per tenant`: each tenant calls the set with its
     /// own key (`tenant::key`), never with the variable's: the service then
     /// answers for that tenant alone. A tenant with none of its own gets an
     /// error, not the shared key.
     pub key_per_tenant: bool,
+    /// `oauth { ... }`: signed in to, instead of a `key`.
+    pub oauth: Option<OAuth>,
+    /// `basic { ... }`, `digest { ... }`: a name and a password, instead of a
+    /// `key`.
+    pub login: Option<Login>,
+    /// `aws { ... }`, `oci { ... }`: each request signed, instead of a `key`.
+    pub signed: Option<Signed>,
+    /// `oauth: erp`: one of those above, said once for several sets.
+    pub signed_by: Option<SignedBy>,
+    /// `x402 { ... }`: paid by the call.
+    pub x402: Option<X402>,
+    /// `mandate { ... }`: in a shop (`ucp`), what is bought is signed for.
+    pub mandate: Option<Mandate>,
+    /// `openapi: "pets.yaml"`: the document that says what its tools that name
+    /// an `operation` ask for.
+    pub document: Option<Document>,
+    /// `a2a: yes`: it is an agent that speaks Agent2Agent, and each of its
+    /// tools is a call of that protocol.
+    pub a2a: Option<crate::a2a::calls::Speaks>,
+    /// `proto: "protos/orders.proto"`: it speaks gRPC, and that file says
+    /// which calls it has. Each of its tools is one of them.
+    pub proto: Option<Proto>,
     pub names: Vec<String>,
+    /// `use: all`: whatever its server lists when a run begins. Until then
+    /// they are one tool of the set that nothing describes, `EVERY`.
+    pub all: bool,
     /// How long one call may take, as written (`30s`). 60 seconds if unset.
     pub timeout: Option<String>,
+    /// `quiet: 20s`: a call from which nothing comes for that long is given
+    /// up, however long one may take.
+    pub quiet: Option<String>,
+    /// `poll: 10s`, of an api that is an agent: the time between two looks at
+    /// a task that a tool waits for.
+    pub poll: Option<String>,
+    /// For an `api`: how many times the engine sends one call at most, while
+    /// the service is busy or briefly down. Six if unset.
+    pub tries: Option<u64>,
+    /// `rest: 10m after 5 failures`: left alone for so long once its service
+    /// failed that often in a row, over all the runs.
+    pub rest: Option<crate::rest::Rest>,
     /// For an `api`: the header the key goes in, when it is not
     /// `Authorization: Bearer`.
     pub header: Option<String>,
+    /// For an `api`: the name the key goes under in the address
+    /// (`query: "api_key"` for `...?api_key=K`), for a service that takes it
+    /// in no header.
+    pub query: Option<String>,
+    /// For an `api`: the cookie that is the key (`cookie: "session"`).
+    pub cookie: Option<String>,
+    /// `headers { "Notion-Version": "2022-06-28" }`: what every request to
+    /// the service says beside, the same each time.
+    pub headers: Vec<Header>,
     /// For an `api`: its tools, each one request. Empty for an MCP server,
     /// which describes its own.
     pub apis: Vec<ApiTool>,
@@ -3386,6 +7027,9 @@ pub struct Endpoint {
     pub cli: bool,
     /// Where those programs run, from the program's directory. `.` if unset.
     pub root: Option<String>,
+    /// `image: "python:3.13"`: they run in a container of that image, which
+    /// sees `root`, and no other folder it is not given.
+    pub image: Option<crate::contained::Image>,
     /// `huggingface::download(...)`: models fetched from the hub.
     pub hub: bool,
     /// `use: ["notion-fetch" as notion_fetch]`: the tools its server knows
@@ -3414,18 +7058,141 @@ pub struct Endpoint {
     /// one contract for each, built from its inputs and its result. `remote`
     /// holds, for each, the tool's name and the workflow's full path.
     pub workflows: bool,
+    /// `ucp: "https://me.example/profile.json"`: the set is a shop that
+    /// speaks the Universal Commerce Protocol, and this is the address of
+    /// the profile that says who buys (`src/ucp.rs`).
+    pub ucp: Option<String>,
     /// `command: "uvx"`: an MCP server that is a program of this machine,
     /// started by the engine and spoken to over its standard input and
     /// output, with these `args`, in `root`.
     pub command: Option<String>,
     pub args: Vec<String>,
     /// `env: [GITHUB_TOKEN]`: the variables of the machine it is given, past
-    /// the few every program needs. It sees no other.
+    /// the few every program needs. It sees no other. The same for the
+    /// programs of an `allow`.
     pub env: Vec<String>,
+    /// `env: { PLACE: "attic", TOKEN: SHOP_TOKEN }`: variables it is given
+    /// under a name of the program's choice, each a text or a variable of
+    /// the machine.
+    pub env_set: Vec<Header>,
+    /// `paths: any`: the arguments of its programs are not read for paths
+    /// that lead out of `root`: what they are given is no path (a query, a
+    /// text), or may be any.
+    pub any_path: bool,
+    /// `client: { name: "acme-desk"  version: "3.1" }`, `protocol:
+    /// "2025-06-18"`: whom an MCP server is told that it speaks with, and in
+    /// which version of the protocol.
+    pub speaks: crate::mcp::Speaks,
     pub line: usize,
 }
 
 impl Endpoint {
+    /// The name that the accounts people have there are kept under
+    /// (`account: per person`): sets that share a sign-in share them, but for
+    /// an MCP server, whose token is good at that server alone.
+    pub fn account(&self) -> &str {
+        let one = |o: &OAuth| !self.apis.is_empty() || o.resource.is_some();
+        match (&self.signed_by, &self.oauth) {
+            (Some(by), Some(o)) if one(o) => &by.name,
+            _ => &self.name,
+        }
+    }
+
+    /// Whether it is asked with a key that comes with the run.
+    pub fn per_run(&self) -> bool {
+        let its = |k: &KeyVar| k.var == PER_RUN;
+        self.key.as_deref() == Some(PER_RUN) || self.signs_in_with().any(its)
+    }
+
+    /// The variables of how it is signed in to: `oauth`, `basic`, `digest`,
+    /// `aws`, `oci`.
+    pub fn signs_in_with(&self) -> impl Iterator<Item = &KeyVar> {
+        let o = self.oauth.iter().flat_map(OAuth::vars);
+        let l = self.login.iter().flat_map(|l| [&l.user, &l.password]);
+        o.chain(l).chain(self.signed.iter().flat_map(Signed::vars))
+    }
+
+    /// The word of how it is signed in to, and its line.
+    pub fn way_in(&self) -> Option<(&'static str, usize)> {
+        let o = self.oauth.as_ref().map(|o| ("oauth", o.line));
+        let l = self.login.as_ref().map(|l| match l.digest {
+            true => ("digest", l.line),
+            false => ("basic", l.line),
+        });
+        o.or(l).or(self.signed.as_ref().map(|s| (s.word, s.line)))
+    }
+
+    /// Whether it is signed in to as this machine, or as its tools do: at
+    /// which cloud, and by which profile of its tools.
+    pub fn as_the_machine(&self) -> Option<(&'static str, Option<String>)> {
+        let signed = self
+            .signed
+            .as_ref()
+            .filter(|s| crate::clouds::of_machine(s));
+        match (self.oauth.as_ref().and_then(|o| o.identity), signed) {
+            (Some(cloud), _) => Some((cloud, None)),
+            (None, Some(s)) => Some((s.word, crate::clouds::said(s, "profile"))),
+            _ => None,
+        }
+    }
+
+    /// Whether each request to it is signed by itself, over what it says.
+    pub fn each_signed(&self) -> bool {
+        self.signed.is_some() || self.login.as_ref().is_some_and(|l| l.digest)
+    }
+
+    /// Whether a variable of how it is signed in to holds nothing that opens
+    /// something: a region, a tenancy.
+    pub fn is_plain(&self, var: &str) -> bool {
+        let mut told = self.signed.iter().flat_map(Signed::told);
+        told.any(|(setting, k)| k.var == var && !crate::clouds::hides(setting))
+    }
+
+    /// The variable it can do without: `session`, of keys that last.
+    pub fn may_lack(&self, var: &str) -> bool {
+        let mut told = self.signed.iter().flat_map(Signed::told);
+        told.any(|(setting, k)| k.var == var && !crate::clouds::must(setting))
+    }
+
+    /// The names of the variables that hold the set's keys.
+    pub fn keys(&self) -> Vec<&str> {
+        let o = (self.signs_in_with().map(|k| k.var.as_str())).filter(|v| !v.is_empty());
+        let key = self.key.as_deref();
+        let wallet = self.x402.iter().map(|x| x.wallet.var.as_str());
+        let signs = self.mandate.iter().map(|m| m.key.var.as_str());
+        let all = key.into_iter().chain(o).chain(wallet).chain(signs);
+        all.filter(|v| *v != PER_RUN).collect()
+    }
+
+    /// The variables whose values open it, and which none of its answers has
+    /// a reason to say: not the name of an account (`user`, `client`), which
+    /// may well be in one.
+    pub fn secrets(&self) -> Vec<&str> {
+        let named = self.oauth.iter().map(|o| &o.client.var);
+        let named = named.chain(
+            self.oauth
+                .iter()
+                .filter_map(|o| o.user.as_ref())
+                .map(|u| &u.var),
+        );
+        let named = named.chain(self.login.iter().map(|l| &l.user.var));
+        let said = self.signed.iter().flat_map(Signed::told);
+        let said = said.filter(|(setting, _)| !crate::clouds::hides(setting));
+        let named = named.chain(said.map(|(_, k)| &k.var));
+        let named: Vec<&str> = named.map(String::as_str).collect();
+        let lined = self.headers.iter();
+        let named_so = |h: &&Header| h.var.as_deref().is_some_and(crate::net::names_a_secret);
+        let lined =
+            lined.filter(|h| crate::net::carries_a_key(&[(&h.name, String::new())]) || named_so(h));
+        let env = self.env_set.iter().filter_map(|h| h.var.as_ref());
+        let env = env
+            .chain(&self.env)
+            .filter(|v| crate::net::names_a_secret(v));
+        let beside = lined.filter_map(|h| h.var.as_ref()).chain(env);
+        let all = self.keys().into_iter().chain(beside.map(String::as_str));
+        all.filter(|v| !named.contains(v)).collect()
+    }
+
     /// The name the set's server knows a tool by: the program's own, unless
     /// `use:` gives it another with `as`.
     pub fn remote_name<'a>(&'a self, name: &'a str) -> &'a str {
@@ -3434,6 +7201,18 @@ impl Endpoint {
             .find(|(n, _)| n == name)
             .map(|(_, r)| r.as_str())
             .unwrap_or(name)
+    }
+
+    /// The program of a tool of an `allow`; none for the one an image starts
+    /// by itself.
+    pub fn program<'a>(&'a self, name: &'a str) -> Option<&'a str> {
+        let itself = self.image.as_ref().is_some_and(|i| i.itself);
+        (!itself).then(|| self.remote_name(name))
+    }
+
+    /// The programs of the machine an `allow` lists, by their own names.
+    pub fn programs(&self) -> Vec<&str> {
+        self.names.iter().map(|n| self.remote_name(n)).collect()
     }
 
     /// The name the program knows a tool of the server by, if it lets it in
@@ -3456,21 +7235,47 @@ impl Endpoint {
         if !self.names.iter().any(|n| n == name) || self.contracts.iter().any(|c| c.name == name) {
             return None;
         }
+        // `notion.*` is what any of them is.
+        if name == EVERY {
+            let any = |f: fn(&ApiTool) -> bool| self.contracts.iter().any(f);
+            let acts = !self.once.is_empty() || any(crate::taint::acts);
+            let untrusted = !self.untrusted.is_empty() || any(|t| t.untrusted);
+            return match &self.reads {
+                None if !self.once.iter().any(|(n, _)| n == EVERY) => None,
+                None => Some((true, untrusted)),
+                Some(reads) => Some((acts || !reads.iter().any(|n| n == EVERY), untrusted)),
+            };
+        }
         // A tool done once acts, whatever else the set says or does not.
-        if self.once.iter().any(|(n, _)| n == name) {
-            return Some((true, self.untrusted.iter().any(|n| n == name)));
+        if self.once_by(name).is_some() {
+            return Some((true, self.is_untrusted(name)));
         }
         let reads = self.reads.as_ref()?;
-        Some((
-            !reads.iter().any(|n| n == name),
-            self.untrusted.iter().any(|n| n == name),
-        ))
+        Some((!speaks_of(reads, name), self.is_untrusted(name)))
+    }
+
+    /// Whether its `untrusted:` names a tool, or is `all` of them.
+    pub fn is_untrusted(&self, name: &str) -> bool {
+        speaks_of(&self.untrusted, name) && self.names.iter().any(|n| n == name)
+    }
+
+    /// Whether its `once:` names a tool, and by which input. Of `once: all`,
+    /// every tool but those its `reads:` names.
+    pub fn once_by(&self, name: &str) -> Option<Option<&str>> {
+        let named = self.once.iter().find(|(n, _)| n == name);
+        let reads = |n: &str| self.reads.iter().flatten().any(|r| r == n);
+        let one = named.or_else(|| {
+            let all = self.once.iter().find(|(n, _)| n == EVERY)?;
+            (self.names.iter().any(|n| n == name) && !reads(name)).then_some(all)
+        })?;
+        Some(one.1.as_deref())
     }
 }
 
-/// One `require` of a tool's contract: a condition on the arguments of a
-/// call, and what is said when they do not meet it. The condition itself
-/// is a `rule` of the file, made from it, that takes the tool's inputs.
+/// One `require` of a tool's contract, or of a type: a condition on the
+/// arguments of a call, or on the fields of a value, and what is said when
+/// they do not meet it. The condition itself is a `rule` of the file, made
+/// from it, that takes the tool's inputs, or the type's fields.
 #[derive(Debug, Clone)]
 pub struct Guard {
     /// The rule that holds the condition.
@@ -3484,14 +7289,109 @@ pub struct Guard {
     pub line: usize,
 }
 
+/// What of a request is worked out from the inputs of its tool: its body, or
+/// one header. Like a condition, it is a `rule` of the file that takes them.
+#[derive(Debug, Clone)]
+pub struct WorkedOut {
+    /// The name of the header; none is the body.
+    pub header: Option<String>,
+    /// The rule that holds the expression.
+    pub rule: String,
+    /// The expression as written.
+    pub src: String,
+    /// The names it reads.
+    pub reads: Vec<String>,
+    /// The expression, until the rule is made from it.
+    pub expr: Option<Expr>,
+    pub line: usize,
+}
+
+impl Guard {
+    /// `require no other field`: a value has the fields of its type and none
+    /// beside. It is no condition over them.
+    pub const NO_OTHER: &'static str = "no other field";
+
+    pub fn no_other(&self) -> bool {
+        self.rule.is_empty() && self.src == Guard::NO_OTHER
+    }
+}
+
+/// How a list is written in a form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repeats {
+    /// `as form`: its name once for each item, `tag=a&tag=b`.
+    Name,
+    /// `as form[]`: with brackets, `tag[]=a&tag[]=b`.
+    Brackets,
+}
+
+/// Where an input goes in the request, when it says so itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// `as "page[size]"`: where it would go anyway, under that name.
+    Own,
+    /// `as query "dry_run"`: in the address, whatever the method.
+    Query,
+    /// `as header "If-Match"`: a header of this request.
+    Header,
+    /// `as cookie "session"`: a cookie of this request.
+    Cookie,
+    /// `as query`: a map (or a JSON object) of them, each under its key.
+    Queries,
+    /// `as headers`: a map of headers, each under its key.
+    Headers,
+}
+
+impl Place {
+    /// As it is written after `as`, with what the service calls the input.
+    pub fn said(self, called: &str) -> String {
+        match self {
+            Place::Own => format!("{called:?}"),
+            Place::Query => format!("query {called:?}"),
+            Place::Header => format!("header {called:?}"),
+            Place::Cookie => format!("cookie {called:?}"),
+            Place::Queries => "query".into(),
+            Place::Headers => "headers".into(),
+        }
+    }
+}
+
 /// One tool of an `api`: a request to make, and what it takes.
 #[derive(Debug, Clone, Default)]
 pub struct ApiTool {
     pub name: String,
-    /// `get`, `post`, `put`, `patch` or `delete`.
+    /// `get`, `post`, `put`, `patch` or `delete`, or any other
+    /// (`method "PROPFIND"` is `propfind`); `rpc` for a call of a
+    /// service that speaks gRPC, whose path is the call's
+    /// (`shop.v1.Orders/GetOrder`); `sql` in a `db`; in the
+    /// set of an MCP server, `resource` for what is read there by its
+    /// address, or nothing for a tool, whose request is the server's.
+    /// `{verb}` is one that an input says: see `method_in`.
     pub method: String,
-    /// The path after the api's `url`, with `{input}` where one goes in.
+    /// `method "{verb}"`: the input that says it, with each call.
+    pub method_in: Option<String>,
+    /// The path after the api's `url`, with `{input}` where one goes in. Of
+    /// a `resource`, its address: `docs://{name}`, or `docs://{+path}` for an
+    /// input that is a path and keeps its slashes.
     pub path: String,
+    /// `post "/hook" body payload`: the input that is the whole body of its
+    /// request, as it is; the others go in the query.
+    pub whole: Option<String>,
+    /// `post "/charges" as form`: its body is the fields of a form
+    /// (`application/x-www-form-urlencoded`), not JSON.
+    pub form: Option<Repeats>,
+    /// `post "/upload" as parts`: its body is a form in parts
+    /// (`multipart/form-data`) even when no file is among them.
+    pub parts: bool,
+    /// `delete "/files/{path}" as json`: its inputs are the fields of a JSON
+    /// it sends, as those of a `post` are.
+    pub json: bool,
+    /// `post "/orders" as xml "order"`: its body is XML, one element of that
+    /// name with what it is given inside.
+    pub xml: Option<String>,
+    /// `post "/orders" body text as "application/xml"`: the media type its
+    /// body is said to be.
+    pub media: Option<String>,
     pub describe: String,
     pub inputs: Vec<(String, Type)>,
     /// `input { ... }` was written, even empty: the tool's arguments are
@@ -3519,41 +7419,281 @@ pub struct ApiTool {
     pub acts: bool,
     /// `reads`: the tool changes nothing, though its request is a `post`.
     pub reads: bool,
+    /// What each input is for: the `///` comments on the inputs of a
+    /// workflow offered as a tool.
+    pub about: Vec<(String, String)>,
     /// Inputs a call may leave out: those of a workflow offered as a tool
     /// that have a default. Every other input is required.
     pub optional: Vec<String>,
+    /// `max_results: Int = 5`: what an input is where a call leaves it out.
+    /// Its name is among the optional ones.
+    pub defaults: Vec<(String, Expr)>,
+    /// Those of them the program alone gives: an agent is not told of them,
+    /// and one it writes itself is refused.
+    pub own: Vec<String>,
+    /// `size: Int as "page[size]"`: what the service calls an input, and
+    /// where it reads it, when that is not what the program says.
+    pub sent_as: Vec<(String, Place, String)>,
     /// `require amount <= 500 else "a refund is at most 500"`: what the
     /// arguments of a call must satisfy, whoever makes it.
     pub guards: Vec<Guard>,
+    /// `body { query: "...", variables: { id: id } }`, `headers { "X-Run":
+    /// "run-{id}" }`: what of its request is worked out from its inputs.
+    pub made: Vec<WorkedOut>,
     /// `fails 409 as ok`, `fails "quota exceeded" as quota`: how this tool's
     /// failures are classed when the engine's own reading is not right.
     pub fails: Vec<crate::failure::FailRule>,
+    /// `operation "getPetById"`, in an api with a document (`openapi`):
+    /// where the method, the path and the rest were read.
+    pub operation: Option<Box<Operation>>,
     pub line: usize,
+}
+
+impl ApiTool {
+    /// The body that the program writes out, when it does.
+    pub fn shaped(&self) -> Option<&WorkedOut> {
+        self.made.iter().find(|m| m.header.is_none())
+    }
+
+    /// Whether its method, or what is worked out of its inputs, reads this
+    /// one: it goes there, and nowhere by itself.
+    pub fn told(&self, name: &str) -> bool {
+        self.method_in.as_deref() == Some(name)
+            || self.made.iter().any(|m| m.reads.iter().any(|r| r == name))
+    }
+
+    /// The same tool as if the program had written this method.
+    pub fn with_method(&self, word: &str) -> ApiTool {
+        ApiTool {
+            method: word.to_ascii_lowercase(),
+            ..self.clone()
+        }
+    }
+
+    /// How its body is written, in the program's words, when it says so.
+    pub fn body_as(&self) -> Option<String> {
+        Some(match (&self.form, &self.xml, &self.media) {
+            (Some(Repeats::Name), _, _) => "as form".into(),
+            (Some(Repeats::Brackets), _, _) => "as form[]".into(),
+            (_, Some(root), _) => format!("as xml {root:?}"),
+            (_, _, Some(media)) => format!("as {media:?}"),
+            _ if self.parts => "as parts".into(),
+            _ if self.json => "as json".into(),
+            _ => return None,
+        })
+    }
+
+    /// Whether its request has no body: what it is given goes in the address.
+    pub fn bodiless(&self) -> bool {
+        let said = self.whole.is_some() || self.shaped().is_some() || self.body_as().is_some();
+        match self.method.as_str() {
+            "get" | "head" | "options" => true,
+            "delete" => !said,
+            "post" | "put" | "patch" | "rpc" | "sql" | "" => false,
+            // Of any other, only when something is left to put in one.
+            _ => {
+                let in_path = self.holes().unwrap_or_default();
+                let left = |n: &str| {
+                    !in_path.iter().any(|h| h.name == n)
+                        && !self.told(n)
+                        && matches!(self.sent(n), None | Some((Place::Own, _)))
+                };
+                !said && !self.inputs.iter().any(|(n, _)| left(n))
+            }
+        }
+    }
+
+    /// Whether its request changes nothing, by its method alone.
+    pub fn only_asks(&self) -> bool {
+        matches!(self.method.as_str(), "get" | "head" | "options")
+    }
+
+    /// Its method as the program writes it: `get`, or `method "PROPFIND"`.
+    pub fn verb(&self) -> String {
+        match self.method.as_str() {
+            "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "rpc" | "sql"
+            | "resource" | "prompt" | "list" | "operation" => self.method.clone(),
+            by if self.method_in.is_some() => format!("method {by:?}"),
+            other => format!("method {:?}", other.to_uppercase()),
+        }
+    }
+
+    /// Whether it reads a resource of its MCP server, by its address.
+    pub fn is_resource(&self) -> bool {
+        self.method == "resource"
+    }
+
+    /// Whether it asks its MCP server for what is no tool of the server's: a
+    /// resource, a prompt, or a list of what it has. The program says which,
+    /// and nothing the server says of it reaches an agent.
+    pub fn is_asked(&self) -> bool {
+        matches!(self.method.as_str(), "resource" | "prompt" | "list")
+    }
+
+    /// `post "{to}"`: the input that is the whole address of its request,
+    /// when that comes with each call and not with the api.
+    pub fn addressed_by(&self) -> Option<&str> {
+        let name = crate::uri_template::alone(&self.path, crate::uri_template::Op::Plain)?;
+        (!self.is_asked()).then_some(name)
+    }
+
+    /// `resource "{+uri}"`: the input that is the whole address of what is
+    /// read, as the server lists it.
+    pub fn whole_address(&self) -> Option<&str> {
+        let name = crate::uri_template::alone(&self.path, crate::uri_template::Op::Whole)?;
+        self.is_resource().then_some(name)
+    }
+
+    /// Where an input goes and what the service calls it, if it says so.
+    pub fn sent(&self, name: &str) -> Option<(Place, &str)> {
+        let said = self.sent_as.iter().find(|(n, ..)| n == name)?;
+        Some((said.1, &said.2))
+    }
+
+    /// What its path leaves open, in order. None when it cannot be read.
+    pub fn holes(&self) -> Option<Vec<crate::uri_template::Hole<'_>>> {
+        let all = crate::uri_template::read(&self.path).ok()?;
+        let holes = all.into_iter().filter_map(|p| match p {
+            crate::uri_template::Piece::Holes(h) => Some(h),
+            crate::uri_template::Piece::Text(_) => None,
+        });
+        Some(holes.flatten().collect())
+    }
 }
 
 /// One scripted attempt of an agent in a test.
 #[derive(Debug, Clone, Default)]
 pub struct ScriptAttempt {
     pub calls: Vec<(String, Vec<(String, Expr)>)>,
+    /// `takes 20m`: when its answer comes. The run waits for it, as for a
+    /// `wait` of that long: `later` moves the time.
+    pub takes: Option<String>,
+    /// `so_far "Once upon a"`: what the model has written when that time has
+    /// not gone by yet, for a task that is stopped.
+    pub so_far: Option<Expr>,
     pub returns: Option<Expr>,
+    /// `fails "529 overloaded"`: the model itself does not answer, and why.
+    pub fails: Option<Expr>,
+    /// `hands over to billing "a refund"`: whom it hands the task to, or
+    /// gives the floor to, and why.
+    pub hands: Option<(String, Expr)>,
+    /// `says "too long"`: what it says on the floor it was given.
+    pub says: Option<Expr>,
+}
+
+impl ScriptAttempt {
+    /// Whether it says what the agent calls, and not how the attempt ends:
+    /// what comes after its `then` is the next turn, where there is one.
+    pub fn goes_on(&self) -> bool {
+        !self.calls.is_empty() && !self.ends()
+    }
+
+    /// Whether it says how the attempt ends.
+    pub fn ends(&self) -> bool {
+        self.returns.is_some()
+            || self.fails.is_some()
+            || self.hands.is_some()
+            || self.says.is_some()
+    }
+
+    /// The values its line holds, beside what its calls are given.
+    pub fn values(&self) -> impl Iterator<Item = &Expr> {
+        let why = self.hands.as_ref().map(|(_, e)| e);
+        let ends = [&self.returns, &self.fails, &self.says, &self.so_far];
+        ends.into_iter().flatten().chain(why)
+    }
+
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
+        let why = self.hands.as_mut().map(|(_, e)| e);
+        let ends = [
+            &mut self.returns,
+            &mut self.fails,
+            &mut self.says,
+            &mut self.so_far,
+        ];
+        ends.into_iter().flatten().chain(why)
+    }
+}
+
+/// What a tool a test stands in for does on one call.
+#[derive(Debug, Clone)]
+pub enum ToolSays {
+    Returns(Expr),
+    /// The call fails, with these words, read as a live tool's are: "503 ..."
+    /// passes, "401 ..." is a credential.
+    Fails(Expr),
+    /// `takes 5s returns ...`: the answer is there once so much time has gone
+    /// by.
+    Takes(String, Box<ToolSays>),
+}
+
+impl ToolSays {
+    pub fn expr(&self) -> &Expr {
+        match self {
+            ToolSays::Returns(e) | ToolSays::Fails(e) => e,
+            ToolSays::Takes(_, said) => said.expr(),
+        }
+    }
+    pub fn expr_mut(&mut self) -> &mut Expr {
+        match self {
+            ToolSays::Returns(e) | ToolSays::Fails(e) => e,
+            ToolSays::Takes(_, said) => said.expr_mut(),
+        }
+    }
+    /// The words it fails with, if it does.
+    pub fn fails(&self) -> Option<&Expr> {
+        match self {
+            ToolSays::Returns(_) => None,
+            ToolSays::Fails(e) => Some(e),
+            ToolSays::Takes(_, said) => said.fails(),
+        }
+    }
+    /// How long the answer takes, as it is written.
+    pub fn takes(&self) -> Option<&str> {
+        match self {
+            ToolSays::Takes(d, _) => Some(d),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 pub enum Expectation {
     /// `done`, `failed`, `waiting`, `cancelled` or `refused`.
     Outcome(String),
+    /// `expect failed "no bank answers"`: it failed, and why holds this text.
+    EndedFor(String, String),
+    /// `expect said "sent to Ana"`: a `say` of the run holds this text.
+    Said(String),
     Expr(Expr, String),
-    Called(String),
+    /// `expect called archive_run`: a function of the application was. And a
+    /// tool: `expect called cancel_hotel(id: "h1")`, `expect called cancel_flight
+    /// then cancel_hotel` (in that order), `expect called charge 1 time`,
+    /// `expect !called charge`.
+    Called(Vec<CallSeen>),
+    CalledTimes(CallSeen, usize),
+    NotCalled(CallSeen),
     /// An event of this kind, optionally `in` a step of this name.
     Event(String, Option<String>),
     /// A workflow begun by a `spawn` or by a signal.
-    Begun(String),
+    Begun(CallSeen),
     /// `expect emitted order_placed`: the run said this signal (whoever
-    /// listens, in this program or in another member of its workspace).
-    Emitted(String),
+    /// listens, in this program or in another member of its workspace);
+    /// `expect emitted order_placed(id: "A-1")`, with this in it.
+    Emitted(CallSeen),
+    /// `expect notified owner "not charged"`: a `notify` to this role holds
+    /// this text (any, without one).
+    Notified(String, Option<String>),
+    /// `expect event lock.waiting 2 times`, `expect !emitted order_paid`: so
+    /// many of an event, a signal, a run begun or a notice, and no other
+    /// number.
+    Count(Box<Expectation>, usize),
     /// `expect rule refunds auto`: the last call this rule of the policy
     /// weighed was let through at this level.
     Rule(String, String),
+    /// `expect asked claude in answer`: an attempt of a task (this one, when
+    /// it is named) was this agent's, or it was asked as a judge.
+    Asked(String, Option<String>),
     /// `expect loaded refunds`: the run loaded this skill, by its program name.
     Loaded(String),
     /// `expect read refunds "references/windows.md"`: the run read this file
@@ -3562,6 +7702,15 @@ pub enum Expectation {
     /// `expect told describe "refused before"`: what a task's agent was
     /// sent, as its first message, holds this text.
     Told(String, String),
+    /// `expect cancelled account("ana")`, `expect told account("ana") "..."`:
+    /// what the run said to another.
+    Reached {
+        workflow: String,
+        which: Expr,
+        text: Option<String>,
+        /// It was told to stop, and not only told.
+        stopped: bool,
+    },
     /// `expect snapshot`, `expect snapshot "name" of result.summary`: the
     /// value, as the run left it, is the one a file of `snapshots/` holds.
     /// The expression is `result` when none is written.
@@ -3572,16 +7721,87 @@ pub enum Expectation {
     },
 }
 
+/// A call a test looks for: a tool, and the arguments it was given (those
+/// written; any, for the rest).
+#[derive(Debug, Clone)]
+pub struct CallSeen {
+    pub tool: String,
+    pub args: Vec<(String, Expr)>,
+}
+
+impl Expectation {
+    /// The calls it looks for.
+    pub fn seen(&self) -> &[CallSeen] {
+        match self {
+            Expectation::Called(all) => all,
+            Expectation::CalledTimes(one, _)
+            | Expectation::NotCalled(one)
+            | Expectation::Emitted(one)
+            | Expectation::Begun(one) => std::slice::from_ref(one),
+            Expectation::Count(of, _) => of.seen(),
+            _ => &[],
+        }
+    }
+
+    pub fn seen_mut(&mut self) -> &mut [CallSeen] {
+        match self {
+            Expectation::Called(all) => all,
+            Expectation::CalledTimes(one, _)
+            | Expectation::NotCalled(one)
+            | Expectation::Emitted(one)
+            | Expectation::Begun(one) => std::slice::from_mut(one),
+            Expectation::Count(of, _) => of.seen_mut(),
+            _ => &mut [],
+        }
+    }
+}
+
+/// `given account("ana") done returns State { ... }`, in a test.
+#[derive(Debug, Clone)]
+pub struct GivenRun {
+    pub workflow: String,
+    pub which: Expr,
+    /// `running`, `waiting`, `done`, `failed` or `cancelled`.
+    pub state: String,
+    /// `after 10m`: until then it runs.
+    pub after: Option<String>,
+    pub shows: Option<Expr>,
+    pub returns: Option<Expr>,
+    pub why: Option<Expr>,
+    pub line: usize,
+}
+
+/// Who gives an answer in a test: a role, and the name of a person of it (the
+/// role's own, unsaid).
+#[derive(Debug, Clone, Default)]
+pub struct By {
+    pub role: Option<String>,
+    pub who: String,
+    /// `refused "began this run"`: the answer is not taken, for a reason with
+    /// these words (any, when they are empty).
+    pub refused: Option<String>,
+    /// `pass "bo" fresh`: with no draft of whoever had it.
+    pub fresh: bool,
+}
+
 #[derive(Debug, Clone)]
 pub enum TestStep {
+    /// A line that says nothing of the run being played: one of another run
+    /// of the same test.
+    Elsewhere,
+    /// `fork before write with plan = "another"`: the run is the one above
+    /// it, gone back in, with what is changed. The first line of its run.
+    Fork(ForkTest),
     Given(String, Expr),
     /// `given customer("42") = Profile { ... }`: what a memory (or, as a
     /// list of turns, a session) held of one subject before the run.
     GivenKept(String, Expr, Expr),
     /// `tool fetch_page when url.contains("acme") returns "..."`: what the
     /// tool answers, when the call's arguments, read by name, make the
-    /// condition hold (always, without one).
-    Tool(String, Expr, Option<Expr>),
+    /// condition hold (always, without one). `fails "503" then returns "..."`:
+    /// what each call made with the same arguments gets in turn, the last one
+    /// again and again.
+    Tool(String, Vec<ToolSays>, Option<Expr>),
     /// `judge write by critic returns false "too long"`: what a judge says
     /// of a task's result (the judge `by` an agent, or any), with its
     /// reason. Several lines for one judge are its answers in turn, the last
@@ -3599,8 +7819,12 @@ pub enum TestStep {
     /// `task write when lead.name == "Ana" returns "..."`: what the task
     /// does, when what stands where it runs makes the condition hold.
     Task(String, Vec<ScriptAttempt>, Option<Expr>),
-    /// Step name, choice, value for `provide`.
-    Answer(String, String, Option<Expr>),
+    /// `answer ok when name == "bo" with approve`: step name, choice, value
+    /// for `provide`, and which of its questions, read where they are asked:
+    /// with a `when`, each it holds for; without one, the next in turn. The
+    /// last says who answers (`as finance who dana`): the first role that
+    /// may, unsaid.
+    Answer(String, String, Option<Expr>, Option<Expr>, Option<By>),
     /// `answer queued mail.send with approve`: the question of the run a
     /// queued call to that tool (its full or short name) was handed to.
     /// `with approve edits (body: "...")`: let through with these inputs
@@ -3620,12 +7844,31 @@ pub enum TestStep {
     /// the item (`state`, `priority`, `due`, `assignee`, `stage`, `next`,
     /// `evidence`, `reopened`, `attempts`, `reason`, `until`, `handoff`).
     GivenQueue(String, Expr, usize),
+    /// `events shop fails "503" then sends`: what becomes of each signal that
+    /// a step waits to see sent (`emit x(v) sent within 10s`), in turn: why it
+    /// is not, or none where it is.
+    Sends(String, Vec<Option<Expr>>, usize),
     /// `given account("A-17") held`, `given prices held shared for 5m`: a
     /// lock another run holds before the run, for ever or for a time.
     GivenHeld(HoldOn, Option<String>, usize),
+    /// `given account("ana") running shows State { ... }`: how a run of
+    /// another workflow stands.
+    GivenRun(Box<GivenRun>),
     /// `signal customer_replied(Reply { ... })`: while the run waits, this
     /// signal arrives from outside.
-    Signal(String, Expr, usize),
+    Signal(Emit),
+    /// `close fixes "A-17" done "mended" as clerk who ana`: while the run
+    /// waits, or once it has ended, a person works an item of a queue.
+    ItemHand(Box<ItemHand>),
+    /// `away "ana" cover "ben"`: while the run waits, or before it, somebody
+    /// is away from now on.
+    Away(Box<AwayLine>),
+    /// `given calendar for "u-7" not connected`, how things stand before the
+    /// run, and `connect calendar for "u-7"`, a person signing in meanwhile.
+    Signs(Box<SignsLine>),
+    /// `webhook "/stripe" "invoice.paid" { ... }`: while the run waits, this
+    /// call of another service arrives.
+    Webhook(HookCall),
     /// `cancel as owner "no longer needed"`: while the run waits, this role
     /// tells it to stop.
     Cancel(String, String),
@@ -3645,15 +7888,32 @@ pub enum TestStep {
         line: usize,
     },
     /// `answer t with approve always [when cents <= 5000]`: yes to this
-    /// call, and from now on to calls like it (`reject always`: never).
-    Always(String, String, Option<String>, usize),
-    /// `answer t with approve as finance who dana`: the answer of a named
-    /// person of a role: step, choice, role (the first that may, without
-    /// one), who.
-    AnswerBy(String, String, Option<String>, String),
+    /// call, and from now on to calls like it (`reject always`: never). The
+    /// yes or no after the choice: `always this run`, for that run alone.
+    Always(String, String, bool, Option<String>, usize),
+    /// `trial shorter_letters takes shorter`: the agent this trial gives the
+    /// run (the program's own, unsaid).
+    Trial(String, String, usize),
     /// `clock "2026-03-02T10:00:00Z"`: the moment the run's clock stands at
     /// when it begins, for a policy that reads the time of day.
     Clock(String, usize),
+}
+
+/// `trial shorter_letters { agent: writer  tries: shorter 20%  by: customer }`:
+/// a share of the real runs have another agent in the place of one
+/// (`trial.rs`).
+#[derive(Debug, Clone)]
+pub struct Trial {
+    pub name: String,
+    /// The agent that does the work today.
+    pub agent: String,
+    /// Those tried in its place, each with its share of the runs in percent.
+    pub tries: Vec<(String, f64)>,
+    /// What tells runs apart: the same one, always the same agent. Unsaid,
+    /// each run draws for itself.
+    pub by: Option<Expr>,
+    pub by_src: Option<String>,
+    pub line: usize,
 }
 
 /// A whole run played inside the language: scripted agents, scripted humans,
@@ -3666,8 +7926,137 @@ pub struct TestDecl {
     pub role: String,
     /// `run main() as clerk who ana`: the person who starts the run.
     pub who: Option<String>,
+    /// `run greet from webhook "/github" "issues" { ... }`: the call of another
+    /// service that begins it, in the place of its inputs.
+    pub hook: Option<HookCall>,
+    /// `run ship from signal order_placed(Order { ... }) { source: "..." }`:
+    /// the signal that begins it, in the place of its inputs.
+    pub said: Option<Emit>,
+    /// `... and order_paid(Payment { ... })`: the others, where one run begins
+    /// with several.
+    pub also: Vec<Emit>,
     pub steps: Vec<TestStep>,
+    /// Which of the steps stand under its own `run`, where those of the runs
+    /// beside it are there too: they answer before the others.
+    pub own: std::ops::Range<usize>,
     pub line: usize,
+    /// The runs that come after this one, each a `run` line with what is said
+    /// of it: they find what the ones before them left.
+    pub then: Vec<TestDecl>,
+}
+
+/// `webhook "/github" "issues" { action: "opened" }`, in a test: what another
+/// service sends to an address of the program.
+#[derive(Debug, Clone)]
+pub struct HookCall {
+    pub path: String,
+    /// `events shop "parcels/7" ...`: of a broker, the block that hears it;
+    /// the topic is the `path`.
+    pub block: Option<String>,
+    /// What the service says happened, where it says so in a header.
+    pub event: String,
+    pub body: HookBody,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone)]
+pub enum HookBody {
+    Said(Expr),
+    /// `"calls/issue.json"`: a call as it was sent, in a file beside the
+    /// program.
+    File(String),
+}
+
+impl HookCall {
+    /// What is sent, when the test says it.
+    pub fn said(&self) -> Option<&Expr> {
+        match &self.body {
+            HookBody::Said(e) => Some(e),
+            HookBody::File(_) => None,
+        }
+    }
+
+    pub fn said_mut(&mut self) -> Option<&mut Expr> {
+        match &mut self.body {
+            HookBody::Said(e) => Some(e),
+            HookBody::File(_) => None,
+        }
+    }
+}
+
+/// Where a test's `fork` goes back to, and what it changes there.
+#[derive(Debug, Clone)]
+pub struct ForkTest {
+    /// `fork failed`: from what failed in the run above.
+    pub failed: bool,
+    pub before: Option<String>,
+    pub set: Vec<(String, Expr)>,
+    pub line: usize,
+}
+
+impl TestStep {
+    /// Whether it says how things stand before a run.
+    pub fn is_given(&self) -> bool {
+        matches!(
+            self,
+            TestStep::Given(..)
+                | TestStep::GivenKept(..)
+                | TestStep::GivenQueue(..)
+                | TestStep::GivenHeld(..)
+                | TestStep::GivenRun(..)
+        ) || matches!(self, TestStep::Signs(s) if !s.is)
+    }
+
+    /// Whether it is something that happens as the test goes on, in the order
+    /// written.
+    pub fn is_moment(&self) -> bool {
+        matches!(self, TestStep::Signs(s) if s.is)
+            || matches!(
+                self,
+                TestStep::Answer(..)
+                    | TestStep::AnswerQueued(..)
+                    | TestStep::Always(..)
+                    | TestStep::Later(..)
+                    | TestStep::Signal(..)
+                    | TestStep::ItemHand(..)
+                    | TestStep::Away(..)
+                    | TestStep::Webhook(..)
+                    | TestStep::Cancel(..)
+            )
+    }
+
+    /// The task, tool or judge it answers for, and whether it always does.
+    pub fn stands_for(&self) -> Option<(&'static str, &str, bool)> {
+        match self {
+            TestStep::Task(n, _, when) => Some(("task", n, when.is_none())),
+            TestStep::Tool(n, _, when) => Some(("tool", n, when.is_none())),
+            TestStep::Judge(n, ..) => Some(("judge", n, true)),
+            TestStep::Pick(n, ..) => Some(("pick", n, true)),
+            _ => None,
+        }
+    }
+}
+
+impl TestDecl {
+    /// The runs of the test, in order: this one, and those after it.
+    pub fn plays(&self) -> impl Iterator<Item = &TestDecl> {
+        std::iter::once(self).chain(&self.then)
+    }
+
+    /// Where the run goes back in the one above it, if it is a `fork`.
+    pub fn fork(&self) -> Option<&ForkTest> {
+        self.steps.iter().find_map(|s| match s {
+            TestStep::Fork(f) => Some(f),
+            _ => None,
+        })
+    }
+
+    pub fn plays_mut(&mut self, each: &mut dyn FnMut(&mut TestDecl)) {
+        each(self);
+        for t in &mut self.then {
+            t.plays_mut(each);
+        }
+    }
 }
 
 /// `eval "name" { ... }`: a workflow played on the real models, once or more
@@ -3689,8 +8078,12 @@ pub struct EvalDecl {
     pub times: u32,
     /// What a person answers, as in a test (`answer review with approve`).
     pub answers: Vec<(String, String, Option<Expr>)>,
+    /// `run closeness(answer: result, want: case.want) -> close`: a workflow of
+    /// the program that says something of each run that ended done, which the
+    /// scores read.
+    pub measures: Vec<Measure>,
     /// Each score: its name, the condition read on `case` and `result`, its
-    /// source, and the share of runs it must hold on, if the eval sets one.
+    /// source, and what it must come to, if the eval sets that.
     pub scores: Vec<Score>,
     /// `eval "on Haiku" = desk(care)`: this eval is a template played with
     /// these values. Settled when the files of a program are put together,
@@ -3763,6 +8156,20 @@ pub enum EvalCases {
     File(String),
     /// `cases [ { ... }, { ... } ]`: written in place.
     List(Expr),
+    /// `cases from run labelled(kind: "refund")`: the list a workflow of the
+    /// program gives, played once before the runs.
+    Run(Measure),
+}
+
+/// A workflow played on what a run gave, and the name its answer has.
+#[derive(Debug, Clone)]
+pub struct Measure {
+    pub name: String,
+    pub workflow: String,
+    pub args: Vec<(String, Expr)>,
+    /// Whom it is run as, where that is not whom the eval's runs are.
+    pub role: Option<String>,
+    pub line: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -3770,15 +8177,69 @@ pub struct Score {
     pub name: String,
     pub cond: Expr,
     pub src: String,
-    /// `at least 90%`: below that, `leash eval` says so and exits with 1.
-    pub at_least: Option<f64>,
+    /// `at least 90%`: short of that, `leash eval` says so and exits with 1.
+    pub bar: Option<Bar>,
+    /// `because close.reason`: why it came to that, in words, for the report.
+    pub because: Option<Expr>,
+    pub line: usize,
 }
+
+/// What a score must come to: `at least 90%`, the share of the runs it holds
+/// on; `at least 0.8`, what it comes to on average, where it is a number.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bar {
+    pub most: bool,
+    pub share: bool,
+    pub n: f64,
+}
+
+impl Bar {
+    pub fn met(&self, by: f64) -> bool {
+        match self.most {
+            true => by <= self.n + 1e-9,
+            false => by + 1e-9 >= self.n,
+        }
+    }
+
+    /// As it is written.
+    pub fn written(&self) -> String {
+        let (side, of) = (["least", "most"][usize::from(self.most)], ["", "%"]);
+        format!("at {side} {}{}", self.n, of[usize::from(self.share)])
+    }
+}
+
+/// How many types may stand for one another in a row.
+pub const NARROWED: usize = 20;
 
 #[derive(Debug, Clone, Default)]
 pub struct File {
+    /// The files it was read from, by the numbers its lines carry, as they
+    /// stand from its folder.
+    pub places: Vec<String>,
+    /// Where the file says something of itself that is no part of its plan
+    /// (`crate::marks::left_out`).
+    pub aside: Vec<(usize, String, usize)>,
+    /// Where a type read from a schema is looser than the schema, by the line
+    /// that reads it.
+    pub looser: Vec<(usize, String)>,
+    /// How the values of a type go as bytes, for each that is read from an
+    /// Avro schema or a `.proto`.
+    pub wires: std::collections::HashMap<String, std::sync::Arc<crate::coded::Wire>>,
     /// For each task (`name@line`), the names its `reads:` lists that are
-    /// files, as the types pass found them: what its model is shown.
-    pub files_read: std::collections::HashMap<String, Vec<String>>,
+    /// files or hold some, as the types pass found them: what its model is
+    /// shown.
+    pub files_read: std::collections::HashMap<String, Vec<(String, Type)>>,
+    /// The type of what each `let` of a workflow gives (`name@line`), as the
+    /// types pass found it: what a fork that gives it another value holds
+    /// that value to.
+    pub lets: std::collections::HashMap<String, Type>,
+    /// The agents no step names outright: values a run chooses among, as the
+    /// types pass found them. A run asks for the key of the one it takes.
+    pub agents_chosen: std::collections::BTreeSet<String>,
+    /// The tasks whose work the program reads: `work(triage)`.
+    ///
+    /// And `PersonWork`, where it asks how much each person has done.
+    pub asked: std::collections::BTreeSet<String>,
     /// `import "other.leash"`, relative to the importing file.
     pub imports: Vec<Import>,
     /// `use finance { invoice_paid }`: what this program, a member of a
@@ -3816,6 +8277,8 @@ pub struct File {
     /// sorted): the first is who a run started with no `--as` is.
     pub roles_written: Vec<String>,
     pub context: Vec<String>,
+    /// `use context { quota: Int }`: the types of those that have one.
+    pub context_types: Vec<(String, Type, usize)>,
     pub types: Vec<TypeDecl>,
     /// The types made from a type that takes types, as they are written.
     pub applied: Applied,
@@ -3826,11 +8289,26 @@ pub struct File {
     pub rule_sets: Vec<crate::house::RuleSet>,
     /// `rubric brand_voice { … }`: criteria with a name, judged one by one.
     pub rubrics: Vec<RubricDecl>,
+    /// `failures patient { on fail transient { ... } }`: what is done about a
+    /// failure, said once and used by name (`on fail as patient`).
+    pub failures: Vec<NamedFailures>,
+    /// `around call { ... }` at the top of the program: of every workflow.
+    pub arounds: Vec<Around>,
+    /// Those that something uses.
+    pub used_failures: std::collections::BTreeSet<String>,
+    /// `oauth erp { ... }`: a sign-in with a name.
+    pub sign_ins: Vec<SignIn>,
+    /// `tls bank { hosts: [...] cert: … key: … ca: … }` (`src/tls.rs`).
+    pub tls: Vec<crate::tls::TlsDecl>,
     /// `moderation { … }`, `injection_scan { … }`: where those tools answer.
     pub screens: Vec<crate::house::Screen>,
     pub fns: Vec<FnDecl>,
     pub policy: Vec<Policy>,
     pub signals: Vec<SignalDecl>,
+    /// `webhook "/github" from github key GITHUB_SECRET as robot { ... }`.
+    pub webhooks: Vec<Webhook>,
+    /// `events shop { url: ... send order_placed }`.
+    pub events: Vec<EventsDecl>,
     /// `queue fixes: Fix by store`: work carried from one run to a later one.
     pub queues: Vec<QueueDecl>,
     /// `lock account(id: Text)`: what one run does at a time.
@@ -3846,6 +8324,11 @@ pub struct File {
     /// its day (`today`) in, unless its tenant's profile names one; UTC if
     /// unsaid. With the line it is written on.
     pub zone: Option<(String, usize)>,
+    /// `people: staff`
+    pub people: Option<People>,
+    /// `program shop.orders { version: "1.4.0" ... }`: what the program says
+    /// it is.
+    pub program: Option<ProgramDecl>,
     /// `quota { runs 60 per hour  concurrent 3  weight 2 }`: what one tenant
     /// may use of the server, and its share among them.
     pub quota: Option<QuotaDecl>,
@@ -3880,6 +8363,7 @@ pub struct File {
     pub eval_templates: Vec<EvalTemplate>,
     /// The `eval live` blocks: scoring of runs after they finish.
     pub live_evals: Vec<LiveEval>,
+    pub trials: Vec<Trial>,
     /// `tools.lock`, read from beside the program: for each MCP tool that was
     /// locked, the fingerprint of what its server said of it that day. None:
     /// the program has no lock file.
@@ -3927,6 +8411,32 @@ impl Clone for Worked {
 }
 
 impl File {
+    /// How the program signs in where it is no set of tools: where an
+    /// `events` block sends to, and to the model of an agent.
+    pub fn doors(&self) -> impl Iterator<Item = &Endpoint> + Clone {
+        let events = self.events.iter().filter_map(|d| d.door.as_deref());
+        events.chain(self.agents.iter().filter_map(|a| a.door.as_deref()))
+    }
+
+    pub fn doors_mut(&mut self) -> impl Iterator<Item = &mut Endpoint> {
+        let events = self.events.iter_mut().filter_map(|d| d.door.as_deref_mut());
+        events.chain(self.agents.iter_mut().filter_map(|a| a.door.as_deref_mut()))
+    }
+
+    /// Where a line of the program stands: `main.leash:12`.
+    pub fn place(&self, line: usize) -> String {
+        if line == 0 {
+            return String::new();
+        }
+        let file = self.places.get(line / crate::FILE_SPAN);
+        let file = file.or(self.places.first()).map(String::as_str);
+        format!(
+            "{}:{}",
+            file.unwrap_or("main.leash"),
+            line % crate::FILE_SPAN
+        )
+    }
+
     /// The directory the locks are read from.
     pub fn pin_root(&self) -> Option<&std::path::Path> {
         self.pins.as_deref().or(self.root.as_deref())
@@ -3970,8 +8480,17 @@ impl File {
             || self.workflows.iter().any(|w| !w.body.notes.is_empty())
     }
     /// The shared notes of that name.
+    /// The type a value of the run's context is declared with.
+    pub fn context_type(&self, name: &str) -> Option<&Type> {
+        let one = self.context_types.iter().find(|(n, ..)| n == name);
+        one.map(|(_, t, _)| t)
+    }
     pub fn shared(&self, name: &str) -> Option<&SharedNotes> {
         self.shared_notes.iter().find(|s| s.name == name)
+    }
+    /// Whether each run has its own of this set.
+    pub fn per_run(&self, set: &str) -> bool {
+        self.shared(set).is_some_and(|s| s.per_run)
     }
     /// The declaration of a note a step of workflow `wf` writes: one of its
     /// own, or, with `set`, one of the shared notes of that name.
@@ -3999,12 +8518,31 @@ impl File {
         self.workflows
             .iter()
             .flat_map(|w| w.body.listens.iter().map(move |l| (w, l)))
-            .filter(|(_, l)| l.signal == signal)
+            .filter(|(_, l)| l.signals().any(|s| s == signal))
             .collect()
     }
 
     pub fn rubric(&self, name: &str) -> Option<&RubricDecl> {
         self.rubrics.iter().find(|r| r.name == name)
+    }
+
+    /// The rules that no program wrote as such: a `require` of a tool or a
+    /// type, and what a request is made of.
+    pub fn inner_rules(&self) -> std::collections::HashSet<&str> {
+        (self.tools.iter())
+            .flat_map(|e| e.apis.iter().chain(&e.contracts))
+            .flat_map(|t| &t.guards)
+            .chain(self.types.iter().flat_map(|t| &t.guards))
+            .map(|g| g.rule.as_str())
+            .chain(self.made().map(|(_, m)| m.rule.as_str()))
+            .collect()
+    }
+
+    /// What each tool works out of its inputs for its request.
+    pub fn made(&self) -> impl Iterator<Item = (&ApiTool, &WorkedOut)> {
+        (self.tools.iter())
+            .flat_map(|e| e.apis.iter().chain(&e.contracts))
+            .flat_map(|t| t.made.iter().map(move |m| (t, m)))
     }
 
     pub fn rule(&self, name: &str) -> Option<&RuleDecl> {
@@ -4013,6 +8551,62 @@ impl File {
 
     pub fn type_decl(&self, name: &str) -> Option<&TypeDecl> {
         self.types.iter().find(|t| t.name == name)
+    }
+
+    /// Whether a value of this type, or one of those in its list, map or
+    /// tuple, is held to what a type of another says (`type Percent = Int { ... }`).
+    pub fn narrows(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Named(n) => self.type_decl(n).is_some_and(|d| d.held.is.is_some()),
+            Type::List(i) | Type::Map(i) | Type::Optional(i) => self.narrows(i),
+            Type::Tuple(parts) => parts.iter().any(|t| self.narrows(t)),
+            _ => false,
+        }
+    }
+
+    /// The type that a type is, where it is another held to more: `Int` for
+    /// a `Percent`. What stands inside it is as it is written.
+    pub fn under<'a>(&'a self, t: &'a Type) -> &'a Type {
+        let mut t = t;
+        for _ in 0..NARROWED {
+            let Type::Named(n) = t else { return t };
+            match self.type_decl(n).and_then(|d| d.held.is.as_ref()) {
+                Some(is) => t = is,
+                None => return t,
+            }
+        }
+        t
+    }
+
+    /// A type as `Type::solid` gives it, seen through what narrows it.
+    pub fn solid<'a>(&'a self, t: &'a Type) -> &'a Type {
+        let one = self.under(t.solid());
+        self.under(one.solid())
+    }
+
+    /// The same all the way in: `List<Int>` for a `List<Percent>`.
+    pub fn bare(&self, t: &Type) -> Type {
+        self.bare_to(t, NARROWED)
+    }
+
+    /// (One that stands for itself, which `check` refuses, has no end.)
+    fn bare_to(&self, t: &Type, left: usize) -> Type {
+        let Some(less) = left.checked_sub(1) else {
+            return Type::Json;
+        };
+        let inner = |t: &Type| Box::new(self.bare_to(t, less));
+        match self.under(t) {
+            Type::List(i) => Type::List(inner(i)),
+            Type::Map(i) => Type::Map(inner(i)),
+            Type::Optional(i) => match self.bare_to(i, less) {
+                one @ Type::Optional(_) => one,
+                one => Type::Optional(Box::new(one)),
+            },
+            Type::Tuple(parts) => {
+                Type::Tuple(parts.iter().map(|t| self.bare_to(t, less)).collect())
+            }
+            other => other.clone(),
+        }
     }
     pub fn func(&self, name: &str) -> Option<&FnDecl> {
         self.fns.iter().find(|x| x.name == name)
@@ -4038,8 +8632,13 @@ impl File {
             }),
             Type::Text
             | Type::Int
+            | Type::Number
             | Type::Bool
             | Type::Url
+            | Type::Money
+            | Type::Duration
+            | Type::Secret
+            | Type::Json
             | Type::Audio
             | Type::Image
             | Type::Video
@@ -4054,6 +8653,11 @@ impl File {
         self.impls
             .iter()
             .any(|i| i.of == of && i.by_trait.as_deref() == Some(by_trait))
+    }
+    /// Whether a type of the program says what a field of it is where nothing
+    /// says it.
+    pub fn has_defaults(&self) -> bool {
+        self.types.iter().any(|t| !t.held.usual.is_empty())
     }
     /// The `enum` that has a shape of this name, and the shape.
     pub fn variant(&self, name: &str) -> Option<(&TypeDecl, &Variant)> {
@@ -4120,7 +8724,18 @@ impl File {
             .iter()
             .any(|r| matches!(r, Policy::VerifiedOnly(_)))
     }
+    /// Whether what a tool answers is text someone outside wrote.
+    pub fn answers_from_outside(&self, full: &str) -> bool {
+        let short = full.rsplit('.').next().unwrap_or(full);
+        self.contract(full).is_some_and(|c| c.untrusted)
+            || self.tools.iter().any(|e| e.is_untrusted(short))
+    }
     pub fn full_tool(&self, short: &str) -> Option<String> {
+        // `notion.*`: every tool of the set.
+        if let Some(set) = set_of_every(short) {
+            let known = self.tools.iter().any(|e| e.name == set);
+            return known.then(|| short.to_string());
+        }
         self.tools
             .iter()
             .find(|e| e.names.iter().any(|n| n == short))
@@ -4150,8 +8765,7 @@ impl File {
         self.tools
             .iter()
             .filter(|e| set.is_none_or(|s| s == e.name))
-            .find_map(|e| e.once.iter().find(|(n, _)| n == short))
-            .map(|(_, by)| by.as_deref())
+            .find_map(|e| e.once_by(short))
     }
     /// The workflow a tool of the compiler's `workflow` set starts, by the
     /// tool's full name (`workflow.make_banner`) or its own.
@@ -4165,6 +8779,18 @@ impl File {
         let (_, full) = e.remote.iter().find(|(n, _)| n == short)?;
         self.workflow(full)
     }
+    /// Whether a call to a tool begins a program in a container: one of a set
+    /// with an `image`, or `start_process`, that may start one.
+    pub fn in_a_container(&self, full: &str) -> bool {
+        let set = full.split('.').next().unwrap_or("");
+        let boxed = |e: &&Endpoint| e.image.is_some();
+        let mut sets = self.tools.iter().filter(boxed);
+        match full == "leash.start_process" {
+            true => sets.next().is_some(),
+            false => sets.any(|e| e.name == set),
+        }
+    }
+
     pub fn is_once(&self, name: &str) -> bool {
         self.once_of(name).is_some()
     }
@@ -4217,6 +8843,18 @@ impl Workflow {
 }
 
 impl AgentDecl {
+    /// Why no silence of it can be told from work, if none can: its answer
+    /// does not come in pieces.
+    pub fn answers_whole(&self) -> Option<String> {
+        if self.provider == "remote" {
+            return Some(
+                "a `remote` agent's run is waited for as long as its `timeout` says".into(),
+            );
+        }
+        let kind = self.does?;
+        Some(format!("it {}, and answers whole", kind.says()))
+    }
+
     /// The tokens its model holds, when that is known: what the agent says
     /// (`context:`), else, for a model the engine serves, what the server is
     /// started with.
@@ -4230,11 +8868,121 @@ impl AgentDecl {
         })
     }
 
+    /// The model it is on here: what the variable of `model: BANK_MODEL`
+    /// holds, or that name where it is not set.
+    pub fn model_here(&self) -> String {
+        let var = self.model_var.as_deref();
+        let held = var.and_then(|v| std::env::var(v).ok());
+        let held = held.filter(|m| !m.trim().is_empty());
+        held.map_or_else(|| self.model.clone(), |m| m.trim().to_string())
+    }
+
+    /// This agent as it is on this machine, for one that is asked with no
+    /// task of its own (it makes vectors, it writes down speech): the model
+    /// and the address its variables hold.
+    pub fn here(&self) -> AgentDecl {
+        let mut a = self.clone();
+        a.model = self.model_here();
+        if let Some(var) = &self.url_var {
+            a.url = std::env::var(var).ok().filter(|v| !v.trim().is_empty());
+        }
+        a
+    }
+
+    /// Whether it is still as it is written: one asked by something that is
+    /// no run (a score, `--holes ask`), whose variables nobody has read.
+    pub fn as_written(&self) -> bool {
+        let model = self.model_var.as_deref();
+        (self.url_var.is_some() && self.url.is_none()) || model == Some(self.model.as_str())
+    }
+
+    /// Whether the model is asked for one JSON object in words: it calls no
+    /// tools its own way (`tool_calls: json`), or none at all (`tools: none`,
+    /// which a variant may say of its base's model).
+    pub fn answers_json(&self) -> bool {
+        match self.tool_calls.as_deref() {
+            Some(how) => how == "json",
+            None => self.no_tools && self.provider == "openai",
+        }
+    }
+
+    /// The variable that holds its key: the one it names, or else its
+    /// maker's (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`), which is for the
+    /// maker's own address. One that is asked anywhere else (`url:`) names
+    /// its key: no other host is given one the program did not write there.
+    pub fn key_var(&self) -> Option<&str> {
+        let (var, home) = match self.provider.as_str() {
+            "anthropic" => ("ANTHROPIC_API_KEY", "anthropic.com"),
+            "openai" => ("OPENAI_API_KEY", "openai.com"),
+            _ => return self.key.as_deref(),
+        };
+        if self.key.is_some() || self.door.is_some() {
+            return self.key.as_deref();
+        }
+        let url = match &self.url_var {
+            Some(of) => std::env::var(of).ok().or_else(|| Some(String::new())),
+            None => self.url.clone(),
+        };
+        let own = url.is_none_or(|u| {
+            url::Url::parse(u.trim()).is_ok_and(|u| {
+                let host = u.host_str().unwrap_or("");
+                u.scheme() == "https" && (host == home || host.ends_with(&format!(".{home}")))
+            })
+        });
+        own.then_some(var)
+    }
+
+    /// `system += "Be exact."`, `tools += [solver]`: what this one says comes
+    /// after what its base does.
+    fn add_to(&mut self, base: &AgentDecl) {
+        let text = |a: &AgentDecl| -> Vec<Part> {
+            match (&a.system_parts, &a.system_ref, &a.system) {
+                (Some(p), ..) => p.clone(),
+                (_, Some(n), _) => vec![Part::Expr(Expr::Var(n.clone()))],
+                (_, _, Some(s)) => vec![Part::Lit(s.clone())],
+                _ => vec![],
+            }
+        };
+        fn before<T: Clone>(base: &[T], own: &mut Vec<T>, name: fn(&T) -> &str) {
+            let said = |t: &T| base.iter().any(|b| name(b) == name(t));
+            let more = own.drain(..).filter(|t| !said(t));
+            let more: Vec<T> = more.collect();
+            own.extend_from_slice(base);
+            own.extend(more);
+        }
+        for key in std::mem::take(&mut self.adds) {
+            match key.as_str() {
+                "tools" => before(&base.tools, &mut self.tools, |t| t),
+                "can" => before(&base.can, &mut self.can, |t| t),
+                "knows" => before(&base.knows, &mut self.knows, |k| &k.source),
+                _ => {
+                    let (theirs, own) = (text(base), text(self));
+                    if theirs.is_empty() {
+                        continue;
+                    }
+                    let mut all = theirs;
+                    all.push(Part::Lit("\n\n".into()));
+                    all.extend(own);
+                    (self.system, self.system_ref) = (None, None);
+                    let words = all.iter().map(|p| match p {
+                        Part::Lit(l) => Some(l.as_str()),
+                        _ => None,
+                    });
+                    match words.collect::<Option<String>>() {
+                        Some(all) => (self.system, self.system_parts) = (Some(all), None),
+                        None => self.system_parts = Some(all),
+                    }
+                }
+            }
+        }
+    }
+
     /// `agent qwen35 from small { model: ... }`: every setting this agent did
     /// not write is its base's. What a group of keys stands for goes
     /// together (a model's file, its source, the hub's word for what it
     /// does), so a new `model:` never keeps half of the old one.
     pub fn inherit(&mut self, base: &AgentDecl) {
+        self.add_to(base);
         let writes = |s: &AgentDecl, k: &str| s.set.iter().any(|w| w == k);
         let (model, does, url, system) = (
             writes(self, "model"),
@@ -4249,6 +8997,7 @@ impl AgentDecl {
             self.model = base.model.clone();
             self.source = base.source.clone();
             self.model_ref = base.model_ref.clone();
+            self.model_var = base.model_var.clone();
             self.with = base.with.clone();
             self.served = base.served.clone();
         }
@@ -4262,8 +9011,14 @@ impl AgentDecl {
             self.url = base.url.clone();
             self.url_var = base.url_var.clone();
         }
-        if !writes(self, "key") {
+        // How it is let in, in whichever of the ways.
+        let ways = ["key", "oauth", "basic", "digest", "aws", "oci"];
+        if !ways.iter().any(|w| writes(self, w)) {
             self.key = base.key.clone();
+            self.door = base.door.clone();
+            if let Some(d) = &mut self.door {
+                d.name = format!("agent {}", self.name);
+            }
         }
         if !system {
             self.system = base.system.clone();
@@ -4276,11 +9031,18 @@ impl AgentDecl {
         if !writes(self, "tool_calls") {
             self.tool_calls = base.tool_calls.clone();
         }
+        if !writes(self, "interface") {
+            self.interface = base.interface.clone();
+        }
         if !writes(self, "context") {
             self.context = base.context;
         }
         if !writes(self, "tools") {
             self.no_tools = base.no_tools;
+            self.tools = base.tools.clone();
+        }
+        if !writes(self, "knows") {
+            self.knows = base.knows.clone();
         }
         if !writes(self, "max_tokens") {
             self.max_tokens = base.max_tokens;
@@ -4288,8 +9050,35 @@ impl AgentDecl {
         if !writes(self, "max_turns") {
             self.max_turns = base.max_turns;
         }
+        if !writes(self, "long_messages") {
+            self.long_messages = base.long_messages.clone();
+        }
+        if !writes(self, "long_answers") {
+            self.long_answers = base.long_answers.clone();
+        }
+        if !writes(self, "long_conversation") {
+            self.long_conversation = base.long_conversation.clone();
+        }
+        if !writes(self, "tries") {
+            self.tries = base.tries;
+        }
+        if !writes(self, "can") {
+            self.can = base.can.clone();
+        }
         if !writes(self, "timeout") {
             self.timeout = base.timeout.clone();
+        }
+        if !writes(self, "quiet") {
+            self.quiet = base.quiet.clone();
+        }
+        if !writes(self, "poll") {
+            self.poll = base.poll.clone();
+        }
+        if !writes(self, "concurrent") {
+            self.concurrent = base.concurrent;
+        }
+        if !writes(self, "rest") {
+            self.rest = base.rest.clone();
         }
         if !writes(self, "voice") {
             self.voice = base.voice.clone();
@@ -4322,6 +9111,21 @@ impl AgentDecl {
                 }
             }
         }
+        let ours = |all: &[(String, serde_json::Value)], k: &str| all.iter().any(|(n, _)| n == k);
+        for (from, to) in [
+            (&base.parameters, &mut self.parameters),
+            (&base.metadata, &mut self.metadata),
+        ] {
+            let more = from.iter().filter(|(k, _)| !ours(to, k)).cloned();
+            let more: Vec<_> = more.collect();
+            to.splice(0..0, more);
+        }
+        for h in &base.headers {
+            let same = |o: &Header| o.name.eq_ignore_ascii_case(&h.name);
+            if !self.headers.iter().any(same) {
+                self.headers.push(h.clone());
+            }
+        }
         // House rules only add: what the base holds, this agent holds too.
         let mut own = base.own_house.clone();
         own.extend(&self.own_house);
@@ -4336,6 +9140,7 @@ impl AgentDecl {
         if !writes(self, "price") {
             self.price = base.price.clone();
             self.cached_price = base.cached_price;
+            self.search_price = base.search_price;
         }
         if !writes(self, "choices") {
             self.choices = base.choices.clone();
@@ -4345,6 +9150,9 @@ impl AgentDecl {
         }
         // Quarantine is not lifted by starting from a quarantined agent.
         self.quarantined |= base.quarantined;
+        if !writes(self, "record") {
+            self.unrecorded = base.unrecorded;
+        }
         if !writes(self, "spotlight") {
             self.spotlight = base.spotlight;
         }

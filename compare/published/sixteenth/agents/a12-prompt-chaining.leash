@@ -1,0 +1,97 @@
+// A12: search -> facts -> draft -> critique -> rewrite; a check from outside between two steps; a branch where a step says so.
+use roles { reader, owner }
+
+agent quick { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY
+  on fail { retry 1  notify owner "The chain stopped"  abort } }
+agent deep from quick { model: "claude-opus-5-6" }
+
+api web { url: SEARCH_URL
+  tool search(q: Text) -> List<Hit> untrusted get "/search" "Finds pages."
+  tool verify(claims: List<Text>) -> List<Bool> reads post "/verify" "A fact service of another team." }
+type Hit { id: Text, text: Text }
+type Fact { source: Text, claim: Text }
+type Verdict = "good" | "small flaws" | "wrong"
+type Critique { verdict: Verdict, flaws: List<Text> }
+
+workflow answer(question: Text) -> Text {
+  agent: quick
+  call search(q: question) -> hits: List<Hit>
+
+  task extract -> facts: List<Fact> {
+    goal:  "Take the facts that bear on: {question}"
+    reads: [hits]
+    ensure facts.len >= 1 && facts.len <= 12
+    ensure facts.all(f => hits.any(h => h.id == f.source))  else "a source that was not found"
+  }
+
+  // outside the models: filtered and enriched by a service
+  call verify(claims: facts.map(f => f.claim)) -> right: List<Bool>
+  let held = facts.zip(right).filter((_f, ok) => ok).map((f, _ok) => f)
+  if held.is_empty { return "Nothing that could be verified was found." }
+
+  task draft -> text: Text {
+    goal: "Answer \"{question}\" from these facts alone: {held}"
+    ensure text.words >= 5 && text.words <= 120
+  }
+  task critique -> c: Critique {
+    by:   deep
+    goal: "What is wrong with this answer to \"{question}\"? Facts: {held}\nAnswer: {text}"
+    ensure c.verdict == "good" || c.flaws.len >= 1  else "name the flaws"
+  }
+  // the chain branches on what a step found
+  final = match c.verdict {
+    "good"        => { yield text }
+    "small flaws" => {
+      task rewrite -> better: Text {
+        goal: "Rewrite this answer. Mend: {c.flaws.join("; ")}\n{text}"
+        ensure better.words >= 5 && better.words <= 120
+        ensure better != text  else "nothing was changed"
+      }
+      yield better
+    }
+    "wrong"       => {
+      task restart -> again: Text {
+        by: deep
+        goal: "Answer \"{question}\" anew from {held}. The first answer was wrong: {c.flaws.join("; ")}"
+        ensure again.words >= 5 && again.words <= 120
+      }
+      yield again
+    }
+  }
+  return final
+}
+
+test "each step builds on the one before; what the service refuses goes no further" {
+  run answer(question: "How high is it?") as reader
+  tool search returns [{ id: "p1", text: "It is 324 m high." }, { id: "p2", text: "It is made of cheese." }]
+  task extract returns [{ source: "p9", claim: "high" }] then returns [{ source: "p1", claim: "324 m" }, { source: "p2", claim: "cheese" }]
+  tool verify returns [true, false]
+  task draft returns "It is three hundred metres high."
+  task critique returns { verdict: "small flaws", flaws: ["say 324 m"] }
+  task rewrite returns "It is three hundred metres high." then returns "The tower is 324 metres high."
+  expect told extract "a source that was not found"
+  expect told draft "324 m"
+  expect !told draft "cheese"
+  expect told critique "It is three hundred metres high."
+  expect told rewrite "say 324 m"
+  expect result == "The tower is 324 metres high."
+}
+
+test "a wrong draft takes the other branch" {
+  run answer(question: "How high is it?") as reader
+  tool search returns [{ id: "p1", text: "It is 324 m high." }]
+  task extract returns [{ source: "p1", claim: "324 m" }]
+  tool verify returns [true]
+  task draft returns "It is nine metres high, no more."
+  task critique returns { verdict: "wrong", flaws: ["nine is wrong"] }
+  task restart returns "The tower is 324 metres high."
+  expect result.contains("324")
+}
+
+test "nothing verified, nothing written" {
+  run answer(question: "How high is it?") as reader
+  tool search returns [{ id: "p1", text: "x" }]
+  task extract returns [{ source: "p1", claim: "x" }]
+  tool verify returns [false]
+  expect result.contains("Nothing that could be verified")
+}

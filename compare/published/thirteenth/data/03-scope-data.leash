@@ -1,0 +1,22 @@
+// WDP3 Scope Data: the initial tax estimate is known to three steps of the process only.
+use roles { owner, accountant }
+
+workflow prepare_tax_return(income: Int = 50000) -> Text {
+  say "opened for {income}"
+  // The scope: played where it stands, in the same address space (it reads `income`).
+  workflow estimating() -> filed: Text {
+    on fail { notify accountant "the estimate went wrong"  abort }
+    let initial_estimate = income / 5
+    ask accountant -> documents: Text { label: "Gather the return data"  show: initial_estimate }
+    let similar = if initial_estimate > 9000 { "audited" } else { "waved through" }
+    let filed = "{initial_estimate} on {documents}, claims like it were {similar}"
+  }
+  say "lodged"
+  return filed
+}
+
+test "three steps share the estimate" {
+  run prepare_tax_return() as owner
+  answer documents with provide "form 12" as accountant
+  expect result == "10000 on form 12, claims like it were audited"
+}

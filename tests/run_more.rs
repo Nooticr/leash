@@ -6,6 +6,7 @@
 use leash::{Engine, Outcome, Program};
 use serde_json::json;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 fn accepted(src: &str) -> Program {
@@ -327,7 +328,16 @@ fn a_sandbox_names_a_folder_inside_the_program() {
     assert!(refused(&with(r#"sandbox { root: "/tmp" }"#)).contains("without `..`"));
     assert!(refused(&with(r#"sandbox { root: ".git" }"#)).contains("not a folder code may work on"));
     assert!(refused(&with(r#"sandbox { timeout: 20m }"#)).contains("from 1s to 10m"));
-    assert!(refused(&with(r#"sandbox { network: none }"#)).contains("takes `root` and `timeout`"));
+    assert!(refused(&with(r#"sandbox { disk: 5 }"#))
+        .contains("takes `root`, `timeout`, `memory`, `file` and `network`"));
+    for ok in ["memory: 8 GB", "memory: \"512 MB\"  file: 256 MB"] {
+        assert!(
+            Program::parse(&with(&format!("sandbox {{ {ok} }}"))).is_ok(),
+            "{ok}"
+        );
+    }
+    assert!(refused(&with("sandbox { memory: 8 }")).contains("takes a size from 64 MB"));
+    assert!(refused(&with("sandbox { file: 10 KB }")).contains("takes a size from 1 MB"));
     assert!(
         refused(&with("sandbox { timeout: 5s }\nsandbox { timeout: 6s }"))
             .contains("one `sandbox`")
@@ -396,6 +406,62 @@ workflow main() -> Text {
   return "{id} | {waited} | {log} | {stopped}"
 }
 "#;
+
+/// A program is allowed by the name it has, which a tool's may not be.
+#[cfg(unix)]
+#[test]
+fn a_program_whose_name_is_no_name_of_the_language_is_allowed() {
+    let src = r#"
+use roles { owner }
+tools cli { allow: [sha256sum, my-tool, "tool++" as plus, tool-2] root: "." timeout: 5s }
+main -> Text {
+  on fail { notify owner "x" then abort }
+  call my_tool(args: ["a"]) -> a: Text
+  call plus(args: ["b"]) -> b: Text
+  call tool_2(args: ["c"]) -> c: Text
+  return "{a} {b} {c}"
+}
+"#;
+    let echo = "#!/bin/sh\necho \"${0##*/} $1\"\n";
+    let dir = project(
+        "program-names",
+        &[
+            ("main.leash", src),
+            ("bin/my-tool", echo),
+            ("bin/tool++", echo),
+            ("bin/tool-2", echo),
+        ],
+    );
+    for name in ["my-tool", "tool++", "tool-2"] {
+        use std::os::unix::fs::PermissionsExt;
+        let may = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(format!("{dir}/bin/{name}"), may).unwrap();
+    }
+    let path = std::env::var("PATH").unwrap_or_default();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
+        .args(["run", &dir, "--view", "lines"])
+        .env("PATH", format!("{dir}/bin:{path}"))
+        .output()
+        .unwrap();
+    let v =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(
+        v.contains("my-tool a") && v.contains("tool++ b") && v.contains("tool-2 c"),
+        "{v}"
+    );
+    for (list, why) in [
+        ("[bin/x]", "not a path nor a command line"),
+        ("[\"../x\"]", "not a path nor a command line"),
+        ("[\"rm -rf\"]", "not a path nor a command line"),
+    ] {
+        let src = src.replace(
+            "[sha256sum, my-tool",
+            &format!("{}, my-tool", &list[..list.len() - 1]),
+        );
+        let said = Program::parse(&src).err().unwrap_or_default().join("\n");
+        assert!(said.contains(why), "{list}: {said}");
+    }
+}
 
 // The programs it starts (`sh`, `sleep`) are those of a Unix machine.
 #[cfg(unix)]
@@ -573,4 +639,173 @@ workflow main() -> Text {
     assert!(v.contains("code in the sandbox: "), "{v}");
     let r = leash::builtin::call("leash.which", &json!({"program": "/bin/sh"})).unwrap();
     assert!(r.unwrap_err().contains("not a path"));
+}
+
+const EACH_ITS_OWN: &str = r#"
+use roles { owner }
+use tools { run_shell, read_file, write_file, list_files, file_exists }
+sandbox { root: "work"  timeout: 10s }
+agent coder { provider: local  model: hub::text::qwen_0_5b }
+
+workflow main(id: Text, script: Text) -> Text {
+  on fail { retry 0 then notify owner "x" then abort }
+  let here = "work/{id}"
+  call write_file(folder: here, path: "notes.txt", text: "of {id}") -> wrote: Text
+  call run_shell(folder: here, script: script) -> out: Text
+  call list_files(folder: here, path: ".") -> all: List<Text>
+  return "{out}\n{all.join(" ")}"
+}
+
+workflow asked(id: Text) -> Text {
+  agent: coder
+  on fail { retry 0 then notify owner "x" then abort }
+  task code -> said: Text {
+    goal: "Say what the notes hold"
+    tools: [read_file(folder: "work/{id}"), write_file(folder: "work/{id}")]
+    ensure said.exists
+  }
+  return said
+}
+
+test "the agent is not told of the folder, and cannot name one" {
+  run asked(id: "a-1") as owner
+  tool read_file returns "of a-1"
+  task code calls read_file(path: "notes.txt") returns "of a-1"
+  expect result == "of a-1"
+  expect event tool.called
+}
+test "one it names is refused" {
+  run asked(id: "a-1") as owner
+  tool read_file returns "of a-1"
+  task code calls list_files(path: ".") returns "of a-1"
+  expect failed
+}
+"#;
+
+fn ran(dir: &str, id: &str, script: &str) -> Outcome {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let p = load(dir);
+    let j = Path::new(dir).join(format!("own-{}.jsonl", N.fetch_add(1, Ordering::SeqCst)));
+    Engine::live(&p)
+        .without_sleeping()
+        .journal(&j.to_string_lossy())
+        .run(
+            Some("main"),
+            &json!({"id": id, "script": script}),
+            &json!({}),
+            "owner",
+        )
+        .unwrap()
+        .outcome
+}
+
+#[test]
+fn each_run_is_given_a_folder_of_its_own() {
+    let dir = project("own", &[("main.leash", EACH_ITS_OWN)]);
+    if !sandbox_here() || !landlock_here() {
+        return;
+    }
+    let out = ran(&dir, "a", "cat notes.txt; echo; echo mine > a.txt");
+    assert_eq!(done(&out), "of a\n\na.txt notes.txt", "{out:?}");
+    // The other's is neither read nor written, however it is named.
+    let out = ran(
+        &dir,
+        "b",
+        "cat ../a/a.txt 2>&1 | tail -c 18; ls; echo x 2>/dev/null > ../a/b.txt || echo kept",
+    );
+    assert_eq!(
+        done(&out),
+        "Permission denied\nnotes.txt\nkept\n\nnotes.txt",
+        "{out:?}"
+    );
+    for (id, why) in [
+        ("../..", "is refused"),
+        ("", "wrote"),
+        ("x/../../..", "is refused"),
+        ("a/notes.txt", "is a file"),
+        (".git", "is not one an agent works in"),
+    ] {
+        let out = ran(&dir, id, "pwd");
+        if why == "wrote" {
+            // The folder of them all, inside the program's directory.
+            assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+        } else {
+            assert!(
+                matches!(&out, Outcome::Failed(m) if m.contains(why)),
+                "{id}: {out:?}"
+            );
+        }
+    }
+    assert!(!Path::new(&dir).join("work/a/b.txt").exists());
+}
+
+#[test]
+fn a_folder_of_the_tools_is_the_programs_to_give() {
+    let p = Program::parse(EACH_ITS_OWN).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let t = p.test();
+    assert!(t[0].failures.is_empty(), "{:?}", t[0].failures);
+    assert!(t[1].failures.is_empty(), "{:?}", t[1].failures);
+    let code = "tools: [run_shell(folder: \"work/{id}\")]";
+    let files = "tools: [read_file(folder: \"work/{id}\"), write_file(folder: \"work/{id}\")]";
+    let one = EACH_ITS_OWN
+        .split("\ntest ")
+        .next()
+        .unwrap()
+        .replace(files, code);
+    assert!(Program::parse(&one).is_ok());
+    let none = one.replace("sandbox { root: \"work\"  timeout: 10s }", "");
+    assert!(refused(&none).contains("says no folder its code may work on"));
+}
+
+#[test]
+fn a_repository_is_read_by_the_code_and_not_written() {
+    let dir = project("git", &[("main.leash", EACH_ITS_OWN)]);
+    let git = |args: &[&str]| {
+        let at = Path::new(&dir).join("work/r");
+        std::fs::create_dir_all(&at).unwrap();
+        let set = ["-c", "user.name=a", "-c", "user.email=a@example.com"];
+        let o = std::process::Command::new("git")
+            .args(set)
+            .args(args)
+            .current_dir(at)
+            .output();
+        o.is_ok_and(|o| o.status.success())
+    };
+    if !sandbox_here() || !landlock_here() || !git(&["init", "-q", "-b", "main"]) {
+        return;
+    }
+    std::fs::write(Path::new(&dir).join("work/r/data.jsonl"), "{\"kind\":1}\n").unwrap();
+    assert!(git(&["add", "."]) && git(&["commit", "-q", "-m", "first"]));
+    let out = ran(
+        &dir,
+        "r",
+        "echo more >> data.jsonl; git log --format=%s; git diff --stat | tail -1; git status --short; \
+         echo x > .git/hooks/pre-push 2>/dev/null || echo still; git commit -qam no 2>/dev/null || echo kept; \
+         mv .git old 2>/dev/null || echo there",
+    );
+    let said = done(&out);
+    for has in [
+        "first",
+        "1 file changed",
+        " M data.jsonl",
+        "?? notes.txt",
+        "still",
+        "kept",
+        "there",
+    ] {
+        assert!(said.contains(has), "{has}: {said}");
+    }
+    assert!(!Path::new(&dir).join("work/r/.git/hooks/pre-push").exists());
+    // One the code makes is taken away: its settings would run commands for
+    // whoever next uses git in the folder.
+    let out = ran(
+        &dir,
+        "r",
+        "mkdir -p sub/.git; echo '[core]' > sub/.git/config; ls -a sub",
+    );
+    assert!(done(&out).contains("(taken away: `sub/.git`."), "{out:?}");
+    assert!(!Path::new(&dir).join("work/r/sub/.git").exists());
+    assert!(Path::new(&dir).join("work/r/.git/HEAD").exists());
+    let out = ran(&dir, "new", "git init -q . && echo made");
+    assert!(done(&out).contains("(taken away: `.git`."), "{out:?}");
 }

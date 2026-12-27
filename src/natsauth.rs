@@ -426,9 +426,9 @@ impl Options {
 
     /// The TLS client configuration: the server is verified, always.
     pub fn tls_config(&self) -> Result<Arc<rustls::ClientConfig>, String> {
-        let mut roots = rustls::RootCertStore::empty();
-        match &self.ca {
+        let builder = match &self.ca {
             Some(p) => {
+                let mut roots = rustls::RootCertStore::empty();
                 let certs = certs_of(p, "LEASH_NATS_CA")?;
                 let (added, _) = roots.add_parsable_certificates(certs);
                 if added == 0 {
@@ -437,21 +437,10 @@ impl Options {
                         p.display()
                     ));
                 }
+                believing(roots)?
             }
-            None => {
-                let native = rustls_native_certs::load_native_certs().unwrap_or_default();
-                roots.add_parsable_certificates(native);
-                if roots.is_empty() {
-                    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-                }
-            }
-        }
-        #[allow(deprecated)] // the ring provider is the one `ureq` links
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let builder = rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map_err(|e| format!("TLS: {e}"))?
-            .with_root_certificates(roots);
+            None => known()?,
+        };
         let config = match (&self.cert, &self.key) {
             (Some(c), Some(k)) => {
                 let chain = certs_of(c, "LEASH_NATS_CERT")?;
@@ -466,6 +455,47 @@ impl Options {
         };
         Ok(Arc::new(config))
     }
+}
+
+/// A client that has yet to say what it shows of itself.
+type Unshown = rustls::ConfigBuilder<rustls::ClientConfig, rustls::client::WantsClientCert>;
+
+/// One that takes the word of the authorities this machine knows
+/// (`SSL_CERT_FILE` names others).
+pub(crate) fn known() -> Result<Unshown, String> {
+    believing(roots())
+}
+
+/// The authorities the machine knows, or else those of the web.
+pub(crate) fn roots() -> rustls::RootCertStore {
+    let mut roots = rustls::RootCertStore::empty();
+    let native = rustls_native_certs::load_native_certs().unwrap_or_default();
+    roots.add_parsable_certificates(native);
+    if roots.is_empty() {
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    }
+    roots
+}
+
+#[allow(deprecated)] // the ring provider is the one `ureq` links
+pub(crate) fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+/// One that takes the word of these alone.
+pub(crate) fn believing(roots: rustls::RootCertStore) -> Result<Unshown, String> {
+    Ok(rustls::ClientConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("TLS: {e}"))?
+        .with_root_certificates(roots))
+}
+
+/// One that asks this verifier, which also knows what was taken back.
+pub(crate) fn verified(by: Arc<rustls::client::WebPkiServerVerifier>) -> Result<Unshown, String> {
+    Ok(rustls::ClientConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("TLS: {e}"))?
+        .with_webpki_verifier(by))
 }
 
 fn certs_of(p: &std::path::Path, var: &str) -> Result<Vec<CertificateDer<'static>>, String> {

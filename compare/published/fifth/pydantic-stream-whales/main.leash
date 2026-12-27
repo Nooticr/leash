@@ -1,0 +1,135 @@
+// Five species of whale, asked of a model and shown as a table.
+agent narrator {
+  provider: openai
+  model:    "gpt-5.2"
+  key:      OPENAI_API_KEY
+}
+
+type Whale {
+  name:        Text,
+  length:      Number,    /// Average length of an adult whale in meters.
+  weight:      Number?,   /// Average weight of an adult whale in kilograms.
+  ocean:       Text?,
+  description: Text?      /// Short Description
+}
+
+type Column { title: Text, right: Bool, cells: List<Text> }
+
+// the lines of a cell: words kept whole, and cut where one is longer than the column
+fn wrapped(text: Text, width: Int) -> List<Text> {
+  let words = text.to_words.flat_map(w => w.to_chars.chunks(width).map(c => c.join("")))
+  folded(words, "", width)
+}
+
+fn folded(words: List<Text>, line: Text, width: Int) -> List<Text> {
+  match words.first {
+    none => [line]
+    w    => if line == "" { folded(words.skip(1), w, width) }
+      else if line.len + 1 + w.len <= width { folded(words.skip(1), "{line} {w}", width) }
+      else { [line] + folded(words, "", width) }
+  }
+}
+
+fn centred(text: Text, width: Int) -> Text {
+  " ".repeat((width - text.len).max(0) / 2) + text
+}
+
+fn padded_to(text: Text, width: Int, right: Bool) -> Text {
+  if right { text.pad_start(width, " ") } else { text.pad_end(width, " ") }
+}
+
+fn row(cells: List<Text>, columns: List<Column>, widths: List<Int>, bar: Text) -> Text {
+  let lines = cells.zip(widths).map((c, w) => wrapped(c, w))
+  let height = lines.map(l => l.len).max ?? 1
+  range(1, height).map(n =>
+    bar + columns.enumerate.map((i, c) =>
+      " " + padded_to(if n <= lines.at(i).len { lines.at(i).at(n) } else { "" }, widths.at(i), c.right) + " "
+    ).join(bar) + bar
+  ).join("\n")
+}
+
+fn edge(widths: List<Int>, left: Text, line: Text, mid: Text, right: Text) -> Text {
+  left + widths.map(w => line.repeat(w + 2)).join(mid) + right
+}
+
+fn table(title: Text, caption: Text, width: Int, columns: List<Column>) -> Text {
+  // each column as wide as its widest cell; the last one takes what is left
+  let natural = columns.map(c => ([c.title] + c.cells).map(t => t.len).max ?? 0)
+  let fixed   = natural.take(natural.len - 1)
+  let widths  = fixed + [width - fixed.sum - 3 * columns.len - 1]
+  let count   = columns.first?.cells?.len ?? 0
+  let rows    = range(1, count).map(n => row(columns.map(c => c.cells.at(n)), columns, widths, "│"))
+  ([centred(title, width),
+      edge(widths, "┏", "━", "┳", "┓"),
+      row(columns.map(c => c.title), columns, widths, "┃"),
+      edge(widths, "┡", "━", "╇", "┩")] + rows + [edge(widths, "└", "─", "┴", "┘"), centred(caption, width)]).join("\n")
+}
+
+fn or_dots(t: Text?) -> Text {
+  if (t ?? "") == "" { "…" } else { t ?? "" }
+}
+
+fn whale_table(whales: List<Whale>) -> Text {
+  table("Species of Whale", "Streaming Structured responses from OpenAI", 120, [
+      Column { title: "ID",               right: true,  cells: whales.enumerate.map((i, w) => "{i}") },
+      Column { title: "Name",             right: false, cells: whales.map(w => w.name) },
+      Column { title: "Avg. Length (m)",  right: true,  cells: whales.map(w => w.length.fixed(0)) },
+      Column { title: "Avg. Weight (kg)", right: true,  cells: whales.map(w => w.weight?.fixed(0) ?? "…") },
+      Column { title: "Ocean",            right: false, cells: whales.map(w => or_dots(w.ocean)) },
+      Column { title: "Description",      right: true,  cells: whales.map(w => or_dots(w.description)) }
+  ])
+}
+
+// a text has no escape for ESC (`\u001b` is refused): a JSON text has one
+fn coloured(text: Text, code: Int) -> Text {
+  let esc = Json.from_json("\"\\u001b\"").text ?? ""
+  "{esc}[{code}m{text}{esc}[0m"
+}
+
+main() {
+  agent: narrator
+  say coloured("Requesting data...", 36)
+  task ask -> whales: List<Whale> {
+    goal: "Generate me details of 5 species of Whale."
+    unchecked: ok     // names and descriptions are taken as they come
+    ensure whales.all(w => (w.weight ?? 50) >= 50) else "a weight is 50 kg or more"
+  }
+  say coloured("Response:", 32)
+  say whale_table(whales)
+}
+
+fn blue() -> Whale {
+  Whale { name: "Blue whale", length: 24.6, weight: 140000.4, ocean: "All oceans", description: "The largest animal known to have lived, a filter feeder that eats up to four tonnes of krill a day" }
+}
+
+test "five whales, a table of 120" {
+  run main()
+  task ask returns [
+    blue(),
+    Whale { name: "Orca", length: 7, weight: none, ocean: none, description: none },
+    Whale { name: "Beluga", length: 4.5, weight: 1400, ocean: "Arctic", description: "White, and it sings" },
+    Whale { name: "Narwhal", length: 4.4, weight: 1200, ocean: "Arctic", description: "Has a tusk" },
+    Whale { name: "Vaquita", length: 1.4, weight: 50, ocean: "Pacific", description: "A porpoise, in fact" }
+  ]
+  expect said "Requesting data..."
+  expect said "Species of Whale"
+  expect said "│  1 │ Blue whale │              25 │           140000 │ All oceans │ "
+  expect said "│  2 │ Orca       │               7 │                … │ …          │ "
+  expect told ask "Generate me details of 5 species of Whale."
+  expect whale_table([blue()]).lines.filter(l => l.starts_with("│") || l.starts_with("┏")).all(l => l.len == 120)
+}
+
+test "a weight under 50 is not accepted, and asked again" {
+  run main()
+  task ask returns [Whale { name: "Tiny", length: 1, weight: 49.9, ocean: none, description: none }] then returns [blue()]
+  expect done
+  expect event ensure.failed in ask
+  expect !said "Tiny"
+}
+
+test "a word longer than its column is cut, an empty list is a table with no rows" {
+  run main()
+  task ask returns [Whale { name: "x".repeat(20), length: 1, weight: none, ocean: none, description: "y".repeat(150) }]
+  expect whale_table([Whale { name: "x", length: 1, weight: none, ocean: none, description: "y".repeat(150) }]).lines.filter(l => l.starts_with("│")).len == 3
+  expect whale_table([]).lines.len == 6
+}

@@ -1,0 +1,107 @@
+// A bank's support desk: one question of one customer, answered with advice,
+// whether to block the card, and how risky the question is.
+
+use roles { owner, app }
+
+agent support {
+  provider: openai
+  model:    "gpt-5.2"
+  key:      OPENAI_API_KEY
+  system: """
+    You are a support agent in our bank, give the customer support and judge the risk level of their query. Reply using the customer's name.
+    """
+}
+
+type SupportOutput {
+  /// Advice returned to the customer
+  support_advice: Text
+  /// Whether to block their card or not
+  block_card: Bool
+  /// Risk level of query
+  risk: Int
+}
+
+// The bank's own table, customers(id, name, balance), read with SQL.
+tools db { allow: [sqlite3] root: "." timeout: 10s }
+
+// The first row of what `sqlite3 -json` prints: nothing at all when no row was found.
+fn cell(printed: Text, column: Text) -> Json? {
+  if printed.trim == "" { none } else { Json.from_json(printed).at("1.{column}") }
+}
+
+/// Returns the customer's current account balance.
+workflow customer_balance(customer: Int) -> Text {
+  call sqlite3(args: ["-json", "bank.db", "SELECT balance FROM customers WHERE id={customer}"]) -> found: Text
+  let balance = cell(found, "balance")?.number
+  if balance == none { fail "Customer not found" }
+  return "${balance.fixed(2)}"
+}
+
+workflow support_desk(customer: Int, question: Text) -> SupportOutput {
+  agent: support
+  access { run: [app, owner]  decide: [owner] }
+  call sqlite3(args: ["-json", "bank.db", "SELECT name FROM customers WHERE id={customer}"]) -> found: Text
+  let known = match cell(found, "name")?.text { none => "None"  n => "'{n}'" }
+  out: SupportOutput = task advise {
+    system: "The customer's name is {known}"
+    prompt: "{question}"
+    tools:  [customer_balance(customer: customer)]
+    ensure out.support_advice.exists
+    unchecked: ok
+  }
+  // A balance that cannot be read is an error of the desk, not something for the model to talk around.
+  if work(advise).calls.any(c => !c.ok) { fail "Customer not found" }
+  return out
+}
+
+main(customer: Int = 123) {
+  access { run: [app, owner]  decide: [owner] }
+  run support_desk(customer: customer, question: "What is my balance?") -> first
+  say "{first}"
+  run support_desk(customer: customer, question: "I just lost my card!") -> second
+  say "{second}"
+}
+
+test "John asks for his balance, then says his card is lost" {
+  run main() as app
+  tool sqlite3 when args.join(" ").contains("SELECT name") returns "[{\"name\":\"John\"}]"
+  tool sqlite3 when args.join(" ").contains("SELECT balance") returns "[{\"balance\":123.45}]"
+  task advise when question.contains("balance") calls customer_balance() returns { support_advice: "Hello John, your current account balance, including pending transactions, is $123.45.", block_card: false, risk: 1 }
+  task advise returns { support_advice: "I'm sorry to hear that, John. We are temporarily blocking your card to prevent unauthorized transactions.", block_card: true, risk: 8 }
+  expect done
+  expect told advise "What is my balance?"
+  expect said "$123.45"
+  expect said "blocking your card"
+  expect begun customer_balance 1 times
+}
+
+test "the balance is read by the model as dollars and two decimals" {
+  run customer_balance(customer: 123) as app
+  tool sqlite3 returns "[{\"balance\":123.4}]"
+  expect result == "$123.40"
+  expect called sqlite3(args: ["-json", "bank.db", "SELECT balance FROM customers WHERE id=123"])
+}
+
+test "nobody by that number asks for a balance: the run ends in error" {
+  run support_desk(customer: 9, question: "What is my balance?") as app
+  tool sqlite3 returns ""
+  task advise calls customer_balance() returns { support_advice: "I could not find your account.", block_card: false, risk: 3 }
+  expect failed "Customer not found"
+}
+
+test "nobody by that number loses a card: the model is told the name is None, and answers" {
+  run support_desk(customer: 9, question: "I just lost my card!") as app
+  tool sqlite3 returns ""
+  task advise returns { support_advice: "We are blocking your card.", block_card: true, risk: 8 }
+  expect done
+  expect result.block_card
+  expect !begun customer_balance
+}
+
+test "an answer of the wrong shape is asked for again" {
+  run support_desk(customer: 123, question: "What is my balance?") as app
+  tool sqlite3 returns "[{\"name\":\"John\",\"balance\":123.45}]"
+  task advise returns "123.45" then returns { support_advice: "Hello John, it is $123.45.", block_card: false, risk: 1 }
+  expect done
+  expect event agent.turn in advise 2 times
+}

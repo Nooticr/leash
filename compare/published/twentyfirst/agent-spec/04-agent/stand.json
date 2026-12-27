@@ -1,0 +1,12 @@
+{"rules":[
+ {"path":"/hotel/free/","replies":[{"json":5}]},
+ {"path":"/clerk","replies":[
+   {"json":{"text":"","calls":[{"id":"1","name":"hand_over","args":{"to":"guest","why":"Which town?"}}]}},
+   {"json":{"text":"","calls":[{"id":"2","name":"free_nights","args":{"city":"Lyon"}}]}},
+   {"json":{"text":"","calls":[{"id":"3","name":"house_free_nights","args":{"city":"Lyon"}}]}},
+   {"json":{"text":"","calls":[{"id":"4","name":"submit","args":{"booking":{"city":"Lyon","nights":0}}}]}},
+   {"json":{"text":"","calls":[{"id":"5","name":"submit","args":{"booking":{"city":"Lyon","nights":2}}}]}}]}],
+ "mcp":{"path":"/mcp","lists":[[
+   {"name":"house-rules","description":"The rules of the house","inputSchema":{"type":"object","properties":{"topic":{"type":"string"}},"required":["topic"]}},
+   {"name":"free_nights","description":"Nights, by the house","inputSchema":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}]],
+   "calls":{"free_nights":[{"text":"4"}]}}}

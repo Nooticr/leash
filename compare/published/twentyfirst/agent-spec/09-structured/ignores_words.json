@@ -1,0 +1,1 @@
+{"rules": [{"path": "/chat", "replies": [{"json": {"id": "x", "object": "chat.completion", "model": "m", "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "Here it is:\n{\"tool\":\"submit\",\"args\":{\"car\":{\"brand\":\"Pininfarina\",\"model\":\"Battista\",\"hp\":1400}}}"}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5}}}]}]}

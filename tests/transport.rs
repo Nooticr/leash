@@ -379,6 +379,7 @@ fn a_payload_that_is_not_the_declared_type_is_dead_lettered_and_not_taken() {
     let _b = member(&d, "b", &rb, &dynlog(&log), "pair");
     // Somebody not bound by the compiler says `said` with a number for the text.
     let bad = transport::Envelope {
+        about: Default::default(),
         id: "x:r1-1".into(),
         signal: "said".into(),
         value: json!({"text": 5}),

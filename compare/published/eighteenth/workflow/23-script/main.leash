@@ -1,0 +1,67 @@
+// O23 Run a script: here, in a file, or kept elsewhere; its language, arguments, environment, input. O26: what it gives back.
+use roles { owner }
+use tools { run_js, run_python, run_shell }
+
+import "total.py" as total_py
+
+api code_store {
+  url: "http://127.0.0.1:22200"
+  key: STORE_KEY                                   // endpoint.authentication
+  tool script(path: Text) -> Text  get "/{path}" "The code of a script."
+}
+
+tools languages { allow: [perl]  timeout: 20s }    // a language the engine does not bring
+
+type Line { count: Int, cents: Int }
+type Total { total: Int, currency: Text }
+
+main() -> Text {
+  // the page's own example: code here, an argument
+  call run_js(code: "const [message] = process.argv.slice(2); console.log(message)", args: ["hello from a run"]) -> logged: Text
+  say js: logged
+
+  // code in a file beside the program, its input a value of the run, its answer a typed value
+  let lines = [Line { count: 2, cents: 450 }, Line { count: 1, cents: 100 }]
+  call run_python(code: total_py, stdin: { lines: lines, currency: "EUR" }.to_json) -> said: Text
+  let total = Total.from_json(said)
+  say file: total
+
+  // code kept elsewhere, asked for with a key; arguments by position, and by name through the environment
+  call script(path: "script.py") -> far: Text
+  call run_python(code: far, args: ["a", "b c"], env: Map { "GREETING": "hi" }, stdin: "typed in") -> whole: ProcessReply
+  say far: whole
+
+  // another language
+  call perl(args: ["-e", "print scalar reverse($ARGV[0]), ' ', $ENV\{WHO\}, ' ', <STDIN>", "abc"], env: Map { "WHO": "me" }, stdin: "in") -> p: Text
+  say perl: p
+
+  // one that fails: a failure where a text is wanted, an answer where the whole reply is
+  call run_python(code: "import sys; print('half'); sys.stderr.write('no more'); sys.exit(7)") -> bad: ProcessReply
+  say bad: bad
+  call run_python(code: "import sys; sys.exit(7)") -> none_: Text? { on fail { retry 0 skip } }
+  return "{total.total} {total.currency}; {bad.code}; {work(none_).failure?.reason ?? "no failure"}"
+}
+
+workflow in_background(code: Text) -> Text {
+  spawn job(code) -> id                            // await: false
+  return "begun {id}"
+}
+workflow job(code: Text) -> Text {
+  call run_python(code: code) -> out: Text
+  return out
+}
+
+test "the typed value of what a script printed" {
+  run main() as owner
+  tool run_js returns "hello"
+  tool script returns "print(1)"
+  tool run_python when code == total_py returns "\{\"total\": 1000, \"currency\": \"EUR\"\}"
+  tool run_python when code.contains("half") returns ProcessReply { code: 7, output: "half", errors: "no more" }
+  tool run_python when code == "print(1)" returns ProcessReply { code: 0, output: "1", errors: "" }
+  tool run_python fails "ended with 7"
+  tool perl returns "cba"
+  expect result.starts_with("1000 EUR; 7; ")
+  expect called run_js(args: ["hello from a run"])
+}
+
+test "not waited for" { run in_background(code: "print(1)") as owner  expect begun job  expect result.starts_with("begun ") }

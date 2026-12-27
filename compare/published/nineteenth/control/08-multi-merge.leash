@@ -1,0 +1,57 @@
+use roles { owner, foreman, inspector }
+
+type Job = "lay_foundations" | "order_materials" | "book_labourer"
+
+// The multi-choice before it: which of the three branches are played.
+main(jobs: List<Job> = ["lay_foundations", "order_materials", "book_labourer"]) {
+  passed = for job in jobs parallel 3 {
+    done = match job {
+      "lay_foundations" => {
+        ask foreman -> depth: Int { label: "How deep, in cm?" }
+        yield "foundations {depth} cm"
+      }
+      "order_materials" => {
+        ask foreman -> bricks: Int { label: "How many bricks?" }
+        yield "{bricks} bricks"
+      }
+      "book_labourer" => {
+        ask foreman -> who: Text { label: "Who comes?" }
+        yield "{who} comes"
+      }
+    }
+    // the branches have merged: played once for each of them, none waits for another
+    ask inspector -> good: Bool { label: "Quality review"  show: done }
+    say "reviewed: {done}, {good}"
+    yield done
+  }
+  return passed.join(" / ")
+}
+
+test "each branch goes on into the review by itself, without waiting for the others" {
+  run main() as owner
+  answer bricks with provide 900
+  answer good when job == "order_materials" with provide true
+  expect said "reviewed: 900 bricks, true"
+  expect waiting
+}
+
+test "two that are there at once are both kept: three reviews" {
+  run main() as owner
+  answer who with provide "Bo"
+  answer depth with provide 80
+  answer good when job == "book_labourer" with provide true
+  answer good when job == "lay_foundations" with provide false
+  answer bricks with provide 900
+  answer good when job == "order_materials" with provide true
+  expect event said 3 times
+  expect result == "foundations 80 cm / 900 bricks / Bo comes"
+}
+
+test "only two were chosen: two reviews" {
+  run main(jobs: ["lay_foundations", "book_labourer"]) as owner
+  answer who with provide "Bo"
+  answer depth with provide 80
+  answer good when job == "book_labourer" with provide true
+  answer good when job == "lay_foundations" with provide true
+  expect event said 2 times
+}

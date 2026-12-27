@@ -1,0 +1,37 @@
+// 3 Scope Data: the initial tax estimate is used by gather, compute and file,
+// three steps of Prepare Tax Return, and by nothing else in the case.
+use roles { owner }
+agent clerk { provider: http  url: "http://agent.invalid" }
+
+main(income: Int = 1000) -> Text {
+  agent: clerk
+  let client = "Ana"
+  workflow estimate_part(rate: Int = 20) -> filed: Text {
+    let estimate = income * rate / 100      // reads the case's `income` with no hand-over
+    task gather -> papers: Text {
+      goal: "List the papers for {client} for a tax of about {estimate}"
+      ensure papers.contains("{estimate}") else "it names the estimate"
+    }
+    task compute -> tax: Int {
+      goal: "The tax of {client}, from {papers}, close to {estimate}"
+      ensure tax >= estimate - 50 && tax <= estimate + 50 else "close to the estimate"
+    }
+    let gap = tax - estimate
+    return "filed {tax} for {client}, {gap} off the estimate"
+  }
+  say "{client}: {filed}"
+  return filed
+}
+
+test "the three steps share one estimate, and the case's own data" {
+  run main() as owner
+  task gather returns "papers for 200"
+  task compute returns 210
+  expect result == "filed 210 for Ana, 10 off the estimate"
+}
+test "held to the estimate" {
+  run main(income: 2000) as owner
+  task gather returns "papers for 400"
+  task compute returns 210
+  expect failed "close to the estimate"
+}

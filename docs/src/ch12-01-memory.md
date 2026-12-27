@@ -78,6 +78,11 @@ it for a year does not make it the program's own. So the field says
 `untrusted`, and a later task that reads the memory is treated as reading
 untrusted text.
 
+A record holds what the next run must know, **512 KB at most** as JSON: a long message and its answer; a task or a step that would write more fails, and says so.
+A list that grows with every message does not belong in one record: keep a record for each message, under a key of its own
+(`remember message(uuid()) { thread  text }`), and read them back with
+[`recall message where message.thread == thread`](#reading-and-writing-without-an-agent).
+
 ### The declaration
 
 The form:
@@ -109,6 +114,13 @@ the task begins. The goal reads it (`{customer.visits}`), and so may the
 what the task reads. The read happens once, before the first attempt, and
 goes on the journal with the version it had.
 
+A task that needs the record only sometimes says when: `reads: [chat(ticket.id) when
+sort == "follow_up"]`. The condition is a `Bool` the program holds, worked out as the task
+begins. Where it is false nothing is read, and the task is given what it would find if
+nothing were kept: a blank record, an empty conversation, an empty list for `similar(q)
+top 3 when …`. The task is written once, and its agent is not shown, or charged for, a
+history it has no use for.
+
 ### Writing: `remembers`
 
 `remembers: customer(ticket.customer_id) { … }` says what the task proposes
@@ -123,7 +135,21 @@ The proposal is worked out **only when the task's result is in and every
 `ensure` has passed**. A reply that failed its checks, or a task that was
 abandoned, writes nothing. Then the engine writes the record, held to the
 version the task read: if another run wrote this customer in the meantime,
-the write fails, on record, and nothing is overwritten.
+the write fails, on record, and nothing is overwritten. A task may write several
+memories, a `remembers` for each: all of them are written, or none is.
+
+That failure ends the run, whose model has answered already: no `on fail` tries it again,
+since the answer was made from what is no longer so. Where two runs for one customer are
+to be expected (two messages in a minute), have them take turns with a
+[lock](ch12-04-locks.md) around the task. The second then reads what the first wrote:
+
+```leash,fragment
+lock mind(customer: Text)
+...
+hold mind(ticket.customer_id) {
+  task reply -> r: Reply { ... reads: [customer(ticket.customer_id)]  remembers: ... }
+}
+```
 
 ## A real run
 
@@ -242,7 +268,8 @@ $ leash memory . erase customer c-42 --runs runs
 
 The program says what may be forgotten, so that the plan the people read is
 what the engine does. On a server, the same commands are `GET /memory`,
-`GET /memory/customer/c-42` and `DELETE /memory/customer/c-42`.
+`GET /memory/customer/c-42` and `DELETE /memory/customer/c-42`, a name written as addresses write
+it (`ana%40shop.com`). The answer says whether there was anything: `"existed": true`.
 
 ## What the compiler refuses
 
@@ -346,6 +373,145 @@ main.leash:3:8: memory `customer` names its subjects by `customer_id`, and `Prof
 A task that is open (`explore`) may not `remembers`: remember what the picked
 candidate says, in a task after it.
 
+## Reading and writing without an agent
+
+`reads` and `remembers` belong to a task, and a task asks a model. Much of what a program remembers has no
+model in it: a page counts a visit, a button takes a preference back, a workflow looks somebody up to choose a
+branch. Three steps do that: `recall`, `remember` and `forget`.
+
+*Listing 12-5a: visits, likes, and who comes often (main.leash)*
+
+```leash
+use roles { owner, customer_app }
+
+type Person {
+  id:     Text
+  name:   Text
+  visits: Int
+  likes:  List<Text>
+}
+
+memory people: Person by id {
+  keep 365d
+  erase on request
+}
+
+session chat by person { window 20 turns }
+
+// A page that somebody opens: no agent has a part in it.
+workflow visit(id: Text, name: Text) -> Text {
+  recall people(id) -> before
+  remember people(id) { name  visits: people.visits + 1 }
+  return match before {
+    none   => "Hello, {name}. Your first visit."
+    person => "Hello again, {name}. Visit {person.visits + 1}."
+  }
+}
+
+workflow likes(id: Text, what: Text) -> Int {
+  remember people(id) { likes: (people.likes + [what]).unique }
+  recall people(id) -> now
+  return now?.likes?.len ?? 0
+}
+
+workflow regulars() -> List<Text> {
+  recall people where people.visits >= 3 top 50 -> often
+  return often.map(p => p.name)
+}
+
+workflow forget_me(id: Text) -> Text {
+  forget people(id)
+  return "Nothing is kept of you."
+}
+
+test "a visit is counted" {
+  given people("u-1") = Person { id: "u-1", name: "Ana", visits: 2, likes: [] }
+  run visit(id: "u-1", name: "Ana") as owner
+  expect result == "Hello again, Ana. Visit 3."
+  expect people.first.visits == 3
+}
+
+test "a stranger is one" {
+  run visit(id: "u-9", name: "Bo") as owner
+  expect result == "Hello, Bo. Your first visit."
+}
+
+test "a thing is liked once" {
+  given people("u-1") = Person { id: "u-1", name: "Ana", visits: 2, likes: ["tea"] }
+  run likes(id: "u-1", what: "tea") as owner
+  expect result == 1
+}
+
+test "who comes often" {
+  given people("u-1") = Person { id: "u-1", name: "Ana", visits: 9, likes: [] }
+  given people("u-2") = Person { id: "u-2", name: "Bo", visits: 1, likes: [] }
+  run regulars() as owner
+  expect result == ["Ana"]
+}
+
+test "nothing is left" {
+  given people("u-1") = Person { id: "u-1", name: "Ana", visits: 9, likes: [] }
+  run forget_me(id: "u-1") as owner
+  expect people.len == 0
+}
+```
+
+```bash
+leash run . visit id=u-1 name=Ana --runs runs
+leash run . visit id=u-1 name=Ana --runs runs
+```
+
+```text
+"Hello, Ana. Your first visit."
+"Hello again, Ana. Visit 2."
+```
+
+**`recall people(id) -> before`** looks the subject up at that moment. The answer is a `Person?`: `none` where nobody
+wrote, or where the subject was forgotten. A task's `reads` gives a blank record there; a step lets you tell the two
+apart. Reached again, in a loop, it looks again.
+
+**`recall people where people.visits >= 3 top 50 -> often`** goes over all of them, and gives those the condition
+holds for, the last written first. In the condition, `people` is the subject looked at. Without `top` it is 100 at most.
+Where the memory says `recall by`, `recall cases similar(problem) top 3 -> near` finds the nearest in meaning, and the two go
+together: `similar(problem) top 3 where cases.open`. A task's `reads` takes a `where` in the same way.
+
+**`remember people(id) { … }`** writes the fields it names and leaves the others as they are. Inside the braces,
+`people` is the record as it stands: `visits: people.visits + 1` adds to what is there. Should another run write between the
+reading and the writing, the sum is worked out again on what that run left. Twenty runs at once count twenty visits, without a
+lock.
+
+That holds for a field worked out inside the braces. A value your workflow decided on earlier, from a record it had
+recalled, is another matter: where somebody changed that field meanwhile, the step fails and says which run did, and
+nothing is written over it. Put a [lock](ch12-04-locks.md) around the two where that may happen.
+
+**`forget people(id)`** leaves nothing of the subject: the next `recall` finds `none`. It is the program that decides, so the memory
+need not say `erase on request`. When it does, the subject also leaves the journals of finished runs, as in
+[Forgetting a customer](#forgetting-a-customer).
+
+A session has the same three: `recall chat(id) -> turns`, `remember chat(id) { user: words, assistant: answer }` adds a turn, and
+`forget chat(id)`.
+
+Each is on the journal, so a run that was stopped and goes on reads there what it had read, and writes nothing twice. What
+came from outside is held as in a task: it is written only to fields marked `untrusted`, and names no subject.
+
+A memory is not a value, and the compiler says what to write when it is used as one:
+
+*Listing 12-5b: a memory used as a value (main.leash)*
+
+```leash,fails
+use roles { owner }
+type Person { id: Text, name: Text, visits: Int }
+memory people: Person by id { keep 365d }
+workflow main(id: Text) -> Text {
+  let person = people(id)
+  return person.name
+}
+```
+
+```text
+main.leash:5:16: `people` is what the program remembers, and is read by a step of its own: `recall people(...) -> found`, then `found`; a task reads it with `reads: [people(...)]`
+```
+
 ## Recalling by meaning
 
 A memory is read for a key: the customer whose ticket this is. Sometimes the
@@ -372,7 +538,14 @@ three subjects nearest the problem in meaning, the nearest first. What was
 found goes on the journal as `memory.recalled`, with each subject's key,
 version and score, so a run played again recalls nothing. A recall only
 reads: the task may not `remembers: cases(...)`, since a write is held to the
-one subject a task read for its key. In `leash test`, `given cases("c-1") =
+one subject a task read for its key.
+
+The problem is compared with the whole record, its `id` and its `fix` included. Say which fields count when the others only get in the
+way: `memory cases: Case by id { recall by embedder of problem }`. Only those fields are sent to the embedding model.
+What it made of them is kept beside the board, in `board.json.vectors/`, so a program started again sends the question alone.
+A subject that is erased takes that with it.
+
+In `leash test`, `given cases("c-1") =
 Case { ... }` fills the memory, and the stand-in that hashes words plays the
 embedding agent.
 
@@ -421,7 +594,8 @@ workflow handle(ticket: Ticket) -> Text {
   agent: care
   on fail { ask owner "Answer this ticket yourself" { retry | provide | abort } }
   task reply -> r: Reply {
-    goal: "Answer {ticket.text}. They came {customer.visits} time(s) before. The conversation so far: {chat}"
+    history:   chat
+    goal:      "Answer {ticket.text}. They came {customer.visits} time(s) before."
     reads:     [customer(ticket.customer_id), chat(ticket.id)]
     remembers: customer(ticket.customer_id) {
       language,
@@ -460,6 +634,9 @@ The form:
 ```leash,fragment
 session <name> by <key> {
   window <N> turns
+  calls
+  names
+  summarized
   keep <duration>
   redact <kinds> after <duration>
   erase on request
@@ -480,12 +657,180 @@ a `ChatTurn` (the session's name, capitalised, then `Turn`) with two fields,
 `user` and `assistant`. A conversation with no turns yet is the empty list.
 `remembers: chat(ticket.id) { user: ticket.text, assistant: r.text }` adds
 one turn, after every `ensure` has passed, held to the version read, so two
-runs on one conversation do not both add.
+runs on one conversation do not both add. `history: chat` sends the turns to
+the model as the messages they were
+([What was said before](ch05-03-variants.md#what-was-said-before-history)).
 
 Both sides of a turn are untrusted: what a customer wrote, and what a model
 made after reading it. A task that reads a session is a task that reads
 untrusted text, and is not offered a tool that acts without a person's
 approval ([Untrusted text and acting tools](ch08-02-untrusted.md)).
+
+### What its tools answered: `calls`
+
+A turn holds what was said and what was answered, and nothing of how the agent came to it. Asked *"which of
+them was the cheapest?"*, an agent that had looked up five prices and named one has only the one. Say `calls`, and each
+turn keeps what the agent called for it and what came back:
+
+*Listing 12-2a: a second question on what was looked up (main.leash)*
+
+```leash
+use roles { owner }
+
+agent clerk { provider: anthropic  model: "claude-haiku-5-5" }
+
+api shop {
+  url: "https://shop.example"
+  tool price(of: Text) -> Text untrusted reads get "/prices" "The price of a thing."
+}
+
+session chat by person { window 10 turns  calls }
+
+workflow talk(person: Text, text: Text) -> Text {
+  agent: clerk
+  task reply -> answer: Text {
+    reads:     [chat(person)]
+    remembers: chat(person) { user: text, assistant: answer }
+    history:   chat
+    goal:      "{text}"
+    tools:     [price]
+    ensure answer.words <= 80
+  }
+  return answer
+}
+
+test "the second question knows what the first one found" {
+  run talk(person: "ana", text: "What is the best lamp?") as owner
+  tool price when of == "tall lamp" returns "40 EUR"
+  tool price when of == "small lamp" returns "15 EUR"
+  task reply calls price(of: "tall lamp") calls price(of: "small lamp") then returns "The tall lamp."
+
+  run talk(person: "ana", text: "And which is the cheapest?") as owner
+  task reply returns "The small lamp, at 15 euros."
+  expect told reply "15 EUR"
+}
+```
+
+The turn has a third field for it, `calls: Text?`, a line for each call. The engine writes it, cuts what is long (1000 characters of
+one answer, 8000 of a turn), and `history: chat` sends the calls back as the calls they were, each with its answer: the model
+sees its own work, and not a report of it. (Where the task has no tools, they are words beside the turn.) It is what a service said: untrusted, like the
+rest of the turn, and kept, redacted and erased with it. A `remember` step says it itself, `calls: work(reply).called`, or leaves it out.
+
+### One conversation for a whole workflow
+
+When every step of a workflow belongs to the same conversation, writing `reads:`, `history:` and `remembers:` on each is
+work, and one that is forgotten leaves a hole. Say `conversation: talk` in the head of the workflow instead. Each task is then sent all that was said
+before it, and what it was asked and what it answered are added after it:
+
+*Listing 12-2b: a plan, a critic and a person in one conversation (main.leash)*
+
+```leash
+use roles { owner }
+
+agent planner { provider: anthropic  model: "claude-haiku-5-5"  system: "You plan small events." }
+agent critic  { provider: anthropic  model: "claude-haiku-5-5"  system: "You say what a plan forgets." }
+
+session talk by run { window 40 turns  keep 30d }
+
+workflow review() -> Text {
+  conversation: talk
+  task look -> gap: Text { by: critic  goal: "What does the plan forget?"  ensure gap.words <= 60 }
+  return gap
+}
+
+main(topic: Text) -> Text {
+  conversation: talk
+  access { run: [owner]  decide: [owner] }
+  task plan -> first: Text { by: planner  goal: "Plan {topic}."  ensure first.words <= 200 }
+  run review() -> gap
+  ask owner -> wish: Text { label: "Anything to change?"  show: gap }
+  task revise -> plan: Text { by: planner  goal: "Write the plan again."  ensure plan.words <= 200 }
+  task title -> name: Text { by: planner  conversation: none  goal: "A title for: {plan}"  ensure name.words <= 8 }
+  return "{name}\n\n{plan}"
+}
+
+test "each is told what was said before" {
+  run main(topic: "a tea for twelve") as owner
+  task plan returns "Tea at four, two pots."
+  task look returns "Nobody buys milk."
+  answer wish with provide "Make it five o'clock" as owner
+  task revise returns "Tea at five, two pots, and milk."
+  task title returns "Tea at five"
+  expect done
+  expect told look "Tea at four"
+  expect told revise "Nobody buys milk."
+  expect told revise "Make it five o'clock"
+  expect !told title "Make it five o'clock"
+}
+```
+
+`leash explain` shows what `revise` is sent. The question of the critic is there though `review` is another workflow, because its
+head says the same:
+
+```bash
+$ leash explain .
+```
+
+```text
+main/revise  (agent planner, attempt 1)
+  system
+    | You plan small events.
+    | 
+    | `plan` is accepted only if every one of these holds:
+    | - plan.words <= 200 (write about 160 words)
+  said before, by the user
+    | Plan a tea for twelve.
+  said before, by the assistant
+    | Tea at four, two pots.
+  said before, by the user
+    | What does the plan forget?
+  said before, by the assistant
+    | Nobody buys milk.
+    | 
+    | Anything to change?
+  sent
+    | Make it five o'clock
+    | 
+    | Write the plan again.
+```
+
+- A task adds its goal and its answer, a `say` its text, and an `ask` its label, what it shows and what the person answered.
+- A task with [`speakers` or `handoffs`](ch08-05-together.md) also adds what each of them said on the way.
+- A task or an `ask` with `conversation: none` is told nothing of it and adds nothing, as `title` above.
+- A workflow played with `run` takes part only if its head says the same session. One that says nothing is told nothing.
+- Steps side by side (`parallel`) are told what was said before they began, not what the others are saying.
+
+With no key, the conversation is the run's own. It stays until `keep` lets it go, so give the session one: `keep 30d`. To go on in the next run, name
+the conversation by what it is about:
+
+```leash,fragment
+main(ticket: Text, text: Text) -> Text {
+  conversation: talk(ticket)
+  …
+}
+```
+
+In the workflow, `conversation` is that key: `recall talk(conversation) -> all` reads the turns, and `remember
+talk(conversation) { user: "…"  assistant: "" }` adds one that no step said.
+
+What people and models said is untrusted, so a task of such a workflow is not offered a tool that acts without a
+person's approval. If only your own staff writes in it, say so, once for all its tasks: `conversation: talk(ticket).vouch("only our own desk writes there")`.
+Or give the tool to a task with `conversation: none`, and hand it values the program has checked.
+
+### Who said it: `names`
+
+To a model, whatever was answered before looks like its own answer. With several agents in one conversation, that is wrong: the planner above is told that it said itself what the critic
+said. Say `names` in the session, `session talk by run { window 40 turns  keep 30d  names }`, and a turn also keeps who
+spoke: `by`, the agent that answered, and `from`, the person. Another agent's answer is then sent with its name before it, on the user's side:
+
+```text
+  said before, by the user
+    | What does the plan forget?
+    | 
+    | critic: Nobody buys milk.
+```
+
+What a person said is sent with a name too: `owner: Make it five o'clock`.
 
 ### Summarizing what leaves the window
 
@@ -515,11 +860,26 @@ summary. The task that answers reads `notes(ticket.id)` beside
 `chat(ticket.id)`.
 
 The engine does not decide when to summarize, and asks no model on its own:
-the program runs `fold` where it wants, after each reply or once a day. The
+the program runs `fold` where it wants, after each reply or once a day. A step
+can ask how many turns wait, which lets none of them go:
+
+```leash,fragment
+recall chat(ticket.id) leaving -> waiting
+if waiting.len >= 5 { run fold(ticket.id) -> done }
+```
+
+The
 compiler refuses a task that reads the leaving turns and writes no memory,
 since what it read would be lost, and one that also adds a turn to the
 conversation. The turns waiting are bounded: past 1000, or past what one
-conversation may weigh, the oldest go anyway.
+conversation may weigh (512 KB), the oldest go anyway. The window is held to the same weight, whatever is written
+in it: a conversation is never refused for being long.
+
+### Testing a conversation
+
+`given chat("t-1") = [...]` says what was said before. A test can also play the
+conversation itself, one `run` after the other, each finding what the one before it kept
+([Several runs in one test](ch14-01-tests.md#several-runs-in-one-test)).
 
 ### Testing what is remembered
 
@@ -527,7 +887,8 @@ The tests use three lines that exist for memories and sessions:
 
 - `given customer("c-42") = Profile { … }` sets what the memory held before
   the run; `given chat("t-1") = [ChatTurn { … }]` the turns of a
-  conversation.
+  conversation. Each `given` is written after the one above it, so a `recall` that gives the newest first gives the last of them
+  first.
 - `task reply when customer.visits == 3 && chat.len == 1 returns …` answers
   only if the task was given what we expect: the test fails if the read went
   wrong.
@@ -549,9 +910,9 @@ ok    a reply that fails its checks leaves nothing behind  (13 events)
 2 test(s), 0 failed
 ```
 
-What a session does not do is summarise. A program that must keep what
-matters from a long conversation has a task read the turns about to leave
-the window and write a memory; the engine does not do it for you.
+A session makes no summary by itself: turns that leave its window are let go. A
+program that must keep what mattered in them says `summarized`, and has a task
+that reads them and writes a memory ([above](#summarizing-what-leaves-the-window)).
 
 ## Summary
 
@@ -560,6 +921,9 @@ the window and write a memory; the engine does not do it for you.
 - A task `reads` them before its model is asked, and `remembers` what to
   keep; the engine writes it only after every `ensure` passed, held to the
   version read.
+- `recall`, `remember` and `forget` are steps that do the same without a model.
+- `conversation: talk` in the head of a workflow puts all its steps in one
+  conversation.
 - Untrusted text is kept only in fields marked `untrusted`.
 - `keep`, `redact` and `erase on request` say what is kept, and for how
   long; `leash memory` shows and erases.

@@ -1,0 +1,4 @@
+use roles { stock }
+use sales { Order, placed }
+public signal packed: Order
+workflow pack(o: Order) -> Text { on signal placed as stock  emit packed(o) { id: "k-{o.id}" }  return "packed" }

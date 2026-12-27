@@ -228,7 +228,17 @@ fn a_run_played_again_reads_its_day_in_the_zone_its_first_line_names() {
     // carried over to it: the run keeps its own zone.
     let york = Program::parse(&format!("zone \"America/New_York\"\n{WAITS}")).unwrap();
     leash::migrate::migrate(&york, &s(&journal)).unwrap();
-    leash::receive_signal(&york, &runs, "ping", &json!("hi"), "owner", Some("p1")).unwrap();
+    let when = at("2027-01-01T23:35:00Z");
+    leash::receive_signal_at(
+        &york,
+        &runs,
+        "ping",
+        &json!("hi"),
+        "owner",
+        Some("p1"),
+        when,
+    )
+    .unwrap();
     let run = Engine::new(&york, Nothing)
         .journal(&s(&journal))
         .clock_at(at("2027-01-01T23:40:00Z"))
@@ -253,7 +263,16 @@ fn a_run_played_again_reads_its_day_in_the_zone_its_first_line_names() {
     assert!(matches!(run.outcome, Outcome::Waiting));
     assert!(first_line(&journal)["data"].get("zone").is_none());
     leash::migrate::migrate(&paris, &s(&journal)).unwrap();
-    leash::receive_signal(&paris, &old, "ping", &json!("hi"), "owner", Some("p1")).unwrap();
+    leash::receive_signal_at(
+        &paris,
+        &old,
+        "ping",
+        &json!("hi"),
+        "owner",
+        Some("p1"),
+        when,
+    )
+    .unwrap();
     let run = Engine::new(&paris, Nothing)
         .journal(&s(&journal))
         .clock_at(at("2027-01-01T23:40:00Z"))

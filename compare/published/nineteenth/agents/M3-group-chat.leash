@@ -1,0 +1,109 @@
+use roles { owner, parks_employee }
+
+agent chair      { provider: openai  url: "http://127.0.0.1:22800/v1"  model: "chair"  key: MADE_UP_KEY
+                   system: "You lead a round of city planners. Give the floor, let them argue, end when they agree." }
+agent community  { provider: openai  url: "http://127.0.0.1:22800/v1"  model: "community"  key: MADE_UP_KEY
+                   system: "You judge access, how residents take it, and use."  can: ["accessibility", "residents"]  tools: [ask_parks, surveys] }
+agent ecology    { provider: openai  url: "http://127.0.0.1:22800/v1"  model: "ecology"  key: MADE_UP_KEY
+                   system: "You judge ecology and native plants."  can: ["ecology"]  tools: [ask_parks] }
+agent finance    { provider: openai  url: "http://127.0.0.1:22800/v1"  model: "finance"  key: MADE_UP_KEY
+                   system: "You judge cost, upkeep and staff."  can: ["budget"]  tools: [ask_parks] }
+
+tools city { url: "https://city.example/mcp"  tool surveys(about: Text) -> Text reads "What residents said in surveys." }
+
+/// Asks the employee of the parks department who follows the talk. They know the ground.
+workflow ask_parks(question: Text) -> Text {
+  ask parks_employee -> says: Text { label: "The planners ask you"  show: question }
+  return says
+}
+
+/// Gives the floor to the employee of the parks department, who follows the talk.
+workflow hear_employee(why: Text) -> Text {
+  ask parks_employee -> word: Text { label: "The chair gives you the floor"  show: why }
+  return word
+}
+
+type Finding { agreed: Bool, text: Text }
+
+workflow consult(proposal: Text) -> Text {
+  on fail { retry 1  ask owner "The round came to nothing" { retry | provide | abort } }
+  task debate -> f: Finding {
+    by:       chair
+    goal:     "Have this park proposal debated and hand in what they agree on: {proposal}"
+    tools:    [hear_employee]
+    speakers: [community, ecology, finance] up to 8
+    ensure f.text.words >= 3 && f.text.words <= 200
+  }
+  say work(debate).log
+  if !f.agreed {
+    // no consensus within the cap: a person decides, with the best there is before them
+    ask owner -> last: Text { label: "They did not agree. Your word?"  show: f.text }
+    return last
+  }
+  return f.text
+}
+
+test "they argue, one asks the employee, and they agree" {
+  run consult(proposal: "A pond in Elm Park") as owner
+  task debate
+    hands over to community "Who would come?"
+    then calls ask_parks(question: "Is the path wide enough for wheelchairs?")
+    then says "Many, once the path is wide enough: the park says it is 2 m."
+    then hands over to ecology "Do you agree?"
+    then says "No: a pond there takes the native reeds away."
+    then hands over to community "Your answer?"
+    then says "Then put it east, where there are none."
+    then hands over to finance "And the cost?"
+    then says "East is dearer, but bearable."
+    then calls hear_employee(why: "Anything we forgot?")
+    then returns Finding { agreed: true, text: "A pond in the east, path of 2 m." }
+  answer says with provide "It is 2 m." as parks_employee
+  answer word with provide "No, east is fine." as parks_employee
+  expect result == "A pond in the east, path of 2 m."
+  expect said "(ecology) No: a pond there takes the native reeds away."
+  expect said "(community) Then put it east"
+}
+
+test "no consensus: the owner is asked, with what there is" {
+  run consult(proposal: "A pond in Elm Park") as owner
+  task debate
+    hands over to ecology "What do you think?"
+    then says "Never."
+    then returns Finding { agreed: false, text: "Ecology is against the pond." }
+  answer last with provide "No pond."
+  expect result == "No pond."
+}
+
+// The mode with fixed turns: maker and checker, a cap, and what is done when it is reached.
+agent maker { provider: openai  url: "http://127.0.0.1:22800/v1"  model: "maker"  key: MADE_UP_KEY }
+type Check { good: Bool, gap: Text }
+workflow draft(topic: Text) -> Text {
+  on fail { retry 1  notify owner "no draft"  abort }
+  last = repeat until check.good || round == 3 {
+    task make -> text: Text { by: maker  goal: "Write on {topic}. What was missing: {previous(check)?.gap ?? "nothing yet"}"  ensure text.words >= 2 }
+    task look -> check: Check { by: chair  goal: "Does this say who pays, and when it opens? {text}"  ensure check.good || check.gap.words >= 1 }
+    yield (text, check.good)
+  }
+  let (text, good) = last
+  if !good { ask owner -> own: Text { label: "Three rounds, still not good. Yours?"  show: text }  return own }
+  return text
+}
+
+test "the checker sends it back once" {
+  run draft(topic: "the pond") as owner
+  task make when round == 1 returns "A pond opens."
+  task make when round == 2 returns "The city pays, it opens in May."
+  task look when round == 1 returns Check { good: false, gap: "who pays" }
+  task look when round == 2 returns Check { good: true, gap: "" }
+  expect told make "who pays"
+  expect result == "The city pays, it opens in May."
+}
+
+test "three times no: a person" {
+  run draft(topic: "the pond") as owner
+  task make returns "A pond opens."
+  task look returns Check { good: false, gap: "who pays" }
+  answer own with provide "The city pays."
+  expect result == "The city pays."
+  expect event task.done in make 3 times
+}

@@ -1,0 +1,25 @@
+// 36: "when 90% of those begun are in", with the number begun in a note. When this was written, the condition after
+// `once` read the note as it stood when the loop began (0), and was played at the first of four: the test said so.
+// It reads the note as it is since, and the test says that.
+use roles { owner, clerk }
+signal sample_taken: Text
+notes field { begun: Int = 0 }
+workflow drill(first_ones: List<Text>) -> Text {
+  all = for s in first_ones and each signal sample_taken until once parallel 50 {
+    note field.begun += 1
+    ask clerk -> grade: Int { label: "Process the sample"  show: s }
+    yield grade
+  } once early.len * 10 >= field.begun * 9 as early {
+    say "review with {early.len} of {field.begun}"
+  }
+  return "{all.len}"
+}
+test "the review waits for nine in ten" {
+  run drill(first_ones: ["a", "b", "c", "d"]) as owner
+  answer grade when s == "a" with provide 1
+  answer grade when s == "b" with provide 1
+  answer grade when s == "c" with provide 1
+  expect !said "review with 3 of 4"
+  answer grade when s == "d" with provide 1
+  expect said "review with 4 of 4"
+}

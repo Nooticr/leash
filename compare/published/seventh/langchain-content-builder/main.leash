@@ -1,0 +1,177 @@
+// A content builder: one writer with a brand voice and two skills, a cheaper researcher, a painter.
+
+use roles { owner }
+use tools { read_file, write_file, edit_file, delete_file, list_files, file_exists, make_dir, move_file }
+
+import "AGENTS.md" as brand_voice
+import "researcher.md" as research_rules
+
+skill blog_post    from "skills/blog-post"
+skill social_media from "skills/social-media"
+
+agent writer {
+  provider:  anthropic
+  model:     "claude-sonnet-5"
+  key:       ANTHROPIC_API_KEY
+  system:    brand_voice
+  skills:    [blog_post, social_media]
+  max_turns: 60
+}
+
+agent researcher {
+  provider:  anthropic
+  model:     "claude-haiku-4-5-20251001"
+  key:       ANTHROPIC_API_KEY
+  system:    research_rules
+  max_turns: 20
+}
+
+// Gemini, by its address that speaks as OpenAI does.
+agent painter {
+  provider: openai
+  does:     text_to_image
+  model:    "gemini-2.5-flash-image"
+  key:      GOOGLE_API_KEY
+  url:      "https://generativelanguage.googleapis.com/v1beta/openai"
+}
+
+type About = "general" | "news"
+type Platform = "linkedin" | "tweets"
+
+api tavily {
+  url: "https://api.tavily.com"
+  key: TAVILY_API_KEY
+  tool search(query: Text, max_results: Int, topic: About) -> Json untrusted reads post "/search" "Search the web"
+}
+
+/// Search the web for current information. query: be specific and detailed.
+/// max_results: how many results to return. topic: "general" for most queries, "news" for current events.
+/// Answers the titles, URLs and excerpts found, or an error.
+workflow web_search(query: Text, max_results: Int = 5, topic: About = "general") -> Json {
+  call search(query: query, max_results: max_results, topic: topic) -> found: Json? { on fail { skip } }
+  return found ?? { error: "Search failed" }
+}
+
+/// ALWAYS use this first to research any topic before writing content.
+/// Searches the web for current information, statistics, and sources.
+/// Give it the topic AND the file path to save the results to
+/// (e.g. research/renewable-energy.md).
+workflow research(topic: Text, path: Text) -> Text {
+  agent: researcher
+  ensure path.matches(r"^research/[a-z0-9-]+\.md$") else "the path is research/<slug>.md"
+  on fail { retry 1 notify owner "No research on {topic}: {failure_reason}" abort }
+  task look_up -> findings: Text {
+    goal:  "Research {topic}"
+    tools: [web_search]
+    ensure findings.contains("http") else "the findings name the addresses of their sources"
+  }
+  call make_dir(path: "research") -> made: Text
+  call write_file(path: path, text: findings.vouch("notes for the writer, kept in research/ and nowhere else")) -> written: Text
+  return "Findings saved to {path}"
+}
+
+workflow paint(prompt: Text) -> Image {
+  agent: painter
+  on fail { notify owner "No picture: {failure_reason}" abort }
+  task drawing -> picture: Image { prompt: "{prompt}"  ensure picture.exists }
+  return picture
+}
+
+// Draws a picture and puts it at `path`, over the one that is there. A failure is an answer.
+workflow draw_to(prompt: Text, folder: Text, path: Text) -> Text {
+  run paint(prompt) -> picture { on fail { skip } }
+  if picture == none { return "Error: no image was generated" }
+  call make_dir(path: folder) -> made: Text
+  if file_exists(path) { call delete_file(path: path) -> gone: Text }
+  // In a run the path of the picture is absolute, and `move_file` refuses that.
+  call move_file(from: "out/{"{picture}".split("out/").last}", to: path) -> moved: Text
+  return "Image saved to {path}"
+}
+
+/// Generate a cover image for a blog post. prompt: detailed description of the image to generate.
+/// slug: blog post slug. The image saves to blogs/<slug>/hero.png
+workflow generate_cover(prompt: Text, slug: Text) -> Text {
+  ensure slug.matches(r"^[a-z0-9-]+$") else "a slug is small letters, digits and hyphens"
+  run draw_to(prompt, "blogs/{slug}", "blogs/{slug}/hero.png") -> said
+  return said
+}
+
+/// Generate an image for a social media post. prompt: detailed description of the image to generate.
+/// platform: either "linkedin" or "tweets". slug: post slug. The image saves to <platform>/<slug>/image.png
+workflow generate_social_image(prompt: Text, platform: Platform, slug: Text) -> Text {
+  ensure slug.matches(r"^[a-z0-9-]+$") else "a slug is small letters, digits and hyphens"
+  run draw_to(prompt, "{platform}/{slug}", "{platform}/{slug}/image.png") -> said
+  return said
+}
+
+main(request: Text = "Write a blog post about how AI agents are transforming software development") -> Text {
+  label: "Content Builder Agent"
+  expose "/content" as owner { key: CONTENT_KEY  page: yes  streams: [write]  wait: 60s }
+  agent: writer
+  on fail { retry 1 notify owner "Not written: {request}" abort }
+  task write -> said: Text {
+    prompt: "{request}"
+    tools:  [research, generate_cover, generate_social_image, read_file, write_file, edit_file, delete_file, list_files]
+    ensure said.exists
+  }
+  return said
+}
+
+test "a blog post: the skill is loaded, research is done, the post and its cover are written" {
+  run main(request: "Write a blog post about prompt engineering") as owner
+  task write
+    calls load_skill(name: "blog-post")
+    calls research(topic: "prompt engineering", path: "research/prompt-engineering.md")
+    calls read_file(path: "research/prompt-engineering.md")
+    calls write_file(path: "blogs/prompt-engineering/post.md", text: "# Prompts that work")
+    calls generate_cover(prompt: "A lighthouse in fog", slug: "prompt-engineering")
+    returns "The post is in blogs/prompt-engineering/."
+  task look_up calls web_search(query: "prompt engineering 2026", max_results: 5, topic: "general")
+    calls web_search(query: "prompt engineering news", topic: "news")
+    returns "Clear prompts win (https://example.com/a)."
+  tool search returns { results: [{ title: "A", url: "https://example.com/a", content: "Clear prompts win." }] }
+  tool make_dir returns "made"
+  tool write_file returns "written"
+  tool read_file returns "Clear prompts win (https://example.com/a)."
+  tool file_exists returns false
+  tool move_file returns "moved"
+  task drawing returns "out/x/drawing.png"
+  expect done
+  expect loaded blog_post
+  expect begun research
+  expect begun generate_cover
+  expect called write_file(path: "research/prompt-engineering.md")
+  expect called move_file(from: "out/x/drawing.png", to: "blogs/prompt-engineering/hero.png")
+}
+
+test "no picture comes: the writer is told, and the work goes on" {
+  run main(request: "Write a LinkedIn post about tests") as owner
+  task write
+    calls load_skill(name: "social-media")
+    calls generate_social_image(prompt: "A green tick", platform: "linkedin", slug: "tests")
+    returns "The post is written, without its image."
+  task drawing fails "500 no picture today"
+  expect done
+  expect !called move_file
+  expect notified owner "No picture"
+}
+
+test "the search does not answer: the researcher is told, and the writer hears that it failed" {
+  run main() as owner
+  task write
+    calls research(topic: "agents", path: "research/agents.md")
+    returns "No research could be had."
+  task look_up
+    calls web_search(query: "agents")
+    returns "Nothing was found."
+  tool search fails "503 down"
+  expect done
+  expect called search(query: "agents", max_results: 5, topic: "general")
+  expect told write "how AI agents are transforming software development"
+  expect !called write_file
+}
+
+test "a slug that climbs out of the folder" {
+  run generate_cover(prompt: "x", slug: "../../etc") as owner
+  expect failed "a slug is small letters, digits and hyphens"
+}

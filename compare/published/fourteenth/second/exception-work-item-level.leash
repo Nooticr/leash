@@ -1,0 +1,203 @@
+use roles { owner, clerk, manager }
+
+agent small { provider: http  url: "http://127.0.0.1:9" }
+agent big   { provider: http  url: "http://127.0.0.1:9" }
+
+type Word { order: Text }
+signal withdrawn: Word
+
+api shop {
+  url: "http://127.0.0.1:18500"
+  tool pack(order: Text) -> Text once post "/pack" "Packs an order."
+  tool unpack(order: Text) -> Text once post "/unpack" "Puts it back."
+  tool send(order: Text) -> Text once post "/send" "Sends it."
+}
+
+// ---- type: Work Item Failure --------------------------------------------------------------------------------
+
+// Of a tool, a task and a whole piece of work.
+workflow fails_and_goes_on(order: Text) -> Text {
+  agent: small
+  call pack(order: order) -> box: Text? { on fail { retry 1  notify owner "{order}: {failure_reason}"  skip } }
+  task card -> words: Text {
+    goal: "A card for {order}"
+    ensure words.contains(order)
+    on fail { retry 1  escalate to big  ask owner "No card for {order}" { retry | provide | abort } }
+  }
+  return "{box ?? "unpacked"}, {words}"
+}
+test "failure: a tool that fails is gone on without, a task that fails goes up and then to a person" {
+  run fails_and_goes_on(order: "A-1") as owner
+  tool pack fails "503 down"
+  task card returns "hello"
+  answer card with provide "Dear A-1"
+  expect notified owner "A-1"
+  expect asked big in card
+  expect result == "unpacked, Dear A-1"
+}
+
+// Of a person: a no to an approval is a failure; it is caught around the workflow that asks.
+workflow ask_ok(order: Text) -> Text {
+  ask clerk -> ok: Approval { label: "Is the stock there?"  show: order }
+  return "in stock"
+}
+workflow person_says_no(order: Text) -> Text {
+  run ask_ok(order: order) -> stock { on fail { skip } }
+  if stock == none { notify manager "{order}: {work(stock).failed ?? "?"}"  return "bought in" }
+  return stock
+}
+test "failure: a person who says it cannot be done" {
+  run person_says_no(order: "A-1") as owner
+  answer ok with reject "none left" as clerk who ana
+  expect notified manager "none left"
+  expect result == "bought in"
+}
+
+// ---- type: External Trigger ---------------------------------------------------------------------------------
+
+workflow packing(order: Text) -> Text {
+  call pack(order: order) -> box: Text undo { call unpack(order: order) }
+  ask clerk -> weight: Int { label: "What does it weigh?"  show: order }
+  return "{box}, {weight} g"
+}
+// The work under way is halted and undone, and something else is done.
+workflow fulfil(order: Text) -> Text {
+  end = race {
+    run packing(order: order) -> p
+    call send(order: order) -> s: Text
+    yield s
+  } or {
+    wait for signal withdrawn where w.order == order -> w
+    yield "withdrawn"
+  }
+  if end == "withdrawn" { notify clerk "put {order} back" }
+  return end
+}
+test "trigger: what is under way is halted and undone" {
+  run fulfil(order: "A-1") as owner
+  tool pack returns "box"
+  tool unpack returns "back on the shelf"
+  signal withdrawn({ order: "A-1" })
+  expect called pack then unpack
+  expect !called send
+  expect notified clerk "put A-1 back"
+  expect result == "withdrawn"
+}
+
+// ---- SCE continue-execution: the exception is dealt with beside the work, which nothing disturbs ---------------
+workflow carry_on(order: Text) -> Text {
+  parallel work {
+    ask clerk -> weight: Int { label: "What does it weigh?"  show: order  timeout 1d then notify manager "{order} waits for its weight" }
+  } and watch while work {
+    wait for signal withdrawn where w.order == order -> w
+    notify manager "{order} may come back"
+  }
+  return "{order}: {weight}"
+}
+test "SCE: told of it, and the work goes on" {
+  run carry_on(order: "A-1") as owner
+  answer weight with claim as clerk who ana
+  signal withdrawn({ order: "A-1" })
+  later 2d
+  answer weight with provide 40 as clerk who ana
+  expect notified manager "may come back"
+  expect notified manager "waits for its weight"
+  expect result == "A-1: 40"
+}
+
+// ---- AFC force-complete-a, and SFC: taken from whoever has it, counted as done, and what follows begins ---------
+workflow tidy_room() -> Text {
+  tidy = race {
+    ask clerk -> done: Text { label: "Tidy the locker room" }
+    yield done
+  } or {
+    wait 2d
+    yield "left as it was"
+  }
+  ask manager -> match_on: Text { label: "Start the match"  show: tidy }
+  return "{tidy}; {match_on}"
+}
+test "AFC: ana has it in hand; it is withdrawn, and the next one begins" {
+  run tidy_room() as owner
+  answer done with claim as clerk who ana
+  later 2d
+  answer match_on with provide "on" as manager who mo
+  expect result == "left as it was; on"
+}
+
+// ---- ARA reallocate: from ana to bo. ARO reoffer-a: from ana to every clerk but her -----------------------------
+workflow reallocate(order: Text, team: List<Text>) -> Text {
+  said = for who in team first 1 {
+    race {
+      ask clerk(who) -> weight: Int { label: "What does it weigh?"  show: order }
+      yield "{who}: {weight}"
+    } or { wait 1d }
+  }
+  return said.first ?? "nobody"
+}
+test "ARA: ana does not answer, and bo has it" {
+  run reallocate(order: "A-1", team: ["ana", "bo"]) as owner
+  answer weight with claim as clerk who ana
+  later 1d
+  answer weight with provide 1 as clerk who ana refused
+  answer weight with provide 40 as clerk who bo
+  expect result == "bo: 40"
+}
+workflow reoffer(order: Text, first: Text) -> Text {
+  one = race {
+    ask clerk(first) -> weight: Int { label: "What does it weigh?"  show: order }
+    yield weight
+  } or { wait 1d  yield 0 }
+  if one > 0 { return "{first}: {one}" }
+  ask clerk(not first) -> again: Int { label: "What does it weigh?"  show: order }
+  return "{work(again).who}: {again}"
+}
+test "ARO: ana does not answer, and any other clerk may" {
+  run reoffer(order: "A-1", first: "ana") as owner
+  answer weight with claim as clerk who ana
+  later 1d
+  answer again with provide 1 as clerk who ana refused
+  answer again with provide 40 as clerk who cy
+  expect result == "cy: 40"
+}
+
+// What a person does to an open question.
+workflow plain(order: Text) -> Text {
+  ask clerk -> weight: Int { label: "What does it weigh?"  show: order  else manager after 1d }
+  return "{work(weight).who}: {weight}"
+}
+test "ARA by the one who has it: passed on" {
+  run plain(order: "A-1") as owner
+  answer weight with claim as clerk who ana
+  answer weight with pass "bo" as clerk who ana
+  answer weight with provide 1 as clerk who ana refused "bo has"
+  answer weight with provide 40 as clerk who bo
+  expect result == "bo: 40"
+}
+test "ARO by another it is for: given back to all" {
+  run plain(order: "A-1") as owner
+  answer weight with claim as clerk who ana
+  answer weight with release as clerk who bo
+  answer weight with provide 40 as clerk who cy
+  expect result == "cy: 40"
+}
+
+// ---- SFC: a task of an agent that is under way is stopped, counted as done with what there is, and the next begins --
+workflow letter(order: Text) -> Text {
+  agent: small
+  on fail { notify owner "no letter"  abort }
+  race {
+    task write -> l: Text { goal: "A long letter on {order}"  ensure l.words >= 1 }
+  } or {
+    wait for signal withdrawn where w.order == order -> w
+  }
+  say "next"
+  return work(write).so_far
+}
+test "SFC: stopped in the middle, and the next step begins" {
+  run letter(order: "A-1") as owner
+  task write takes 30m so_far "Dear" returns "never"
+  signal withdrawn({ order: "A-1" })
+  expect said "next"
+  expect result == "Dear"
+}

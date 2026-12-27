@@ -1,0 +1,55 @@
+// 21 Resource-Initiated Allocation, 22 Resource-Initiated Execution (allocated work item).
+// A question has two states, asked and answered: nobody can keep one for later, nor say "I have begun".
+// So the program makes the work item a run of its own, one for each application: whoever begins it has it.
+use roles { office, clerk }
+
+agent ada { provider: http  url: "http://agent.invalid" }
+
+type Application { id: Text, what: Text }
+type Stage = "allocated" | "started" | "done"
+type Card { id: Text, whose: Text, stage: Stage }
+
+workflow take(id: Text, person: Text) -> Text {
+  expose "/take" as clerk {
+    signed_in: LOGIN_URL for DESK_NAME
+    claims:    { person: "sub" }
+  }
+  access { run: [clerk]  watch: [clerk, office]  decide: [clerk] }
+  one per id
+  shows Card
+  show Card { id: id, whose: person, stage: "allocated" }
+  ask clerk -> begun: Approval { label: "Begin work on it"  show: id }
+  show Card { id: id, whose: person, stage: "started" }
+  ask clerk -> decision: Text { label: "Your decision"  show: id }
+  show Card { id: id, whose: person, stage: "done" }
+  return "{person}: {decision}"
+}
+
+// Agents: a run of ada takes three at once, they are hers, and she does them one after the other.
+queue planning: Application by id
+workflow todays(of: Agent = ada) -> List<Text> {
+  agent: of
+  on fail { notify office "planning stopped"  abort }
+  done = for a in planning.ready limit 3 {
+    ask office -> go: Approval { label: "(a pause, to look at the list)"  show: a.id }
+    task decide_on -> said: Text { goal: "Decide on {a.what}"  ensure said.words <= 20 }
+    close planning a done "{said}"
+    yield a.id
+  }
+  return done
+}
+
+test "taken, begun later, then decided" {
+  run take(id: "TP-1", person: "ana") as clerk
+  later 5h
+  answer begun with approve as clerk
+  answer decision with provide "granted" as clerk
+  expect result == "ana: granted"
+}
+test "three are ada's while she is at the first" {
+  run todays() as office
+  given queue planning has [{ id: "1", what: "a shed" }, { id: "2", what: "a wall" }, { id: "3", what: "a mast" }, { id: "4", what: "a pool" }]
+  expect waiting
+  expect planning.filter(a => a.state == "taken").len == 3
+  expect planning.filter(a => a.state == "ready").len == 1
+}

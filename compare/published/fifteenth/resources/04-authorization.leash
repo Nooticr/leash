@@ -1,0 +1,42 @@
+use roles { finance_director, loans_manager, accountant, clerk, senior }
+
+type Staff { name: Text, roles: List<Text> }
+import "loan.json" as staff: List<Staff>
+people: staff
+
+type Loan { id: Text, cents: Int }
+
+// Finalise Loan: three roles are authorised (a queue takes several; an `ask` takes one)
+queue finalise: Loan by id for finance_director, loans_manager, accountant seen by clerk
+
+workflow loan(id: Text) -> Text {
+  access { run: [clerk] }
+  add finalise Loan { id: id, cents: 100 } "agreed"
+  return "with finance"
+}
+
+test "three roles, and no other" {
+  run loan(id: "L-1") as clerk who cle
+  take finalise "L-1" as clerk who cle refused
+  take finalise "L-1" as senior who sen refused
+  take finalise "L-1" as accountant who acc
+  close finalise "L-1" done "signed" as accountant who acc
+  expect finalise.first.state == "done"
+}
+
+// Conduct Audit: routed to one clerk; any clerk is authorised to do it, if it is passed to them, and only a senior passes it on
+workflow audit(id: Text, to: Text) -> Text {
+  access { run: [clerk]  watch: [clerk, senior]  pause: [senior]  cancel: [senior]  pass: [senior]  offered: [senior]  taken: [senior] }
+  ask clerk(to) -> found: Text { label: "Conduct the audit"  show: id }
+  return "{found} ({work(found).who})"
+}
+
+test "routed to cle: cy may only do it once a senior has passed it on" {
+  run audit(id: "A-1", to: "cle") as clerk who cle
+  answer found with provide "x" as clerk who cy refused "cle"
+  answer found with claim as clerk who cle
+  answer found with pass "cy" as clerk who cle refused
+  answer found with pass "cy" as senior who sen
+  answer found with provide "all well" as clerk who cy
+  expect result == "all well (cy)"
+}

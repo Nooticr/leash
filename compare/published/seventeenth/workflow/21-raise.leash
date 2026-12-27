@@ -1,0 +1,18 @@
+use roles { owner }
+workflow not_yet(what: Text) -> Text {
+  on error { notify owner "it broke: {failure_reason}" }
+  fail "not implemented: {what}"
+}
+workflow outer() -> Text {
+  run not_yet("export") -> r { on fail { skip } }
+  return r ?? "failed because: {work(r).failed ?? ""}"
+}
+test "raised, and it ends the run" {
+  run not_yet(what: "export") as owner
+  expect failed "not implemented: export"
+  expect notified owner "it broke: not implemented: export"
+}
+test "raised inside, read outside" {
+  run outer() as owner
+  expect result.contains("not implemented: export")
+}

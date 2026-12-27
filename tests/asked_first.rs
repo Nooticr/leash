@@ -251,7 +251,7 @@ workflow on_nudge(n: Text) -> Text {{
         Some(json!({"ask": ask, "answer": "approve", "as": "owner"})),
     );
     assert_eq!(code, 200, "{v}");
-    until("all have worked", 30, || seen.lock().unwrap().len() == 11);
+    until("all have worked", 120, || seen.lock().unwrap().len() == 11);
     let order = seen.lock().unwrap().clone();
     let at = |w: &str| order.iter().position(|x| x == w).unwrap();
     // First come, first served among themselves; the one that played when

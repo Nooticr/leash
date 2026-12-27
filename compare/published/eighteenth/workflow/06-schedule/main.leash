@@ -1,0 +1,102 @@
+use roles { owner, robot }
+
+type Order { id: Text, city: Text }
+type Payment { order: Text, cents: Int }
+type Note { what: Text }
+
+signal order_placed: Order
+signal order_paid: Payment
+signal order_noted: Note
+signal order_raw: Json
+
+/// Events of two shapes that one workflow hears.
+enum Move { Made(note: Note)  Settled(paid: Payment)  Stop }
+signal moved: Move
+
+webhook "/events" from cloudevents key EVENTS_KEY as robot {
+  on "com.petstore.order.placed.v1" o: Order where o.city != "Nowhere" emit order_placed(o)
+  on "com.petstore.order.paid.v1" p: Payment emit order_paid(p)
+  on "com.petstore.order.lost.v1", "com.petstore.order.found.v1" n: Note emit order_noted(n)
+  on "com.petstore.made.v1" n: Note emit moved(Move::Made(n))
+  on "com.petstore.settled.v1" p: Payment emit moved(Move::Settled(p))
+  on "com.petstore.stop.v1" j: Json emit moved(Move::Stop)
+  on any j: Json emit order_raw(j)
+}
+
+workflow each_two() -> Text { schedule every 2s as owner  return "two" }
+workflow nightly() -> Text { schedule cron "0 0 * * *" zone "Europe/Paris" as owner  return "midnight" }
+
+/// Three seconds after the last one ended; each takes two.
+workflow after_three() -> Text { schedule after 3s as owner  wait 2s  return "again" }
+
+/// `all`, correlated: one of each, that belong together.
+workflow ship(o: Order, p: Payment) -> Text {
+  on signal order_placed and order_paid where p.order == o.id within 3d as robot
+  return "{o.id} to {o.city}, paid {p.cents}"
+}
+
+/// `one`, with a filter, and the envelope beside the data.
+workflow lyon(o: Order) -> Text {
+  on signal order_placed as robot skip o when o.city != "Lyon"
+  let e = received(o)
+  return "{o.id} is event {e?.id ?? "-"} from {e?.source ?? "-"} about {e?.subject ?? "-"} at {e?.time ?? "-"} traced {e?.attributes?.get("traceid") ?? "-"}"
+}
+
+/// `any`: whichever of two types of event; the webhook makes one signal of both.
+workflow either(n: Note) -> Text {
+  on signal order_noted as robot
+  return n.what
+}
+
+fn words(m: Move) -> Text {
+  match m { Move::Made(n) => n.what  Move::Settled(p) => "{p.cents} cents"  Move::Stop => "stop" }
+}
+
+/// `any … until`: the first event begins the run, which takes every one after it until the stop.
+workflow collect(first: Move) -> Text {
+  on signal moved as robot
+  one per "all of them"
+  heard = repeat up to 100 until last == "stop" {
+    wait for signal moved timeout 1d -> m
+    let last = if m == none { "stop" } else { words(m) }
+    let so_far = (previous(so_far) ?? [words(first)]) + [last]
+    yield so_far
+  }
+  return heard.join(", ")
+}
+
+test "any until: they are taken until the stop" {
+  run collect from signal moved(Move::Made(Note { what: "made" }))
+  signal moved(Move::Settled(Payment { order: "A7", cents: 5 }))
+  signal moved(Move::Stop)
+  expect result == "made, 5 cents, stop"
+}
+
+/// An event of no type of ours, as it came.
+workflow whole(j: Json) -> Text {
+  on signal order_raw as robot
+  return j.to_json
+}
+
+test "all: both" {
+  run ship from signal order_placed(Order { id: "A7", city: "Lyon" }) and order_paid(Payment { order: "A7", cents: 500 })
+  expect result == "A7 to Lyon, paid 500"
+}
+
+test "the envelope" {
+  run lyon from signal order_placed(Order { id: "A7", city: "Lyon" }) { id: "e1" source: "https://petstore.com" subject: "orders/A7" time: "2027-01-04T09:00:00Z" attributes: Map { "traceid": "t9" } }
+  expect result == "A7 is event e1 from https://petstore.com about orders/A7 at 2027-01-04T09:00:00Z traced t9"
+}
+
+test "one: another city begins nothing" {
+  run lyon from signal order_placed(Order { id: "A8", city: "Nice" })
+  expect refused
+}
+
+test "any: the one" { run either from webhook "/events" "com.petstore.order.lost.v1" { what: "lost" }  expect result == "lost" }
+test "any: or the other" { run either from webhook "/events" "com.petstore.order.found.v1" { what: "found" }  expect result == "found" }
+
+test "all: a payment of another order" {
+  run ship from signal order_placed(Order { id: "A7", city: "Lyon" }) and order_paid(Payment { order: "B1", cents: 500 })
+  expect refused
+}

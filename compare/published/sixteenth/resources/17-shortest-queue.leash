@@ -1,0 +1,33 @@
+// Pattern 17, Shortest Queue: the Heart Bypass goes to the surgeon with the fewest operations before them.
+use roles { ward, surgeon }
+
+workflow bypass(patient: Text, team: List<Text>) -> Text {
+  access { run: [ward] }
+  let who = least_busy(team)
+  ask surgeon(who) -> operated: Text { label: "Heart bypass"  show: patient }
+  return who
+}
+
+workflow rounds(patient: Text) -> Text {
+  access { run: [ward] }
+  ask surgeon -> seen: Text { label: "See the patient"  show: patient }
+  return work(seen).who
+}
+
+test "what they took counts, of another workflow too, and what is done counts no more" {
+  run rounds(patient: "P-0") as ward
+  answer seen with claim as surgeon who ria
+  expect waiting
+  run bypass(patient: "P-1", team: ["ria", "sol"]) as ward
+  answer operated with provide "x" as surgeon who ria refused "sol"
+  expect waiting
+  run rounds(patient: "P-2") as ward
+  answer seen with claim as surgeon who sol
+  expect waiting
+  run bypass(patient: "P-3", team: ["sol", "ria"]) as ward
+  answer operated with provide "ok" as surgeon who ria
+  expect result == "ria"
+  run bypass(patient: "P-4", team: ["sol", "ria"]) as ward
+  answer operated with provide "ok" as surgeon who ria
+  expect result == "ria"
+}

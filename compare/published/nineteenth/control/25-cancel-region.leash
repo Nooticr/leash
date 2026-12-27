@@ -1,0 +1,62 @@
+use roles { owner, clerk, detective, lab }
+
+type Case { id: Text }
+signal evidence_closed: Case
+
+api db {
+  url: "https://evidence.example/api"
+  tool look_up(of: Text) -> Text reads get "/evidence/{of}" "Reads the evidence database."
+}
+
+// Prosecution. The tasks that use the evidence database, `prints` and `record`, are not next to each other:
+// one stands between two steps of the detective and the clerk, the other before a step of the lab.
+// The region is their two names. Each step of the process has to be a branch of its own for that.
+main(id: Text = "P-1") {
+  parallel scene {
+    ask detective -> seen: Text { label: "What was at the scene?"  show: id }
+  } and prints after scene {
+    ask lab -> match: Text { label: "Whose prints (from the database)?"  show: seen }
+  } and compared after prints {
+    ask clerk -> note1: Text { label: "Compare"  show: match ?? "no prints" }
+  } and record {
+    call look_up(of: id) -> found: Text
+  } and dated after record {
+    ask lab -> date: Text { label: "Date it"  show: found ?? "no record" }
+  } and watch while prints, record {
+    wait for signal evidence_closed where c.id == id -> c
+    stop prints, record
+  }
+  return "{seen}/{match ?? "-"}/{note1}/{found ?? "-"}/{date}"
+}
+
+test "one executing, one not begun yet: both are withdrawn, what follows each goes on" {
+  run main() as owner
+  tool look_up takes 1h returns "file 9"
+  signal evidence_closed(Case { id: "P-1" })
+  expect event branch.stopped 2 times
+  answer date with provide "no date"
+  answer seen with provide "a door"
+  answer note1 with provide "nothing to compare"
+  expect result == "a door/-/nothing to compare/-/no date"
+}
+
+test "a question that is open is withdrawn" {
+  run main() as owner
+  tool look_up returns "file 9"
+  answer date with provide "May"
+  answer seen with provide "a door"
+  signal evidence_closed(Case { id: "P-1" })
+  answer note1 with provide "nothing to compare"
+  expect result == "a door/-/nothing to compare/file 9/May"
+}
+
+test "another case is closed: nothing stops" {
+  run main() as owner
+  tool look_up returns "file 9"
+  signal evidence_closed(Case { id: "P-2" })
+  answer date with provide "May"
+  answer seen with provide "a door"
+  answer match with provide "Bo"
+  answer note1 with provide "his"
+  expect result == "a door/Bo/his/file 9/May"
+}

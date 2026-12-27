@@ -1,0 +1,83 @@
+// Pattern 30, by reference, unlocked: "The Finalise Interviewees task passes the location of the interviewee
+// shortlist to all subsequent tasks in the Hire process."
+// 31, with a lock: "the Allocate Client Number task passes the locations of the new client number and new
+// client details data elements to the Prepare Insurance Document task, which receives dedicated access."
+// 29, copy in, copy out: "When the Review Witness Statements task commences, copy in the witness statement
+// records and copy back any changes to this data at task completion."
+use roles { owner, clerk }
+
+agent reader { provider: openai  url: "http://127.0.0.1:21120/v1"  model: "x" }
+
+// 30
+notes hire per run { shortlist: List<Text> = [] }
+workflow finalise(names: List<Text>) -> Int { note hire.shortlist = names.filter(n => n != "Bo")  return hire.shortlist.len }
+workflow invite() -> Text { note hire.shortlist += "Late Lea"  return hire.shortlist.join("+") }
+workflow book_rooms() -> Int { return hire.shortlist.len }
+workflow hire_someone(names: List<Text>) -> Text {
+  run finalise(names) -> _n
+  run invite() -> invited              // given nothing: they know the place
+  run book_rooms() -> rooms
+  return "{invited}, {rooms} rooms"
+}
+
+// 31
+type Client { id: Text, name: Text, documents: Int }
+memory clients: Client by id
+lock client(id: Text) guards clients
+
+workflow allocate(id: Text, name: Text) -> Text {
+  holds client(id)
+  remember clients(id) { name: name  documents: 0 }
+  run prepare(id) -> doc               // passed: the place, and the lock with it
+  return doc
+}
+workflow prepare(id: Text) -> Text {
+  holds client(id)                     // dedicated access, said in the head, with what it is given
+  recall clients(id) -> c
+  ask clerk -> seen: Approval { label: "Is the document right?"  show: c }
+  remember clients(id) { documents: clients.documents + 1 }
+  return "document {(c?.documents ?? 0) + 1} for {c?.name ?? "?"}"
+}
+workflow look_up(id: Text) -> Text {
+  holds client(id) shared              // read-only: with the others that read
+  recall clients(id) -> c
+  return "{c?.name ?? "nobody"} has {c?.documents ?? 0}"
+}
+
+// 29
+type Statement { witness: Text, words: Text, reviewed: Int }
+memory statements: Statement by witness
+
+workflow review_statement(who: Text) -> Text {
+  agent: reader
+  task review -> better: Text {
+    reads: [statements(who)]                                   // copied in as it begins
+    goal: "Put the statement of {who} in plain words"
+    ensure better.words <= 40
+    remembers: statements(who) { words: better  reviewed: statements.reviewed + 1 }    // copied back as it ends
+  }
+  return better
+}
+
+test "30: each part goes to the place and finds what the one before left there" {
+  run hire_someone(names: ["Ana", "Bo", "Cy"]) as owner
+  expect result == "Ana+Cy+Late Lea, 3 rooms"
+}
+test "31: the one that is given the client has it to itself" {
+  run allocate(id: "K1", name: "Ana") as owner
+  answer seen with approve as clerk
+  expect result == "document 1 for Ana"
+}
+test "31: another waits while it is held" {
+  given client("K1") held for 10m
+  run look_up(id: "K1") as owner
+  expect waiting
+}
+test "29: the record is before the agent, and the changed one is put back" {
+  given statements("Ida") = { witness: "Ida", words: "I seen him", reviewed: 0 }
+  run review_statement(who: "Ida") as owner
+  task review returns "I saw him."
+  expect told review "I seen him"
+  expect statements.first?.words == "I saw him."
+  expect statements.first?.reviewed == 1
+}

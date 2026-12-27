@@ -32,6 +32,8 @@ pub enum Kind {
     Rows,
     TextList,
     Bool,
+    Money,
+    MaybeMoney,
     /// Any value at all.
     Any,
 }
@@ -47,6 +49,8 @@ impl Kind {
             Kind::Rows => Type::List(Box::new(Type::List(Box::new(Type::Text)))),
             Kind::TextList => Type::List(Box::new(Type::Text)),
             Kind::Bool => Type::Bool,
+            Kind::Money => Type::Money,
+            Kind::MaybeMoney => Type::Optional(Box::new(Type::Money)),
             Kind::Any => Type::Param("T".into()),
         }
     }
@@ -65,6 +69,8 @@ pub const FUNCTIONS: &[Function] = &[
     Function { name: "scaled", params: &[("text", Text), ("places", Int)], gives: MaybeInt, says: "the number a text writes, times ten to the places: scaled(\"1 060,50 €\", 2) is 106050; none if it writes no number, or one with more decimals than that" },
     Function { name: "decimal", params: &[("n", Int), ("places", Int)], gives: Text, says: "a whole number written with so many decimals: decimal(106050, 2) is \"1060.50\"" },
     Function { name: "grouped", params: &[("n", Int), ("places", Int)], gives: Text, says: "the same, with a comma between thousands: grouped(106050, 2) is \"1,060.50\"" },
+    Function { name: "money", params: &[("minor", Int), ("currency", Text)], gives: Money, says: "an amount of money from a count of its currency's smallest unit: money(1850, \"EUR\") is 18.50 EUR, money(1500, \"JPY\") is 1500 JPY; a currency that is not in ISO 4217 stops the run" },
+    Function { name: "money_in", params: &[("text", Text), ("currency", Text)], gives: MaybeMoney, says: "the amount a text writes, however it is written, in a currency the program names: money_in(\"1 060,50 €\", \"EUR\") is 1060.50 EUR; none if it writes no amount, or one with more decimals than the currency has" },
     Function { name: "add_days", params: &[("date", Text), ("days", Int)], gives: Text, says: "the date (YYYY-MM-DD) so many days after another; before it, for a number below zero" },
     Function { name: "days_between", params: &[("from", Text), ("to", Text)], gives: Int, says: "how many days from one date (YYYY-MM-DD) to another; below zero when the second comes first" },
     Function { name: "weekday", params: &[("date", Text)], gives: Text, says: "the day of the week of a date (YYYY-MM-DD), in English: \"Monday\"" },
@@ -75,20 +81,30 @@ pub const FUNCTIONS: &[Function] = &[
     Function { name: "csv_rows", params: &[("text", Text)], gives: Rows, says: "the rows of a CSV text under its header, each a list of its fields (quoted fields read whole, blank lines left out)" },
     Function { name: "csv_header", params: &[("text", Text)], gives: TextList, says: "the names in the first row of a CSV text" },
     Function { name: "labelled", params: &[("text", Text), ("label", Text)], gives: MaybeText, says: "what follows a label and its `:` (or `=`) on the first line that starts with them: labelled(email, \"Received\") reads \"Received: 2027-03-09\" as \"2027-03-09\", and not \"Received by: Ana\"; none if no line does" },
+    // The program's people (`people: staff`), by whom each answers to.
+    Function { name: "above", params: &[("who", Text)], gives: TextList, says: "whom one of the program's people answers to, by the `under` of each: their own boss first, then that one's, and so on; empty for whoever answers to nobody" },
+    Function { name: "under", params: &[("who", Text)], gives: TextList, says: "everybody who answers to one of the program's people, those who do directly first" },
     // Files of the program's directory, read where they are needed.
-    Function { name: "read", params: &[("path", Text)], gives: Text, says: "a file of the program's directory as text, given its path from there: a text file as it is, a PDF by the text it shows, a Word .docx by its paragraphs" },
+    Function { name: "read", params: &[("path", Text)], gives: Text, says: "a file of the program's directory as text, given its path from there: a text file as it is, a PDF by the text it shows, a Word .docx by its paragraphs, a workbook (.xlsx, .ods) by the rows of its one sheet, as CSV" },
+    Function { name: "read_as", params: &[("path", Text), ("letters", Text)], gives: Text, says: "the same, for a text that may not be in UTF-8: read_as(\"clients.csv\", \"windows-1252\") reads what Excel saved on Windows in Western Europe; one that is good UTF-8 is read as that" },
+    Function { name: "sheet", params: &[("path", Text), ("name", Text)], gives: Text, says: "the rows of one sheet of a workbook (.xlsx, .ods), as CSV: `Client.from_csv(sheet(\"book.xlsx\", \"Clients\"))`" },
+    Function { name: "sheets", params: &[("path", Text)], gives: TextList, says: "the names of the sheets of a workbook (.xlsx, .ods), in its order" },
     Function { name: "files", params: &[("pattern", Text)], gives: TextList, says: "the paths of the program's files that match a pattern, * for any characters: files(\"data/invoices/*\")" },
     Function { name: "file_exists", params: &[("path", Text)], gives: Bool, says: "whether a file or folder of the program's directory exists" },
-    // `T.from_csv(text)` and `T.from_json(text)`, as the parser writes them.
+    // `T.from_csv(text)`, `T.from_json(text)` and `T.from_xml(text)`, as the parser writes them.
     Function { name: "from_csv", params: &[("type", Text), ("text", Text)], gives: Any, says: "the rows of a CSV text as values of a type, each field from the column of its name: `OrderLine.from_csv(read(\"data/orders.csv\"))`" },
     Function { name: "from_json", params: &[("type", Text), ("text", Text)], gives: Any, says: "a JSON text as a value of a type: `Rates.from_json(json_at(text, \"to_eur_per_100\") ?? \"{}\")`" },
+    Function { name: "from_xml", params: &[("type", Text), ("text", Text)], gives: Any, says: "an XML text as a value of a type, each field from the element or the attribute of its name: `Invoice.from_xml(read(\"in/invoice.xml\"))`" },
 ];
 
 /// The functions that read the program's files, each with the engine's
 /// file tool that does it.
 pub fn reads_files(name: &str) -> Option<&'static str> {
     match name {
-        "read" => Some("read_file"),
+        "read" => Some("read"),
+        "read_as" => Some("read_as"),
+        "sheet" => Some("sheet"),
+        "sheets" => Some("sheets"),
         "files" => Some("find_files"),
         "file_exists" => Some("file_exists"),
         _ => None,
@@ -146,6 +162,16 @@ pub fn call(name: &str, args: &[Value]) -> Result<Value, String> {
             Value::Array((a..=b).map(Value::from).collect())
         }
         "abs" => Value::from(int(0)?.checked_abs().ok_or_else(big)?),
+        "money" => crate::money::Money::new(int(0)?, &text(1)?)?.value(),
+        "money_in" => {
+            let currency = text(1)?;
+            let places = crate::money::decimals(&currency)
+                .ok_or_else(|| crate::money::unknown(&currency))?;
+            match call("scaled", &[args[0].clone(), Value::from(places)])?.as_i64() {
+                Some(n) => crate::money::Money::new(n, &currency)?.value(),
+                None => Value::Null,
+            }
+        }
         "pow" => {
             let (n, e) = (int(0)?, int(1)?);
             let e =
@@ -401,9 +427,48 @@ pub fn scaled(text: &str, places: i64) -> Option<i64> {
     Some(if negative { -v } else { v })
 }
 
-/// The fields of each line of a CSV text: commas between them, a field in
-/// double quotes read whole (`""` in it is one quote), blank lines left out.
+/// What stands between the fields of a CSV text: a comma, a semicolon (Excel's,
+/// where the comma is in the numbers) or a tab, the one its first line that is
+/// not blank has most of outside quotes; the comma, of two alike. Excel may
+/// say it on a line before the others, `sep=;`, which is not one of them.
+pub fn csv_parts(text: &str) -> (char, &str) {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if let Some(rest) = text
+        .get(4..)
+        .filter(|_| text[..4].eq_ignore_ascii_case("sep="))
+    {
+        let mut rest = rest.chars();
+        if let Some(sep) = rest.next().filter(|c| !matches!(c, '\r' | '\n' | '"')) {
+            let after = rest.as_str();
+            let after = after.strip_prefix('\r').unwrap_or(after);
+            if after.is_empty() || after.starts_with('\n') {
+                return (sep, after);
+            }
+        }
+    }
+    let (mut quoted, mut seen) = (false, [0usize; 3]);
+    let kinds = [',', ';', '\t'];
+    for c in text.trim_start_matches(['\r', '\n']).chars() {
+        match c {
+            '"' => quoted = !quoted,
+            '\n' if !quoted => break,
+            c if !quoted => {
+                if let Some(i) = kinds.iter().position(|k| *k == c) {
+                    seen[i] += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    let most = (1..3).fold(0, |a, b| if seen[b] > seen[a] { b } else { a });
+    (kinds[most], text)
+}
+
+/// The fields of each line of a CSV text: a comma between them, or what
+/// `csv_parts` finds, a field in double quotes read whole (`""` in it is one
+/// quote), blank lines left out.
 pub fn csv(text: &str) -> Vec<Vec<String>> {
+    let (sep, text) = csv_parts(text);
     let mut rows = vec![];
     let (mut row, mut field, mut quoted, mut was_quoted) = (vec![], String::new(), false, false);
     let mut chars = text.chars().peekable();
@@ -433,7 +498,7 @@ pub fn csv(text: &str) -> Vec<Vec<String>> {
                 quoted = true;
                 was_quoted = true;
             }
-            ',' if !quoted => {
+            c if c == sep && !quoted => {
                 row.push(if was_quoted {
                     std::mem::take(&mut field)
                 } else {

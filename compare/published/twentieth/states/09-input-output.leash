@@ -1,0 +1,34 @@
+use roles { owner }
+api lambda {
+  url: "http://127.0.0.1:23200"
+  tries: 1
+  tool add(input: Json) -> Int post "/add" body input "Add"
+  tool hi() -> Json post "/hi" "says Hi!"
+}
+// InputPath $.numbers, ResultPath $.sum
+main(input: Json) -> Json {
+  call add(input: input.at("numbers") ?? {}) -> sum: Int
+  return input.with("sum", sum)
+}
+// ResultSelector: only some of the result; OutputPath: only some of what comes of it
+workflow selected(input: Json) -> Json {
+  call hi() -> result: Json
+  let chosen: Json = { greeting: result.at("Payload.words") ?? none }
+  let whole = input.with("b", chosen)
+  return whole.at("b") ?? {}
+}
+// ResultPath null: the result is dropped, the input goes on
+workflow dropped(input: Json) -> Json { call hi() -> _r: Json  return input }
+workflow put(input: Json, path: Text, value: Json) -> Json { return input.with(path, value) }
+
+test "a sum put beside the input" {
+  run main(input: { title: "Numbers to add", numbers: { val1: 3, val2: 4 } }) as owner
+  tool add when input.at("val1")?.int == 3 returns 7
+  expect result == { title: "Numbers to add", numbers: { val1: 3, val2: 4 }, sum: 7 }
+}
+test "put over what is there" { run put(input: { master: { detail: [1, 2, 3] } }, path: "master.detail", value: 6) as owner  expect result == { master: { detail: 6 } } }
+test "with the fields between made" { run put(input: { master: { detail: [1, 2, 3] } }, path: "master.result.sum", value: 6) as owner  expect result == { master: { detail: [1, 2, 3], result: { sum: 6 } } } }
+test "two levels made" { run put(input: { a: 1 }, path: "b.greeting", value: "Hi!") as owner  expect result == { a: 1, b: { greeting: "Hi!" } } }
+test "selected" { run selected(input: { a: 1 }) as owner  tool hi returns { Payload: { words: "Hi!" }, SdkHttpMetadata: 200 }  expect result == { greeting: "Hi!" } }
+test "dropped" { run dropped(input: { a: 1 }) as owner  tool hi returns { x: 1 }  expect result == { a: 1 } }
+test "into a text it cannot go" { run put(input: "foo", path: "x", value: 1) as owner  expect failed }

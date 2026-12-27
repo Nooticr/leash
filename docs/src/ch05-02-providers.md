@@ -41,9 +41,69 @@ main(name: Text = "Ana") {
 
 `model:` is Anthropic's id for the model. `thinking:` maps to the API's own
 setting: a level, or `off`. `off` is refused for a model that thinks on every
-call. Anthropic takes `temperature`, `top_p` and `stop`, but no `seed` (the
-compiler refuses one). `price` is per million tokens; add `cached: "0.10"`
+call. Anthropic takes `stop`, but no `seed`. `price` is per million tokens; add `cached: "0.10"`
 for a token read back from the provider's cache.
+
+Claude models from 4.7 on take no `temperature`, `top_p` or `top_k` either. Their API refuses the
+request, so the compiler refuses the program:
+
+*Listing 5-14a: a temperature for a model that takes none*
+
+```leash,fails
+agent writer { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY  temperature: 0.3 }
+
+main(name: Text = "Ana") {
+  return task "One friendly sentence thanking {name} for an order"
+}
+```
+
+```text
+main.leash:1:7: agent `writer`: `temperature` is not taken by claude-haiku-5-5: Claude models from 4.7 on sample their own way, and refuse a request that says another. Leave it out, and say in `system` or in the goal how much the answers may differ
+```
+
+An older one, such as Claude Haiku 4.5, takes a `temperature` from 0 to 1, or a
+`top_p`, while it does not think.
+
+Claude models can also search the web by themselves, with this same key and
+no other account. One line says so, and a task then has `web_search` like any
+tool:
+
+*Listing 5-14b: an agent that looks things up (desk/main.leash)*
+
+```leash
+use roles { owner }
+use tools { web_search }
+
+web_search { protocol: anthropic  most: 3  allow: ["docs.python.org"] }
+
+agent claude { provider: anthropic  model: "claude-haiku-5-5" }
+
+main(question: Text = "When did Python get match statements?") -> Text {
+  agent: claude
+  task look -> answer: Text {
+    prompt: "Answer from the Python documentation, naming the page: {question}"
+    tools: [web_search]
+    requires: [web_search]
+    ensure answer.contains("https://") else "name the page it comes from"
+  }
+  return answer
+}
+
+test "the answer names its page" {
+  run main() as owner
+  tool web_search returns "1. What's New In Python 3.10\n   https://docs.python.org/3/whatsnew/3.10.html"
+  task look calls web_search(query: "python match statement")
+    then returns "In 3.10 (https://docs.python.org/3/whatsnew/3.10.html)."
+  expect called web_search 1 time
+  expect done
+}
+```
+
+`most` is how many searches one answer may make; `allow` keeps them to these
+sites. What was searched for and what was found is in the journal, and each
+search is in the money the run cost. For another provider's agent, or where
+somebody must approve a search, name a search service instead:
+[web_search](appendix-01-reference.md#web_search).
 
 What every call of a task starts with (its tools and the system text) is
 marked for Anthropic to keep, and so is the conversation of a task from one
@@ -53,6 +113,52 @@ later turn. Nothing has to be said for it; `leash status` shows how many
 tokens were read back from the cache and written to it, and the money
 counts them at their own prices.
 
+A task in a loop shares more than that from one item to the next: its
+checks, and the words its goal begins with. How much depends on how the goal
+is written, since only what comes *before* the first value of the item can
+be read back. This task says what is always asked first, and the item last:
+
+*Listing 5-15: a goal whose instructions every item shares (desk/main.leash)*
+
+```leash
+agent writer {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+type Kind = "refund" | "delivery" | "other"
+
+main(letters: List<Text> = ["Where is my parcel?", "I want my money back."]) {
+  let policy = "Refunds are paid within 30 days, to the card that paid."
+  let kinds = for letter in letters parallel 4 {
+    kind: Kind = task sort_letter {
+      goal: """
+        Sort a customer's letter. One that asks for money back is a refund;
+        one that asks when a parcel comes is a delivery; anything else is
+        other. When a letter asks for both, it is a refund.
+        The shop's policy: {policy}
+
+        The letter:
+        {letter}
+        """
+      unchecked: ok
+    }
+    yield kind
+  }
+  return kinds.join(", ")
+}
+```
+
+The policy is read outside the loop, so it is the same for every letter and
+is shared along with the instructions. Had the goal opened with
+`Sort this letter: {letter}`, nothing after those words would be. An opening
+under 200 characters is not kept apart: it would save next to nothing.
+
+In a `parallel` loop, the first call goes ahead of the others by the time
+its answer takes to begin, two seconds at the most: they then read back what
+it wrote, instead of each writing it.
+
 ## `openai`, and the servers that speak its protocol
 
 The `openai` door is the most general. OpenAI's own API is one server behind
@@ -60,7 +166,7 @@ it; so is any program that answers `POST /v1/chat/completions`. Most local
 model servers do: Ollama, LM Studio, llama.cpp's `llama-server`, vLLM. Point
 `url:` at the server and give the model the name the server knows it by:
 
-*Listing 5-15: a model served by Ollama on this machine (desk/main.leash)*
+*Listing 5-16: a model served by Ollama on this machine (desk/main.leash)*
 
 ```leash
 agent office {
@@ -78,18 +184,77 @@ main(name: Text = "Ana") {
 - `url: MODEL_URL` is the name of a variable. On a laptop it holds
   `http://127.0.0.1:11434/v1`; in a container, another host. `leash run`
   refuses to start without it.
-- `key:` is left out. A server on your own machine usually needs none; for
-  OpenAI's API, write `key: OPENAI_API_KEY`.
+- `key:` is left out, so none is sent. `OPENAI_API_KEY` is OpenAI's: it goes
+  to OpenAI's own address, never to one you write in `url:`. A server that
+  wants a key is given the one you name: `key: OPENROUTER_KEY`.
 - `tool_calls: json` is for models and servers with no tool calls of their
   own. The engine describes the tools in words, asks for JSON, and reads one
   object a turn, `{"tool": name, "args": {...}}`. Nothing else changes: the
   tool allowlist, the gates and every `ensure` apply as for any model.
+
+OpenAI's own service keeps the beginning of what it was sent by itself, and reads it back at a lower price: there is
+nothing to ask for, and nothing to set. The engine sends what does not change first, and says which calls belong
+together (`prompt_cache_key`), so that they go where their beginning is held. How much was read back is in `leash
+status`; `price { … cached: "0.125" }` counts it at its price.
 
 Where the server can hold a reply to a JSON schema, the engine sends one: the
 shape of the result, or of one tool call. A model decoding under that schema
 cannot hand in a text where a number was wanted, or call a tool that does not
 exist. The engine tries the strictest way the server takes first, and
 remembers what worked for that server and model.
+
+### OpenAI's Responses API
+
+OpenAI's own service has a second, newer interface. A model that reasons works
+better over it: what it thought before it called a tool goes back to it on the
+next turn, where the older one drops it. One line asks for it:
+
+*Listing 5-16b: a reasoning model, asked over the newer interface (desk/main.leash)*
+
+```leash
+use roles { owner }
+
+agent desk {
+  provider:   openai
+  model:      "gpt-5.4-mini"
+  key:        OPENAI_API_KEY
+  interface:  responses
+  thinking:   medium
+  max_tokens: 4000
+}
+
+/// Says how many of an article are left.
+workflow in_stock(article: Text) -> Int {
+  return if article == "lamp" { 3 } else { 0 }
+}
+
+main(question: Text = "Can I have two lamps?") -> Text {
+  agent: desk
+  task reply -> answer: Text {
+    goal: "Answer the customer: {question}"
+    tools: [in_stock]
+    requires: [in_stock]
+    ensure answer.words <= 60 else "sixty words at the most"
+  }
+  return answer
+}
+
+test "the stock is looked up first" {
+  run main() as owner
+  task reply calls in_stock(article: "lamp") then returns "Yes: we have three."
+  expect "Yes: we have three."
+}
+```
+
+- The reasoning comes sealed. The journal keeps it as it came, and only the
+  model can read it.
+- Nothing is left with OpenAI: each request holds the whole conversation, and
+  says that it is not to be kept. `parameters: { store: true }` lets it be kept.
+- `stop` and `seed` are refused, since this interface has neither.
+- Other servers have it too. Name yours in `url:`, as in Listing 5-16.
+
+Everything else of the program stays as it is, and a [variant](ch05-03-variants.md)
+can go back with `interface: chat`.
 
 ### vLLM, and AWS Inferentia
 
@@ -99,7 +264,7 @@ vLLM for Neuron (or optimum-neuron's server), which speaks the OpenAI
 protocol. It loads a compiled model onto the chip, which takes minutes, so it
 is started once and kept running, apart from the program:
 
-*Listing 5-16: Qwen3 4B on an Inferentia chip, through vLLM (desk/main.leash)*
+*Listing 5-17: Qwen3 4B on an Inferentia chip, through vLLM (desk/main.leash)*
 
 ```leash
 agent neuron {
@@ -130,7 +295,7 @@ When the "model" is a program of your own, a rules engine, a model behind a
 gateway with its own protocol, a stub for a demonstration, the `http` door
 sends it each turn as one JSON document and reads its answer.
 
-*Listing 5-17: an agent that is a program of your own (desk/main.leash)*
+*Listing 5-18: an agent that is a program of your own (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -157,7 +322,9 @@ task, its address and attempt, the system prompt, the conversation so far,
 the values the task reads and the tools it may call. It answers with what the
 model would have said: `{"text": "...", "calls": [{"id", "name", "args"}]}`.
 Handing in the result is a call to the tool `submit`, with the result under
-its name: `{"name": "submit", "args": {"note": "..."}}`.
+its name: `{"name": "submit", "args": {"note": "..."}}`. A program that knows what the turn used says it
+beside that, `"usage": {"input_tokens": 412, "output_tokens": 38}` (or the two fields alone): the costs, the
+limits on tokens and the traces count it.
 
 Here is a run against a small script that hands in `"Ana"` first, then a
 sentence:
@@ -282,7 +449,7 @@ The same command lists `hub::speech_to_text`, `hub::text_to_speech` and
 `hub::text_to_image`, covered at the end of this section. A name the catalogue
 does not have is refused, with the names it has:
 
-*Listing 5-18: a model the catalogue does not have*
+*Listing 5-19: a model the catalogue does not have*
 
 ```leash,fails
 agent writer { provider: local  model: hub::text::qwen_9b }
@@ -302,7 +469,7 @@ Any other model of the hub is written out by its repository and a part of its
 file name; a model several agents share is named once at the top of the file
 with `let`:
 
-*Listing 5-19: local models three ways (desk/main.leash)*
+*Listing 5-20: local models three ways (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -400,7 +567,7 @@ another Leash server exposes (see [Serving](ch15-02-serving.md)). The task is
 handed over whole, done there with that program's own model, tools, checks
 and people, and what comes back is the task's result here.
 
-*Listing 5-20: a task handed to another program (desk/main.leash)*
+*Listing 5-21: a task handed to another program (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -442,12 +609,274 @@ main(company: Text = "Nord") {
   program's to say, and are refused here:
 
 ```text
-main.leash:7:7: agent `sdr` is `remote`: `model` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key`, `timeout`, `max_turns`, `price` and `on fail`
+main.leash:7:7: agent `sdr` is `remote`: `model` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key` (or `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `timeout`, `poll`, `max_turns`, `price` and `on fail`
 ```
+
+### What a gateway wants said
+
+Many teams put a gateway in front of their models, or in front of their agents, and it wants a
+word of its own in every request: which team asks, which project pays, a key of the gateway
+beside the key of the model. `headers` says it, in any agent: a text, or the NAME of the variable
+that holds it, always so for a key.
+
+*Listing 5-21b: two agents behind one gateway (main.leash)*
+
+```leash
+use roles { owner }
+
+agent writer {
+  provider: openai
+  url:      "https://gateway.example.com/v1"
+  model:    "small"
+  key:      MODEL_KEY
+  headers { "X-Team": "growth"  "X-Gateway-Key": GATEWAY_KEY }
+}
+
+agent reviewer from writer {
+  model: "large"
+  headers { "X-Team": "quality" }
+}
+
+main(topic: Text = "autumn") {
+  agents: [writer, reviewer]
+  let draft = task "One sentence on {topic}"
+  return task "Correct this: {draft}" { by: reviewer }
+}
+```
+
+An agent written `from` another says its headers too, but for one it writes itself: `reviewer`
+sends the same `X-Gateway-Key`, and its own `X-Team`. `leash doctor` lists the variables.
+
+### A model behind a sign-in
+
+A model that a cloud keeps, or that your company keeps behind its own sign-in, is not asked with a `key`. The agent then takes the same blocks as
+[an `api`](ch08-01-declaring.md#a-service-that-wants-more-than-a-key), in place of the `key`, and says its `url`:
+
+*Listing 5-34: two clouds, each signed in to in its own way (main.leash)*
+
+```leash
+use roles { owner }
+
+aws cloud { id: CLOUD_ID  secret: CLOUD_SECRET  session: CLOUD_SESSION }
+
+agent clerk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  url:      "https://bedrock-mantle.eu-west-1.api.aws/anthropic"
+  aws:      cloud
+}
+
+agent sorter {
+  provider: openai
+  model:    "google/gemini-2.5-flash"
+  url:      "https://europe-west1-aiplatform.googleapis.com/v1/projects/acme/locations/europe-west1/endpoints/openapi"
+  oauth {
+    token: "https://oauth2.googleapis.com/token"
+    client: SORTER_ACCOUNT  signs: SORTER_PRIVATE_KEY  grant: assertion
+    scopes: ["https://www.googleapis.com/auth/cloud-platform"]
+  }
+}
+
+type Kind = "bill" | "question" | "other"
+
+main(mail: Text = "Where is my parcel?") -> Text {
+  access { run: [owner] }
+  task sort -> kind: Kind { by: sorter  goal: "What kind of mail is this: {mail}"  ensure kind != "bill"  on fail { notify owner "a bill came" } }
+  task write -> reply: Text { by: clerk  goal: "Answer this {kind}: {mail}"  ensure reply.words <= 80  on fail { notify owner "no answer" } }
+  return reply
+}
+
+test "a question is answered" {
+  task sort returns "question"
+  task write returns "It arrives tomorrow."
+  run main() as owner
+  expect result == "It arrives tomorrow."
+}
+```
+
+- `clerk` is Claude in Amazon's cloud. Each request is signed with an access key, and the key is not sent. The region is read off the host.
+- `sorter` is a model in Google's. The engine signs who it is with the private key of a service account, is given a token for an hour, and renews it.
+- `basic`, `digest` and `oci` stand there too, or the name of a sign-in, as `aws: cloud` here. A variable may be `per tenant`.
+- On a machine of that cloud, neither needs a key: `aws { identity: machine }`, and `oauth { identity: google  scopes: ["https://www.googleapis.com/auth/cloud-platform"] }`. [A program on a cloud's own machine](ch08-01-declaring.md#a-program-on-a-clouds-own-machine) says how.
+- An agent that starts `from` another is let in as it is.
+
+### An agent built with something else
+
+The other side need not be a Leash program. Many frameworks speak
+[Agent2Agent](https://a2a-protocol.org) (A2A), an open protocol in which an
+agent publishes a card that says what it does and how to call it. Give
+`url:` the address of such an agent, and the task goes to it:
+
+*Listing 5-22: a task handed to an agent of another kind (desk/main.leash)*
+
+```leash
+use roles { owner }
+
+type Price { item: Text, amount: Money }
+
+agent pricing(item: Text) {
+  provider: remote
+  url:      "https://agents.example.com"
+  key:      PRICING_KEY
+  timeout:  5m
+  on fail { retry 1  notify owner "No price for {item}"  abort }
+}
+
+main(item: Text = "Oak table") {
+  price: Price = task quote {
+    by:   pricing(item)
+    goal: "Give the price of {item}, delivered."
+    ensure price.amount > 0 EUR
+  }
+  return "{price.item}: {price.amount}"
+}
+```
+
+- The engine reads the card at the address, under it, or at the root of its
+  host (`/.well-known/agent-card.json`), and speaks the version it names, 1.0
+  or 0.3.
+- The agent is sent the goal and the checks in words, the shape of the answer
+  as JSON, and its inputs by name. What it hands over is read as a `Price` and
+  held to the `ensure`, like any other result. When it is refused, the next
+  attempt says why.
+- An agent that asks a question back has it answered by a workflow of yours,
+  if the task names one ([below](#when-the-other-agent-asks-back)). If not, the attempt fails with its question in
+  the reason.
+- A card cannot send your task, or your key, to another host: the program says
+  which host it speaks to.
+- While it works, the engine asks how the task stands: after a quarter of a
+  second, then less and less often, every five seconds in the end. An agent
+  that takes hours, or counts what it is asked, is asked as often as you say:
+  `poll: 1m`, from 100ms to 1h and less than the `timeout`.
+
+#### When the other agent asks back
+
+A good agent asks when it does not know: which size, which address, whose
+signature. `questions:` in the task names the workflow that answers. It is
+given what the agent asks and returns the answer, which goes to the same
+task over there:
+
+*Listing 5-22b: a question from the other side, answered from the order or by a person (desk/main.leash)*
+
+```leash
+use roles { buyer }
+
+type Order { item: Text, size: Text? }
+type Price { item: Text, amount: Money }
+
+agent pricing(item: Text) {
+  provider: remote
+  url:      "https://agents.example.com"
+  key:      PRICING_KEY
+  on fail { notify buyer "No price for {item}"  abort }
+}
+
+workflow reply(question: Text, choices: List<Text>, order: Order) -> Text {
+  if question.contains("size") {
+    if order.size.exists { return order.size }
+  }
+  ask buyer -> said: Text { label: "The pricing agent asks" show: [question, choices.join(", ")] }
+  return said
+}
+
+main(order: Order) {
+  price: Price = task quote {
+    by:        pricing(order.item)
+    goal:      "Give the price of {order.item}, delivered."
+    questions: reply(order: order)
+    ensure price.amount > 0 EUR
+  }
+  return "{price.item}: {price.amount}"
+}
+
+test "the size is in the order" {
+  task quote calls reply(question: "Which size?") then returns Price { item: "Coat", amount: 90 EUR }
+  run main(order: Order { item: "Coat", size: "M" }) as buyer
+  expect result == "Coat: 90.00 EUR"
+}
+
+test "the address is asked of a person" {
+  task quote calls reply(question: "Where to?") then returns Price { item: "Coat", amount: 95 EUR }
+  answer said with provide "12 Quay Street"
+  run main(order: Order { item: "Coat" }) as buyer
+  expect result == "Coat: 95.00 EUR"
+}
+```
+
+- The question goes in the first `Text` the task does not give; `choices` holds the
+  words it may be answered with, where the other side is a Leash program that asks
+  for one of a few.
+- The person may take a day. Nothing of your program needs to run meanwhile,
+  and the agent's `timeout` does not count that time.
+- The question is a stranger's text: the workflow may show it, compare it, and hand
+  it to an agent that has no tool that acts. The compiler refuses to let it choose
+  what such a tool is given.
+- One attempt answers 12 questions at most. If there is no answer, the task over
+  there is told to stop, and the attempt fails with the reason.
+
+#### The same conversation, and an answer as it comes
+
+An agent of this kind gives each conversation a name. `work(quote).conversation` is the one the
+task `quote` was done in, and `conversation:` gives it to a later task, which then goes on where
+the first one ended:
+
+*Listing 5-22c: a price, then a word about it in the same conversation (desk/main.leash)*
+
+```leash
+use roles { buyer }
+
+type Price { item: Text, amount: Money }
+
+agent pricing {
+  provider: remote
+  url:      "https://agents.example.com"
+  key:      PRICING_KEY
+  on fail { notify buyer "No price"  abort }
+}
+
+main(item: Text = "Oak table") {
+  price: Price = task quote {
+    by:   pricing
+    goal: "Give the price of 40 pieces of {item}."
+    ensure price.amount > 0 EUR
+  }
+  reason: Text = task explain {
+    by:           pricing
+    goal:         "Why is it that much?"
+    conversation: work(quote).conversation
+    ensure reason != ""
+  }
+  for line in reason.sentences as it comes { say line }
+  return "{price.amount}: {reason}"
+}
+
+test "a price and its reason" {
+  task quote returns Price { item: "Oak table", amount: 3600 EUR }
+  task explain returns "Oak is dear this year. The price holds for a week."
+  run main() as buyer
+  expect result == "3600.00 EUR: Oak is dear this year. The price holds for a week."
+}
+```
+
+- The name is a `Text?`: none where the agent gave none, and `conversation: none` begins a new
+  one. Kept in a [memory](ch12-01-memory.md), it takes the conversation up again another day.
+  How long an agent remembers is its own to say.
+- An agent whose card says it streams is read as it writes: by a loop `as it comes`, as here, by a
+  page or a route that streams, or by `leash run --stream yes`. A connection that breaks loses
+  nothing: the engine looks at the task there until it is done.
+- An agent of your own program remembers with a [session](ch12-01-memory.md#sessions-what-was-said-in-a-conversation) or with `history:`. A workflow that another
+  Leash program exposes keeps no conversation.
+
+A `task` waits for what the agent hands over. To begin a task there and go on with something else, to
+look at it later or to be called back, call the agent
+[as a service](ch08-01-declaring.md#an-agent-that-is-a-service).
+
+The other way round, `a2a: yes` in an `expose` makes a workflow an agent that
+others can call: see [Serving](ch15-02-serving.md#an-agent-to-others-a2a).
 
 [`examples/sdr`](https://github.com/nooticr/leash/tree/main/examples/sdr/) and
 [`examples/handoff`](https://github.com/nooticr/leash/tree/main/examples/handoff/)
-are the two sides of such a pair.
+are the two sides of a pair of Leash programs.
 
 ## Models that hear, speak and draw
 
@@ -455,7 +884,7 @@ A model that writes down a recording, one that reads a text aloud and one
 that draws are agents too, and their work is a task like any other, with a
 result, `ensure` and `on fail`. Their catalogue paths say what they do:
 
-*Listing 5-21: a voice memo answered aloud (desk/main.leash)*
+*Listing 5-23: a voice memo answered aloud (desk/main.leash)*
 
 ```leash
 agent ear    { provider: local  model: hub::speech_to_text::whisper_tiny }
@@ -483,7 +912,7 @@ main(memo: Audio = "memo.wav") {
 ```
 
 A model that hears reads the one `Audio` its task `reads:` and hands in a
-`Text`; one that speaks hands in an `Audio`, one that draws an `Image`, each a
+`Text`, or a `Text?`, which is `none` when nobody speaks in it; one that speaks hands in an `Audio`, one that draws an `Image`, each a
 file the engine writes under `out/<run>/`. They are served by whisper.cpp and
 stable-diffusion.cpp, which the engine builds as it builds llama.cpp. A hosted
 service with the same API is an `openai` agent with `does: speech_to_text`,

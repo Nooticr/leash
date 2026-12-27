@@ -1,0 +1,161 @@
+// Activity events, written in bulk: one batch for each account, of five events or five seconds.
+use roles { app, ops }
+
+type Activity { accountId: Json, action: Json, plan: Json? }
+type Taken { ok: Bool }
+type Row { accountId: Text, action: Text }
+
+signal activity_recorded: Activity
+
+// one write for an account at a time, whoever does it
+lock writing(account: Text)
+
+api store {
+  url:   ACTIVITY_STORE_URL
+  tries: 1
+  tool write_rows(rows: List<Row>) -> Json post "/rows" "Writes many rows at once."
+}
+
+fn words_of(j: Json) -> Text {
+  j.text ?? j.to_json
+}
+
+fn row(a: Activity) -> Row {
+  Row { accountId: words_of(a.accountId), action: words_of(a.action) }
+}
+
+// how many bytes the events take, as JSON
+fn weight(events: List<Activity>) -> Int {
+  events.sum_by(e => e.to_json.to_base64.len * 3 / 4)
+}
+
+fn is_free(a: Activity) -> Bool {
+  (a.plan?.text ?? "") == "free"
+}
+
+// a moment some seconds later: the language adds minutes and hours to one, and no seconds
+fn seconds_after(moment: Text, n: Int) -> Text {
+  let s = (moment.slice(18, 2).int ?? 0) + n
+  "{moment.add_minutes(s / 60).slice(1, 17)}{(s % 60).padded(2)}Z"
+}
+
+/// Takes one event from a caller, who does not wait for the write.
+workflow record(event: Activity) -> Taken {
+  route post "/activity" as app { open: yes  body: event  reply: json }
+  emit activity_recorded(event)
+  return Taken { ok: true }
+}
+
+workflow write_batch(events: List<Activity>) -> Int {
+  let rows = events.map(e => row(e))
+  hold writing(words_of(events.at(1).accountId)) {
+    say rows.to_json
+    call write_rows(rows: rows) -> _answer: Json {
+      on fail transient { retry 3 backoff 2s }
+      on fail { notify ops "{rows.len} rows of account {rows.at(1).accountId} were not written: {failure_reason}"  abort }
+    }
+  }
+  return rows.len
+}
+
+/// The events of one account on the free plan, in batches.
+workflow record_batch(first: Activity, max_size: Int = 5, seconds: Int = 5, max_bytes: Int = 10485760) -> Int {
+  on signal activity_recorded as app skip a when !is_free(a)
+  one per "account {words_of(first.accountId)}"   // an empty one would fail the caller's run
+  let account = words_of(first.accountId)
+  let deadline = seconds_after(received.first?.at ?? started, seconds)
+  events = repeat until events.len >= max_size || weight(events) >= max_bytes || late {
+    let before = previous(events) ?? [first]
+    next = race {
+      wait for signal activity_recorded where words_of(e.accountId) == account && is_free(e) timeout 1d -> e
+      yield e
+    } or {
+      wait until deadline
+      yield none
+    }
+    let late = next == none
+    let events = if next == none { before } else { before + [next] }
+    yield events
+  }
+  run write_batch(events) -> written
+  return written
+}
+
+/// Every other event, at once and by itself.
+workflow record_alone(event: Activity) -> Int {
+  on signal activity_recorded as app skip a when is_free(a)
+  run write_batch([event]) -> written
+  return written
+}
+
+fn free(account: Text, action: Text) -> Activity {
+  Activity { accountId: account, action: action, plan: "free" }
+}
+
+test "five events make one write" {
+  run record_batch(first: free("a", "1")) as app
+  tool write_rows returns { ok: true }
+  signal activity_recorded(free("a", "2"))
+  signal activity_recorded(free("b", "other account"))
+  signal activity_recorded(free("a", "3"))
+  signal activity_recorded(Activity { accountId: "a", action: "not free", plan: "pro" })
+  signal activity_recorded(free("a", "4"))
+  signal activity_recorded(free("a", "5"))
+  expect result == 5
+  expect called write_rows(rows: [
+      { accountId: "a", action: "1" }, { accountId: "a", action: "2" }, { accountId: "a", action: "3" },
+      { accountId: "a", action: "4" }, { accountId: "a", action: "5" }
+  ]) 1 times
+}
+
+test "two events and five seconds make one write, the ids as text" {
+  clock "2027-01-01T10:59:57Z"
+  run record_batch(first: Activity { accountId: 42, action: "1", plan: "free" }) as app
+  tool write_rows returns { ok: true }
+  later 3s
+  signal activity_recorded(Activity { accountId: 42, action: true, plan: "free" })
+  later 2s
+  expect result == 2
+  expect called write_rows(rows: [{ accountId: "42", action: "1" }, { accountId: "42", action: "true" }])
+}
+
+test "after four seconds the batch is still open" {
+  clock "2027-01-01T10:59:57Z"
+  run record_batch(first: free("a", "1")) as app
+  later 4s
+  expect waiting
+}
+
+test "the size of what the events hold closes a batch too" {
+  run record_batch(first: free("a", "x".repeat(300)), max_bytes: 600) as app
+  tool write_rows returns { ok: true }
+  signal activity_recorded(free("a", "y".repeat(300)))
+  expect result == 2
+}
+
+test "not free, or no plan: at once and by itself" {
+  run record_alone(event: Activity { accountId: "a", action: "1", plan: none }) as app
+  tool write_rows returns { ok: true }
+  expect result == 1
+}
+
+test "a write that fails is tried again" {
+  run record_alone(event: Activity { accountId: "a", action: "1", plan: "pro" }) as app
+  tool write_rows fails "HTTP 503" then fails "HTTP 503" then returns { ok: true }
+  later 1m
+  expect result == 1
+}
+
+test "a write that never works is told" {
+  run record_alone(event: Activity { accountId: "a", action: "1", plan: "pro" }) as app
+  tool write_rows fails "HTTP 503"
+  later 1m
+  expect failed "503"
+  expect notified ops "1 rows of account a"
+}
+
+test "a caller is answered at once, and the event is said" {
+  run record(event: free("a", "1")) as app
+  expect result.ok
+  expect emitted activity_recorded(accountId: "a", action: "1", plan: "free")
+}

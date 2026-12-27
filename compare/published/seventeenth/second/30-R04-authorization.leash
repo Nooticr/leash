@@ -1,0 +1,52 @@
+// Resource 4: who may do what with a piece of work, said apart from whom it is given to.
+use roles { owner, clerk, financial_accountant, senior_loans_manager, finance_director, senior_manager }
+
+// "Only the Finance Director, Senior Loans Manager and Financial Accountant are authorised to execute Finalise Loan."
+workflow loan(id: Text) -> Text {
+  access {
+    run: [owner]
+    watch: [owner, finance_director]
+    answer finalise: [finance_director, senior_loans_manager, financial_accountant]
+    cancel: [finance_director]
+  }
+  // the routing: also to any clerk, who may take and prepare it
+  ask clerk, financial_accountant, senior_loans_manager, finance_director -> finalise: Text { label: "Finalise the loan"  show: id }
+  return "{finalise}, by {work(finalise).role}"
+}
+
+// "Only Senior Managers can suspend instances of the conduct audit task."
+workflow audit(id: Text) -> Text {
+  access { run: [owner]  suspend: [senior_manager]  pass: [senior_manager]  release: [senior_manager]  offered: [senior_manager]  taken: [senior_manager] }
+  ask clerk -> report: Text { label: "Conduct the audit"  show: id  timeout 10d then abort }
+  return report
+}
+
+test "it is on a clerk's list, a clerk has it in hand, and may not execute it" {
+  run loan(id: "7") as owner
+  answer finalise with claim as clerk who ana
+  answer finalise with draft "ok at 4%" as clerk who ana
+  answer finalise with provide "ok" as clerk who ana refused "finance_director"
+  answer finalise with pass "eva" as clerk who ana
+  answer finalise with provide "ok at 4%" as finance_director who eva
+  expect result == "ok at 4%, by finance_director"
+}
+test "each of the three, and nobody else" {
+  run loan(id: "7") as owner
+  answer finalise with provide "x" as senior_manager who sam refused
+  answer finalise with provide "x" as owner who zoe refused
+  answer finalise with provide "y" as financial_accountant who fay
+  expect result == "y, by financial_accountant"
+}
+test "only a senior manager lays the audit aside, hands it on, or takes it away" {
+  run audit(id: "A") as owner
+  answer report with claim as clerk who ana
+  answer report with suspend as clerk who ana refused "senior_manager"
+  answer report with pass "bo" as clerk who ana refused "senior_manager"
+  answer report with suspend as senior_manager who sam
+  answer report with provide "x" as clerk who ana refused
+  later 20d
+  answer report with resume as senior_manager who sam
+  answer report with pass "bo" as senior_manager who sam
+  answer report with provide "fine" as clerk who bo
+  expect result == "fine"
+}

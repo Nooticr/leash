@@ -760,3 +760,45 @@ fn a_3d_model_is_described_by_its_numbers_and_its_text() {
         "Dear Ana,\nThe order ships Monday."
     );
 }
+
+/// A file within a record is one the task reads: it is shown, not only named.
+#[test]
+fn a_file_inside_a_record_is_shown_once_with_the_rest() {
+    let (url, asked) = anthropic(None);
+    let agents = format!(
+        r#"type Claim {{ who: Text, photo: Image, more: List<Page>, note: Document? }}
+type Page {{ n: Int, scan: Image }}
+agent eyes {{ provider: anthropic model: "m" url: "{url}" }}"#
+    );
+    let p = parse(&look(
+        &agents,
+        "eyes",
+        "claim: Claim, all: List<Page>",
+        "claim, all",
+    ));
+    let dot = media("dot.png");
+    let page = |n: i64| json!({"n": n, "scan": dot});
+    done(
+        &p,
+        json!({
+            "claim": {"who": "ana", "photo": dot, "more": [page(1), page(2)], "note": null},
+            "all": [page(3)],
+        }),
+        &journal("in-record"),
+    );
+    let asked = asked.lock().unwrap();
+    let blocks = user_blocks(&asked[0].1);
+    let shown = blocks.iter().filter(|b| b["type"] == "image").count();
+    assert_eq!(shown, 1, "one file, named four times: {blocks:#?}");
+}
+
+/// What the agent's model is not given within a record is refused where the
+/// program is read, with what to do instead.
+#[test]
+fn a_recording_inside_a_record_is_refused_with_what_to_do() {
+    let agents = r#"type Claim { who: Text, call: Audio }
+agent eyes { provider: anthropic model: "m" }"#;
+    let why = refused(&look(agents, "eyes", "claim: Claim", "claim"));
+    assert!(why.contains("claim.call"), "{why}");
+    assert!(why.contains("above the task"), "{why}");
+}

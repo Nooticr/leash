@@ -1,0 +1,187 @@
+// How work is split into branches, and how they all come together again:
+// patterns 1 to 8, 37 and 38 of the catalogue (workflowpatterns.com). When not
+// all of them are waited for is in joins.leash.
+//
+//   leash test examples/patterns
+
+// 1. Sequence: a step begins once the one before it has ended.
+workflow p01_sequence(order: Text) -> Text {
+  call pack(order: order) -> parcel: Text
+  call ship(order: order, with: parcel) -> sent: Text
+  return sent
+}
+
+// 2. Parallel split, and 3. Synchronization: both begin at once, and the
+// parcel leaves once both have ended.
+workflow p02_p03_split_and_synchronize(order: Text) -> Text {
+  parallel {
+    call pack(order: order) -> parcel: Text
+    call bill(order: order) -> paper: Text
+  }
+  call ship(order: order, with: "{parcel} and {paper}") -> sent: Text
+  return sent
+}
+
+// 4. Exclusive choice, and 5. Simple merge: one branch of several, and what
+// follows is written once.
+workflow p04_p05_choose_and_merge(order: Text, abroad: Bool) -> Text {
+  let paper = if abroad {
+    call declare(order: order) -> form: Text
+    yield form
+  } else {
+    yield "nothing to declare"
+  }
+  call ship(order: order, with: paper) -> sent: Text
+  return sent
+}
+
+// 6. Multi-choice, and 7. Structured synchronizing merge: any of the
+// branches, or all, or none; what follows waits for those that were begun.
+workflow p06_p07_some_of_them(order: Text, abroad: Bool, dear: Bool) -> Text {
+  parallel papers if abroad {
+    call declare(order: order) -> form: Text
+  } and value if dear {
+    call insure(order: order) -> cover: Text
+  }
+  call ship(order: order, with: "{form ?? "-"} {cover ?? "-"}") -> sent: Text
+  return sent
+}
+
+// 8. Multi-merge: what follows is done once for each branch that gets there,
+// without waiting for the others.
+workflow p08_multi_merge(order: Text, by: List<Text>) -> Int {
+  let filed = for person in by parallel 3 {
+    call review(order: order, by: person) -> ok: Bool
+    call file(order: order, what: "{person}: {ok}") -> note: Text
+    yield note
+  }
+  return filed.len
+}
+
+// 37. Local synchronizing merge: the letter waits for each of the two that is
+// being done, and not for one that is not. Which that is was known as the
+// block began. The parcel meanwhile waits for neither.
+workflow p37_those_begun(order: Text, abroad: Bool, dear: Bool) -> Text {
+  parallel papers if abroad {
+    call declare(order: order) -> form: Text
+  } and value if dear {
+    call insure(order: order) -> cover: Text
+  } and parcel {
+    call pack(order: order) -> packed: Text
+  } and letter after papers, value {
+    call file(order: order, what: "{form ?? "-"} {cover ?? "-"}") -> note: Text
+  }
+  return "{packed}, {note}"
+}
+
+// 38. General synchronizing merge: whether a branch may still come is not
+// known as the block begins. The review goes round until it is satisfied, and
+// only what it found says whether there will be a cover to wait for. The parcel
+// leaves once all that can still come has come, and no later.
+workflow p38_those_still_to_come(order: Text, abroad: Bool) -> Text {
+  parallel look {
+    let rounds = repeat up to 3 until good {
+      call review(order: order, by: "ana") -> good: Bool
+      yield round
+    }
+  } and papers if abroad {
+    call declare(order: order) -> form: Text
+  } and value after look, papers if rounds > 1 {
+    call insure(order: order) -> cover: Text
+  } and gift after look if rounds == 1 {
+    call change(order: order, to: "gift wrap") -> wrapped: Text
+  } and leave after papers, value, gift {
+    call ship(order: order, with: "{form ?? "-"} {cover ?? "-"} {wrapped ?? "-"}") -> sent: Text
+  }
+  return sent
+}
+
+test "1. Sequence" {
+  run p01_sequence(order: "A-1")
+  tool pack returns "a parcel"
+  tool ship when with == "a parcel" returns "sent"
+  expect done
+  expect result == "sent"
+}
+
+test "2, 3. Parallel split, and synchronization" {
+  run p02_p03_split_and_synchronize(order: "A-1")
+  tool pack returns "a parcel"
+  tool bill returns "a bill"
+  tool ship when with == "a parcel and a bill" returns "sent"
+  expect done
+  expect result == "sent"
+}
+
+test "4, 5. Exclusive choice, and simple merge: abroad" {
+  run p04_p05_choose_and_merge(order: "A-1", abroad: true)
+  tool declare returns "form 7"
+  tool ship when with == "form 7" returns "sent"
+  expect done
+}
+
+test "4, 5. Exclusive choice, and simple merge: at home" {
+  run p04_p05_choose_and_merge(order: "A-1", abroad: false)
+  tool ship when with == "nothing to declare" returns "sent"
+  expect done
+}
+
+test "6, 7. Multi-choice: both" {
+  run p06_p07_some_of_them(order: "A-1", abroad: true, dear: true)
+  tool declare returns "form 7"
+  tool insure returns "cover 3"
+  tool ship when with == "form 7 cover 3" returns "sent"
+  expect done
+}
+
+test "6, 7. Multi-choice: one" {
+  run p06_p07_some_of_them(order: "A-1", abroad: false, dear: true)
+  tool insure returns "cover 3"
+  tool ship when with == "- cover 3" returns "sent"
+  expect done
+}
+
+test "8. Multi-merge" {
+  run p08_multi_merge(order: "A-1", by: ["ana", "bo", "cy"])
+  tool review returns true
+  tool file returns "kept"
+  expect done
+  expect result == 3
+}
+
+test "37. Those begun: one of the two" {
+  run p37_those_begun(order: "A-1", abroad: false, dear: true)
+  tool insure returns "cover 3"
+  tool pack takes 2h returns "a parcel"
+  tool file when what == "- cover 3" returns "kept"
+  // The letter is written while the parcel is being packed.
+  expect called file
+  expect waiting
+  later 2h
+  expect result == "a parcel, kept"
+}
+
+test "37. Those begun: neither" {
+  run p37_those_begun(order: "A-1", abroad: false, dear: false)
+  tool pack returns "a parcel"
+  tool file when what == "- -" returns "kept"
+  expect result == "a parcel, kept"
+}
+
+test "38. Those still to come: it went round twice, and a cover comes" {
+  run p38_those_still_to_come(order: "A-1", abroad: true)
+  tool review returns false then returns true
+  tool declare returns "form 7"
+  tool insure returns "cover 3"
+  tool ship when with == "form 7 cover 3 -" returns "sent"
+  expect result == "sent"
+}
+
+test "38. Those still to come: no cover will, and nobody waits for one" {
+  run p38_those_still_to_come(order: "A-1", abroad: false)
+  tool review returns true
+  tool change returns "wrapped"
+  tool ship when with == "- - wrapped" returns "sent"
+  expect called insure 0 times
+  expect result == "sent"
+}

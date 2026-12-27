@@ -1,0 +1,179 @@
+// Approvals with a deadline that can be moved while it is waited for.
+
+use roles { owner, app }
+
+policy { limit rounds unlimited }
+
+type Status = "PENDING" | "APPROVED" | "REJECTED"
+type State { status: Status, deadline: Text, moved: Int }
+
+// What a client says of a request while it waits. One signal for both: two signals of
+// different names, said one right after the other, may be heard in the other order.
+enum Say { Extend(to: Text)  Approve }
+type Word { request: Text, says: Say }
+signal word: Word
+
+enum News { Moved(to: Text)  Approved  Expired }
+
+/// Waits until a moment that an `Extend` moves, as often as it comes, until
+/// somebody approved. The timer any workflow of the program may run.
+workflow sleep_until(request: Text, deadline: Text, strict: Bool, at_most: Int) -> State {
+  access { run: [owner, app]  decide: [owner] }
+  shows State
+  ensure deadline.is_moment else "a deadline is a moment, as 2027-01-10T09:00:00Z"
+  last = repeat until news == Expired {
+    let before = previous(state) ?? State { status: "PENDING", deadline: deadline, moved: 0 }
+    show before
+    news = race {
+      wait for signal word where w.request == request -> w
+      yield match w.says { Extend(to) => Moved(to)  Approve => Approved }
+    } or {
+      wait until before.deadline
+      yield Expired
+    }
+    let at = now()
+    let refused: Text? = match news {
+      Moved(_) if before.status == "APPROVED" => "already approved"
+      Moved(to) if !to.is_moment => "not a moment"
+      Moved(to) if strict && !at.is_before(to) => "not in the future"
+      Moved(_) if before.moved >= at_most => "moved {at_most} times already"
+      _ => none
+    }
+    let state = match news {
+      Approved => State { ...before, status: "APPROVED" }
+      Moved(to) if refused == none => State { ...before, deadline: to, moved: before.moved + 1 }
+      _ => before
+    }
+    match news {
+      Moved(to) => { say "{request}: deadline {before.deadline} -> {to}: {refused ?? "taken"}" }
+      _ => {}
+    }
+    yield state
+  }
+  return last
+}
+
+// An approval ends the wait at once; the deadline does not move.
+workflow approval(request: Text, deadline: Text) -> Status {
+  access { run: [owner, app]  decide: [owner] }
+  one per request
+  shows State
+  ensure deadline.is_moment else "a deadline is a moment, as 2027-01-10T09:00:00Z"
+  show State { status: "PENDING", deadline: deadline, moved: 0 }
+  approved = race {
+    wait for signal word where w.request == request && w.says == Approve -> w
+    yield true
+  } or {
+    wait until deadline
+    yield false
+  }
+  let status: Status = if approved { "APPROVED" } else { "REJECTED" }
+  show State { status: status, deadline: deadline, moved: 0 }
+  return status
+}
+
+// The deadline may be moved; an approval is counted at the deadline.
+workflow multi_extension_approval(request: Text, deadline: Text, strict: Bool = false, at_most: Int = 1000000) -> Status {
+  access { run: [owner, app]  decide: [owner] }
+  one per request
+  shows State
+  run sleep_until(request, deadline, strict, at_most) -> last
+  let status: Status = if last.status == "APPROVED" { "APPROVED" } else { "REJECTED" }
+  show State { ...last, status: status }
+  return status
+}
+
+// Another user of the same timer: days of grace for a payment.
+workflow grace_period(request: Text, deadline: Text) -> Text {
+  access { run: [owner, app]  decide: [owner] }
+  one per request
+  run sleep_until(request, deadline, true, 2) -> last
+  return if last.status == "APPROVED" { "kept" } else { "closed" }
+}
+
+type Standing { status: Status, deadline: Text }
+
+// What `getStatus` answers, at any moment, also once it is over.
+workflow get_status(request: Text) -> Standing? {
+  access { run: [owner, app]  decide: [owner] }
+  let r = multi_extension_approval.status(request)
+  let shown = r.shown
+  return if shown == none { none } else { Standing { status: shown.status, deadline: shown.deadline } }
+}
+
+test "approved at once, before the deadline" {
+  run approval(request: "r1", deadline: "2027-01-10T09:00:00Z") as app
+  clock "2027-01-10T08:00:00Z"
+  signal word(Word { request: "r1", says: Approve })
+  expect result == "APPROVED"
+  expect !event wait.done
+}
+
+test "nobody approves in time" {
+  run approval(request: "r1", deadline: "2027-01-12T09:00:00Z") as app
+  clock "2027-01-10T08:00:00Z"
+  signal word(Word { request: "r2", says: Approve })
+  later 3d
+  expect result == "REJECTED"
+}
+
+test "moved twice, later then earlier, and rejected at the last of them" {
+  run multi_extension_approval(request: "r1", deadline: "2027-01-10T09:00:00Z") as app
+  clock "2027-01-10T00:00:00Z"
+  later 2h
+  signal word(Word { request: "r1", says: Extend("2027-01-20T09:00:00Z") })
+  later 1d
+  expect waiting
+  signal word(Word { request: "r1", says: Extend("2027-01-12T00:00:00Z") })
+  expect waiting
+  later 1d
+  expect result == "REJECTED"
+  expect said "2027-01-20T09:00:00Z -> 2027-01-12T00:00:00Z: taken"
+}
+
+test "an approval is counted at the deadline, and holds the deadline where it is" {
+  run multi_extension_approval(request: "r1", deadline: "2027-01-10T09:00:00Z") as app
+  clock "2027-01-10T00:00:00Z"
+  signal word(Word { request: "r1", says: Approve })
+  signal word(Word { request: "r1", says: Extend("2027-02-10T09:00:00Z") })
+  expect waiting
+  later 9h
+  expect result == "APPROVED"
+  expect said "already approved"
+}
+
+test "a deadline in the past ends it at once, unless it is to be refused" {
+  run multi_extension_approval(request: "r1", deadline: "2027-01-10T09:00:00Z") as app
+  clock "2027-01-10T00:00:00Z"
+  signal word(Word { request: "r1", says: Extend("2026-01-10T09:00:00Z") })
+  expect result == "REJECTED"
+
+  run grace_period(request: "p1", deadline: "2027-01-10T09:00:00Z") as app
+  signal word(Word { request: "p1", says: Extend("2026-01-10T09:00:00Z") })
+  expect said "not in the future"
+  later 9h
+  expect result == "closed"
+}
+
+test "the third extension of a grace period is refused" {
+  run grace_period(request: "p1", deadline: "2027-01-10T09:00:00Z") as app
+  clock "2027-01-10T00:00:00Z"
+  signal word(Word { request: "p1", says: Extend("2027-01-11T09:00:00Z") })
+  signal word(Word { request: "p1", says: Extend("2027-01-12T09:00:00Z") })
+  signal word(Word { request: "p1", says: Extend("2027-01-13T09:00:00Z") })
+  later 60h
+  expect result == "closed"
+  expect said "moved 2 times already"
+}
+
+test "a deadline gone by when it begins" {
+  run approval(request: "r1", deadline: "2020-01-10T09:00:00Z") as app
+  expect result == "REJECTED"
+}
+
+test "how it stands is asked while it waits" {
+  given multi_extension_approval("r1") running shows State { status: "PENDING", deadline: "2027-01-10T09:00:00Z", moved: 1 }
+  run get_status(request: "r1") as app
+  expect result?.status == "PENDING"
+  expect result?.deadline == "2027-01-10T09:00:00Z"
+}

@@ -1,0 +1,81 @@
+// P6: a base agent, and others that are it with more instructions, more tools, and a person in the loop or not.
+use roles { owner }
+
+api kb {
+  url: "http://127.0.0.1:30100/kb"
+  tool look(what: Text) -> Text reads get "/look" "Look something up."
+  tool rate(product: Text) -> Number reads get "/rates/{product}" "The rate of a product, in percent."
+  tool file_claim(text: Text) -> Text once post "/claims" "File a claim."
+}
+
+/// Asks the owner something.
+workflow ask_owner(question: Text) -> Text {
+  access { decide: [owner] }
+  ask owner -> said: Text { label: "The agent asks"  show: question }
+  return said
+}
+
+agent base(topic: Text) {
+  provider: http
+  url:      "http://127.0.0.1:30100/base"
+  system:   "You answer about {topic}."
+  tools:    [look, ask_owner]
+}
+/// More words, with a place of their own and one of the base's; one more tool; a person as in the base.
+agent loans(country: Text) from base {
+  system += "You know the loans of {country}, for {topic} alone."
+  tools  += [rate]
+}
+/// The same, and nobody is asked.
+agent loans_alone(country: Text) from base {
+  system += "You know the loans of {country}. Decide yourself."
+  tools:    [look, rate]
+}
+/// The other way: what acts waits for a yes, where the base's does not.
+agent loans_held(country: Text) from base {
+  system += "You know the loans of {country}."
+  tools  += [rate, file_claim]
+}
+policy for loans_held { approve tool_call kb.file_claim by owner }
+
+type Offer { text: Text, rate: Number }
+
+workflow offer(who: Text) -> Offer {
+  on fail { retry 0  notify owner "no offer"  abort }
+  access { decide: [owner] }
+  let chosen = match who { "loans" => loans("money", "France"), "alone" => loans_alone("money", "France"), "held" => loans_held("money", "France"), _ => base("money") }
+  task answer -> o: Offer { by: chosen  goal: "An offer"  ensure o.rate > 0 }
+  return o
+}
+
+test "the words and the tools of both" {
+  run offer(who: "loans") as owner
+  task answer calls look(what: "x") then calls rate(product: "home") then calls ask_owner(question: "Go?") then returns { text: "Go", rate: 3.1 }
+  tool look returns "y"
+  tool rate returns 3.1
+  answer said with provide "yes" as owner
+  expect result.rate == 3.1
+  expect asked loans in answer
+}
+test "the base has no such tool" {
+  run offer(who: "base") as owner
+  task answer calls rate(product: "home") then returns { text: "Go", rate: 3.1 }
+  tool rate returns 3.1
+  expect !called rate
+  expect failed "may not use"
+}
+test "nobody to ask" {
+  run offer(who: "alone") as owner
+  task answer calls rate(product: "home") then returns { text: "Go", rate: 3.1 }
+  tool rate returns 3.1
+  expect done
+  expect !event ask.waiting
+}
+test "held where the base is not" {
+  run offer(who: "held") as owner
+  task answer calls file_claim(text: "c") then returns { text: "Go", rate: 3.1 }
+  tool file_claim returns "ok"
+  expect waiting
+  answer answer with approve as owner
+  expect called file_claim 1 times
+}

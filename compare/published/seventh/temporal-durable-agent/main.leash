@@ -1,0 +1,110 @@
+// A question typed in the terminal, an agent that chooses its tools, and a run that outlives its worker.
+
+use roles { asker, worker }
+
+agent hello {
+  provider: openai
+  model:    "gpt-5.6"
+  key:      OPENAI_API_KEY
+  system:   "You are a helpful assistant that determines what tool to use based on the user's question."
+  quiet:    30s
+}
+
+type Weather { city: Text, temperature_range: Text, conditions: Text }
+
+/// Get the weather for a given city.
+workflow get_weather(city: Text) -> Weather {
+  return Weather { city, temperature_range: "14-20C", conditions: "Sunny with wind." }
+}
+
+/// Calculate the area of a circle given its radius.
+workflow calculate_circle_area(radius: Number) -> Number {
+  return 3.14159265358979 * radius.pow(2)
+}
+
+/// Answers one question. One runs at a time, under one name.
+workflow hello_world(question: Text) -> Text {
+  one per "my-workflow-id"
+  agent: hello
+  task answer -> final_output: Text {
+    prompt: "{question}"
+    tools:  [get_weather, calculate_circle_area]
+    ensure final_output.exists
+    on fail transient { retry 20 backoff 1s up to 100s }
+  }
+  return final_output
+}
+
+/// The starter: asks, starts, waits for the end and prints it.
+main() {
+  ask asker -> question: Text { label: "Enter a question: " }
+  cancel hello_world("my-workflow-id") "another question was asked" -> ended
+  if ended {
+    // It is over only when its model has finished its turn; `spawn` would give that run back until then.
+    repeat up to 120 until !before.alive untold {
+      wait 1s
+      let before = hello_world.status("my-workflow-id")
+    }
+    say "The run before was ended."
+  }
+  spawn hello_world(question: question) -> id
+  // `status` knows this workflow's run by what it is `one per` of, not by the id `spawn` gave (it answers "none").
+  repeat up to 3600 until !now_.alive || (now_.run ?? "") != id untold {
+    let now_ = hello_world.status("my-workflow-id")
+    if now_.alive { wait 1s }
+  }
+  let end = hello_world.status("my-workflow-id")
+  if (end.run ?? "") != id { fail "The workflow was ended: another question was asked" }
+  run report(state: "{end.state}", result: end.result, why: end.error) -> state
+}
+
+workflow report(state: Text, result: Text? = none, why: Text? = none) -> Text {
+  let line = "-".repeat(80)
+  if state != "done" { fail "The workflow ended {state}: {why ?? ""}" }
+  say "{line}\nResult: {result ?? ""}\n{line}\nWorkflow completed"
+  return state
+}
+
+test "one question, both tools" {
+  run hello_world(question: "What's the weather in Tokyo and calculate the area of a circle with radius 3") as asker
+  task answer calls get_weather(city: "Tokyo") calls calculate_circle_area(radius: 3) returns "14-20C, sunny with wind; the area is 28.27."
+  expect told answer "What's the weather in Tokyo"
+  expect begun get_weather
+  expect begun calculate_circle_area
+  expect result.contains("28.27")
+}
+
+test "the starter ends the run before and waits for its own" {
+  given hello_world("my-workflow-id") running
+  run main() as asker
+  answer question with provide "What's the weather in Tokyo?"
+  expect cancelled hello_world("my-workflow-id") "another question"
+  expect said "The run before was ended."
+  // A test cannot say how the new run goes, once the one before was ended: it never ends.
+  expect failed "still not"
+}
+
+test "the result is printed" {
+  run report(state: "done", result: "It is sunny.") as asker
+  expect said "Result: It is sunny."
+  expect said "Workflow completed"
+}
+
+test "a run that failed is said, and nothing is completed" {
+  run report(state: "failed", why: "the model could not be reached") as asker
+  expect failed "the model could not be reached"
+  expect !said "Workflow completed"
+}
+
+test "a model that is away for a while is asked again" {
+  run hello_world(question: "hi") as asker
+  task answer fails "503 overloaded" then fails "503 overloaded" then returns "Hello!"
+  later 10s
+  expect result == "Hello!"
+}
+
+test "a tool given nonsense tells the agent" {
+  run hello_world(question: "area of a circle of radius many") as asker
+  task answer calls calculate_circle_area(radius: "many") returns "I need a number."
+  expect result == "I need a number."
+}

@@ -1,0 +1,42 @@
+use roles { league, referee }
+
+// Pattern 7: whoever umpired the match writes its report
+workflow match_day(game: Text) -> Text {
+  access { run: [league] }
+  ask referee -> score: Text { label: "Umpire the match"  show: game }
+  ask referee(work(score).who) -> report: Text { label: "Prepare the match report"  show: score }
+  return "{score} by {work(score).who}, report by {work(report).who}"
+}
+
+test "the same referee, whoever that was" {
+  run match_day(game: "A-B") as league
+  answer score with provide "2-1" as referee who rob
+  answer report with provide "a fair game" as referee who ria refused "rob"
+  answer report with provide "a fair game" as referee who rob
+  expect result == "2-1 by rob, report by rob"
+  run match_day(game: "C-D") as league
+  answer score with provide "0-0" as referee who ria
+  answer report with provide "dull" as referee who rob refused "ria"
+  answer report with provide "dull" as referee who ria
+  expect result == "0-0 by ria, report by ria"
+}
+
+// the preceding task done more than once: one of those who did it
+workflow tournament(games: List<Text>) -> Text {
+  access { run: [league] }
+  umpires = for g in games {
+    ask referee -> score: Text { label: "Umpire the match"  show: g }
+    yield work(score).who
+  }
+  ask referee(umpires) -> report: Text { label: "Prepare the tournament report" }
+  return work(report).who
+}
+
+test "one of those who umpired" {
+  run tournament(games: ["A-B", "C-D"]) as league
+  answer score with provide "1-0" as referee who rob
+  answer score with provide "1-1" as referee who ria
+  answer report with provide "x" as referee who sam refused
+  answer report with provide "x" as referee who ria
+  expect result == "ria"
+}

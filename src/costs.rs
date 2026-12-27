@@ -196,6 +196,7 @@ fn plan_steps(program: &Program) -> HashMap<(String, String), (String, &'static 
             match s {
                 Step::Task(t) => {
                     out.insert((root.into(), at(t.num)), (t.name.clone(), "task", t.line));
+                    steps(p, &t.needs, addr, root, out, depth);
                 }
                 Step::Workflow(w) => workflow(p, w, &at(w.num), root, out, depth),
                 Step::Run(r) if r.background => {
@@ -212,7 +213,7 @@ fn plan_steps(program: &Program) -> HashMap<(String, String), (String, &'static 
                 Step::Ask(a) => {
                     out.insert(
                         (root.into(), at(a.num)),
-                        (format!("ask {}", a.role), "ask", a.line),
+                        (format!("ask {}", a.roles()), "ask", a.line),
                     );
                 }
                 Step::Call(c) => {
@@ -227,8 +228,16 @@ fn plan_steps(program: &Program) -> HashMap<(String, String), (String, &'static 
                 Step::WaitSignal(w) => {
                     out.insert((root.into(), at(w.num)), ("wait".into(), "wait", w.line));
                 }
+                Step::WaitHeld(w) => {
+                    out.insert((root.into(), at(w.num)), ("wait".into(), "wait", w.line));
+                }
                 Step::Parallel(list, _) | Step::Seq(list) => steps(p, list, addr, root, out, depth),
-                Step::Hold(_) => {
+                Step::Hold(_)
+                | Step::Race(_)
+                | Step::Listen(_)
+                | Step::Stages(_)
+                | Step::Branches(_)
+                | Step::Undo(_) => {
                     for b in s.blocks() {
                         steps(p, b, addr, root, out, depth);
                     }
@@ -288,7 +297,7 @@ fn nearest_rank(sorted: &[i64], p: f64) -> i64 {
     sorted[rank.min(sorted.len()) - 1]
 }
 
-fn amount(micros: i64) -> String {
+pub(crate) fn amount(micros: i64) -> String {
     let sign = if micros < 0 { "-" } else { "" };
     let m = micros.unsigned_abs();
     format!("{sign}{}.{:06}", m / 1_000_000, m % 1_000_000)
@@ -340,6 +349,7 @@ pub fn report(program: &Program, o: &Options) -> Value {
         // The agent and model of a task at an address, as its attempts say.
         let mut at: HashMap<&str, (String, String)> = HashMap::new();
         let mut models: HashMap<String, String> = HashMap::new();
+        let mut calls: BTreeSet<&str> = BTreeSet::new();
         for e in &events {
             let d = &e["data"];
             let kind = e["kind"].as_str().unwrap_or("");
@@ -357,7 +367,12 @@ pub fn report(program: &Program, o: &Options) -> Value {
                 "agent.turn" | "tool.called" => {}
                 _ => continue,
             }
-            if kind == "tool.called" && d["again"] == true {
+            // Read back from the record after a crash or a refused attempt, a
+            // call is on record a second time, under the same key.
+            let key = d["key"].as_str();
+            if kind == "tool.called"
+                && (d["again"] == true || key.is_some_and(|k| !calls.insert(k)))
+            {
                 continue;
             }
             let (task_agent, task_model) = at.get(addr).cloned().unwrap_or_default();
@@ -391,7 +406,9 @@ pub fn report(program: &Program, o: &Options) -> Value {
             if o.by == By::Version {
                 g.current = on_current;
             }
-            if kind == "agent.turn" {
+            if kind == "agent.turn" && d["replayed"] == true {
+                // Counted and paid for when it was had.
+            } else if kind == "agent.turn" {
                 g.turn(&id, d);
                 all.turn(&id, d);
             } else {
@@ -641,7 +658,7 @@ pub fn text(r: &Value) -> String {
     out
 }
 
-fn csv_cell(s: &str) -> String {
+pub(crate) fn csv_cell(s: &str) -> String {
     if s.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {

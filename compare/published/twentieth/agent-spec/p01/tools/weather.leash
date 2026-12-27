@@ -1,0 +1,7 @@
+/// Where the weather comes from.
+public api weather {
+  url: WEATHER_URL
+  tool get_weather(
+    city: Text = "zurich"   /// the city, in small letters
+  ) -> Text get "/weather/{city}" "Gets the weather for a city."
+}

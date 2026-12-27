@@ -1,0 +1,57 @@
+// WDP4 Multiple Instance Data. Each expert has the case history, a test result of its own,
+// and working notes of its own, until the verdicts are gathered.
+use roles { owner }
+agent expert { provider: local  model: hub::text::qwen_0_5b }
+type Verdict { test: Text, benign: Bool }
+
+workflow expert_assessment(history: Text, one: Text) -> Verdict {
+  let working_notes = "{one} read against {history}"
+  task judge_it -> benign: Bool { by: expert  goal: "Benign? {working_notes}"  unchecked: ok }
+  say working_notes
+  return Verdict { test: one, benign: benign }
+}
+
+// 1. a designated multiple instance task
+workflow diagnosis(history: Text, results: List<Text>) -> Text {
+  verdicts = for r in results parallel 4 {
+    run expert_assessment(history, r) -> v
+    yield v
+  }
+  return verdicts.map(v => "{v.test}={v.benign}").join(" ")
+}
+// 2. two distinct steps share one implementation
+workflow second_opinion(history: Text) -> Text {
+  parallel {
+    run expert_assessment(history, "xray") -> a
+    run expert_assessment(history, "blood") -> b
+  }
+  return "{a.test}={a.benign} {b.test}={b.benign}"
+}
+// 3. a step that is triggered again and again: what it names is made afresh
+workflow again(rounds: Int) -> List<Int> {
+  let seen = for n in range(1, rounds) {
+    let notes = [n]
+    yield notes.sum
+  }
+  return seen
+}
+
+test "one instance for each result, each with its own notes, gathered in order" {
+  run diagnosis(history: "smoker", results: ["xray", "blood", "scan"]) as owner
+  task judge_it when one == "xray" returns true
+  task judge_it when one == "blood" returns false
+  task judge_it when one == "scan" returns true
+  expect said "xray read against smoker"
+  expect said "scan read against smoker"
+  expect result == "xray=true blood=false scan=true"
+}
+test "one implementation, two places" {
+  run second_opinion(history: "smoker") as owner
+  task judge_it when one == "xray" returns true
+  task judge_it returns false
+  expect result == "xray=true blood=false"
+}
+test "nothing is left over from the instance before" {
+  run again(rounds: 3) as owner
+  expect result == [1, 2, 3]
+}

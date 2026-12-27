@@ -1,0 +1,21 @@
+// The bus: the common data model, the common commands, and the router.
+use roles { owner, bus }
+
+public type Order   { id: Text, customer: Text, cents: Int, country: Text }
+public type Invoice { order: Text, cents: Int }
+
+public signal place_order:  Order      // the common command set: any system may say it
+public signal order_placed: Order      // the events
+public signal invoiced:     Invoice
+
+workflow accept(o: Order) -> Text {
+  on signal place_order as bus
+  ensure o.cents > 0 else "an order of nothing"
+  emit order_placed(o)
+  return o.id
+}
+
+test "a command becomes the event all hear" {
+  run accept(o: Order { id: "o1", customer: "c1", cents: 100, country: "IT" }) as bus
+  expect emitted order_placed(id: "o1") 1 times
+}

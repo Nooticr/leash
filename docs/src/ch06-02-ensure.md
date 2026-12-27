@@ -25,7 +25,8 @@ ensure judge ... [else "<words>"]
 - **`judge`** asks a model whether the result meets a criterion. It is the
   subject of the [next section](ch06-03-judges.md).
 - `else "..."` is the check in plain words. The agent is told those words with
-  the check, and they are the reason given when the check fails.
+  the check, and they are the reason given when the check fails. After a `check`, `{answered}` in them is
+  what the tool said ([What the tool of a check said](#what-the-tool-of-a-check-said-answered)).
 
 ## A task held by its checks
 
@@ -115,7 +116,7 @@ first refusal ends the attempt:
 1. **The type.** A result of another shape, a word that is not one of a
    choice type's, a field missing from a record: refused.
 2. **The engine's own refusals.** A text with nothing in it (unless the task
-   says `empty: ok`); a text that is the task's goal said back, one of its
+   says `empty: ok`, or the result is a `Text?`: it is `none` then); a text that is the task's goal said back, one of its
    checks said back, its system text, or a placeholder such as `<note>`.
    These are never results, in any program.
 3. **The fixes**, in order.
@@ -174,6 +175,7 @@ With the agent switched to `provider: http` and a script that plays it:
 #19   1             main             workflow.failed     main/reply: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
 #20   1             main             run.failed          main/reply: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
 -- failed: main/reply: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
+   at main.leash:4, in main/reply
 ```
 
 Look at the reason: `reply.words >= 8 (reply.words is 1): two sentences, not
@@ -235,15 +237,88 @@ part is cut here.) Three things to notice:
   writes, every condition its result must meet, each with its `else` words,
   the fix, and what `short` means. A model cannot meet a condition it was
   never shown.
-- **The refusal is part of the next request.** Attempt 2 is the same
-  conversation with every earlier refusal added, so the model knows what to
-  change. It is told all of them, not only the last.
+- **The refusal is part of the next request.** Attempt 2 is a new
+  conversation: the same task, with every earlier refusal added, so the model knows what to
+  change. It is told all of them, not only the last. What its tools answered is not in it, and it calls again
+  the ones it needs. `retry 2 in place` in the `on fail` keeps the conversation instead, as
+  [Retry in the same conversation](ch10-01-on-fail.md#retry-in-the-same-conversation-in-place) shows.
+- **What was done stands.** A reply that was sent, a file that was written: attempt 2 is told what attempt 1 did outside
+  the program, call by call, and not to do it again. A model that called its tools
+  and ended without a word is asked for the words in the same conversation, before any of this.
 - **The `else` words carry the meaning.** Small models follow
   `"the quote is copied word for word from the page"` far better than
   `check fetch_page(...)`. Write `else` for every check a model has to meet.
 
 A judge's reason, a house rule's refusal and a person's "no" are added to
 the next attempt the same way.
+
+## What the tool of a check said: `answered`
+
+An agent that writes code is held to its tests, and the tests are a command:
+
+```leash,fragment
+ensure check run_shell(script: patch).contains("0 failed") else "the tests pass"
+```
+
+When this fails, the agent is told "the tests pass", and not which one did not. What the command printed is on
+the journal, and is not passed on by itself: a tool may answer what is not the agent's to read. To pass it on, say
+`{answered}` in the `else` words.
+
+*Listing 6-25: a script held to what it prints (main.leash)*
+
+```leash
+use roles { owner }
+use tools { run_shell }
+
+agent coder {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  on fail { retry 3  notify owner "The script does not work yet"  abort }
+}
+
+workflow adder(numbers: List<Int>) -> Text {
+  agent: coder
+  task write -> script: Text {
+    goal: "A bash script that prints the sum of these numbers, and nothing else: {numbers}"
+    ensure check run_shell(script: script).trim == "{numbers.sum}"
+           else "it prints the sum. It printed: {answered}"
+  }
+  return script
+}
+
+test "the second script is written from what the first one printed" {
+  run adder(numbers: [1250, 750]) as owner
+  task write returns "echo 1250 + 750" then returns "echo $((1250 + 750))"
+  tool run_shell when script == "echo 1250 + 750" returns "1250 + 750"
+  tool run_shell returns "2000"
+  expect result == "echo $((1250 + 750))"
+  expect told write "It printed: 1250 + 750"
+}
+```
+
+What the second attempt is sent, from `leash explain`:
+
+```text
+adder/write  (agent coder, attempt 2)
+  sent again, with this added
+    | Your earlier attempts at this task were rejected:
+    | - attempt 1: ensure failed: check run_shell(script: script).trim == "{numbers.sum}" ("{numbers.sum}" is "2000"): it prints the sum. It printed: 1250 + 750
+    | The result must get past all of these at once.
+  the test has the agent answer
+    | submit({"script":"echo $((1250 + 750))"})
+```
+
+- `answered` has the type the tool's contract gives its answer: of a tool `lint(text: Text) -> Verdict`, `{answered.why}` is the
+  field. Where the tool failed (a script that ended with an error), it is the reason, with what was printed.
+- An answer of several lines is quoted line by line, behind a `|`, so that none of them reads as one of your own. Of one longer than 12,000
+  characters the middle is left out: the end is where a test run says how many failed.
+- It stands for one tool. An `ensure` that asks two cannot say it: write an `ensure` for each.
+- The agent reads it as if it had called the tool itself. If the tool is [`untrusted`](ch08-02-untrusted.md), an agent that can act is refused by the
+  compiler, as it is with that tool in its `tools`.
+- In a workflow's own `ensure`, which no agent reads, it goes into the reason the run failed.
+
+A tool that was not there has answered nothing, and the result may be right. The agent and the reason of the failure are told so, with no word of
+the service's own: `ensure failed: check price(sku: sku) == cents (not known: the tool it asks did not answer, HTTP 503): it is the price of the shop`.
 
 ## `should`: better so, and not refused for it
 
@@ -328,7 +403,7 @@ task is `let reply = task "A short, kind reply to: {message}"`, with no
    would have ended this run the same way
      main/reply  `reply`
    to hold one: an `ensure` in its task (`leash test` says which wrong results get through);
-   to say a text is free: `unchecked: ok` in its task; `--unchecked fail` makes this a failure
+   to say a text is free: `unchecked: ok` beside its `ensure`; `--unchecked fail` makes this a failure
 ```
 
 `leash run --unchecked fail` turns that into exit code `4`, for a pipeline

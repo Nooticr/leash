@@ -1,0 +1,410 @@
+// An agent with a browser, that a person can take over for a login and hand back.
+// The browser itself runs in a service of the operator's (BROWSER_URL); who holds it, for how
+// long, and what the agent hears afterwards is decided here.
+
+use roles { operator, person, browser_service }
+
+agent browsing {
+  provider:  anthropic
+  model:     "claude-sonnet-5"
+  key:       ANTHROPIC_API_KEY
+  max_turns: 60
+  system:    """
+    You act on websites with a browser. Take a new snapshot after navigation or when element IDs
+    become stale. For a login, a CAPTCHA or two-factor authentication call browser_handoff and say
+    why: never ask for a password in the conversation, and never type one yourself.
+    """
+}
+
+// ---- the service that holds the browsers ---------------------------------------------------
+
+type Saved { path: Text, timeline: Text }
+type Recorded { path: Text, timeline: Text, first_frame: Image, last_frame: Image }
+
+api browsers {
+  url: BROWSER_URL
+  key: BROWSER_KEY
+  timeout: 60s
+  tool snapshot(browser: Text, window: Text, idle_seconds: Int, allow: List<Text>) -> Text reads
+  post "/browsers/{browser}/windows/{window}/snapshot" "The accessibility tree of the active page."
+  tool act(browser: Text, window: Text, idle_seconds: Int, allow: List<Text>, code: Text) -> Text
+  post "/browsers/{browser}/windows/{window}/run" "Runs JavaScript, or a batch of actions."
+  tool capture(browser: Text, window: Text, idle_seconds: Int, allow: List<Text>, path: Text?) -> Image reads
+  post "/browsers/{browser}/windows/{window}/screenshot" "A picture of the page."
+  tool start_recording(browser: Text, window: Text, id: Text, path: Text?) -> Text
+  post "/browsers/{browser}/windows/{window}/recordings" "Starts an MP4 of the tab, 1280 x 800."
+  tool stop_recording(id: Text, path: Text?) -> Saved?
+  post "/recordings/{id}/stop" "Stops it, and saves the MP4 and its timeline; not found when it has ended."
+  tool frame(id: Text, which: Text) -> Image
+  get "/recordings/{id}/frames/{which}" "The first or the last picture of a recording."
+  tool give_link(browser: Text, window: Text, seconds: Int) -> Text once
+  post "/browsers/{browser}/windows/{window}/link" "A link that controls the window; the one before it ends."
+  tool end_link(browser: Text, window: Text) -> Text
+  delete "/browsers/{browser}/windows/{window}/link" "Ends the link."
+}
+
+// ---- who holds which window ----------------------------------------------------------------
+
+type Scope = "thread" | "user"
+type Browser { scope: Scope, idle_seconds: Int, allow: List<Text> }
+type Seat { browser: Text, window: Text, idle_seconds: Int, allow: List<Text> }
+type Turn { user: Text, assistant: Text }
+type Handoff { reason: Text, link: Text }
+
+notes desk {
+  handoffs:   Map<Text, Text> = {}            // the run that asks the person, by window
+  recordings: Map<Text, Text> = {}            // the recording under way, by window
+  organization_allows: List<Text> = []        // when not empty, it takes the place of a browser's list
+}
+lock window(id: Text)
+
+type Said { id: Text, conversation: Text, text: Text, person: Text?, browser: Browser? }
+type Answered { id: Text, text: Text? }
+type Word { conversation: Text, text: Text }
+signal said: Said                             // a person says something in a conversation
+signal answered: Answered                     // what the agent answered; none when it could not
+signal browser_is_back: Word                  // for an agent whose turn is over
+signal handed_back: Text                      // the window whose "Hand back" was pressed
+
+// ---- the tools of the agent ----------------------------------------------------------------
+
+fn free(w: Text, handoffs: Map<Text, Text>) -> Bool = !handoffs.has(w)
+
+/// Reads the active page's accessibility tree and assigns element IDs for interactions.
+workflow browser_snapshot(seat: Seat) -> Text {
+  tree = hold window(seat.window) {
+    ensure free(seat.window, desk.handoffs) else "the person has control of the window: wait until it is handed back"
+    call snapshot(browser: seat.browser, window: seat.window, idle_seconds: seat.idle_seconds, allow: seat.allow) -> page: Text
+    yield page
+  }
+  return tree
+}
+
+/// Navigates and interacts through JavaScript or batches of actions against snapshot IDs.
+workflow browser_run(seat: Seat, code: Text) -> Text {
+  came = hold window(seat.window) {
+    ensure free(seat.window, desk.handoffs) else "the person has control of the window: wait until it is handed back"
+    call act(browser: seat.browser, window: seat.window, idle_seconds: seat.idle_seconds, allow: seat.allow, code: code) -> out: Text
+    yield out
+  }
+  return came
+}
+
+/// Captures the page; an optional absolute path saves the image to the agent's filesystem.
+workflow browser_screenshot(seat: Seat, path: Text? = none) -> Image {
+  shot = hold window(seat.window) {
+    ensure free(seat.window, desk.handoffs) else "the person has control of the window: wait until it is handed back"
+    call capture(browser: seat.browser, window: seat.window, idle_seconds: seat.idle_seconds, allow: seat.allow, path: path) -> picture: Image
+    yield picture
+  }
+  return shot
+}
+
+type Switch = "start" | "stop"
+
+/// Starts or stops an MP4 recording of the browser tab and saves it to the agent's sandbox.
+workflow browser_record(seat: Seat, action: Switch, path: Text? = none) -> Recorded? {
+  made = hold window(seat.window) {
+    ensure free(seat.window, desk.handoffs) else "the person has control of the window: wait until it is handed back"
+    let current = desk.recordings.get(seat.window)
+    if action == "stop" {
+      ensure current.exists else "nothing is being recorded"
+      call stop_recording(id: current, path: path) -> saved: Saved?
+      note desk.recordings = desk.recordings.without(seat.window)
+      ensure saved != none else "the recording had ended by itself, after five minutes"
+      call frame(id: current, which: "first") -> first: Image
+      call frame(id: current, which: "last") -> last: Image
+      let film: Recorded? = Recorded { path: saved.path, timeline: saved.timeline, first_frame: first, last_frame: last }
+      yield film
+    } else {
+      if current != none {          // one that the end of a turn has stopped, or one under way
+        call stop_recording(id: current, path: none) -> before: Saved?
+      }
+      let id = uuid()
+      call start_recording(browser: seat.browser, window: seat.window, id: id, path: path ?? "/workspace/recordings/{id}.mp4") -> begun: Text
+      note desk.recordings = desk.recordings.with(seat.window, id)
+      spawn stop_after_five_minutes(seat.window, id)
+      yield none
+    }
+  }
+  return made
+}
+
+workflow stop_after_five_minutes(seat_window: Text, id: Text) -> Bool {
+  wait 5m
+  run end_recording(seat_window, id) -> ended
+  return ended
+}
+
+workflow end_recording(seat_window: Text, id: Text?) -> Bool {
+  ended = hold window(seat_window) {
+    let current = desk.recordings.get(seat_window)
+    if current != none && (id == none || id == current) {
+      call stop_recording(id: current, path: none) -> saved: Saved?
+      note desk.recordings = desk.recordings.without(seat_window)
+      yield true
+    } else {
+      yield false
+    }
+  }
+  return ended
+}
+
+/// Gives a person control of the window for login, CAPTCHA, or two-factor authentication.
+/// It returns at once: other work can go on, and a message says when the window is handed back.
+workflow browser_handoff(seat: Seat, reason: Text) -> Text {
+  access { run: [person, operator]  decide: [person, operator] }
+  run end_recording(seat.window, none)
+  hold window(seat.window) {
+    let before = desk.handoffs.get(seat.window)
+    if before != none {
+      cancel handoff(before) "another handoff replaces it" -> stopped
+    }
+    call give_link(browser: seat.browser, window: seat.window, seconds: 900) -> link: Text
+    spawn handoff(seat, Handoff { reason: reason, link: link }) -> id
+    note desk.handoffs = desk.handoffs.with(seat.window, id)
+  }
+  return "The person has the browser. Go on with what does not need it, or end your turn."
+}
+
+/// Asks the person to approve what cannot be undone, a purchase or a booking, before it is done.
+workflow request_approval(what: Text) -> Text {
+  access { run: [person, operator]  decide: [person, operator] }
+  ask person -> yes: Approval { label: "May the agent do this?"  show: what }
+  return "approved"
+}
+
+// ---- the person's side of a handoff --------------------------------------------------------
+
+workflow handoff(seat: Seat, card: Handoff) -> Text {
+  shows Handoff
+  access { run: [person, operator]  decide: [person, operator] }
+  show card
+  ended = race {
+    ask person -> back: Approval { label: "The agent needs you in the browser"  show: card }
+    yield "back"
+  } or {
+    wait for signal handed_back where w == seat.window timeout 15m -> w
+    yield if w == none { "expired" } else { "back" }
+  }
+  let me = run_id()
+  hold window(seat.window) {
+    if (desk.handoffs.get(seat.window) ?? "") == me {
+      call end_link(browser: seat.browser, window: seat.window) -> closed: Text
+      note desk.handoffs = desk.handoffs.without(seat.window)
+    }
+  }
+  let word = if ended == "back" {
+    "The person handed control of the browser back. Look at the current page to check whether login succeeded, then continue the task."
+  } else {
+    "The browser link expired after 15 minutes. That does not prove that the person finished. Look at the current page, then continue the task or ask for another handoff."
+  }
+  tell conversation(seat.window) word -> heard
+  if !heard {
+    emit browser_is_back(Word { conversation: seat.window, text: word })
+  }
+  return ended
+}
+
+workflow hand_back(id: Text) -> Text {
+  route post "/windows/{id}/handed-back" as browser_service { key: BROWSER_KEY }
+  emit handed_back(id)
+  return "ok"
+}
+
+// ---- the conversation ----------------------------------------------------------------------
+
+workflow turn_of(seat: Seat, before: List<Turn>, message: Text, with_browser: Bool) -> Text {
+  access { run: [person, operator]  decide: [person, operator] }
+  task work_on_it -> reply: Text {
+    by:      browsing
+    history: before
+    prompt:  "{message}"
+    tools:   [
+      browser_snapshot(seat: seat) when with_browser,
+      browser_run(seat: seat) when with_browser,
+      browser_screenshot(seat: seat) when with_browser,
+      browser_record(seat: seat) when with_browser,
+      browser_handoff(seat: seat) when with_browser,
+      request_approval
+    ]
+    ensure reply.exists
+    on fail { retry 1  notify operator "Conversation {seat.window} stopped: {failure_reason}"  abort }
+  }
+  return reply
+}
+
+fn seat_of(m: Said, organization: List<Text>) -> Seat = Seat {
+  browser: if (m.browser?.scope ?? "thread") == "user" && m.person != none { "user-{m.person}" } else { "thread-{m.conversation}" }
+  window: m.conversation
+  idle_seconds: m.browser?.idle_seconds ?? 600
+  allow: if organization.is_empty { m.browser?.allow ?? [] } else { organization }
+}
+
+// One run for each conversation: it takes a turn for each thing said, and lives on while a
+// person has the browser.
+workflow conversation(first: Said) -> Int {
+  on signal said as person
+  one per first.conversation
+  access { run: [person, operator]  decide: [person, operator] }
+  shows List<Turn>
+  notes { turns: List<Turn> = [] }
+
+  turns_taken = repeat until next == none {
+    let now = previous(next) ?? first
+    run turn_of(seat_of(now, desk.organization_allows), turns, now.text, now.browser != none) -> reply { on fail { skip } }
+    run end_recording(first.conversation, none)          // however the turn ended
+    note turns = turns.take_last(40) + [Turn { user: now.text, assistant: reply ?? "" }]
+    show turns
+    emit answered(Answered { id: now.id, text: reply })
+    let open = hold window(first.conversation) { yield desk.handoffs.has(first.conversation) }
+    next = if open {
+      heard = race {
+        wait for signal said where m.conversation == first.conversation timeout 20m -> m
+        yield m
+      } or {
+        wait for signal browser_is_back where b.conversation == first.conversation timeout 20m -> b
+        yield if b == none { none } else { Said { id: "browser", conversation: b.conversation, text: b.text, person: now.person, browser: now.browser } }
+      }
+      yield heard
+    } else {
+      yield none
+    }
+    yield round
+  }
+  return turns_taken
+}
+
+type View { turns: List<Turn>, needs_you: Handoff? }
+
+// What a client draws: what was said, and the card "The agent needs you in the browser".
+workflow look(id: Text) -> View {
+  route get "/conversations/{id}" as person { key: TALK_KEY }
+  access { run: [person, operator]  decide: [person, operator] }
+  let c = conversation.status(id)
+  let asking = desk.handoffs.get(id) ?? ""
+  let h = handoff.status(asking)
+  return View { turns: c.shown ?? [], needs_you: if h.alive { h.shown } else { none } }
+}
+
+workflow talk(conversation_id: Text, message: Text, person_id: Text? = none, browser: Browser? = Browser { scope: "thread", idle_seconds: 600, allow: [] }) -> Text {
+  expose "/talk" as person { key: TALK_KEY  wait: 60s  describe: "An agent with a browser" }
+  access { run: [person, operator]  decide: [person, operator] }
+  let idle = browser?.idle_seconds ?? 600
+  ensure idle >= 60 && idle <= 86400 else "idle_seconds is from 60 to 86400"
+  let me = run_id()
+  emit said(Said { id: me, conversation: conversation_id, text: message, person: person_id, browser: browser })
+  wait for signal answered where a.id == me timeout 1d -> a
+  let reply = a?.text
+  ensure reply != none else "the agent could not go on"
+  return reply
+}
+
+// ---- tests ---------------------------------------------------------------------------------
+
+test "a task on a website, in one browser for the conversation" {
+  run conversation(first: Said { id: "t1", conversation: "c1", text: "Book a table", person: "ana", browser: Browser { scope: "thread", idle_seconds: 600, allow: ["portal.vendor.com"] } }) as person
+  task work_on_it
+    calls browser_run(code: "goto('https://portal.vendor.com')")
+    calls browser_snapshot()
+    returns "Booked for eight."
+  tool act returns "ok"
+  tool snapshot returns "[1] button Book"
+  expect called act(browser: "thread-c1", window: "c1", allow: ["portal.vendor.com"], idle_seconds: 600) then snapshot
+  expect emitted answered(id: "t1", text: "Booked for eight.")
+  expect result == 1
+}
+
+test "handed to a person, blocked meanwhile, and gone on with once it is back" {
+  run conversation(first: Said { id: "t1", conversation: "c1", text: "Sign in and book", person: "ana", browser: Browser { scope: "user", idle_seconds: 900, allow: [] } }) as person
+  task work_on_it
+    calls browser_handoff(reason: "The site asks for a login")
+    calls browser_run(code: "click(1)")
+    returns "I asked you to sign in."
+  tool give_link returns "https://live.example/abc"
+  expect called give_link(browser: "user-ana", seconds: 900)
+  expect !called act
+  expect begun handoff
+  expect waiting
+}
+
+test "Hand back: the agent hears of it" {
+  run handoff(seat: Seat { browser: "thread-c1", window: "c1", idle_seconds: 600, allow: [] }, card: Handoff { reason: "login", link: "https://live.example/abc" }) as person
+  given conversation("c1") running
+  answer back with approve
+  expect told conversation("c1") "check whether login succeeded"
+  expect result == "back"
+}
+
+test "the link expires after a quarter of an hour" {
+  run handoff(seat: Seat { browser: "thread-c1", window: "c1", idle_seconds: 600, allow: [] }, card: Handoff { reason: "login", link: "https://live.example/abc" }) as person
+  later 15m
+  expect result == "expired"
+  expect emitted browser_is_back(conversation: "c1")
+}
+
+test "a browser that fails: the person is told, and the recording is stopped" {
+  run conversation(first: Said { id: "t1", conversation: "c1", text: "Record it", person: none, browser: Browser { scope: "user", idle_seconds: 600, allow: [] } }) as person
+  task work_on_it calls browser_record(action: "start") fails "529 overloaded"
+  tool start_recording returns "ok"
+  tool stop_recording returns Saved { path: "/workspace/recordings/x.mp4", timeline: "/workspace/recordings/x.json" }
+  expect called start_recording(browser: "thread-c1") then stop_recording
+  expect emitted answered(id: "t1")
+  expect notified operator "Conversation c1 stopped"
+}
+
+test "a task is recorded" {
+  run conversation(first: Said { id: "t1", conversation: "c1", text: "Record it", person: none, browser: Browser { scope: "thread", idle_seconds: 600, allow: [] } }) as person
+  task work_on_it
+    calls browser_record(action: "start")
+    calls browser_record(action: "stop", path: "/workspace/recordings/demo.mp4")
+    returns "Here is the film."
+  tool start_recording returns "ok"
+  tool stop_recording returns Saved { path: "/workspace/recordings/demo.mp4", timeline: "/workspace/recordings/demo.json" }
+  tool frame returns "a.png"
+  expect called stop_recording(path: "/workspace/recordings/demo.mp4") 1 time
+  expect begun stop_after_five_minutes
+  expect result == 1
+}
+
+test "a film ends by itself after five minutes, and only that film" {
+  run stop_after_five_minutes(seat_window: "c1", id: "rec-1") as person
+  given desk.recordings = Map { "c1": "rec-1" }
+  tool stop_recording returns none
+  later 5m
+  expect called stop_recording(id: "rec-1") 1 time
+  expect result == true
+  run stop_after_five_minutes(seat_window: "c1", id: "rec-1") as person
+  given desk.recordings = Map { "c1": "rec-2" }
+  later 5m
+  expect result == false
+}
+
+test "the same button on the browser's own window, and what a client draws" {
+  run hand_back(id: "c1") as browser_service
+  expect emitted handed_back
+  run look(id: "c1") as person
+  given desk.handoffs = Map { "c1": "h-1" }
+  given conversation("c1") running shows [Turn { user: "Sign in", assistant: "Your turn." }]
+  given handoff("h-1") running shows Handoff { reason: "login", link: "https://live.example/1" }
+  expect result.needs_you?.reason == "login"
+  expect result.turns.len == 1
+}
+
+test "a turn that asks for an approval waits for it" {
+  run conversation(first: Said { id: "t1", conversation: "c1", text: "Buy it", person: none, browser: Browser { scope: "thread", idle_seconds: 600, allow: [] } }) as person
+  task work_on_it calls request_approval(what: "40 EUR") returns "Bought."
+  answer yes with approve
+  expect result == 1
+}
+
+test "an idle time that is too short is refused" {
+  run talk(conversation_id: "c1", message: "hi", browser: Browser { scope: "thread", idle_seconds: 10, allow: [] }) as person
+  expect failed "from 60 to 86400"
+}
+
+test "no browser for this run" {
+  run conversation(first: Said { id: "t1", conversation: "c1", text: "hello", person: none, browser: none }) as person
+  task work_on_it returns "Hello."
+  expect result == 1
+}

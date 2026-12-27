@@ -752,7 +752,11 @@ fn a_fork_is_a_journal_of_its_own_with_a_chain_of_its_own() {
         .position(|e| e["kind"] == "tool.called")
         .unwrap()
         + 1;
-    leash::travel::fork(&p.file, &j, &to, Some(cut), None, "owner").unwrap();
+    let back = leash::travel::Back {
+        at: Some(cut),
+        ..Default::default()
+    };
+    leash::travel::fork(&p.file, &j, &to, &back, "owner").unwrap();
     let v = verified(&to);
     assert!(v.intact(), "{:?}", v.broken);
     let evs = events(&to);

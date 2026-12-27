@@ -1,0 +1,39 @@
+// Pattern 2, Role-Based Distribution: "Approve Travel Requisition must be executed by a Manager."
+// Pattern 13, Offer to several: every manager sees it, none has to take it.
+use roles { manager, deputy, clerk }
+
+type Trip { id: Text, to: Text }
+
+workflow travel(trip: Trip) -> Text {
+  access { run: [clerk] }
+  ask manager -> ok: Approval { label: "Approve this travel requisition?"  show: trip }
+  return "{trip.id} approved by {work(ok).who}"
+}
+
+// More than one role: `ask` takes one, a queue takes several.
+queue trips: Trip by id for manager, deputy
+signal decided: Trip
+workflow travel_many(trip: Trip) -> Text {
+  access { run: [clerk] }
+  add trips trip then emit decided(trip)
+  wait for signal decided where d.id == trip.id timeout 10d -> d
+  let s = trips.status(trip.id)
+  return "{trip.id} {s.state} by {s.by}"
+}
+
+test "any manager, and nobody who is not one" {
+  run travel(trip: Trip { id: "T-1", to: "Oslo" }) as clerk who cy
+  answer ok with approve as clerk who cy refused "it is for manager"
+  answer ok with approve as deputy who di refused "it is for manager"
+  answer ok with approve as manager who mo
+  expect result == "T-1 approved by mo"
+}
+
+test "two roles share one queue" {
+  run travel_many(trip: Trip { id: "T-1", to: "Oslo" }) as clerk who cy
+  take trips "T-1" as clerk who cy refused "manager"
+  take trips "T-1" as deputy who di
+  take trips "T-1" as manager who mo refused "di"
+  close trips "T-1" done "fine" as deputy who di
+  expect result == "T-1 done by di"
+}

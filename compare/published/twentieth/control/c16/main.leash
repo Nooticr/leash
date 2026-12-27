@@ -1,0 +1,184 @@
+// WCP-16 Deferred Choice. Three choices that nobody makes in the program.
+use roles { owner, support, manager, postman, courier }
+
+enum Way { Contact(who: Text), Escalate }
+
+// (a) the page's complaint: a first contact, started by somebody of the customer team, or 48 hours gone by
+workflow complaint(id: Text) -> Text {
+  chosen = race {
+    ask support -> mine: Bool { label: "Start the first contact with this customer?"  show: id }
+    yield Contact(who: work(mine).who)
+  } or {
+    wait 48h
+    yield Escalate
+  }
+  outcome = match chosen {
+    Contact(who) => {
+      ask support(who) -> said: Text { label: "What did the customer say?"  show: id }
+      yield "contacted by {who}: {said}"
+    }
+    Escalate => {
+      ask manager -> decision: Text { label: "An escalated complaint: what do we do?"  show: id }
+      yield "escalated: {decision}"
+    }
+  }
+  return outcome
+}
+
+test "somebody starts the first contact: no escalation, however long it takes" {
+  run complaint(id: "C-1") as owner
+  later 47h
+  answer mine with provide true as support who ana
+  later 10d
+  answer said with provide "a broken lamp" as support who ana
+  expect result == "contacted by ana: a broken lamp"
+}
+
+test "nobody starts it: after 48 hours the contact is withdrawn" {
+  run complaint(id: "C-1") as owner
+  later 48h
+  answer mine with provide true as support who ana refused
+  answer decision with provide "call them" as manager who mo
+  expect result == "escalated: call them"
+}
+
+// (b) the page's airbag: the postman or the courier, whoever comes first. Two messages from outside, and what follows each.
+type Pickup { shipment: Text, van: Text }
+signal postman_came: Pickup
+signal courier_came: Pickup
+signal called_off: Text
+notes yard { gate_open: Bool = false }
+
+workflow airbag(shipment: Text) -> Text {
+  left = listen timeout 30d {
+    on postman_came where p.shipment == shipment -> p {
+      ask owner -> stamp: Text { label: "The stamp on it?"  show: p.van }
+      yield "by post, {stamp}"
+      break
+    }
+    on courier_came where c.shipment == shipment -> c {
+      ask owner -> bill: Text { label: "The courier's bill?"  show: c.van }
+      yield "by courier, {bill}"
+      break
+    }
+  }
+  return left.first ?? "still here"
+}
+
+test "the postman is first, and the courier who comes later changes nothing" {
+  run airbag(shipment: "S-1") as owner
+  signal courier_came(Pickup { shipment: "S-2", van: "x" })
+  signal postman_came(Pickup { shipment: "S-1", van: "la poste" })
+  signal courier_came(Pickup { shipment: "S-1", van: "dhl" })
+  answer stamp with provide "1.40"
+  expect result == "by post, 1.40"
+}
+
+test "the courier is first" {
+  run airbag(shipment: "S-1") as owner
+  signal courier_came(Pickup { shipment: "S-1", van: "dhl" })
+  answer bill with provide "B-7"
+  expect result == "by courier, B-7"
+}
+
+test "the choice stands though the clock of the choice runs out while the branch is at work" {
+  run airbag(shipment: "S-1") as owner
+  later 29d
+  signal courier_came(Pickup { shipment: "S-1", van: "dhl" })
+  later 5d
+  answer bill with provide "B-7"
+  expect result == "by courier, B-7"
+}
+
+// (c) every kind of event in one choice: a person, a message, a moment, what the program keeps, another run
+workflow any_of(shipment: Text) -> Text {
+  first = race {
+    ask postman -> here: Bool { label: "Are you taking it?"  show: shipment }
+    yield "person"
+  } or {
+    wait for signal courier_came where c.shipment == shipment -> c
+    yield "message"
+  } or {
+    wait until yard.gate_open
+    yield "data"
+  } or {
+    wait 3d
+    yield "timer"
+  }
+  return first
+}
+workflow open_gate() -> Text { note yard.gate_open = true anyway  return "open" }
+
+test "a person first" { run any_of(shipment: "S") as owner  answer here with provide true  expect result == "person" }
+test "a message first" { run any_of(shipment: "S") as owner  signal courier_came(Pickup { shipment: "S", van: "" })  expect result == "message"  answer here with provide true refused }
+test "a moment first" { run any_of(shipment: "S") as owner  later 3d  expect result == "timer" }
+test "what is kept first" {
+  run any_of(shipment: "S") as owner
+  expect waiting
+  run open_gate() as owner
+  expect result == "open"
+}
+
+// (d) a question that somebody has begun is still open: a clock beside it wins, and the work is taken out of their hands.
+//     So a way holds the event that chooses, and the work comes after the race, as in (a).
+workflow by_hand(id: Text) -> Text {
+  how = race {
+    ask support -> said: Text { label: "What did the customer say?"  show: id }
+    yield "contacted: {said}"
+  } or {
+    wait 48h
+    yield "escalated"
+  }
+  return "{how}; it was in the hands of {work(said).who}"
+}
+test "Ana has begun it after 47 hours: begun is not chosen" {
+  run by_hand(id: "C-1") as owner
+  later 47h
+  answer said with begin as support who ana
+  later 1h
+  expect result == "escalated; it was in the hands of ana"
+}
+
+// (e) the page's complaint once more, chosen by *starting* the task: work in a queue that is taken in time does not expire
+type FirstCall { id: Text }
+queue contacts: FirstCall by id for support
+signal over: FirstCall
+
+workflow by_start(id: Text) -> Text {
+  let c = FirstCall { id: id }
+  add contacts c expires in 48h then emit over(c)          // said once it is closed, by whoever took it or by the clock
+  wait for signal over where x.id == id timeout 60d -> x
+  let s = contacts.status(id)
+  if s.state == "done" { return "contacted: {s.reason}" }
+  ask manager -> decision: Text { label: "An escalated complaint: what do we do?"  show: id }
+  return "escalated: {decision}"
+}
+test "begun after 47 hours, and done two days later: never escalated" {
+  run by_start(id: "C-1") as owner
+  later 47h
+  take contacts "C-1" as support who ana
+  later 2d
+  close contacts "C-1" done "a broken lamp" as support who ana
+  expect result == "contacted: a broken lamp"
+}
+test "nobody has begun it after 48 hours: it cannot be taken any more" {
+  run by_start(id: "C-1") as owner
+  later 48h
+  take contacts "C-1" as support who ana refused
+  answer decision with provide "call them" as manager who mo
+  expect result == "escalated: call them"
+}
+
+// (f) two people's tasks, chosen by starting: one question for both roles, and whoever takes it has it
+workflow either(shipment: Text) -> Text {
+  ask postman, courier -> weight: Int { label: "You have it: what does it weigh?"  show: shipment }
+  return "{work(weight).role}: {weight}"
+}
+test "the postman has begun: the courier cannot" {
+  run either(shipment: "S") as owner
+  answer weight with begin as postman who pat
+  answer weight with begin as courier who cy refused "pat"
+  later 3d
+  answer weight with provide 4 as postman who pat
+  expect result == "postman: 4"
+}

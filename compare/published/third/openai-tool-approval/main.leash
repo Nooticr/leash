@@ -1,0 +1,185 @@
+// Human in the loop: tools that wait for a person's yes, wherever in the run they are called.
+use roles { owner, clerk }
+
+agent support {
+  provider: openai
+  url:      "http://127.0.0.1:7832/v1"
+  model:    "support"
+  system:   "Handle tickets and ask for approval when needed."
+}
+
+agent weather_assistant {
+  provider: openai
+  url:      "http://127.0.0.1:7832/v1"
+  model:  "weather"
+  system: "Answer weather questions with the provided tools."
+}
+
+api shop {
+  url: "http://127.0.0.1:7831"
+  tool cancel_order(order_id: Int) -> Text once            post "/orders/{order_id}/cancel" "Cancel an order."
+  tool send_email(subject: Text, body: Text) -> Text once  post "/email"                    "Send an email."
+}
+
+api sky {
+  url: "http://127.0.0.1:7831"
+  tool get_temperature(city: Text) -> Text get "/temperature" "The temperature in a city."
+}
+
+api machine {
+  url: "http://127.0.0.1:7831"
+  tool shell(command: Text) -> Text post "/shell" "Run a shell command."
+    require command.starts_with("ls") else "Disabled by policy"
+}
+
+policy {
+  rule emails for shop.send_email {
+    ask owner when subject.lower.contains("refund"), refused skip "The action was canceled because approval was rejected."
+    auto otherwise
+    owner may change it up to auto in one run
+  }
+  rule temperatures for sky.get_temperature {
+    ask owner when city.contains("Oakland"), refused skip "The action was canceled because approval was rejected."
+    auto otherwise
+    owner may change it up to auto in one run
+  }
+  rule weather_agent for workflow.ask_weather {
+    ask owner when question.contains("Oakland"), refused skip "The action was canceled because approval was rejected."
+    auto otherwise
+    owner may change it up to auto in one run
+  }
+}
+
+// A yes to all the next ones is the agent's that asked: one rule for each agent, not one for the program.
+policy for support {
+  rule cancels for shop.cancel_order {
+    ask owner otherwise, refused skip "The action was canceled because approval was rejected."
+    owner may change it up to auto in one run
+  }
+}
+
+policy for weather_assistant {
+  rule cancels_by_weather for shop.cancel_order {
+    ask owner otherwise, refused skip "The action was canceled because approval was rejected."
+    owner may change it up to auto in one run
+  }
+}
+
+// Not a `session`: what a session keeps is text from outside, and a task that reads it may not be
+// offered a tool that acts without a person's yes for every call. This is the same, written by hand.
+type Turn { user: Text, assistant: Text }
+type Talk { customer: Text, turns: List<Turn> }
+memory talk: Talk by customer { keep 30d }
+
+/// Asks the weather assistant.
+workflow ask_weather(question: Text) -> Text {
+  agent: weather_assistant
+  task answer_weather -> answer: Text {
+    goal:  "{question}"
+    tools: [get_temperature]
+    ensure answer.words <= 100
+  }
+  return answer
+}
+
+type Handled {
+  reply:    Text
+  hand_off: Bool     /// true when the weather assistant must take over
+}
+
+main(customer: Text, message: Text) -> Text {
+  agent: support
+  access { run: [owner, clerk]  decide: [owner] }
+  task handle -> handled: Handled {
+    goal:      "{message}"
+    reads:     [talk(customer)]
+    remembers: talk(customer) { turns: (talk.turns + [Turn { user: message, assistant: handled.reply }]).reverse.take(10).reverse }
+    tools:     [cancel_order, send_email, shell, ask_weather]
+    ensure handled.reply.words <= 200
+  }
+  if !handled.hand_off { return handled.reply }
+  // After a handoff another agent works in the same run, under its own rules.
+  task take_over -> after: Text {
+    by:    weather_assistant
+    goal:  "The customer asked: {message}\nUntil now:\n{work(handle).log}\nGo on."
+    tools: [get_temperature, cancel_order]
+    ensure after.words <= 200
+  }
+  return after
+}
+
+test "an ordinary email goes out alone, a refund one waits for a yes" {
+  run main(customer: "c1", message: "Close ticket 4") as clerk
+  task handle calls send_email(subject: "Hello", body: "Closed") calls send_email(subject: "Your REFUND", body: "10 euros") returns { reply: "Both sent.", hand_off: false }
+  tool send_email returns "Sent"
+  answer handle with approve
+  expect done
+  expect called send_email 2 times
+  expect talk.first.turns.len == 1
+}
+
+test "until somebody answers, the run waits and only the free call is made" {
+  run main(customer: "c1", message: "Close ticket 4") as clerk
+  task handle calls send_email(subject: "Hello", body: "Closed") calls send_email(subject: "Your REFUND", body: "10 euros") returns { reply: "Both sent.", hand_off: false }
+  tool send_email returns "Sent"
+  expect waiting
+  expect called send_email 1 time
+}
+
+test "a no is told to the agent, which goes on" {
+  run main(customer: "c1", message: "Cancel 7") as clerk
+  task handle calls cancel_order(order_id: 7) returns { reply: "I could not cancel order 7.", hand_off: false }
+  answer handle with reject "the reviewer denied approval"
+  expect done
+  expect !called cancel_order
+}
+
+test "several are pending, some are resolved, the others stay" {
+  run main(customer: "c1", message: "Cancel 1, 2 and 3") as clerk
+  task handle calls cancel_order(order_id: 1) calls cancel_order(order_id: 2) calls cancel_order(order_id: 3) returns { reply: "Done what I could.", hand_off: false }
+  tool cancel_order returns "Cancelled"
+  answer handle with approve
+  expect waiting
+}
+
+test "a no to one call stands against a yes to all the next ones" {
+  run main(customer: "c1", message: "Cancel 1, 2 and 3") as clerk
+  task handle calls cancel_order(order_id: 1) calls cancel_order(order_id: 2) calls cancel_order(order_id: 3) returns { reply: "Done what I could.", hand_off: false }
+  tool cancel_order returns "Cancelled"
+  answer handle with reject
+  answer handle with approve always this run
+  expect done
+  expect !called cancel_order(order_id: 1)
+  expect called cancel_order(order_id: 2)
+  expect called cancel_order(order_id: 3)
+}
+
+test "the agent used as a tool asks twice, for itself and for its own tool" {
+  run main(customer: "c1", message: "Weather in Oakland?") as clerk
+  task handle calls ask_weather(question: "What is the temperature in Oakland?") returns { reply: "20 degrees in Oakland.", hand_off: false }
+  task answer_weather calls get_temperature(city: "Oakland") returns "The temperature in Oakland is 20° Celsius"
+  tool get_temperature returns "The temperature in Oakland is 20° Celsius"
+  answer handle with approve
+  answer answer_weather with approve
+  expect done
+  expect called get_temperature 1 time
+}
+
+test "the shell is refused by the program, and nobody is asked" {
+  run main(customer: "c1", message: "Clean up") as clerk
+  task handle calls shell(command: "rm -rf /") returns { reply: "I may not.", hand_off: false }
+  expect !called shell
+  expect !event ask.waiting
+  expect done
+}
+
+test "a yes to all of one agent is not a yes to the other's" {
+  run main(customer: "c1", message: "Cancel 1") as clerk
+  task handle calls cancel_order(order_id: 1) returns { reply: "One is done.", hand_off: true }
+  task take_over calls cancel_order(order_id: 2) calls get_temperature(city: "Oakland") returns "Both done."
+  tool cancel_order returns "Cancelled"
+  tool get_temperature returns "20"
+  answer handle with approve always this run
+  expect waiting
+  expect called cancel_order 1 time
+}

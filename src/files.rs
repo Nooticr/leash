@@ -29,6 +29,9 @@ pub const NAMES: &[&str] = &[
     "file_info",
 ];
 
+/// What a program reads files with and no agent is given (`sheet(path, name)`).
+const PROGRAMS: &[&str] = &["read", "read_as", "sheet", "sheets"];
+
 /// Those of them that change the machine's files: `acts` to the policy and
 /// to the taint pass, and in a test they write nothing the test did not say.
 pub const WRITERS: &[&str] = &[
@@ -74,7 +77,18 @@ const MOST_CONTEXT: i64 = 20;
 
 /// The place a path names, inside `root`, or why it is refused.
 pub(crate) fn inside(root: &Path, given: &str) -> Result<PathBuf, String> {
-    let rel = Path::new(given);
+    // What the engine kept for the program (a picture that was drawn, a file
+    // a run was sent) is known by its whole path: the same as the path from
+    // the directory it is in.
+    let whole = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let path = Path::new(given);
+    let rel = path
+        .strip_prefix(root)
+        .or_else(|_| path.strip_prefix(&whole));
+    let rel = rel
+        .ok()
+        .filter(|p| path.is_absolute() && !p.as_os_str().is_empty());
+    let rel = rel.unwrap_or(path);
     if given.is_empty() {
         return Err("give a path from the program's directory, like \"notes/today.md\"".into());
     }
@@ -123,20 +137,79 @@ pub(crate) fn inside(root: &Path, given: &str) -> Result<PathBuf, String> {
     Ok(real)
 }
 
+/// The folder the program keeps a tool to (`folder: "work/{id}"`), made if it
+/// is not there: inside the program's directory and not the directory itself,
+/// reached through no link, and none that holds what an agent never writes.
+pub(crate) fn folder(root: Option<&Path>, given: &str, makes: bool) -> Result<PathBuf, String> {
+    let root = root.ok_or("a `folder` is one of a program's directory, and there is none here")?;
+    let said = |why: &str| format!("`folder: \"{given}\"` {why}");
+    let parts = Path::new(given).components();
+    if !parts.clone().any(|c| matches!(c, Component::Normal(_))) {
+        return Err(said(
+            "is not a folder inside the program's directory: `\"work/{id}\"`",
+        ));
+    }
+    if parts.clone().any(|c| kept(Path::new(c.as_os_str()))) {
+        return Err(said("is not one an agent works in"));
+    }
+    let dir = inside(root, given).map_err(|why| said(&format!("is refused: {why}")))?;
+    if dir.is_file() {
+        return Err(said("is a file"));
+    }
+    if !dir.exists() && !makes {
+        return Err(said("is not there, and a test makes none"));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| said(&format!("cannot be made: {e}")))?;
+    // Made or not, what it is now is what was asked for.
+    let dir = inside(root, given).map_err(|why| said(&format!("is refused: {why}")))?;
+    if !dir.is_dir() {
+        return Err(said("is a file"));
+    }
+    Ok(dir)
+}
+
 /// A file read as text: a text file as it is, a PDF by the text it shows,
-/// a Word file (`.docx`) by its paragraphs.
+/// an office file by its paragraphs, its slides or its sheets.
 pub fn text_of(path: &str, bytes: Vec<u8>) -> Result<String, String> {
     if bytes.starts_with(b"%PDF") {
         return pdf_text(path, &bytes);
     }
     if bytes.starts_with(b"PK\x03\x04") {
-        if let Some(t) = docx_text(&bytes) {
-            return Ok(t);
-        }
+        return crate::seen::office_text(path, &bytes);
     }
-    String::from_utf8(bytes).map_err(|_| {
-        format!("`{path}` is not a text file (text, PDF and Word .docx files are read)")
+    // The mark of UTF-16 says how the rest is written.
+    if let Some((letters, _)) = encoding_rs::Encoding::for_bom(&bytes) {
+        return Ok(letters.decode(&bytes).0.into_owned());
+    }
+    String::from_utf8(bytes).map_err(|e| {
+        // A picture, a program: letters of no kind.
+        if e.as_bytes().iter().any(|b| *b < 9) {
+            return format!("`{path}` is not a text file (text, PDF and office files are read)");
+        }
+        format!(
+            "`{path}` is a text that is not written in UTF-8: `read_as(\"{path}\", \"windows-1252\")` reads one that a program for Western Europe saved (Excel, on Windows)"
+        )
     })
+}
+
+/// A text file in the letters it is said to be in, by the names browsers know
+/// them (`windows-1252`, `shift_jis`). One that is good UTF-8, or that begins
+/// with the mark of UTF-16, is read as that: a text in other letters is
+/// hardly ever either.
+fn text_as(path: &str, bytes: Vec<u8>, letters: &str) -> Result<String, String> {
+    let Some(known) = encoding_rs::Encoding::for_label(letters.trim().as_bytes()) else {
+        return Err(format!(
+            "`{letters}` names no letters a text is written in: \"windows-1252\", \"iso-8859-2\", \"windows-1251\", \"shift_jis\", \"gbk\" are some"
+        ));
+    };
+    if let Ok(text) = text_of(path, bytes.clone()) {
+        return Ok(text);
+    }
+    let (text, wrong) = known.decode_without_bom_handling(&bytes);
+    if wrong || text.contains('\0') {
+        return Err(format!("`{path}` is not a text in {}", known.name()));
+    }
+    Ok(text.into_owned())
 }
 
 /// The text a PDF shows, page after page. One that holds only pictures of
@@ -172,7 +245,7 @@ pub(crate) fn pdf_text(path: &str, bytes: &[u8]) -> Result<String, String> {
 }
 
 /// The paragraphs of a Word file, one a line; None when it is another zip.
-fn docx_text(bytes: &[u8]) -> Option<String> {
+pub(crate) fn docx_text(bytes: &[u8]) -> Option<String> {
     use std::io::Read;
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
     let mut xml = String::new();
@@ -190,7 +263,7 @@ fn docx_text(bytes: &[u8]) -> Option<String> {
         match name {
             "w:t" if !tag.ends_with('/') => {
                 let end = after.find("</w:t>").unwrap_or(after.len());
-                out.push_str(&unescape(&after[..end]));
+                out.push_str(&crate::seen::unescape(&after[..end]));
                 rest = &after[end..];
                 continue;
             }
@@ -202,14 +275,6 @@ fn docx_text(bytes: &[u8]) -> Option<String> {
         rest = after;
     }
     Some(out.trim_end().to_string())
-}
-
-fn unescape(t: &str) -> String {
-    t.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
 }
 
 pub(crate) fn relative(root: &Path, p: &Path) -> String {
@@ -280,11 +345,22 @@ pub fn put(p: &Path, given: &str, body: impl AsRef<[u8]>) -> Result<(), String> 
     })
 }
 
+/// Which of what is kept it is, and why no tool that writes files writes it.
+fn kept_said(given: &str) -> String {
+    let name = given.trim_end_matches(['.', ' ']).to_lowercase();
+    let what = if name.ends_with(".jsonl") {
+        "a file whose name ends in `.jsonl` may be the journal of a run: name it otherwise (`.json`, `.txt`)"
+    } else if name.ends_with(".leash") {
+        "it is a program"
+    } else {
+        "the program, its lock, its keys, its journals and `.git` are kept"
+    };
+    format!("`{given}` is written by no tool, for an agent or for a step: {what}")
+}
+
 /// Why a path is not written by an agent, if it is one it never writes.
 pub(crate) fn refused_write(given: &str) -> Option<String> {
-    kept(Path::new(given)).then(|| format!(
-        "`{given}` is not written by an agent: the program, its lock, its keys, its journals and `.git` are kept"
-    ))
+    kept(Path::new(given)).then(|| kept_said(given))
 }
 
 /// What a test says when a tool that writes was not scripted.
@@ -299,6 +375,11 @@ pub(crate) fn number(args: &Value, k: &str) -> Option<i64> {
 
 /// A text file read whole, of a size a file tool reads.
 pub(crate) fn read_text(root: &Path, given: &str) -> Result<String, String> {
+    text_of(given, read_bytes(root, given)?)
+}
+
+/// The bytes of a file of the program's directory, of a size that is read.
+fn read_bytes(root: &Path, given: &str) -> Result<Vec<u8>, String> {
     let p = inside(root, given)?;
     let meta = std::fs::metadata(&p).map_err(|e| format!("`{given}`: {e}"))?;
     if !meta.is_file() {
@@ -310,8 +391,38 @@ pub(crate) fn read_text(root: &Path, given: &str) -> Result<String, String> {
             meta.len()
         ));
     }
-    let bytes = std::fs::read(&p).map_err(|e| format!("`{given}`: {e}"))?;
-    text_of(given, bytes)
+    std::fs::read(&p).map_err(|e| format!("`{given}`: {e}"))
+}
+
+/// The lines a step asked for, all of them.
+fn part_of(given: &str, t: &str, from: Option<i64>, count: Option<i64>) -> Result<String, String> {
+    let (start, want) = lines_asked(given, t.lines().count(), from, count)?;
+    let part: Vec<&str> = t.lines().skip(start).take(want).collect();
+    Ok(part.join("\n"))
+}
+
+/// How many lines come before the first one asked for, and how many are.
+fn lines_asked(
+    given: &str,
+    total: usize,
+    from: Option<i64>,
+    count: Option<i64>,
+) -> Result<(usize, usize), String> {
+    let from = from.unwrap_or(1);
+    if from < 1 {
+        return Err("`from_line` counts from 1, the first line".into());
+    }
+    if count.is_some_and(|n| n < 1) {
+        return Err("`lines` is how many lines to read: 1 or more".into());
+    }
+    let start = (from - 1) as usize;
+    if start > 0 && start >= total {
+        return Err(format!(
+            "`{given}` has {total} lines: from_line {from} is past its end"
+        ));
+    }
+    let left = total - start;
+    Ok((start, count.map_or(left, |n| (n as usize).min(left))))
 }
 
 /// The part of a text asked for, by its lines: from `from` (the first is
@@ -330,20 +441,7 @@ pub(crate) fn lines_of(
 ) -> Result<String, String> {
     let all: Vec<&str> = t.lines().collect();
     let total = all.len();
-    let from = from.unwrap_or(1);
-    if from < 1 {
-        return Err("`from_line` counts from 1, the first line".into());
-    }
-    if count.is_some_and(|n| n < 1) {
-        return Err("`lines` is how many lines to read: 1 or more".into());
-    }
-    let start = (from - 1) as usize;
-    if start > 0 && start >= total {
-        return Err(format!(
-            "`{given}` has {total} lines: from_line {from} is past its end"
-        ));
-    }
-    let want = count.map_or(total - start, |n| (n as usize).min(total - start));
+    let (start, want) = lines_asked(given, total, from, count)?;
     let mut out = String::new();
     let mut size = 0;
     let mut shown = 0;
@@ -374,7 +472,8 @@ pub(crate) fn lines_of(
     let last = start + shown;
     if shown < want || (tell_rest && last < total) {
         out.push_str(&format!(
-            "\n… (lines {from}-{last} of {total}: read on with from_line: {})",
+            "\n… (lines {}-{last} of {total}: read on with from_line: {})",
+            start + 1,
             last + 1
         ));
     }
@@ -427,7 +526,7 @@ pub fn call(
     if name == "diff_text" {
         return Some(crate::edits::diff_text(args));
     }
-    if !NAMES.contains(&name) {
+    if !NAMES.contains(&name) && !PROGRAMS.contains(&name) {
         return None;
     }
     let Some(root) = root else {
@@ -440,12 +539,46 @@ pub fn call(
     }
     let text = |k: &str| args[k].as_str().unwrap_or("").to_string();
     Some((|| match name {
+        // A program's `read(path)`. A workbook is the rows of its only sheet,
+        // for `Type.from_csv`: which one of several is not guessed.
+        "read" => {
+            let given = text("path");
+            let bytes = read_bytes(root, &given)?;
+            match crate::sheets::is_book(&bytes) {
+                true => crate::sheets::csv(&given, &bytes, None).map(Value::String),
+                false => text_of(&given, bytes).map(Value::String),
+            }
+        }
+        "read_as" => {
+            let given = text("path");
+            let bytes = read_bytes(root, &given)?;
+            text_as(&given, bytes, &text("letters")).map(Value::String)
+        }
+        "sheet" => {
+            let given = text("path");
+            let bytes = read_bytes(root, &given)?;
+            crate::sheets::csv(&given, &bytes, Some(&text("sheet"))).map(Value::String)
+        }
+        "sheets" => {
+            let given = text("path");
+            let bytes = read_bytes(root, &given)?;
+            crate::sheets::names(&given, &bytes).map(|n| json!(n))
+        }
         "read_file" => {
             let given = text("path");
             let t = read_text(root, &given)?;
             let (from, count) = (number(args, "from_line"), number(args, "lines"));
-            if from.is_none() && count.is_none() && t.chars().count() <= MOST_TEXT {
+            let whole = crate::amount::whole();
+            if from.is_none() && count.is_none() && (whole || t.chars().count() <= MOST_TEXT) {
                 return Ok(json!(t));
+            }
+            // A program that follows a file asks for what came after the last
+            // line it read: nothing yet is no fault. A model has miscounted.
+            if whole && from == Some(t.lines().count() as i64 + 1) {
+                return Ok(json!(""));
+            }
+            if whole {
+                return part_of(&given, &t, from, count).map(Value::String);
             }
             lines_of(&given, &t, from, count, usize::MAX, false, |_, l| {
                 l.to_string()
@@ -516,9 +649,7 @@ pub fn call(
 /// `write_file` (`download_file`).
 pub fn writable(root: &Path, given: &str) -> Result<PathBuf, String> {
     if kept(Path::new(given)) {
-        return Err(format!(
-            "`{given}` is not written by an agent: the program, its lock, its keys, its journals and `.git` are kept"
-        ));
+        return Err(kept_said(given));
     }
     let p = inside(root, given)?;
     if p.is_dir() || p == root.canonicalize().unwrap_or_default() {

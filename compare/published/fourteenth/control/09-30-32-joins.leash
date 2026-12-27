@@ -1,0 +1,143 @@
+use roles { owner, clerk, nurse }
+
+// 9 Structured discriminator: triage after the first of two checks; the other goes on, and does not begin it again.
+workflow arrest(patients: List<Text>) -> List<Text> {
+  seen = for p in patients {
+    parallel breathing {
+      ask nurse -> breath: Text { label: "Check breathing" show: p }
+    } and pulse {
+      ask nurse -> beat: Text { label: "Check pulse" show: p }
+    } and triage after 1 of breathing, pulse {
+      ask clerk -> level: Text { label: "Triage" show: p }
+    }
+    yield "{p}: {level}, {breath}, {beat}"
+  }
+  return seen
+}
+test "9 triage begins with the first" {
+  run arrest(patients: ["Ana"]) as owner
+  answer beat with provide "none"
+  expect waiting
+  expect event ask.waiting 3 times
+}
+test "9 the second does not begin it again, and it resets only when all have come" {
+  run arrest(patients: ["Ana", "Bo"]) as owner
+  answer beat with provide "none"
+  answer level with provide "red"
+  expect waiting
+  expect event ask.waiting 3 times
+}
+test "9 then it is ready again" {
+  run arrest(patients: ["Ana", "Bo"]) as owner
+  answer beat with provide "none"
+  answer level with provide "red"
+  answer breath with provide "weak"
+  answer breath with provide "good"
+  answer level with provide "green"
+  answer beat with provide "good"
+  expect event ask.waiting 6 times
+  expect result == ["Ana: red, weak, none", "Bo: green, good, good"]
+}
+
+// 30 Structured partial join: two of three approvals, then the cheque; the third is finished and changes nothing.
+workflow expenditure(ids: List<Text>) -> List<Text> {
+  made = for id in ids {
+    parallel a { ask owner -> x: Text { label: "Approve (Ana)" show: id } }
+    and b { ask owner -> y: Text { label: "Approve (Bo)" show: id } }
+    and c { ask owner -> z: Text { label: "Approve (Cy)" show: id } }
+    and cheque after 2 of a, b, c {
+      notify clerk "issue cheque {id}"
+    }
+    yield "{id}{x}{y}{z}"
+  }
+  return made
+}
+test "30 one is not enough" {
+  run expenditure(ids: ["E"]) as owner
+  answer z with provide "3"
+  expect waiting
+  expect !notified clerk "cheque"
+}
+test "30 two are" {
+  run expenditure(ids: ["E"]) as owner
+  answer z with provide "3"
+  answer x with provide "1"
+  expect waiting
+  expect notified clerk "issue cheque E" 1 times
+}
+test "30 the third fires nothing, and the join is ready for the next only then" {
+  run expenditure(ids: ["E", "F"]) as owner
+  answer z with provide "3"
+  answer x with provide "1"
+  answer y with provide "2"
+  answer x with provide "1"
+  answer y with provide "2"
+  expect waiting
+  expect notified clerk "issue cheque E" 1 times
+  expect notified clerk "issue cheque F" 1 times
+}
+
+// 29 Cancelling discriminator: three laboratories, the first that answers.
+workflow sample(id: Text) -> Text {
+  found = race {
+    ask clerk -> l1: Text { label: "Analyse (lab 1)" show: id }
+    yield "lab 1: {l1}"
+  } or {
+    ask clerk -> l2: Text { label: "Analyse (lab 2)" show: id }
+    yield "lab 2: {l2}"
+  } or {
+    ask clerk -> l3: Text { label: "Analyse (lab 3)" show: id }
+    ask clerk -> l3b: Text { label: "Check it (lab 3)" show: id }
+    yield "lab 3: {l3b}"
+  }
+  ask owner -> reviewed: Text { label: "Review the drilling" show: found }
+  return "{found}, {reviewed}"
+}
+test "29 the first counts, the others are withdrawn" {
+  run sample(id: "S") as owner
+  answer l3 with provide "half"
+  answer l2 with provide "granite"
+  answer reviewed with provide "go on"
+  expect event ask.waiting 5 times
+  expect event race.won 1 times
+  expect result == "lab 2: granite, go on"
+}
+
+// 32 Cancelling partial join, over branches that differ: two of three reports, the third is stopped.
+workflow picture(id: Text) -> Text {
+  parallel a { ask clerk -> x: Text { label: "Report of the first dealer" show: id } }
+  and b { ask clerk -> y: Text { label: "Report of the second dealer" show: id } }
+  and c {
+    ask clerk -> z: Text { label: "Report of the third dealer" show: id }
+    ask clerk -> z2: Text { label: "Annex of the third dealer" show: id }
+  } and plan after 2 of a, b, c {
+    stop a, b, c
+    notify owner "plan the restoration: {x ?? "-"} {y ?? "-"} {z2 ?? "-"}"
+  }
+  return "{x ?? "-"} {y ?? "-"} {z ?? "-"}"
+}
+test "32 the third is withdrawn when two have come" {
+  run picture(id: "P") as owner
+  answer z with provide "half"
+  answer x with provide "good"
+  answer y with provide "poor"
+  expect notified owner "plan the restoration: good poor -" 1 times
+  expect event branch.settled 1 times
+  expect result == "good poor -"
+}
+// 32 over a list
+workflow picture_list(dealers: List<Text>) -> Text {
+  reports = for d in dealers parallel 3 first 2 {
+    ask clerk -> r: Text { label: "Report" show: d }
+    yield "{d}: {r}"
+  }
+  ask owner -> plan: Text { label: "Plan the restoration" show: reports }
+  return "{reports.join(", ")}: {plan}"
+}
+test "32 as a loop" {
+  run picture_list(dealers: ["Ana", "Bo", "Cy"]) as owner
+  answer r when d == "Cy" with provide "good"
+  answer r when d == "Ana" with provide "poor"
+  answer plan with provide "yes"
+  expect result == "Ana: poor, Cy: good: yes"
+}

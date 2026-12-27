@@ -1,0 +1,81 @@
+// Pattern 5, Separation of Duties: "Countersign cheque must be allocated to a different resource
+// to that which executed Prepare cheque in a given case."
+use roles { accountant, director, clerk }
+
+agent ana { provider: http  url: "http://agent.invalid"  on fail { notify clerk "ana failed"  abort } }
+agent ben { provider: http  url: "http://agent.invalid"  on fail { notify clerk "ben failed"  abort } }
+
+workflow cheque(payee: Text, cents: Int) -> Text {
+  access { run: [clerk] }
+  ask accountant -> prepared: Text { label: "Prepare the cheque: its number?"  show: payee }
+  ask accountant(not work(prepared).who) -> signed: Approval {
+    label: "Countersign this cheque?"
+    show:  "{prepared}: {cents} to {payee}"
+    else director after 1d
+  }
+  return "{prepared} by {work(prepared).who}, countersigned by {work(signed).who}"
+}
+
+// "There may be a number of resources that are excluded": the first task is in a loop.
+workflow cheques(payees: List<Text>) -> Text {
+  access { run: [clerk] }
+  let done = for p in payees {
+    ask accountant -> prepared: Text { label: "Prepare the cheque: its number?"  show: p }
+    yield work(prepared).who
+  }
+  ask accountant(not done) -> signed: Approval { label: "Countersign them all?"  show: payees }
+  return work(signed).who
+}
+
+// Agents: the one who checks is not the one who wrote.
+workflow by_agents(payee: Text) -> Text {
+  access { run: [clerk] }
+  let team = [ana, ben]
+  let who = in_turn(team)
+  task prepare -> cheque: Text { by: who  goal: "Write a cheque for {payee}"  ensure cheque.words <= 20 }
+  let others = team.filter(a => a.name != who.name)
+  let second = random(others)
+  task countersign -> verdict: Text { by: second  goal: "Is this cheque right? {cheque}"  ensure verdict.words <= 20 }
+  return "{who.name} then {second.name}"
+}
+
+test "the one who prepared it may not countersign, under any case of the name, any role, or none" {
+  run cheque(payee: "Nord", cents: 100) as clerk who cy
+  answer prepared with provide "No. 7" as accountant who ana
+  answer signed with approve as accountant who ana refused
+  answer signed with approve as accountant who ANA refused
+  answer signed with approve as accountant refused "name"
+  answer signed with claim as accountant who ana refused
+  answer signed with approve as accountant who bo
+  expect result == "No. 7 by ana, countersigned by bo"
+}
+
+test "nor when it has gone to the other role" {
+  run cheque(payee: "Nord", cents: 100) as clerk who cy
+  answer prepared with provide "No. 7" as accountant who ana
+  later 1d
+  answer signed with approve as director who ana refused
+  answer signed with claim as accountant who bo
+  answer signed with pass "ana" as accountant who bo refused
+  answer signed with approve as accountant who bo
+  expect done
+}
+
+test "all those of a loop are left out" {
+  run cheques(payees: ["a", "b"]) as clerk
+  answer prepared with provide "1" as accountant who ana
+  answer prepared with provide "2" as accountant who bo
+  answer signed with approve as accountant who ana refused
+  answer signed with approve as accountant who bo refused
+  answer signed with approve as accountant who cy
+  expect result == "cy"
+}
+
+test "two agents" {
+  run by_agents(payee: "Nord") as clerk
+  task prepare returns "Pay Nord 100."
+  task countersign returns "It is right."
+  expect result == "ana then ben"
+  expect asked ben in countersign
+  expect !asked ana in countersign
+}

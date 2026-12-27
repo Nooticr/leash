@@ -1,0 +1,29 @@
+// 8 Environment Data: Rate Critical Section reads the temperature sensor (an API),
+// a file of limits, what a program of the machine prints, and a variable.
+use roles { owner }
+use tools { read_file }
+api plant {
+  url: "http://127.0.0.1:18201"
+  tool temperature() -> Int get "/temperature" "The sensor of the furnace, in degrees."
+  tool raw() -> Text get "/xml" "The sensor, in XML."
+}
+tools machine { allow: [python3] }
+type Limit { part: Text, max: Int }
+
+main(site: Text = "furnace") -> Text {
+  let limits = Limit.from_csv(read("data/limits.csv"))
+  call temperature() -> now_at: Int
+  call raw() -> xml: Text
+  call python3(args: ["-c", "import sqlite3; c = sqlite3.connect(':memory:'); print(c.execute('select 6*7').fetchone()[0])"]) -> db: Text
+  let named = env("SITE_NAME", "no name")
+  let max = limits.filter(l => l.part == site).first?.max ?? 0
+  return "{site} {now_at}/{max} {xml} {db.trim} {named}"
+}
+
+test "read from an api, a file and a program" {
+  run main() as owner
+  tool temperature returns 21
+  tool raw returns "<t>21</t>"
+  tool python3 returns "42\n"
+  expect result.starts_with("furnace 21/900 <t>21</t> 42")
+}

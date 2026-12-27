@@ -1,0 +1,83 @@
+// Patterns 8, 15, 16, 20: data of the world outside, read and written by steps of the plan (`call`) and by an agent's
+// task (`tools:`): an HTTP API (JSON, XML, a picture), a file of the program's folder, a program of the machine.
+use roles { owner }
+
+agent engineer { provider: http  url: "http://127.0.0.1:18321/agent" }
+
+type Reading { id: Text, temp: Int }
+type Limit { place: Text, limit: Int }
+
+api world {
+  url: "http://127.0.0.1:18321"
+  tool sensor(id: Text) -> Reading                    get  "/sensors/{id}"  "The temperature a sensor reads now."
+  tool market() -> Text                               get  "/market.xml"    "Prices at the cattle market, in XML."
+  tool photo() -> Image                               get  "/photo.png"     "What the camera sees."
+  tool logbook(trip: Text, miles: Int) -> Text once   post "/logbook"       "Record the miles of a trip."
+}
+tools machine { allow: [cat]  paths: any  timeout: 5s }
+
+workflow monitor(place: Text) -> Text {
+  let limits = Limit.from_csv(read("data/limits.csv"))                  // a file
+  call sensor(id: place) -> now: Reading                                // an API: JSON, held to its type
+  call cat(args: ["/etc/hostname"]) -> host: Text                       // a file anywhere, through a program
+  let limit = limits.filter(l => l.place == place).first?.limit ?? 0
+  return if now.temp > limit { "{place} too warm" } else { "{place} fine at {now.temp} on {host.trim}" }
+}
+
+workflow determine_cost(head: Int) -> Int {                             // 16, 20: asks the Cattle Market System
+  call market() -> xml: Text
+  let cents = (xml.element("cents") ?? "0").int ?? 0
+  return head * cents
+}
+
+workflow calculate_mileage(trip: Text, from: Int, to: Int) -> Int {     // 15: passes the miles to the logbook
+  let miles = to - from
+  call logbook(trip: trip, miles: miles) -> receipt: Text
+  return miles
+}
+
+workflow by_an_agent(trip: Text) -> Text {                              // 15, 16: the task's own agent asks and passes on
+  agent: engineer
+  on fail { retry 1  notify owner "nothing recorded"  abort }
+  task record -> said: Text {
+    goal: "Read the sensor `hall`, then record trip {trip} with that many miles"
+    tools: [sensor, logbook]
+    requires: [sensor, logbook]
+    ensure said.contains("recorded")
+  }
+  return said
+}
+
+workflow picture() -> Image { call photo() -> p: Image  return p }
+
+test "a sensor, a file and the machine" {
+  run monitor(place: "hall") as owner
+  tool sensor returns Reading { id: "hall", temp: 21 }
+  tool cat returns "box\n"
+  expect called sensor(id: "hall")
+  expect result == "hall fine at 21 on box"
+}
+test "over the limit of the file" {
+  run monitor(place: "hall") as owner
+  tool sensor returns Reading { id: "hall", temp: 25 }
+  tool cat returns "box\n"
+  expect result == "hall too warm"
+}
+test "the cost needs the price of the day" {
+  run determine_cost(head: 3) as owner
+  tool market returns "<market><item><name>cattle</name><cents>310</cents></item></market>"
+  expect result == 930
+}
+test "the miles are recorded outside" {
+  run calculate_mileage(trip: "T1", from: 100, to: 142) as owner
+  tool logbook returns "ok"
+  expect called logbook(trip: "T1", miles: 42) 1 times
+}
+test "an agent pulls and pushes in its task" {
+  run by_an_agent(trip: "T2") as owner
+  tool sensor returns Reading { id: "hall", temp: 21 }
+  tool logbook returns "ok"
+  task record calls sensor(id: "hall") then calls logbook(trip: "T2", miles: 21) then returns "recorded 21 miles"
+  expect called sensor(id: "hall") then logbook(trip: "T2", miles: 21)
+  expect result == "recorded 21 miles"
+}

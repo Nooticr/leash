@@ -1,0 +1,116 @@
+// 9 History-Based, 15 Random, 16 Round Robin, 17 Shortest Queue, for agents.
+use roles { office }
+
+agent ada { provider: http  url: "http://agent.invalid" }
+agent ben { provider: http  url: "http://agent.invalid" }
+agent cleo { provider: http  url: "http://agent.invalid" }
+
+fn surgeons() -> List<Agent> = [ada, ben, cleo]
+
+// What the program keeps of who did what. The engine's own record (leash steps, leash costs) cannot be read by a program.
+notes ward {
+  bypasses: Map<Text, Int> = {}
+  turn:     Int = 0
+}
+lock ward_book
+
+// 9: the one who has finished the most of them
+workflow bypass_by_history(patient: Text) -> Text {
+  on fail { notify office "{patient}: not finished"  abort }
+  let who = surgeons().max_by(s => ward.bypasses.get("{s}") ?? 0) ?? ada
+  task finalise -> note: Text { by: who  goal: "Finalise the bypass of {patient}"  ensure note.words <= 20 }
+  hold ward_book {
+    note ward.bypasses = ward.bypasses.with("{who}", (ward.bypasses.get("{who}") ?? 0) + 1)
+  }
+  return "{who}"
+}
+
+// 15: one of them, drawn
+workflow judge_at_random(case: Text) -> Text {
+  on fail { notify office "{case}: not judged"  abort }
+  let bench = surgeons()
+  let n = random(1, bench.len)
+  let who = bench.at(n)
+  task judge_it -> verdict: Text { by: who  goal: "Judge {case}"  ensure verdict.words <= 20 }
+  return "{who}"
+}
+
+// 16: each in turn
+workflow umpire_in_turn(game: Text) -> Text {
+  on fail { notify office "{game}: no umpire"  abort }
+  let referees = surgeons()
+  let who = hold ward_book {
+    note ward.turn += 1
+    yield referees.at((ward.turn - 1) % referees.len + 1)
+  }
+  task umpire -> score: Text { by: who  goal: "Umpire {game}"  ensure score.words <= 20 }
+  return "{who}"
+}
+
+// 17: a queue for each surgeon, which the engine counts
+type Operation { patient: Text }
+queue for_ada:  Operation by patient owned by ada
+queue for_ben:  Operation by patient owned by ben
+
+workflow allocate(patient: Text) -> Text {
+  let a = for_ada.figures()
+  let b = for_ben.figures()
+  let op = Operation { patient: patient }
+  if a.open <= b.open {
+    add for_ada op assign ada
+  } else {
+    add for_ben op assign ben
+  }
+  return if a.open <= b.open { "ada" } else { "ben" }
+}
+// 9 again, from the engine's own history of the two queues: who has closed the most
+workflow most_done(patient: Text) -> Text {
+  let a = for_ada.figures()
+  let b = for_ben.figures()
+  return if a.done >= b.done { "ada" } else { "ben" }
+}
+
+test "ben has done the most" {
+  run bypass_by_history(patient: "P1") as office
+  given ward.bypasses = Map { "ada": 3, "ben": 9 }
+  task finalise returns "Closed, no bleeding."
+  expect asked ben in finalise
+  expect !asked ada
+  expect ward.bypasses.get("ben") == 10
+}
+test "the draw is number three" {
+  run judge_at_random(case: "Nord v Sud") as office
+  given n = 3
+  task judge_it returns "For Nord."
+  expect asked cleo in judge_it
+}
+test "each in turn, and round again" {
+  task umpire returns "2-1"
+  run umpire_in_turn(game: "g1") as office
+  expect result == "ada"
+  run umpire_in_turn(game: "g2") as office
+  expect result == "ben"
+  run umpire_in_turn(game: "g3") as office
+  expect result == "cleo"
+  run umpire_in_turn(game: "g4") as office
+  expect result == "ada"
+}
+test "ben has the shorter queue" {
+  run allocate(patient: "P9") as office
+  given queue for_ada has [{ patient: "P1" }, { patient: "P2" }]
+  given queue for_ben has [{ patient: "P3" }]
+  expect result == "ben"
+  expect for_ben.len == 2
+}
+test "then they are level, and ada has the next" {
+  run allocate(patient: "P9") as office
+  given queue for_ada has [{ patient: "P1" }, { patient: "P2", state: "done" }]
+  given queue for_ben has [{ patient: "P3" }]
+  expect result == "ada"
+}
+test "ben has closed more" {
+  run most_done(patient: "x") as office
+  given queue for_ada has [{ patient: "P1", state: "done" }]
+  given queue for_ben has [{ patient: "P3", state: "done" }, { patient: "P4", state: "done" }]
+  expect result == "ben"
+}

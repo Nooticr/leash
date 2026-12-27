@@ -1,0 +1,108 @@
+// A11: peers, no one in charge: each reads one board, says something, asks a peer, proposes a part of the work, takes one that nobody has.
+use roles { owner }
+agent base { provider: http  url: "http://127.0.0.1:21602/turn"  on fail { retry 1  notify owner "a peer is silent"  abort } }
+agent planner    from base { model: "plan-1"  system: "You plan."  can: ["plans"] }
+agent researcher from base { model: "find-1"  system: "You find facts."  can: ["facts"] }
+agent critic     from base { model: "doubt-1"  system: "You doubt."  can: ["doubts"] }
+agent supervisor from base { model: "big-1" }
+api web { url: "http://127.0.0.1:21601"  tool search(q: Text) -> Text reads get "/search" "Searches." }
+policy for critic { deny tools web.search }
+
+enum Move {
+  /// say or answer something to all
+  Say(text: Text)
+  /// a question to one peer, who answers in the next round
+  Ask(to: Agent, question: Text)
+  /// a part of the work somebody should do
+  Propose(part: Text)
+  /// a part on the board that nobody has, for yourself
+  Take(part: Text)
+  /// nothing to add: the goal is met
+  Pass
+}
+notes board per run { said: List<Text> = []  open: List<Text> = []  done: List<Text> = [] }
+lock table
+
+/// Has the researcher look something up, and answers what was found.
+workflow ask_researcher(question: Text) -> Text {
+  task look -> fact: Text { by: researcher  goal: "{question}"  tools: [search]  ensure fact.words <= 60 }
+  return fact
+}
+
+workflow turn(me: Agent, goal: Text, n: Int) -> Bool {
+  agent: me
+  task move -> m: Move {
+    goal: "The goal of all of you: {goal}. You are {me.name}. The board: {board}. Your peers: {[planner, researcher, critic]}. What do you do now?"
+    ensure match m {
+      Say(t) => t.words <= 40
+      Ask(p, q) => p != me && q.words <= 40
+      Propose(x) => x.words <= 12 && !board.open.contains(x)
+      Take(x) => board.open.contains(x)
+      Pass => true
+    } else "short, a question to somebody else, a part that is on the board"
+  }
+  match m {
+    Say(t)     => { note board.said += "{me}: {t}" }
+    Ask(p, q)  => { note board.said += "{me} asks {p}: {q}" }
+    Propose(x) => { note board.open += x }
+    Take(x)    => {
+      let mine = hold table { let free = board.open.contains(x)  if free { note board.open = board.open.filter(o => o != x) }  yield free }
+      if mine {
+        task work -> r: Text { goal: "Do this part: {x}. The board: {board.said}"  tools: [ask_researcher]  within: 10m  ensure r.words <= 80 }
+        note board.done += "{x}, by {me}: {r}"
+      }
+    }
+    Pass       => {}
+  }
+  return m == Pass
+}
+
+main(goal: Text, team: List<Agent> = [planner, researcher, critic]) -> Text {
+  race {
+    repeat until agreed || round == 8 {
+      moves = for who in team parallel 3 isolated as lost { run turn(who, goal, round) -> passed  yield passed }
+      let agreed = moves.len > 0 && moves.all(p => p) && board.open.is_empty
+    }
+  } or { wait 1h }
+  task sum -> answer: Text {
+    by: planner
+    goal: "Put this together for the goal {goal}: {board}"
+    ensure answer.words <= 120
+    ensure judge by supervisor "it answers the goal from what the board says"
+  }
+  return answer
+}
+
+test "a plan, a debate, a part proposed by one and taken by another, one answer" {
+  run main(goal: "Is tea older than coffee?") as owner
+  task move when n == 1 && me == planner returns Propose("dates of both")
+  task move when n == 1 && me == researcher returns Say("I can look things up")
+  task move when n == 1 && me == critic returns Ask(researcher, "Whose dates?")
+  task move when n == 2 && me == planner returns Say("Two sources, please")
+  task move when n == 2 && me == researcher returns Take("dates of both")
+  task move when n == 2 && me == critic returns Take("dates of both")
+  task work calls ask_researcher(question: "first tea?") returns "Tea 200 BC, coffee 1450."
+  task look calls search(q: "tea") returns "Tea is known from 200 BC."
+  tool search returns "200 BC"
+  task move when n == 3 returns Pass
+  task sum returns "Yes: tea 200 BC, coffee 1450."
+  judge sum returns true
+  expect told move "critic asks researcher: Whose dates?"
+  expect told move "dates of both"
+  expect told sum "Tea 200 BC, coffee 1450."
+  expect board.done.len == 1
+  expect asked researcher in look
+  expect result == "Yes: tea 200 BC, coffee 1450."
+}
+test "one peer is down, and the others go on; they never agree, and it ends all the same" {
+  run main(goal: "x") as owner
+  task move when me == critic fails "500 down"
+  task move when me == planner returns Say("yes")
+  task move when me == researcher returns Say("no")
+  task sum returns "No answer." then returns "Yes and no."
+  judge sum returns false "it does not say"
+  judge sum returns true
+  expect event loop.expanded 8 times
+  expect notified owner "a peer is silent"
+  expect result == "Yes and no."
+}

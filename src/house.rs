@@ -133,6 +133,13 @@ pub struct Screen {
     /// `tool: guard.classify`: a declared tool that does the screening.
     pub tool: Option<String>,
     pub timeout: Option<String>,
+    /// `allow: ["docs.python.org"]`: the only sites a search answers from,
+    /// each with what is under it. `deny: [...]`: those it never does.
+    pub allow: Vec<String>,
+    pub deny: Vec<String>,
+    /// `most: 3`: how many searches one turn of a model may make, where its
+    /// provider makes them (`by_provider.rs`).
+    pub most: Option<i64>,
     pub line: usize,
 }
 
@@ -210,6 +217,7 @@ fn settings(a: &AgentDecl) -> Vec<String> {
         ("top_p", a.top_p.is_some()),
         ("seed", a.seed.is_some()),
         ("stop", !a.stop.is_empty()),
+        ("parameters", !a.parameters.is_empty()),
     ]
     .iter()
     .filter(|(_, on)| *on)
@@ -221,13 +229,69 @@ fn settings(a: &AgentDecl) -> Vec<String> {
             a.line, a.name
         ));
     };
+    // (Of a gateway's own name for a model nothing is known: it is asked.)
+    let claude = a.provider == "anthropic" && a.model.contains("claude");
     for k in &said {
         match (a.provider.as_str(), *k) {
+            // Every request with one is refused by the API: said here, before
+            // a run is begun that can only fail.
+            ("anthropic", "temperature" | "top_p") if crate::live::samples_by_default(&a.model) => refuse(k, &format!("is not taken by {}: Claude models from 4.7 on sample their own way, and refuse a request that says another. Leave it out, and say in `system` or in the goal how much the answers may differ", a.model)),
+            (_, "temperature" | "top_p") if claude && a.thinking.as_deref().is_some_and(|t| t != "off") => refuse(k, "is not taken beside `thinking`: a Claude model that thinks has its own; leave one of the two out"),
+            (_, "top_p") if claude && a.temperature.is_some() => refuse(k, "is not taken beside `temperature`: a Claude model takes one of the two"),
+            (_, "temperature") if claude && a.temperature > Some(1000) => refuse(k, "is from 0 to 1 for a Claude model"),
+            ("openai", "seed" | "stop") if a.interface.as_deref() == Some("responses") => refuse(k, "is not taken by OpenAI's Responses API (`interface: responses`): leave it out, or ask the agent over `interface: chat`"),
             ("anthropic", "seed") => refuse(k, "is not taken by the Anthropic provider (the Messages API has no seed): leave it out, or give the agent a provider that takes it (`openai`, `local`)"),
             ("remote", _) => refuse(k, "is the model's, and a `remote` agent hands the whole task to another program: set it there"),
             _ if a.does.is_some() => refuse(k, "is for a model that writes words: this agent hears, speaks or draws"),
             _ => {}
         }
+    }
+    for (k, v) in &a.parameters {
+        if k == "top_k" && a.provider == "anthropic" && crate::live::samples_by_default(&a.model) {
+            refuse(
+                "parameters",
+                &format!("holds `top_k`, which {} does not take: Claude models from 4.7 on sample their own way, and refuse a request that says another", a.model),
+            );
+            continue;
+        }
+        let newer = a.interface.as_deref() == Some("responses");
+        // How much of its reasoning is told, which has no word of its own.
+        if newer && k == "reasoning" && v.is_object() && v.get("effort").is_none() {
+            continue;
+        }
+        let own = match k.as_str() {
+            "temperature" | "top_p" | "seed" | "stop" | "max_tokens" => format!("`{k}: ...`"),
+            "stop_sequences" => "`stop: [...]`".into(),
+            "max_completion_tokens" | "max_output_tokens" => "`max_tokens: ...`".into(),
+            "thinking"
+            | "reasoning_effort"
+            | "reasoning"
+            | "output_config"
+            | "chat_template_kwargs" => "`thinking: ...`".into(),
+            "model" | "system" | "tools" => format!("`{k}: ...`"),
+            "messages" | "tool_choice" | "stream" | "stream_options" | "response_format"
+            | "prompt_cache_key" | "n" => {
+                refuse(
+                    "parameters",
+                    &format!("holds `{k}`, which the engine writes itself in each request"),
+                );
+                continue;
+            }
+            "input" | "instructions" | "previous_response_id" | "conversation" | "background"
+                if newer =>
+            {
+                refuse(
+                    "parameters",
+                    &format!("holds `{k}`, which the engine writes itself, or does without: each request holds the whole conversation"),
+                );
+                continue;
+            }
+            _ => continue,
+        };
+        refuse(
+            "parameters",
+            &format!("holds `{k}`, which is a setting of the agent: {own}"),
+        );
     }
     if let Some(p) = a.house.persona.first() {
         if a.provider == "remote" || a.does.is_some() {
@@ -290,12 +354,14 @@ fn disclosure(out: &str, text: &str) -> Expr {
 /// Writes the house rules of an agent into a task whose result is a text:
 /// its fixes (then the disclosure, last: nothing changes the words after
 /// it), its checks, and the check on the persona's language. Once.
-pub fn write_into(t: &mut Task, h: &HouseRules) {
+/// (`text`: whether its result is one, by a type that is a text held to more
+/// too.)
+pub fn write_into(t: &mut Task, h: &HouseRules, text: bool) {
     if t.house {
         return;
     }
     t.house = true;
-    if t.out_type != Type::Text {
+    if !text {
         return;
     }
     let out = t.out_name.clone();
@@ -342,7 +408,7 @@ pub fn binds(h: &HouseRules) -> bool {
 /// The task of a run, with the house rules of the agent that does it, when
 /// the compiler could not know the agent (it was handed over as a value).
 /// Made once for each task and agent, and kept for the life of the process.
-pub fn held<'a>(t: &'a Task, agent: &AgentDecl) -> &'a Task {
+pub fn held<'a>(t: &'a Task, agent: &AgentDecl, file: &File) -> &'a Task {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     if t.house || !binds(&agent.house) {
@@ -358,7 +424,8 @@ pub fn held<'a>(t: &'a Task, agent: &AgentDecl) -> &'a Task {
         return k;
     }
     let mut own = t.clone();
-    write_into(&mut own, &agent.house);
+    let text = *file.under(&t.out_type) == Type::Text;
+    write_into(&mut own, &agent.house, text);
     let leaked: &'static Task = Box::leak(Box::new(own));
     made.insert(key, leaked);
     leaked
@@ -416,6 +483,8 @@ fn probe(file: &File) -> Vec<String> {
         )
     };
     let task = |line: usize| Task {
+        needs: vec![],
+        unless: vec![],
         name: "house_rule".into(),
         out_name: OUT.into(),
         out_type: Type::Text,
@@ -423,20 +492,37 @@ fn probe(file: &File) -> Vec<String> {
         by: None,
         system: None,
         goal: vec![Part::Lit("probe".into())],
+        history: None,
+        conversation: None,
+        talks: Default::default(),
+        tools_when: vec![],
+        without: vec![],
         tools: vec![],
+        theirs: vec![],
+        both: vec![],
+        hands: None,
         reads: vec![],
+        fixed: vec![],
         requires: vec![],
         answer_from: vec![],
+        questions: None,
         delegates: vec![],
         makes: None,
         autonomy: None,
         fixes: vec![],
         example: None,
         allow_empty: false,
+        exact: false,
         unchecked_ok: false,
+        untraced: false,
+        metadata: vec![],
+        reuse: None,
+        reuse_most: None,
         ensures: vec![exists(OUT)],
         best: None,
         on_fail: None,
+        within: None,
+        quiet: None,
         house: true,
         kept: Default::default(),
         line,
@@ -489,6 +575,8 @@ fn probe(file: &File) -> Vec<String> {
     p.policy_gates.clear();
     p.policy_gate_lines.clear();
     p.signals.clear();
+    p.webhooks.clear();
+    p.events.clear();
     p.rule_sets.clear();
     p.agents = vec![AgentDecl {
         name: "house_probe".into(),
@@ -569,9 +657,19 @@ struct Writing<'a> {
     seen: HashMap<String, (usize, usize)>,
     /// A task whose agent is not known gives a text.
     open_text: bool,
+    /// The types that are a text held to more.
+    texts: std::collections::HashSet<String>,
 }
 
 impl Writing<'_> {
+    fn gives_text(&self, t: &Task) -> bool {
+        match &t.out_type {
+            Type::Text => true,
+            Type::Named(n) => self.texts.contains(n),
+            _ => false,
+        }
+    }
+
     fn doer(&self, r: &AgentRef) -> Doer {
         (!r.handed && r.path.is_empty() && self.houses.contains_key(&r.name))
             .then(|| r.name.clone())
@@ -585,16 +683,30 @@ impl Writing<'_> {
                         t.by.as_ref()
                             .map(|r| self.doer(r))
                             .unwrap_or_else(|| first.clone());
+                    let text = self.gives_text(t);
+                    // Whoever has it in the end hands it in, and holds it to
+                    // its own rules (`held`, as it runs).
+                    let to = t.hands.iter().filter(|h| !h.led).flat_map(|h| &h.to);
+                    let mut others: Vec<String> = to.filter_map(|r| self.doer(r)).collect();
+                    if !others.is_empty() {
+                        others.extend(who);
+                        for name in others {
+                            let e = self.seen.entry(name).or_default();
+                            e.0 += 1;
+                            e.1 += usize::from(text);
+                        }
+                        continue;
+                    }
                     match who {
                         Some(name) => {
                             let e = self.seen.entry(name.clone()).or_default();
                             e.0 += 1;
-                            if t.out_type == Type::Text {
+                            if text {
                                 e.1 += 1;
                             }
-                            write_into(t, &self.houses[&name]);
+                            write_into(t, &self.houses[&name], text);
                         }
-                        None => self.open_text |= t.out_type == Type::Text,
+                        None => self.open_text |= text,
                     }
                 }
                 Step::Workflow(w) => {
@@ -638,6 +750,11 @@ pub fn apply(file: &mut File) -> Vec<String> {
         houses: &houses,
         seen: HashMap::new(),
         open_text: false,
+        texts: (file.types.iter())
+            .filter(|t| t.held.is.is_some())
+            .filter(|t| *file.under(&Type::Named(t.name.clone())) == Type::Text)
+            .map(|t| t.name.clone())
+            .collect(),
     };
     for wf in &mut file.workflows {
         let first = wf.body.agents.first().and_then(|r| w.doer(r));
@@ -746,6 +863,15 @@ pub enum Door {
 pub fn sampling(body: &mut serde_json::Value, a: &AgentDecl, door: Door) {
     use serde_json::json;
     let milli = |n: i64| json!(n as f64 / 1000.0);
+    let more = a.parameters.iter().cloned();
+    match door {
+        Door::Custom => {}
+        _ => {
+            for (k, v) in more.clone() {
+                body[k] = v;
+            }
+        }
+    }
     match door {
         Door::Anthropic => {
             if let Some(t) = a.temperature {
@@ -786,6 +912,7 @@ pub fn sampling(body: &mut serde_json::Value, a: &AgentDecl, door: Door) {
             if let Some(n) = a.seed {
                 s.insert("seed".into(), json!(n));
             }
+            s.extend(more);
             if !s.is_empty() {
                 body["settings"] = serde_json::Value::Object(s);
             }

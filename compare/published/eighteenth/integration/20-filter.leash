@@ -1,0 +1,84 @@
+use roles { owner, shop }
+
+// E20 Message Filter: one input channel, one output channel, the rest is discarded.
+// The page's example: a stream of Widgets and Gadgets, each consumer with its own filter.
+
+type Item { id: Text, kind: Text, weight: Int, text: Text }
+
+signal items: Item          // in
+signal heavy_widgets: Item  // out
+
+/// The filter as a component of its own, between two channels.
+workflow filter(i: Item) -> Text {
+  on signal items as shop skip i when !(i.kind == "Widget" && i.weight >= 10)
+  emit heavy_widgets(i) { id: i.id }
+  return i.id
+}
+
+/// Two consumers of one stream, each with a filter of its own (the RabbitMQ bindings).
+workflow widget(i: Item) -> Text {
+  on signal items as shop skip i when i.kind != "Widget"
+  say "Widget Received '{i.text}'"
+  return "Widget Received '{i.text}'"
+}
+workflow gadget(i: Item) -> Text {
+  on signal items as shop skip i when i.kind != "Gadget"
+  say "Gadget Received '{i.text}'"
+  return "Gadget Received '{i.text}'"
+}
+
+/// What reads the output channel knows nothing of the criteria.
+workflow ship_heavy(i: Item) -> Text {
+  on signal heavy_widgets as shop
+  say "heavy: {i.id}"
+  return i.id
+}
+
+/// The same between two queues: what does not fit is taken off the channel and dropped.
+queue raw:   Item by id
+queue clean: Item by id
+workflow sift() -> Int {
+  on ready raw as shop
+  kept = for i in raw.ready limit 100 {
+    let why = if i.kind == "Widget" { "passed" } else { "discarded" }
+    together {
+      if i.kind == "Widget" { add clean Item { id: i.id, kind: i.kind, weight: i.weight, text: i.text } }
+      close raw i done "{why}"
+    }
+    if i.kind == "Widget" { yield i.id }
+  }
+  return kept.len
+}
+
+test "what fits goes to the one output" {
+  run filter from signal items(Item { id: "1", kind: "Widget", weight: 12, text: "x" })
+  expect emitted heavy_widgets(id: "1", text: "x") 1 times
+  expect begun ship_heavy
+}
+test "too light: discarded" {
+  run filter from signal items(Item { id: "1", kind: "Widget", weight: 9, text: "x" })
+  expect refused
+}
+test "another kind: discarded" {
+  run filter from signal items(Item { id: "1", kind: "Gadget", weight: 99, text: "x" })
+  expect refused
+}
+test "Gadget goes to the gadgets" {
+  run gadget from signal items(Item { id: "2", kind: "Gadget", weight: 1, text: "Hello EIP Gadget!" })
+  expect result == "Gadget Received 'Hello EIP Gadget!'"
+}
+test "and not to the widgets" {
+  run widget from signal items(Item { id: "2", kind: "Gadget", weight: 1, text: "Hello EIP Gadget!" })
+  expect refused
+}
+test "between two queues" {
+  given queue raw has [
+    { id: "1", kind: "Widget", weight: 1, text: "a" },
+    { id: "2", kind: "Gadget", weight: 1, text: "b" },
+    { id: "3", kind: "Widget", weight: 1, text: "c" },
+  ]
+  run sift() as shop
+  expect result == 2
+  expect clean.map(c => c.id) == ["1", "3"]
+  expect raw.filter(r => r.state == "done").len == 3
+}

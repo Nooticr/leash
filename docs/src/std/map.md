@@ -228,7 +228,8 @@ chose them. A key read back out (`m.keys`, `for (k, v) in m`) is followed by
 the compiler as any such text is, up to a tool that acts.
 
 To read one key of a JSON text without declaring a type, there is still
-[`json_at(text, path)`](functions.md#json_attext-text-path-text---text).
+[`json_at(text, path)`](functions.md#json_attext-text-path-text---text), and for a
+document with values of several kinds, [`Json`](json.md).
 
 ## Known keys: a record type
 

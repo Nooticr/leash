@@ -1,0 +1,336 @@
+// A Slack agent that follows threads, stays quiet by default, and plans its own check-ins.
+//
+// One mention joins a thread; every later reply in it is read, and answered only when there is
+// something useful to add. An answer of exactly [quiet] posts nothing.
+
+use roles { operator, member }
+
+type Mode = "thread" | "all"
+
+// ---- the two things one sets ------------------------------------------------------------------
+
+/// "thread": a mention joins a thread. "all": every top-level message of the channel is read too.
+fn trigger_mode() -> Mode = "thread"
+
+/// The emoji put on the message that begins a run, or none: silence then stays invisible.
+fn reaction_for(text: Text) -> Text? = none
+
+/// In "all" mode, what is not worth a run.
+fn worth_reading(text: Text) -> Bool = !text.is_blank
+
+// ---- what Slack says --------------------------------------------------------------------------
+
+type SlackMessage {
+  channel: Text
+  channel_type: Text?
+  user: Text?
+  bot_id: Text?
+  subtype: Text?
+  text: Text? untrusted
+  ts: Text
+  thread_ts: Text?
+}
+type Authorization { user_id: Text }
+type SlackEvent { event: SlackMessage, authorizations: List<Authorization> }
+
+type Said {
+  channel: Text
+  thread: Text
+  ts: Text
+  top: Bool
+  direct: Bool
+  user: Text
+  mentioned: Bool
+  text: Text untrusted
+}
+
+signal said_in_slack: Said
+
+fn read_event(e: SlackEvent) -> Said = Said {
+  channel: e.event.channel
+  thread: e.event.thread_ts ?? e.event.ts
+  ts: e.event.ts
+  top: (e.event.thread_ts ?? e.event.ts) == e.event.ts
+  direct: (e.event.channel_type ?? "") == "im"
+  user: e.event.user ?? "somebody"
+  mentioned: e.authorizations.any(a => (e.event.text ?? "").contains("<@{a.user_id}>"))
+  text: e.event.text ?? ""
+}
+
+webhook "/slack" from slack key SLACK_SIGNING_SECRET as member {
+  on "message" e: SlackEvent
+    where e.event.bot_id == none && e.event.subtype == none && worth_reading(e.event.text ?? "")
+    emit said_in_slack(read_event(e))
+}
+
+type Posted { ok: Bool, error: Text? }
+
+api slack {
+  url: SLACK_API_URL
+  key: SLACK_BOT_TOKEN
+  tool post_message(channel: Text, thread_ts: Text, text: Text) -> Posted once
+  post "/chat.postMessage" "Post a message in a thread."
+  tool add_reaction(channel: Text, timestamp: Text, name: Text) -> Posted once
+  post "/reactions.add" "Put an emoji on a message."
+}
+
+// ---- the agent --------------------------------------------------------------------------------
+
+agent watch_agent {
+  provider: openai
+  model: "gpt-6.1-sol"
+  key: OPENAI_API_KEY
+  system: """
+    # Slack watch agent
+
+    In a channel, join a thread when mentioned and read every later reply. Answer
+    direct questions and mentions. For other replies, respond only when you can add
+    something useful. Otherwise, respond with exactly [quiet].
+
+    When work is ongoing and a later check could help, call schedule_check_in.
+    Use list_check_ins and cancel_check_in when someone asks what is pending or
+    when the issue resolves early. When a check-in runs, reply only if there is
+    something new; otherwise respond with exactly [quiet].
+    """
+  on fail transient { retry 2 backoff 2s }
+  on fail { retry 2  notify operator "The watch agent could not answer"  abort }
+}
+
+session talk by thread { window 200 turns  keep 90d }
+lock thread_lock(thread: Text)
+
+// ---- check-ins --------------------------------------------------------------------------------
+
+type CheckIn {
+  id: Text
+  owner: Text
+  channel: Text
+  thread: Text
+  at: Text untrusted
+  prompt: Text untrusted
+}
+
+queue check_ins: CheckIn by id
+notes board { pending: List<CheckIn> untrusted = [] }
+lock board_lock
+
+/// Schedule one check-in in the current conversation, 2 to 1440 minutes from now.
+workflow schedule_check_in(channel: Text?, thread: Text, owner: Text, prompt: Text untrusted, minutes: Int) -> Text {
+  if channel == none { return "A Slack conversation is required to schedule a check-in." }
+  if minutes < 2 || minutes > 1440 { return "Choose a delay between 2 and 1440 minutes." }
+  let id = uuid()
+  let asked = now()
+  let item = CheckIn { id: id, owner: owner, channel: channel, thread: thread, at: asked.add_minutes(minutes), prompt: prompt }
+  hold board_lock {
+    defer check_ins item until item.at "asked in the thread"
+    note board.pending += item
+  }
+  return "Scheduled check-in {id}."
+}
+
+/// List pending check-ins for the current thread.
+workflow list_check_ins(thread: Text, owner: Text) -> Text {
+  hold board_lock {
+    mine = for c in board.pending.filter(c => c.thread == thread && c.owner == owner).take(100) {
+      let s = check_ins.status(c.id)
+      if s.state == "deferred" || s.state == "ready" { yield "{c.id} at {c.at}: {c.prompt}" }
+    }
+    if mine.is_empty { return "No pending check-ins in this thread." }
+    return mine.join("\n")
+  }
+}
+
+/// Cancel a pending check-in in the current thread.
+workflow cancel_check_in(thread: Text, owner: Text, schedule_id: Text) -> Text {
+  hold board_lock {
+    let found = board.pending.filter(c => c.id == schedule_id && c.thread == thread && c.owner == owner)
+    if found.is_empty { return "No check-in {schedule_id} in this thread." }
+    close check_ins found.at(1) done "cancelled in the thread"
+    note board.pending = board.pending.filter(c => c.id != schedule_id)
+  }
+  return "Cancelled check-in {schedule_id}."
+}
+
+// ---- a message --------------------------------------------------------------------------------
+
+workflow on_message(m: Said) -> Text {
+  on signal said_in_slack as member
+  one per m.thread
+  agent: watch_agent
+  notes { joined: Bool = false }
+
+  let hears = m.mentioned || joined || m.direct || (trigger_mode() == "all" && m.top)
+  if !hears { return "not joined" }
+  if !joined { note joined = true }
+
+  let emoji = reaction_for(m.text)
+  if emoji != none {
+    call add_reaction(channel: m.channel, timestamp: m.ts, name: emoji) -> reacted: Posted? { on fail { skip } }
+  }
+
+  let owner = if m.direct { m.user } else { "agent" }
+  hold thread_lock(m.thread) {
+    task respond -> reply: Text {
+      history: talk
+      goal: "{m.user}: {m.text}"
+      reads: [talk(m.thread)]
+      remembers: talk(m.thread) { user: "{m.user}: {m.text}", assistant: reply }
+      tools: [
+        schedule_check_in(channel: m.channel, thread: m.thread, owner: owner),
+        list_check_ins(thread: m.thread, owner: owner),
+        cancel_check_in(thread: m.thread, owner: owner)
+      ]
+      ensure reply.len <= 4000 else "a Slack message holds 4000 characters"
+    }
+    if reply == "[quiet]" { return "quiet" }
+    call post_message(channel: m.channel, thread_ts: m.thread, text: reply.vouch("the agent's own words, in the thread it was written for")) -> posted: Posted
+    ensure posted.ok else "Slack did not take the message"
+  }
+  return reply
+}
+
+// ---- a check-in whose time has come -----------------------------------------------------------
+
+workflow run_check_ins() -> Int {
+  on ready check_ins as operator
+  agent: watch_agent
+  done = for c in check_ins.ready limit 20 {
+    hold thread_lock(c.thread) {
+      task look -> reply: Text {
+        history: talk
+        goal: "{c.prompt}"
+        reads: [talk(c.thread)]
+        remembers: talk(c.thread) { user: "(check-in) {c.prompt}", assistant: reply }
+        tools: [
+          schedule_check_in(channel: c.channel, thread: c.thread, owner: c.owner),
+          list_check_ins(thread: c.thread, owner: c.owner),
+          cancel_check_in(thread: c.thread, owner: c.owner)
+        ]
+        ensure reply.len <= 4000 else "a Slack message holds 4000 characters"
+      }
+      if reply != "[quiet]" {
+        call post_message(channel: c.channel, thread_ts: c.thread, text: reply.vouch("the agent's own words, in the thread it was written for")) -> posted: Posted
+        ensure posted.ok else "Slack did not take the message"
+      }
+    }
+    hold board_lock { note board.pending = board.pending.filter(p => p.id != c.id) }
+    close check_ins c done
+    yield c.id
+  }
+  return done.len
+}
+
+/// The same agent, asked from somewhere that is not Slack.
+workflow main(text: Text untrusted) -> Text {
+  agent: watch_agent
+  task answer -> reply: Text {
+    goal: "{text}"
+    tools: [schedule_check_in(channel: none, thread: "", owner: "agent")]
+    ensure reply.len <= 4000 else "a Slack message holds 4000 characters"
+  }
+  return reply
+}
+
+// ---- tests ------------------------------------------------------------------------------------
+
+test "a mention joins the thread, and a later reply that needs nothing is met with silence" {
+  tool post_message returns Posted { ok: true, error: none }
+  run on_message from webhook "/slack" "message" {
+    type: "event_callback", event_id: "Ev1", authorizations: [{ user_id: "UBOT" }],
+    event: { type: "message", channel: "C1", channel_type: "channel", user: "U1", ts: "100.1", text: "<@UBOT> keep an eye on this" }
+  }
+  task respond returns "I am following this thread."
+  expect joined == true
+  expect called post_message(channel: "C1", thread_ts: "100.1", text: "I am following this thread.")
+
+  run on_message from webhook "/slack" "message" {
+    type: "event_callback", event_id: "Ev2", authorizations: [{ user_id: "UBOT" }],
+    event: { type: "message", channel: "C1", channel_type: "channel", user: "U2", ts: "101.1", thread_ts: "100.1", text: "nice weather" }
+  }
+  task respond when talk.len == 1 returns "[quiet]"
+  expect result == "quiet"
+  expect !called post_message
+  expect !called add_reaction
+  expect talk.first.len == 2
+}
+
+test "a thread nobody mentioned it in begins nothing the model sees" {
+  run on_message from webhook "/slack" "message" {
+    type: "event_callback", event_id: "Ev3", authorizations: [{ user_id: "UBOT" }],
+    event: { type: "message", channel: "C1", channel_type: "channel", user: "U1", ts: "200.1", text: "lunch?" }
+  }
+  expect result == "not joined"
+  expect !event task.started
+}
+
+test "its own messages are not heard" {
+  run on_message from webhook "/slack" "message" {
+    type: "event_callback", event_id: "Ev4", authorizations: [{ user_id: "UBOT" }],
+    event: { type: "message", channel: "C1", bot_id: "B1", ts: "200.1", text: "<@UBOT> hi" }
+  }
+  expect refused
+}
+
+test "a deploy is looked at a quarter of an hour later, in the same thread, with what was said there" {
+  tool post_message returns Posted { ok: true, error: none }
+  given joined = true
+  given id = "ck-1"
+  run on_message(m: Said { channel: "C1", thread: "300.1", ts: "301.1", top: false, direct: false, user: "U1", mentioned: false, text: "fix is rolling out" }) as member
+  task respond calls schedule_check_in(prompt: "Is latency back?", minutes: 15) returns "[quiet]"
+  expect result == "quiet"
+  expect !called post_message
+  expect board.pending.len == 1
+
+  later 14m
+  run run_check_ins() as operator
+  expect result == 0
+
+  later 1m
+  run run_check_ins() as operator
+  task look when talk.len == 1 returns "p95 latency is back to 180 ms."
+  expect result == 1
+  expect called post_message(channel: "C1", thread_ts: "300.1", text: "p95 latency is back to 180 ms.")
+  expect board.pending.len == 0
+}
+
+test "listed and cancelled from the same thread only" {
+  given board.pending = [
+    CheckIn { id: "ck-1", owner: "agent", channel: "C1", thread: "300.1", at: "2026-12-23T10:15:00Z", prompt: "Is latency back?" },
+    CheckIn { id: "ck-2", owner: "agent", channel: "C1", thread: "999.9", at: "2026-12-23T10:20:00Z", prompt: "Somebody else's" }
+  ]
+  given queue check_ins has [CheckIn { id: "ck-1", owner: "agent", channel: "C1", thread: "300.1", at: "2026-12-23T10:15:00Z", prompt: "Is latency back?" }]
+  run list_check_ins(thread: "300.1", owner: "agent") as member
+  expect result == "ck-1 at 2026-12-23T10:15:00Z: Is latency back?"
+  run cancel_check_in(thread: "300.1", owner: "agent", schedule_id: "ck-2") as member
+  expect result == "No check-in ck-2 in this thread."
+  run cancel_check_in(thread: "300.1", owner: "agent", schedule_id: "ck-1") as member
+  expect result == "Cancelled check-in ck-1."
+  run list_check_ins(thread: "300.1", owner: "agent") as member
+  expect result == "No pending check-ins in this thread."
+}
+
+test "a delay out of bounds, and a place that is not Slack" {
+  run schedule_check_in(channel: "C1", thread: "1", owner: "agent", prompt: "x", minutes: 1) as member
+  expect result == "Choose a delay between 2 and 1440 minutes."
+  run schedule_check_in(channel: none, thread: "1", owner: "agent", prompt: "x", minutes: 5) as member
+  expect result == "A Slack conversation is required to schedule a check-in."
+}
+
+test "Slack says no: the run fails and the operator is told" {
+  run on_message(m: Said { channel: "C1", thread: "1.1", ts: "1.1", top: true, direct: false, user: "U1", mentioned: true, text: "<@UBOT> hi" }) as member
+  task respond returns "Hello."
+  tool post_message returns Posted { ok: false, error: "channel_not_found" }
+  expect failed "Slack did not take"
+}
+
+test "in a direct message no mention is needed, and the check-ins are that person's" {
+  tool post_message returns Posted { ok: true, error: none }
+  run on_message from webhook "/slack" "message" {
+    type: "event_callback", event_id: "Ev9", authorizations: [{ user_id: "UBOT" }],
+    event: { type: "message", channel: "D1", channel_type: "im", user: "U7", ts: "400.1", text: "remind me" }
+  }
+  task respond calls schedule_check_in(prompt: "Remind U7", minutes: 30) returns "I will."
+  expect board.pending.first.owner == "U7"
+  run list_check_ins(thread: "400.1", owner: "agent") as member
+  expect result == "No pending check-ins in this thread."
+}

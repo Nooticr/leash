@@ -1,0 +1,501 @@
+// A persistent agent for a team in Slack: it keeps goals, looks at them every hour, tidies what it
+// knows at night, plays the playbooks people adopted, and hands long work to helpers.
+//
+//   Slack says `heard`   -> answer      (a mention, a direct message, a reply in a thread it is in)
+//   every hour           -> heartbeat   -> advance, for each goal; now and then an offer
+//   every night          -> dream       -> what it knows of each person, written again
+//   a person adopts      -> recurring   (one run for each person and playbook)
+//   a long task          -> background  (a run of its own, which answers in the thread)
+
+use roles { owner, slack }
+
+agent main_agent {
+  provider: anthropic
+  model:    "claude-opus-5-6"
+  key:      ANTHROPIC_API_KEY
+  system:   """
+    You work for a team, all day, in Slack. You are proactive: what people tell you matters, you keep as a goal,
+    and you bring it further. Answer briefly. What takes more than a minute or two goes to a helper in the background.
+    """
+}
+
+agent helper { provider: anthropic  model: "claude-sonnet-5-6"  key: ANTHROPIC_API_KEY  system: "You carry out one long task to its end, and report." }
+
+// ---- Slack -------------------------------------------------------------------------------------
+
+type Bot { user_id: Text }
+type SlackEvent {
+  channel: Text, ts: Text, thread_ts: Text?, user: Text?, text: Text?
+  channel_type: Text?, bot_id: Text?, subtype: Text?
+}
+type SlackCall { event: SlackEvent, authorizations: List<Bot> }
+
+type Heard { channel: Text, thread: Text, user: Text, text: Text, called: Bool }
+signal heard: Heard
+
+fn mentions(c: SlackCall) -> Bool = c.authorizations.any(b => (c.event.text ?? "").contains("<@{b.user_id}>"))
+fn by_a_person(e: SlackEvent) -> Bool = e.bot_id == none && e.subtype == none && e.user != none
+fn direct(e: SlackEvent) -> Bool = (e.channel_type ?? "") == "im"
+
+// In a channel an answer goes in a thread under the message; a direct conversation goes on without one.
+fn as_heard(e: SlackEvent, called: Bool) -> Heard = Heard {
+  channel: e.channel, thread: e.thread_ts ?? if direct(e) { "" } else { e.ts }, user: e.user ?? "", text: e.text ?? "", called: called
+}
+
+webhook "/slack" from slack key SLACK_SIGNING_SECRET as slack {
+  on "app_mention" c: SlackCall where by_a_person(c.event) emit heard(as_heard(c.event, true))
+  on "message" c: SlackCall where by_a_person(c.event) && direct(c.event) emit heard(as_heard(c.event, true))
+  // Slack sends a mention twice, as `app_mention` and as `message`: the second is left out
+  on "message" c: SlackCall where by_a_person(c.event) && !direct(c.event) && c.event.thread_ts != none && !mentions(c)
+    emit heard(as_heard(c.event, false))
+}
+
+type Posted { ok: Bool, channel: Text?, ts: Text?, error: Text? }
+
+api slack_api {
+  url: SLACK_API_URL                          // https://slack.com/api
+  key: SLACK_BOT_TOKEN
+  tool post(channel: Text, thread_ts: Text?, text: Text) -> Posted once post "/chat.postMessage" "Says something in Slack."
+}
+
+workflow say_in(channel: Text, thread: Text, text: Text) -> Text {
+  call post(channel: channel, thread_ts: if thread == "" { none } else { thread }, text: text) -> sent: Posted {
+    on fail transient { retry 3 backoff 5s }
+  }
+  ensure sent.ok else "Slack said {sent.error ?? "no"}"
+  return sent.channel ?? channel
+}
+
+// ---- The tools of the agent --------------------------------------------------------------------
+
+// A browser service that keeps one profile for each person: the program says whose.
+tools browser {
+  url: BROWSER_MCP_URL
+  key: BROWSER_KEY
+  tool open_page(profile: Text, url: Text) -> Text reads "Opens a page in the person's own browser, and gives what it says."
+  tool click(profile: Text, what: Text) -> Text "Clicks on what is named, and gives what the page says then."
+  tool fill(profile: Text, field: Text, text: Text) -> Text "Writes in a field of the page."
+}
+
+// The connected applications, through one gateway.
+tools kit {
+  url:   GATEWAY_MCP_URL
+  key:   GATEWAY_KEY
+  use:   [calendar_list, mail_search, issues_create]
+  reads: [calendar_list, mail_search]
+  once:  [issues_create]
+}
+
+// ---- What it remembers -------------------------------------------------------------------------
+
+type Goal { id: Text, user: Text, what: Text, progress: Text, done: Bool, looked_at: Text }
+memory goals: Goal by id { keep 365d  erase on request }
+
+type Person { id: Text, known: Text, lately: List<Text>, offered: List<Text>, adopted: List<Text> }
+memory people: Person by id { keep 365d  erase on request }
+
+type Thread { id: Text, since: Text }
+memory threads: Thread by id { keep 30d }
+
+session talk by thread { window 40 turns  keep 90d }
+
+lock lane(thread: Text)
+
+// ---- Somebody speaks ---------------------------------------------------------------------------
+
+workflow answer(it: Heard) -> Text {
+  on signal heard as slack
+  agent: main_agent
+  on fail { notify owner "Somebody waits for an answer in {it.channel}" }
+
+  let m = it.vouch("a colleague wrote it in the team's own Slack, and Slack signed it")
+
+  let key = "{m.channel}/{m.thread}"
+  recall threads(key) -> watched
+  if !m.called && watched == none { return "not a thread of ours" }
+  let at = now()
+  // before it answers: what is said in the thread while it thinks is for it as well
+  remember threads(key) { since: if threads.since == "" { at } else { threads.since } }
+
+  said = hold lane(key) {
+    task reply -> words: Text {
+      prompt:  "{m.text}\n\n(The person is {m.user}. Playbooks they can adopt: {files("playbooks/*.md").join(", ")})"
+      history: talk
+      reads: [
+        talk(key).vouch("the words of the team, in its own Slack"),
+        people(m.user), goals where goals.user == m.user && !goals.done
+      ]
+      tools: [
+        keep_goal(user: m.user), move_goal(user: m.user), adopt(user: m.user), drop_playbook(user: m.user),
+        in_background(user: m.user, channel: m.channel, thread: m.thread),
+        open_page(profile: m.user), click(profile: m.user), fill(profile: m.user),
+        calendar_list, mail_search, issues_create
+      ]
+      remembers: talk(key) { user: m.text, assistant: words }
+      ensure words.exists
+    }
+    yield words
+  }
+  run say_in(m.channel, m.thread, said)
+  remember people(m.user) { lately: (people.lately + ["{at}: {m.text} -> {said}"]).take_last(100) }
+  return said
+}
+
+/// Keeps something that matters to the person as a goal. It is looked at every hour.
+workflow keep_goal(user: Text, what: Text) -> Text {
+  let id = uuid()
+  let at = now()
+  remember goals(id) { user, what, progress: "", done: false, looked_at: at }
+  return "kept as goal {id}"
+}
+
+/// Writes how far a goal of the person has come, or that it is done.
+workflow move_goal(user: Text, id: Text, progress: Text, done: Bool = false) -> Text {
+  recall goals(id) -> goal
+  if goal == none || goal.user != user { return "there is no such goal" }
+  let at = now()
+  remember goals(id) { progress, done, looked_at: at }
+  return "written"
+}
+
+// ---- Long work, in the background --------------------------------------------------------------
+
+/// Hands a long task to a helper that works in the background. It answers in this thread when it is done:
+/// say so to the person, and do not wait for it.
+workflow in_background(user: Text, channel: Text, thread: Text, what: Text) -> Text {
+  spawn background(user, channel, thread, what) -> id
+  return "a helper is at work ({id}), and will answer in this thread"
+}
+
+workflow background(user: Text, channel: Text, thread: Text, what: Text) -> Text {
+  run dig(user, what) -> found { on fail { skip } }
+  let words = found ?? "I could not finish this: {what}"
+  run say_in(channel, thread, words) -> where
+  remember talk("{where}/{thread}") { user: "(the helper you sent: {what})", assistant: words }
+  return words
+}
+
+workflow dig(user: Text, what: Text) -> Text {
+  agent: helper
+  task work -> report: Text {
+    goal:   what
+    tools:  [open_page(profile: user), click(profile: user), fill(profile: user), calendar_list, mail_search]
+    within: 2h
+    ensure report.exists
+    on fail transient { retry 3 backoff 30s }
+    on fail { retry 1  notify owner "A helper gave up: {what}"  abort }
+  }
+  return report
+}
+
+// ---- Every hour --------------------------------------------------------------------------------
+
+type Step { progress: Text, done: Bool, tell: Text? }
+type Offer { playbook: Text, words: Text }
+
+workflow heartbeat() -> Text {
+  schedule every 1h as owner
+  recall goals where !goals.done top 500 -> open
+  moved = for g in open parallel 4 isolated as lost {
+    run advance(g)
+    yield g.id
+  }
+  // rarely: about once in two days, and to one person
+  let draw = random(1, 48)
+  if draw == 1 { run offer() }
+  return "{moved.len} of {open.len} goals advanced{if lost.is_empty { "" } else { ", {lost.len} failed" }}"
+}
+
+workflow advance(g: Goal) -> Text {
+  agent: main_agent
+  task move -> s: Step {
+    goal: """
+      Bring this goal of {g.user} one step further, now: {g.what}
+      Until now: {g.progress}
+      Tell the person only what they would want to be told.
+      """
+    reads: [people(g.user)]
+    tools: [
+      in_background(user: g.user, channel: g.user, thread: ""),
+      open_page(profile: g.user), click(profile: g.user), fill(profile: g.user), calendar_list, mail_search
+    ]
+    ensure s.progress.exists
+    on fail { retry 1  notify owner "A goal of {g.user} did not move: {g.what}"  abort }
+  }
+  let at = now()
+  remember goals(g.id) { progress: s.progress, done: s.done, looked_at: at }
+  if s.tell != none { run tell_person(g.user, s.tell) }
+  return s.progress
+}
+
+workflow tell_person(user: Text, text: Text) -> Text {
+  run say_in(user, "", text) -> where
+  remember talk("{where}/") { user: "(you wrote first)", assistant: text }
+  return "told"
+}
+
+workflow offer() -> Text {
+  agent: main_agent
+  let books = files("playbooks/*.md")
+  recall people where people.offered.len + people.adopted.len < books.len top 500 -> some
+  if some.is_empty { return "nobody to offer anything to" }
+  let n = random(1, some.len)
+  let p = some.at(n)
+  let left = books.filter(b => !p.offered.contains(b) && !p.adopted.contains(b))
+  if left.is_empty { return "nothing left to offer" }
+  task choose -> o: Offer {
+    goal: """
+      Offer {p.id} one of these playbooks, in two sentences, and ask when they would want it.
+      What is known of them: {p.known}
+      {left.map(b => "{b}:\n{read(b)}").join("\n\n")}
+      """
+    ensure left.contains(o.playbook) else "one of the playbooks above"
+    on fail { retry 1  notify owner "No playbook could be offered"  abort }
+  }
+  run tell_person(p.id, o.words)
+  remember people(p.id) { offered: people.offered + [o.playbook] }
+  return "offered {o.playbook} to {p.id}"
+}
+
+// ---- Every night -------------------------------------------------------------------------------
+
+type Night { known: Text, goals: List<Tidied> }
+type Tidied { id: Text, what: Text, progress: Text, done: Bool }
+
+workflow dream() -> Text {
+  schedule cron "17 3 * * *" as owner
+  recall people top 1000 -> all
+  done = for p in all parallel 4 isolated as lost {
+    run reflect(p)
+    yield p.id
+  }
+  return "{done.len} people gone over{if lost.is_empty { "" } else { ", {lost.len} failed" }}"
+}
+
+workflow reflect(p: Person) -> Text {
+  agent: main_agent
+  recall goals where goals.user == p.id && !goals.done top 200 -> mine
+  task think -> n: Night {
+    goal: """
+      It is night, and nobody waits. Write again what is known of {p.id}, shorter and better ordered, with what is new.
+      Known: {p.known}
+      Lately: {p.lately}
+      Then their goals: put into words again what is unclear, close what is done or said twice. Goals: {mine}
+      """
+    ensure n.known.words <= 500
+    ensure n.goals.all(g => mine.any(m => m.id == g.id)) else "only the goals given, by their id"
+    on fail { retry 1  notify owner "The night of {p.id} was missed"  abort }
+  }
+  remember people(p.id) { known: n.known, lately: people.lately.filter(l => !p.lately.contains(l)) }
+  for g in n.goals {
+    remember goals(g.id) { what: g.what, progress: g.progress, done: g.done }
+  }
+  return n.known
+}
+
+// ---- Playbooks ---------------------------------------------------------------------------------
+
+type Plan { user: Text, playbook: Text, day: Text, hour: Text, zone: Text, preferences: Text, stop: Bool }
+signal plan: Plan
+
+/// Plays a shared playbook for the person again and again, on their own schedule and with their own preferences.
+/// `playbook`: its file. `day`: "every day", "weekdays", or a day ("Monday"). `hour`: "08:30". `zone`: "Europe/Paris".
+/// Adopting one again changes its schedule or its preferences.
+workflow adopt(user: Text, playbook: Text, day: Text, hour: Text, zone: Text, preferences: Text = "") -> Text {
+  if !files("playbooks/*.md").contains(playbook) { return "there is no such playbook" }
+  if !["every day", "weekdays", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].contains(day) {
+    return "`day` is `every day`, `weekdays`, or the name of a day"
+  }
+  let at = now()
+  let first = at.next_at(hour, zone)          // an hour or a zone that is none fails here, and the agent is told
+  emit plan(Plan { user, playbook, day, hour, zone, preferences, stop: false })
+  remember people(user) { adopted: (people.adopted + [playbook]).unique }
+  return "adopted: {day} at {hour}, {zone} (the next {hour} there is {first})"
+}
+
+/// Stops a playbook the person adopted.
+workflow drop_playbook(user: Text, playbook: Text) -> Text {
+  emit plan(Plan { user, playbook, day: "", hour: "", zone: "", preferences: "", stop: true })
+  remember people(user) { adopted: people.adopted.filter(b => b != playbook) }
+  return "stopped"
+}
+
+workflow recurring(p: Plan) -> Text {
+  on signal plan as slack
+  one per "{p.user}/{p.playbook}"
+  on fail { notify owner "{p.playbook} is no longer played for {p.user}"  abort }
+  if p.stop { return "stopped" }
+  let begun = now()
+  next = race {
+    wait until begun.next_at(p.hour, p.zone)
+    yield p
+  } or {
+    wait for signal plan where n.user == p.user && n.playbook == p.playbook timeout 2d -> n
+    yield n ?? p
+  }
+  if next != p { begin again(p: next) }
+  let at = now()
+  let day = at.day_in(p.zone).weekday()
+  let due = match p.day {
+    "every day" => true
+    "weekdays"  => day != "Saturday" && day != "Sunday"
+    _           => day == p.day
+  }
+  if due { run play(p) { on fail { skip } } }
+  begin again(p: p)
+}
+
+workflow play(p: Plan) -> Text {
+  agent: main_agent
+  on fail { retry 1  notify owner "{p.playbook} was not played for {p.user}"  abort }
+  task follow_it -> report: Text {
+    goal: """
+      Play this playbook for {p.user}:
+      {read(p.playbook)}
+      Their preferences: {p.preferences}
+      """
+    reads: [people(p.user)]
+    tools: [open_page(profile: p.user), click(profile: p.user), fill(profile: p.user), calendar_list, mail_search]
+    ensure report.exists
+  }
+  run tell_person(p.user, report)
+  return report
+}
+
+// ---- Tests -------------------------------------------------------------------------------------
+
+test "a mention is answered in its thread, what matters is kept, and the thread is watched" {
+  run answer from webhook "/slack" "app_mention" {
+    type: "event_callback", event_id: "Ev1", authorizations: [{ user_id: "UBOT" }],
+    event: { type: "app_mention", user: "U1", channel: "C1", ts: "100.1", text: "<@UBOT> ship the docs by Friday" }
+  }
+  task reply calls keep_goal(what: "The docs ship by Friday") returns "I keep that as a goal."
+  tool post returns Posted { ok: true, channel: "C1", ts: "100.2" }
+  expect called post(channel: "C1", thread_ts: "100.1", text: "I keep that as a goal.")
+  expect goals.first.what == "The docs ship by Friday"
+  expect goals.first.user == "U1"
+  expect threads.first.id == "C1/100.1"
+}
+
+test "a reply in a thread it is in is answered, without its name" {
+  given threads("C1/100.1") = Thread { id: "C1/100.1", since: "2027-01-04T10:00:00Z" }
+  given talk("C1/100.1") = [TalkTurn { user: "ship the docs by Friday", assistant: "I keep that as a goal." }]
+  run answer from webhook "/slack" "message" {
+    type: "event_callback", event_id: "Ev2", authorizations: [{ user_id: "UBOT" }],
+    event: { type: "message", user: "U1", channel: "C1", ts: "100.3", thread_ts: "100.1", text: "Make it Thursday" }
+  }
+  task reply returns "Thursday it is."
+  tool post returns Posted { ok: true, channel: "C1", ts: "100.4" }
+  expect told reply "ship the docs by Friday"
+  expect called post(thread_ts: "100.1", text: "Thursday it is.")
+}
+
+test "a thread of others is left alone" {
+  run answer from webhook "/slack" "message" {
+    type: "event_callback", event_id: "Ev3", authorizations: [{ user_id: "UBOT" }],
+    event: { type: "message", user: "U2", channel: "C1", ts: "200.3", thread_ts: "200.1", text: "Lunch?" }
+  }
+  expect !event task.started in reply
+  expect !called post
+}
+
+test "its own words and those of other bots begin nothing" {
+  run answer from webhook "/slack" "message" {
+    type: "event_callback", event_id: "Ev4", authorizations: [{ user_id: "UBOT" }],
+    event: { type: "message", bot_id: "B1", user: "UBOT", channel: "D1", channel_type: "im", ts: "1.1", text: "hello" }
+  }
+  expect refused
+}
+
+test "a long task goes to a helper, and the answer does not wait for it" {
+  run answer(it: Heard { channel: "C1", thread: "100.1", user: "U1", text: "Compare the ten vendors", called: true }) as slack
+  task reply calls in_background(what: "Compare the ten vendors") returns "A helper is at it."
+  tool post returns Posted { ok: true, channel: "C1", ts: "100.4" }
+  expect begun background(what: "Compare the ten vendors", thread: "100.1")
+  expect !event task.started in work
+  expect called post(text: "A helper is at it.")
+}
+
+test "the helper answers in the thread" {
+  run background(user: "U1", channel: "C1", thread: "100.1", what: "Compare the ten vendors") as owner
+  task work calls open_page(url: "https://a.example") returns "Take the third."
+  tool open_page returns "Prices"
+  tool post returns Posted { ok: true, channel: "C1", ts: "100.9" }
+  expect called open_page(profile: "U1")
+  expect called post(channel: "C1", thread_ts: "100.1", text: "Take the third.")
+  expect talk.first.last.assistant == "Take the third."
+}
+
+test "a helper that fails says so in the thread" {
+  run background(user: "U1", channel: "C1", thread: "100.1", what: "Compare the ten vendors") as owner
+  task work fails "no answer"
+  tool post returns Posted { ok: true, channel: "C1", ts: "100.9" }
+  expect done
+  expect called post(text: "I could not finish this: Compare the ten vendors")
+  expect notified owner "A helper gave up"
+}
+
+test "every hour each open goal is moved, and one that fails does not hold the others" {
+  given goals("g1") = Goal { id: "g1", user: "U1", what: "Docs", progress: "", done: false, looked_at: "" }
+  given goals("g2") = Goal { id: "g2", user: "U2", what: "Hire", progress: "", done: false, looked_at: "" }
+  given goals("g3") = Goal { id: "g3", user: "U2", what: "Old", progress: "", done: true, looked_at: "" }
+  given draw = 7
+  run heartbeat() as owner
+  task move when g.id == "g1" returns Step { progress: "Outline is written", done: false, tell: "The outline is there." }
+  task move when g.id == "g2" fails "no answer"
+  tool post returns Posted { ok: true, channel: "D1", ts: "1.1" }
+  expect result == "1 of 2 goals advanced, 1 failed"
+  expect called post 1 times
+  expect called post(channel: "U1", text: "The outline is there.")
+  expect !event task.started in choose
+}
+
+test "now and then somebody is offered a playbook" {
+  given people("U1") = Person { id: "U1", known: "Reads mail at eight", lately: [], offered: ["playbooks/morning-brief.md"], adopted: [] }
+  given draw = 1
+  run heartbeat() as owner
+  task choose returns Offer { playbook: "playbooks/inbox-triage.md", words: "Shall I go through your mail each morning?" }
+  tool post returns Posted { ok: true, channel: "D1", ts: "1.1" }
+  expect called post(channel: "U1", text: "Shall I go through your mail each morning?")
+  expect people.first.offered.len == 2
+}
+
+test "at night it writes again what it knows, and closes what is done" {
+  given people("U1") = Person { id: "U1", known: "", lately: ["Moved to Lisbon"], offered: [], adopted: [] }
+  given goals("g1") = Goal { id: "g1", user: "U1", what: "docs??", progress: "", done: false, looked_at: "" }
+  run dream() as owner
+  task think returns Night { known: "Lives in Lisbon.", goals: [Tidied { id: "g1", what: "The docs ship by Friday", progress: "", done: false }] }
+  expect people.first.known == "Lives in Lisbon."
+  expect people.first.lately == []
+  expect goals.first.what == "The docs ship by Friday"
+}
+
+test "an adopted playbook is played at the person's hour, in their way, and again the next day" {
+  run recurring(p: Plan { user: "U1", playbook: "playbooks/morning-brief.md", day: "weekdays", hour: "08:30", zone: "Europe/Paris", preferences: "In French", stop: false }) as slack
+  clock "2027-01-04T06:00:00Z"
+  later 2h
+  task follow_it returns "Bonjour."
+  tool post returns Posted { ok: true, channel: "D1", ts: "1.1" }
+  expect told follow_it "In French"
+  expect called post(channel: "U1", text: "Bonjour.")
+  expect begun recurring
+}
+
+test "not on a Sunday, and a new schedule takes the place of the old one" {
+  run recurring(p: Plan { user: "U1", playbook: "playbooks/morning-brief.md", day: "weekdays", hour: "08:30", zone: "Europe/Paris", preferences: "", stop: false }) as slack
+  clock "2027-01-03T06:00:00Z"
+  signal plan(Plan { user: "U1", playbook: "playbooks/morning-brief.md", day: "every day", hour: "09:00", zone: "Europe/Paris", preferences: "", stop: false })
+  expect !event task.started in follow_it
+  expect begun recurring(p: Plan { user: "U1", playbook: "playbooks/morning-brief.md", day: "every day", hour: "09:00", zone: "Europe/Paris", preferences: "", stop: false })
+}
+
+test "two messages at once are both answered" {
+  run answer(it: Heard { channel: "D1", thread: "", user: "U1", text: "One", called: true }) as slack
+  task reply returns "First."
+  tool post returns Posted { ok: true, channel: "D1", ts: "1.1" }
+  run answer(it: Heard { channel: "D1", thread: "", user: "U1", text: "Two", called: true }) as slack
+  task reply returns "Second."
+  tool post returns Posted { ok: true, channel: "D1", ts: "1.2" }
+  expect called post(text: "Second.")
+  expect talk.first.len == 2
+}

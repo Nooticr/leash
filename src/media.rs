@@ -20,12 +20,17 @@ pub const AUDIO: [&str; 11] = [
 /// How a picture's file may end.
 pub const IMAGE: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 
-/// Whether a text is the path of a file of one of these endings: one line,
-/// a name, a dot, the ending.
+/// Whether a text is the path of a file of one of these endings, or its
+/// address: one line, a name, a dot, the ending. (What an address asks for
+/// besides, `?width=800`, is no part of the name.)
 pub fn named_as(path: &str, endings: &[&str]) -> bool {
     if path.trim() != path || path.chars().any(|c| c.is_control()) {
         return false;
     }
+    let path = match path.starts_with("https://") || path.starts_with("http://") {
+        true => path.split(['?', '#']).next().unwrap_or(path),
+        false => path,
+    };
     match path.rsplit_once('.') {
         Some((stem, end)) => {
             !stem.is_empty()
@@ -151,12 +156,10 @@ pub fn recording(reads: &[String], inputs: &Value, root: Option<&Path>) -> Resul
     found.ok_or_else(|| format!("`{name}` is {path}, and there is no such file"))
 }
 
-/// The request with its key, if it has one.
-fn keyed(req: ureq::Request, key: Option<&str>) -> ureq::Request {
-    match key {
-        Some(k) => req.set("authorization", &format!("Bearer {k}")),
-        None => req,
-    }
+/// The request with its key, if it has one, and what the agent's `headers`
+/// say beside.
+fn keyed(req: ureq::Request, headers: &[(&str, String)]) -> ureq::Request {
+    headers.iter().fold(req, |r, (k, v)| r.set(k, v))
 }
 
 /// A request sent, and asked again a few times of a server that is busy or
@@ -196,7 +199,7 @@ fn sent(
 
 /// The whole of an answer that is a file, up to a size no recording or
 /// picture of one task reaches.
-fn bytes_of(url: &str, r: ureq::Response) -> Result<Vec<u8>, String> {
+pub fn bytes_of(url: &str, r: ureq::Response) -> Result<Vec<u8>, String> {
     use std::io::Read;
     const MOST: u64 = 512 * 1024 * 1024;
     let mut out = vec![];
@@ -244,14 +247,14 @@ fn kept(bytes: &[u8], to: &Path, audio: bool, from: &str) -> Result<String, Stri
 pub fn hear(
     http: &ureq::Agent,
     base: &str,
-    key: Option<&str>,
+    headers: &[(&str, String)],
     model: &str,
     file: &Path,
     language: Option<&str>,
     hint: &str,
 ) -> Result<String, String> {
     let url = format!("{base}/audio/transcriptions");
-    crate::net::guard(&url, key.is_some())?;
+    crate::net::guard(&url, crate::net::carries_a_key(headers))?;
     let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     if bytes.is_empty() {
         return Err(format!("{} is empty", file.display()));
@@ -276,31 +279,15 @@ pub fn hear(
     if !hint.is_empty() {
         fields.push(("prompt", hint));
     }
-    // A boundary no part can hold: the parts are a few words and a file
-    // whose bytes are looked through for it.
-    let mut boundary = format!("leash-{:016x}", bytes.len() as u64 ^ 0x9e37_79b9_7f4a_7c15);
-    while bytes
-        .windows(boundary.len())
-        .any(|w| w == boundary.as_bytes())
-    {
-        boundary.push('x');
-    }
-    let mut body = vec![];
-    for (k, v) in &fields {
-        body.extend_from_slice(
-            format!("--{boundary}\r\ncontent-disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n")
-                .as_bytes(),
-        );
-    }
-    body.extend_from_slice(
-        format!("--{boundary}\r\ncontent-disposition: form-data; name=\"file\"; filename=\"{name}\"\r\ncontent-type: application/octet-stream\r\n\r\n")
-            .as_bytes(),
-    );
-    body.extend_from_slice(&bytes);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    let ctype = format!("multipart/form-data; boundary={boundary}");
+    use crate::form::{multipart, Part, Sent};
+    let mime = "application/octet-stream".to_string();
+    let mut parts: Vec<(&str, Part)> = (fields.iter())
+        .map(|(k, v)| (*k, Part::Text(v.to_string())))
+        .collect();
+    parts.push(("file", Part::File(Sent { name, mime, bytes })));
+    let (ctype, body) = multipart(&parts);
     let r = sent(&url, || {
-        keyed(http.post(&url), key)
+        keyed(http.post(&url), headers)
             .set("content-type", &ctype)
             .send_bytes(&body)
             .map_err(Box::new)
@@ -325,21 +312,21 @@ pub fn hear(
 pub fn speak(
     http: &ureq::Agent,
     base: &str,
-    key: Option<&str>,
+    headers: &[(&str, String)],
     model: &str,
     text: &str,
     voice: Option<&str>,
     to: &Path,
 ) -> Result<String, String> {
     let url = format!("{base}/audio/speech");
-    crate::net::guard(&url, key.is_some())?;
+    crate::net::guard(&url, crate::net::carries_a_key(headers))?;
     let mut body = json!({"model": model, "input": text, "response_format": "wav"});
     if let Some(v) = voice {
         body["voice"] = json!(v);
     }
     let body = body.to_string();
     let r = sent(&url, || {
-        keyed(http.post(&url), key)
+        keyed(http.post(&url), headers)
             .set("content-type", "application/json")
             .send_string(&body)
             .map_err(Box::new)
@@ -352,14 +339,14 @@ pub fn speak(
 pub fn draw(
     http: &ureq::Agent,
     base: &str,
-    key: Option<&str>,
+    headers: &[(&str, String)],
     model: &str,
     prompt: &str,
     size: Option<&str>,
     to: &Path,
 ) -> Result<String, String> {
     let url = format!("{base}/images/generations");
-    crate::net::guard(&url, key.is_some())?;
+    crate::net::guard(&url, crate::net::carries_a_key(headers))?;
     let mut body = json!({"model": model, "prompt": prompt, "n": 1});
     if let Some(s) = size {
         body["size"] = json!(s);
@@ -368,7 +355,7 @@ pub fn draw(
     // A picture of twenty steps takes minutes on a processor, and many on
     // a busy one: the request waits an hour before it gives up.
     let r = sent(&url, || {
-        keyed(http.post(&url), key)
+        keyed(http.post(&url), headers)
             .timeout(std::time::Duration::from_secs(3600))
             .set("content-type", "application/json")
             .send_string(&body)
@@ -401,13 +388,12 @@ pub fn cannot_see(f: &crate::ast::File, a: &crate::ast::AgentDecl) -> Option<Str
             "it is a media model (`does:`), which does not judge a result in words".into(),
         );
     }
-    let sees = (a.provider == "anthropic" || a.provider == "openai")
-        && a.tool_calls.as_deref() != Some("json");
+    let sees = (a.provider == "anthropic" || a.provider == "openai") && !a.answers_json();
     if !sees {
         return Some(format!(
             "its provider (`{}`{}) cannot be sent pictures: only `anthropic` and `openai` agents can",
             a.provider,
-            if a.tool_calls.as_deref() == Some("json") { ", `tool_calls: json`" } else { "" }
+            if !a.answers_json() { "" } else if a.no_tools { ", `tools: none`" } else { ", `tool_calls: json`" }
         ));
     }
     let masked = crate::data_policy::masked(f, &a.name);
@@ -423,22 +409,21 @@ pub fn cannot_see(f: &crate::ast::File, a: &crate::ast::AgentDecl) -> Option<Str
 /// What `with [...]` shows a judge, from the values it names: a picture (a
 /// `Image` is the path of its file; a text that names a picture file; a `Url`
 /// of one) is shown as it is; a text is not a picture and is said in words
-/// (a transcript): handed back in `words`. A file that is not there, or not
+/// (a transcript), and so is a record, a list or a number: handed back in
+/// `words`. A file that is not there, or not
 /// a picture, is an error. `check_files` is false where nothing is sent (a
 /// test), so that a test need not have the files.
 pub fn shown(
     values: &[Value],
     root: Option<&Path>,
     check_files: bool,
-) -> Result<(Vec<crate::host::Attachment>, Vec<String>), String> {
+) -> Result<(Vec<crate::host::Attachment>, Vec<Value>), String> {
     let mut media = vec![];
     let mut words = vec![];
     for v in values {
         let Some(text) = v.as_str() else {
-            return Err(format!(
-                "`with` shows pictures and texts, and {} is neither",
-                crate::expr::short(v, 60)
-            ));
+            words.push(v.clone());
+            continue;
         };
         let is_url = text.starts_with("http://") || text.starts_with("https://");
         if is_url && named_as(text.split(['?', '#']).next().unwrap_or(text), &IMAGE) {
@@ -487,7 +472,7 @@ pub fn shown(
                 "`with` names {text}, a recording: a judge is shown pictures and words, not sound. Show what it says as a text"
             ));
         } else {
-            words.push(text.to_string());
+            words.push(v.clone());
         }
     }
     Ok((media, words))
