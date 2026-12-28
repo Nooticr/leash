@@ -13485,11 +13485,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         left = true;
                         (format!("`{}` was stopped before it answered.", call.name), true)
                     }
+                    // It never left: what was wrong with what the agent gave
+                    // is the engine's to say.
+                    (Err(m), Some(_))
+                        if failure::code_given(&m) == Some(failure::NOT_SENT) =>
+                    {
+                        let own = full.rsplit('.').next().unwrap_or("");
+                        let why = m.strip_prefix(&format!("`{own}`: ")).unwrap_or(&m);
+                        (format!("`{}` was not sent: {why}", call.name), true)
+                    }
                     (Err(m), Some(_)) => {
+                        let status = failure::status_of(&m).filter(|_| m.starts_with("HTTP "));
+                        let status = status.map(|s| format!(" (HTTP {s})")).unwrap_or_default();
                         unfit = Some(m);
                         (
                             format!(
-                                "`{}` failed. What it said is not shown; it is on record for the people who follow the run.",
+                                "`{}` failed{status}. What it said is not shown; it is on record for the people who follow the run.",
                                 call.name
                             ),
                             true,

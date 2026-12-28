@@ -287,7 +287,57 @@ fn a_call_that_was_refused_is_not_sent_again_and_the_agent_is_told() {
     let all = s.asked();
     let second = all.iter().filter(|a| a.path != "/comments").nth(1).unwrap();
     let words = second.body["messages"].to_string();
-    assert!(words.contains("`comment` failed"), "{words}");
+    assert!(words.contains("`comment` failed (HTTP 403)."), "{words}");
+    assert!(!words.contains("not yours"), "{words}");
+}
+
+/// What an agent gave cannot be sent: no request goes out, and it is told
+/// why, for the words are the engine's. The program has a code for it.
+#[test]
+fn a_call_that_cannot_be_sent_says_why() {
+    let s = service(|n, a| match a.path.as_str() {
+        "/v1/messages" | "/messages" => match n {
+            0 => calls("send", json!({"note": "scan.pdf", "to": "Ana"})),
+            1 => calls("tell", json!({"to": "Ana\nBo"})),
+            _ => calls("submit", json!({"said": "It was not sent."})),
+        },
+        _ => (200, "application/json", "{\"ok\":true}".into()),
+    });
+    let src = r#"
+use roles { owner }
+agent a { provider: anthropic model: "m" key: K url: "@" }
+api post {
+  url: "@"
+  tool send(note: File, to: Text as header "X-To") -> Json once post "/send" as parts "Sends a file"
+  tool tell(to: Text as header "X-To") -> Json once post "/send" "Tells somebody"
+}
+workflow told() -> Text {
+  agent: a
+  task say -> said: Text { goal: "Send it" tools: [send, tell] ensure said.exists }
+  return said
+}
+workflow direct() -> Text {
+  got = try {
+    call send(note: "scan.pdf", to: "Ana") -> ok: Json
+    yield "sent"
+  } on fail { skip }
+  return got ?? "no: {work(got).failure?.code}"
+}
+"#;
+    let dir = folder("unsent", &[("main.leash", &src.replace('@', &s.url))]);
+    let out = leash(&dir, &["run", ".", "told"], &[]);
+    assert!(said(&out).contains("It was not sent."), "{}", said(&out));
+    let all = s.asked();
+    assert!(all.iter().all(|a| a.path != "/send"), "a request went out");
+    let words = all.last().unwrap().body["messages"].to_string();
+    for one in [
+        "`send` was not sent: scan.pdf is not there: a file that is sent is a file here",
+        "`tell` was not sent: `to` goes in the header \\\"X-To\\\"",
+    ] {
+        assert!(words.contains(one), "no {one:?} in {words}");
+    }
+    let out = leash(&dir, &["run", ".", "direct"], &[]);
+    assert!(said(&out).contains("no: not_sent"), "{}", said(&out));
 }
 
 #[test]

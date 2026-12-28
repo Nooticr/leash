@@ -84,7 +84,7 @@ main(category: Text = "bug") {
 ```
 
 ```text
-main.leash:6:9: `kind`, given to `hours`, is a text, where a Kind is expected: a Kind is one of "billing", "bug", "question", and a text could be anything
+main.leash:6:9: `kind`, given to `hours`, is a text, where a Kind is expected: a Kind is one of "billing", "bug", "question", and a text could be anything. `let x: Kind = …` holds it to them when the run gets there
        6 |   say "{hours(category)}"
          |         ^^^^^
 1 error(s): nothing was run

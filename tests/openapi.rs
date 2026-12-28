@@ -150,18 +150,18 @@ fn a_document_is_an_api_of_the_program() {
             // sent is not read.
             "    secret: Text? = none",
             "x_rate: Number? as \"x-rate\" = none",
-            "type OrderInput {\n  /// Who ordered: \"Ana\"\n  name: Text,\n  status: Status,\n",
+            "type OrderInput {\n  /// Who ordered: \"Ana\"\n  name: Text,\n  status: StatusInput,\n",
             "patch \"/orders/{order_id}\" \"PATCH /orders/order-id\"",
             // Lists once for each value, or in one text; a field of its own.
-            "status: List<Status>? = none",
+            "status: List<StatusInput>? = none",
             "/// Several, with commas between them\n    ids: Text? = none",
             "filter_city: Text? as \"filter[city]\" = none",
             "filter_min_total: Number? as \"filter[min-total]\" = none",
             "/// How many. Default: 20\n    page_size: Int? as \"page[size]\" = none",
             "\"Orders, newest first. A page at a time.\"",
             "-> OrdersListAnswer\n",
-            "tool post_photos(file: File, note: Text? = none) -> Text\n    post \"/photos\" as parts \"POST /photos\"",
-            "tool note(body: Text) -> Json\n    post \"/notes\" as form",
+            "tool post_photos(file: File, note: Text? = none) -> Text\n    post \"/photos\" as parts headers { \"Accept\": \"text/plain\" } \"POST /photos\"",
+            "tool note(body: Text) -> Json?\n    post \"/notes\" as form",
             // The service may have one more tomorrow.
             "type Status = \"open\" | \"on hold\" | \"closed\" | Text\n",
             // A shape may hold itself, and one under the name of a type of
@@ -183,7 +183,7 @@ fn a_document_is_an_api_of_the_program() {
     let order = order.split('}').next().unwrap();
     assert!(!order.contains("secret"), "{order}");
     // The key is the engine's to give, as what it accepts.
-    for no in ["Accept", "{etag}", "Problem"] {
+    for no in ["header \"Accept\"", "{etag}", "Problem"] {
         assert!(!w.text.contains(no), "{no} in:\n{}", w.text);
     }
     let change = w.text.split("tool change_order(").nth(1).unwrap();
@@ -796,5 +796,288 @@ main(cents: Int) -> Text {{
     assert!(
         asked[0].contains("expand[]=who expand[]=tax lines[0][sku]=a lines[1][sku]=b"),
         "{asked:?}"
+    );
+}
+
+/// What the documents of many services say, and a request has to keep to.
+const DESK: &str = r##"
+openapi: 3.0.0
+info: { title: Desk, version: "1" }
+servers: [{ url: "http://desk.example/v1" }, { url: "https://desk.example/v1" }]
+paths:
+  /tickets:
+    get:
+      operationId: list
+      parameters:
+        - { name: X-Api-Version, in: header, required: true, schema: { type: string, enum: ["2026-01"] } }
+        - { name: view, in: query, required: true, schema: { type: string, enum: [full] } }
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/Status" } }
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: day, in: query, description: "The day, as 2026-01-31", schema: { type: string, format: date } }
+        - { name: limit, in: query, description: "How many", schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: with, in: query, style: form, explode: false, schema: { type: array, items: { type: string, enum: [notes, people] } } }
+      responses: { "200": { content: { application/vnd.desk.v2+json: { schema: { type: array, items: { $ref: "#/components/schemas/Ticket" } } } } } }
+    post:
+      operationId: open
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, currency]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 80 }
+                currency: { allOf: [{ $ref: "#/components/schemas/Currency" }, { description: "What it is paid in" }] }
+                people: { type: array, maxItems: 5, items: { type: string, format: uuid } }
+                price: { type: number, minimum: 0, exclusiveMinimum: true }
+                code: { type: string, pattern: "^[A-Z]{2}[0-9]+$" }
+                free: { type: string, pattern: "^.*$" }
+                far: { type: integer, minimum: -2147483648, maximum: 2147483647 }
+                status: { $ref: "#/components/schemas/Status" }
+                first: { $ref: "#/components/schemas/Note" }
+      responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Ticket" } } } } }
+  /tickets/{id}/close:
+    post:
+      operationId: close
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { name: why, in: query, schema: { type: string } }]
+      responses: { "200": { content: { text/plain: { schema: { type: string } } } } }
+  /search:
+    post:
+      operationId: search
+      requestBody: { required: false, content: { application/json: { schema: { type: object, required: [words], properties: { words: { type: string } } } } } }
+      responses: { "200": { content: { "application/json; charset=utf-8": { schema: { type: object } }, text/html: { schema: { type: string } } } } }
+  /rows:
+    post:
+      operationId: rows
+      requestBody: { content: { text/csv: { schema: { type: string } } } }
+      responses: { "200": { content: { application/json: {} } } }
+  /note:
+    post:
+      operationId: note
+      requestBody: { content: { application/json: { schema: { type: string } } } }
+      responses: { "200": { content: { application/json: { schema: { type: object, required: [any, all], properties: { any: { description: "Whatever it is" }, all: { type: array, items: {} } } } } } } }
+  /scan:
+    post:
+      operationId: scan
+      requestBody: { content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+      responses: { "204": { description: Done } }
+components:
+  securitySchemes: { basic: { type: http, scheme: basic }, token: { type: apiKey, in: header, name: X-Token } }
+  schemas:
+    Status: { type: string, enum: [open, closed] }
+    Currency: { type: string, minLength: 3, maxLength: 3 }
+    Kind: { type: string, enum: [remark, answer] }
+    Note: { type: object, required: [kind], properties: { kind: { $ref: "#/components/schemas/Kind" }, by: { type: string } } }
+    Ticket: { type: object, required: [id, status], properties: { id: { type: string }, status: { $ref: "#/components/schemas/Status" }, last: { $ref: "#/components/schemas/Kind" } } }
+"##;
+
+/// The media type of an answer, as an older document says it.
+#[test]
+fn an_older_document_says_which_json_it_gives() {
+    let doc = r#"
+swagger: "2.0"
+info: { title: Air, version: "1" }
+host: air.example
+produces: [application/vnd.air+json]
+paths:
+  /lines: { get: { operationId: lines, responses: { "200": { schema: { type: object } } } } }
+  /ports: { get: { operationId: ports, produces: [text/html, application/json], responses: { "200": { schema: { type: object } } } } }
+"#;
+    let w = written(doc, &[]);
+    passes(&w.text);
+    has(
+        &w.text,
+        &[
+            "get \"/lines\" headers { \"Accept\": \"application/vnd.air+json\" } ",
+            "get \"/ports\" \"",
+        ],
+    );
+}
+
+#[test]
+fn a_request_keeps_to_what_its_document_says() {
+    let w = written(DESK, &[]);
+    passes(&w.text);
+    has(
+        &w.text,
+        &[
+            // The same server in private, and the way in that no request names.
+            "  url: \"https://desk.example/v1\"\n  // The document names this way in, and not which requests ask for it: leave it out if none does.\n  key: DESK_KEY\n  header: \"X-Token\"\n",
+            // What may be one thing only is no input.
+            "    get \"/tickets?view=full\" headers { \"X-Api-Version\": \"2026-01\"  \"Accept\": \"application/vnd.desk.v2+json\" } ",
+            "    /// As 2026-03-04T05:06:07Z\n    since: Text? = none,",
+            "    /// The day, as 2026-01-31\n    day: Text? = none,",
+            "    /// How many. Default: 20. 1 to 100\n    limit: Int? = none,",
+            "    /// Several, with commas between them: notes, people\n    with: Text? = none,",
+            // A body that has to hold something, though nobody says that it
+            // has to be there.
+            "    /// At most 80 characters\n    title: Text,",
+            "    /// What it is paid in. 3 characters\n    currency: Text,",
+            "    /// At most 5 of them. Each a UUID\n    people: List<Text>? = none,",
+            "    /// Above 0\n    price: Number? = none,",
+            "    /// Of the form `^[A-Z]{2}[0-9]+$`\n    code: Text? = none,",
+            "    free: Text? = none,\n    far: Int? = none,",
+            // No body, and one that may be left out.
+            "    post \"/tickets/{id}/close\" body none headers { \"Accept\": \"text/plain\" } ",
+            "  tool search(words: Text? = none) -> Json\n    post \"/search\" \"",
+            // What is sent keeps to the words, in a record of its own too.
+            "    status: StatusInput? = none,",
+            "type Status = \"open\" | \"closed\" | Text\n\ntype StatusInput = \"open\" | \"closed\"\n",
+            "  kind: KindInput,",
+            "type Kind = \"remark\" | \"answer\" | Text\n\ntype KindInput = \"remark\" | \"answer\"\n",
+            "  status: Status,\n",
+            // A text under its own type, and in quotes where it is JSON.
+            "post \"/rows\" body payload as \"text/csv\" ",
+            "tool note(payload: Json) -> NoteAnswer\n    post \"/note\" body payload \"",
+            "post \"/scan\" body payload as \"application/octet-stream\" ",
+            // Of what nobody says what it is, `null` is one too.
+            "tool rows(payload: Text) -> Json?\n",
+            "  /// Whatever it is\n  any: Json?,\n  all: List<Json?>,\n",
+            "// One that is sent too has the words alone, under a name in `Input`.\n",
+        ],
+    );
+    assert!(!w.text.contains("why: Text? as query"), "{}", w.text);
+
+    // The header itself among what each takes, and no word on signing in.
+    let open = DESK
+        .replace("components:\n  securitySchemes: { basic: { type: http, scheme: basic }, token: { type: apiKey, in: header, name: X-Token } }", "components:")
+        .replace("{ name: X-Api-Version, in: header, required: true, schema: { type: string, enum: [\"2026-01\"] } }", "{ name: Authorization, in: header, required: true, schema: { type: string } }");
+    let w = written(&open, &["list"]);
+    passes(&w.text);
+    has(
+        &w.text,
+        &["  // DESK_KEY holds the whole header: `Bearer …`.\n  key: DESK_KEY\n  header: \"Authorization\"\n"],
+    );
+    let none = open.replace("name: Authorization", "name: X-Trace");
+    assert!(!written(&none, &["list"]).text.contains("key:"));
+
+    // Requests that are signed one by one, told apart by what follows a `#`.
+    let signed = r##"
+openapi: 3.0.0
+info: { title: Fleet, version: "1" }
+servers: [{ url: "http://fleet.{region}.amazonaws.com", variables: { region: { default: eu-west-1 } } }, { url: "https://fleet.{region}.amazonaws.com", variables: { region: { default: eu-west-1 } } }]
+security: [{ hmac: [] }]
+paths:
+  /#X-Amz-Target=Fleet.Stop:
+    post:
+      operationId: Stop
+      parameters:
+        - { name: X-Amz-Target, in: header, required: true, schema: { type: string, enum: [Fleet.Stop] } }
+        - { name: X-Amz-Signature, in: header, schema: { type: string } }
+        - { name: X-Amz-Date, in: header, schema: { type: string } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [Id], properties: { Id: { type: string } } } } } }
+      responses: { "200": { content: { application/json: { schema: { type: object } } } } }
+components:
+  securitySchemes: { hmac: { type: apiKey, name: Authorization, in: header, x-amazon-apigateway-authtype: awsSigv4 } }
+"##;
+    let w = written(signed, &[]);
+    passes(&w.text);
+    assert_eq!(w.keys, ["FLEET_ID", "FLEET_SECRET"]);
+    has(
+        &w.text,
+        &[
+            "  url: \"https://fleet.eu-west-1.amazonaws.com\"\n  aws { id: FLEET_ID  secret: FLEET_SECRET }\n",
+            "  tool stop(Id: Text) -> Json\n    post \"/\" headers { \"X-Amz-Target\": \"Fleet.Stop\" } ",
+        ],
+    );
+}
+
+/// What goes over the wire: one `Accept`, the tool's own where it has one; a
+/// `POST` without a body says that it has none.
+#[test]
+fn a_request_without_a_body_says_so() {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+    let asked: Arc<Mutex<Vec<String>>> = Default::default();
+    let keep = asked.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let mut s = s.unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let (mut head, mut long) = (String::new(), 0);
+            loop {
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                let low = line.to_ascii_lowercase();
+                if let Some(n) = low.strip_prefix("content-length:") {
+                    long = n.trim().parse().unwrap();
+                }
+                let wanted = ["accept:", "content-", "post ", "get "];
+                if wanted.iter().any(|w| low.starts_with(w)) {
+                    head.push_str(low.trim());
+                    head.push('\n');
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0; long];
+            r.read_exact(&mut body).unwrap();
+            head.push_str(&String::from_utf8(body).unwrap());
+            // A page, for who takes one.
+            let (code, says) = match head.contains("/page") && !head.contains("*/*") {
+                true => (406, "{}"),
+                false => (200, "\"fine\""),
+            };
+            keep.lock().unwrap().push(head);
+            write!(
+                s,
+                "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{says}",
+                says.len()
+            )
+            .unwrap();
+        }
+    });
+    let src = format!(
+        r#"use roles {{ owner }}
+policy {{ egress allow ["127.0.0.1"] }}
+api desk {{
+  url: "{at}"
+  tool close(id: Text, why: Text? = none) -> Text once post "/{{id}}/close" body none headers {{ "Accept": "text/plain" }} "Closes one."
+  tool mark(id: Text) -> Text once post "/{{id}}/mark" "Marks one."
+  tool page() -> Text get "/page" "A page."
+}}
+main() -> Text {{
+  call close(id: "a", why: "it is done")
+  call mark(id: "a")
+  call page() -> p: Text
+  return p
+}}
+"#
+    );
+    let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}\n{src}", e.join("\n")));
+    let j = std::env::temp_dir().join(format!("leash-bare-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&j);
+    let done = Engine::live(&p)
+        .journal(&j.to_string_lossy())
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    let _ = std::fs::remove_file(&j);
+    assert!(
+        matches!(&done.outcome, Outcome::Done(v) if v == "fine"),
+        "{:?}",
+        done.outcome
+    );
+    let xml = "accept: application/xml, text/xml;q=0.9, application/json;q=0.8, */*;q=0.5";
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [
+            "post /a/close?why=it%20is%20done http/1.1\naccept: text/plain\ncontent-length: 0\n".to_string(),
+            "post /a/mark http/1.1\naccept: application/json\ncontent-type: application/json\ncontent-length: 2\n{}".to_string(),
+            "get /page http/1.1\naccept: application/json\n".to_string(),
+            format!("get /page http/1.1\n{xml}\n"),
+        ]
+    );
+    let refused = |of: &str, by: &str, why: &str| {
+        let e = Program::parse(&src.replace(of, by))
+            .err()
+            .unwrap_or_default();
+        assert!(e.join("\n").contains(why), "{by}: {e:?}");
+    };
+    refused("body none", "body none as json", "leave one of the two out");
+    refused(
+        "get \"/page\"",
+        "get \"/page\" body none",
+        "leave `body none` out",
     );
 }

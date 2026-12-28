@@ -7614,6 +7614,12 @@ pub struct ApiTool {
     /// `post "/hook" body payload`: the input that is the whole body of its
     /// request, as it is; the others go in the query.
     pub whole: Option<String>,
+    /// `post "/orders/{id}/cancel" body none`: its request has no body, not
+    /// even an empty `{}`; what it is given goes in the address.
+    pub empty: bool,
+    /// What its request asks to be answered with (`Accept`), where the
+    /// document of an `operation` says that it is not JSON.
+    pub accept: Option<String>,
     /// `post "/charges" as form`: its body is the fields of a form
     /// (`application/x-www-form-urlencoded`), not JSON.
     pub form: Option<Repeats>,
@@ -7728,6 +7734,7 @@ impl ApiTool {
     pub fn bodiless(&self) -> bool {
         let said = self.whole.is_some() || self.shaped().is_some() || self.body_as().is_some();
         match self.method.as_str() {
+            _ if self.empty => true,
             "get" | "head" | "options" => true,
             "delete" => !said,
             "post" | "put" | "patch" | "rpc" | "sql" | "" => false,

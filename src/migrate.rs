@@ -401,6 +401,7 @@ fn declarations(file: &File) -> u32 {
                                         ),
                                     }
                                     + if t.parts { " as parts" } else { "" }
+                                    + if t.empty { " body none" } else { "" }
                                     + &match t.xml.is_some() || t.media.is_some() {
                                         true => format!(" {}", t.body_as().unwrap_or_default()),
                                         false => String::new(),

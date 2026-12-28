@@ -226,9 +226,12 @@ fn of_two(doc: &Value) -> Value {
                     }
                 }
             };
-            let json_first = gives.is_empty() || gives.iter().any(|k| is_json(k));
-            let kinds = match json_first {
+            // One that is JSON under a name of its own is asked for by it.
+            let of_json: Vec<String> = gives.iter().filter(|k| is_json(k)).cloned().collect();
+            let plain = |k: &String| k.starts_with("application/json");
+            let kinds = match gives.is_empty() || of_json.iter().any(plain) {
                 true => vec!["application/json".to_string()],
+                false if !of_json.is_empty() => of_json,
                 false => gives.to_vec(),
             };
             for k in kinds {
@@ -728,8 +731,11 @@ impl<'a> Writer<'a> {
                                         | "default"
                                         | "nullable"
                                         | "readOnly"
+                                        | "writeOnly"
                                         | "deprecated"
-                                )
+                                        | "externalDocs"
+                                        | "xml"
+                                ) && !k.starts_with("x-")
                             })
                         })
                 })
@@ -737,6 +743,16 @@ impl<'a> Writer<'a> {
             if shapes.len() == 1 && !shape["properties"].is_object() {
                 let (ty, n) = self.ty(shapes[0], near);
                 return (ty, null || n);
+            }
+            // A text or a number, and in another part how long or large.
+            if k == "allOf" && shapes.len() > 1 && !self.held {
+                let whole = self.joined(shape, 0);
+                let one = ["string", "integer", "number", "boolean", "array"];
+                let plain = whole["type"].as_str().is_some_and(|t| one.contains(&t));
+                if plain && !whole["properties"].is_object() && whole["allOf"].is_null() {
+                    let (ty, n) = self.shape(&whole, near, None);
+                    return (ty, null || n);
+                }
             }
             if k != "allOf" {
                 // Several shapes: one type if they are of one, else any JSON.
@@ -753,6 +769,9 @@ impl<'a> Writer<'a> {
                 };
             }
         }
+        // Of what nobody says what it is, `null` is one too: an answer that
+        // holds it is as good as any.
+        let any = !self.held && !self.sending;
         let mut kinds: Vec<&str> = match &shape["type"] {
             Value::String(t) => vec![t],
             Value::Array(all) => all.iter().filter_map(Value::as_str).collect(),
@@ -803,11 +822,12 @@ impl<'a> Writer<'a> {
             ["array"] => {
                 let (one, may) = match &shape["items"] {
                     v if v.is_object() => self.ty(v, &one_of(near)),
-                    _ => json(false),
+                    _ => json(any),
                 };
                 format!("List<{one}{}>", if may { "?" } else { "" })
             }
             ["object"] => return (self.record(shape, near, whole), null),
+            [] if shape["enum"].is_null() && shape["not"].is_null() => return json(null || any),
             _ => return json(null),
         };
         (ty, null)
@@ -907,7 +927,7 @@ impl<'a> Writer<'a> {
             if null && must.contains(k.as_str()) {
                 self.musts.push((name.clone(), k.clone()));
             }
-            let says = said_of(v, own, 160);
+            let says = self.told(v, own);
             if self.held {
                 rules.extend(self.rules(k, own, &ty, may_miss));
                 let schema = v.clone();
@@ -960,9 +980,106 @@ impl<'a> Writer<'a> {
         name
     }
 
+    /// The shape with the form and the limits that what it is made of
+    /// (`allOf`) has.
+    fn bounded(&self, v: &Value, deep: usize) -> Value {
+        const OF: [&str; 13] = [
+            "type",
+            "format",
+            "enum",
+            "pattern",
+            "minLength",
+            "maxLength",
+            "minimum",
+            "maximum",
+            "exclusiveMinimum",
+            "exclusiveMaximum",
+            "minItems",
+            "maxItems",
+            "items",
+        ];
+        let mut out = Map::new();
+        let parts = v["allOf"].as_array().into_iter().flatten();
+        for p in parts.filter(|_| deep < 4) {
+            if let Some((p, _)) = follow(self.doc, p) {
+                if let Value::Object(its) = self.bounded(p, deep + 1) {
+                    out.extend(its);
+                }
+            }
+        }
+        for k in OF {
+            if let Some(x) = v.get(k) {
+                out.insert(k.into(), x.clone());
+            }
+        }
+        Value::Object(out)
+    }
+
+    /// What a document says of a value, with the form and the limits it says
+    /// beside.
+    fn told(&self, v: &Value, own: &Value) -> String {
+        if self.held {
+            return said_of(v, own, 160);
+        }
+        // `allOf: [the shape, { description }]`: what it is here, then what
+        // its shape is anywhere.
+        let bare = |v: &Value| v["description"].is_null();
+        let parts = || own["allOf"].as_array().into_iter().flatten();
+        let its = (bare(v) && bare(own)).then(|| {
+            let here = parts().find(|p| !bare(p) && p["$ref"].is_null());
+            here.or_else(|| {
+                (parts().filter_map(|p| follow(self.doc, p)).map(|(p, _)| p)).find(|p| !bare(p))
+            })
+        });
+        let mut says = match its.flatten() {
+            Some(p) => {
+                let (d, usual) = (&p["description"], v.get("default").or(own.get("default")));
+                said_of(
+                    &json!({"description": d, "default": usual.or(p.get("default"))}),
+                    own,
+                    160,
+                )
+            }
+            None => said_of(v, own, 160),
+        };
+        // `… or null` is of the form that the one beside it is.
+        let one = |v: &Value| -> Option<Value> {
+            let ways = v["anyOf"].as_array().or(v["oneOf"].as_array());
+            let mut real = ways?.iter().filter(|w| w["type"] != json!("null"));
+            let first = real.next().filter(|_| real.next().is_none())?;
+            follow(self.doc, first).map(|(v, _)| v.clone())
+        };
+        let own = one(own).unwrap_or_else(|| own.clone());
+        let own = self.bounded(&own, 0);
+        let mut more = limits(&own, &says);
+        if let Some((item, _)) = follow(self.doc, &own["items"]).filter(|(v, _)| v.is_object()) {
+            if let Some(each) = limits(item, &says) {
+                let (first, rest) = each.split_at(1);
+                let each = match each.starts_with("As ")
+                    || each.starts_with("In ")
+                    || each.starts_with("A UUID")
+                {
+                    true => format!("Each {}{rest}", first.to_lowercase()),
+                    false => format!("Of each: {}{rest}", first.to_lowercase()),
+                };
+                more = Some(more.map_or(each.clone(), |m| format!("{m}. {each}")));
+            }
+        }
+        if let Some(more) = more {
+            let dot = match says.is_empty() || says.ends_with(['.', '…', '!', '?', ':']) {
+                true => "",
+                false => ".",
+            };
+            let gap = if says.is_empty() { "" } else { " " };
+            says.push_str(&format!("{dot}{gap}{more}"));
+        }
+        says
+    }
+
     /// Lets any other text stand where these tools answer one of a few. Gives
-    /// whether there is one.
-    fn open(&mut self, tools: &[(Option<String>, Vec<Tool>)]) -> bool {
+    /// whether there is one. What a request alone holds keeps to the words:
+    /// of a type that is answered too, it has one of its own.
+    fn open(&mut self, tools: &mut [(Option<String>, Vec<Tool>)]) -> bool {
         // Read back, for a shape that is sent and answered is written once.
         let mut text = format!("api {} {{\n  url: \"https://service.example\"\n", self.set);
         for t in tools.iter().flat_map(|(_, all)| all) {
@@ -992,15 +1109,51 @@ impl<'a> Writer<'a> {
             reach(&f, t, &mut seen);
         }
         let words = f.types.iter().filter(|t| !t.choices.is_empty());
-        let named: HashSet<&str> = (words.map(|t| t.name.as_str()))
-            .filter(|n| seen.contains(*n))
+        let named: Vec<String> = (words.map(|t| t.name.clone()))
+            .filter(|n| seen.contains(n))
             .collect();
+        // Which of them is met in what is only sent, and what it is there.
+        let its = |line: &str| -> Option<String> {
+            let at = line.lines().find_map(|l| l.strip_prefix("type "))?;
+            Some(at.split(' ').next().unwrap_or("").to_string())
+        };
+        let mut met: HashSet<String> = HashSet::new();
+        let mut find = |n: &str| {
+            if named.iter().any(|x| x == n) {
+                met.insert(n.to_string());
+            }
+            None
+        };
+        for line in self.types.values() {
+            if its(line).is_some_and(|n| !seen.contains(&n)) {
+                in_place(line, false, &mut find);
+            }
+        }
+        for t in tools.iter().flat_map(|(_, all)| all) {
+            in_place(&t.lines, true, &mut find);
+        }
+        let sent: HashMap<&String, String> = (named.iter())
+            .filter(|n| met.contains(*n))
+            .map(|n| (n, self.a_name(&format!("{n} input"))))
+            .collect();
+        let mut give = |n: &str| sent.get(&n.to_string()).cloned();
+        for t in tools.iter_mut().flat_map(|(_, all)| all) {
+            t.lines = in_place(&t.lines, true, &mut give);
+        }
         for line in self.types.values_mut() {
-            let own = line.strip_prefix("type ").and_then(|l| l.split(' ').next());
-            if own.is_some_and(|n| named.contains(n)) {
-                let apart = line.contains("\n  | ");
-                let end = line.trim_end().len();
-                line.insert_str(end, if apart { "\n  | Text" } else { " | Text" });
+            let Some(own) = its(line) else { continue };
+            if !seen.contains(&own) {
+                *line = in_place(line, false, &mut give);
+            }
+            if !named.contains(&own) {
+                continue;
+            }
+            let held = give(&own).map(|name| line.replacen(&own, &name, 1));
+            let apart = line.contains("\n  | ");
+            let end = line.trim_end().len();
+            line.insert_str(end, if apart { "\n  | Text" } else { " | Text" });
+            if let Some(held) = held {
+                line.push_str(&format!("\n{held}"));
             }
         }
         !named.is_empty()
@@ -1017,6 +1170,58 @@ impl<'a> Writer<'a> {
     }
 }
 
+/// The text with another name for each type that `of` gives one, where a type
+/// is written: after a `:`, or inside `<…>`. Of a tool, what it takes only.
+fn in_place(text: &str, tool: bool, of: &mut dyn FnMut(&str) -> Option<String>) -> String {
+    let mut out = String::new();
+    let (mut depth, mut before, mut taken) = (0usize, ' ', false);
+    for line in text.split_inclusive('\n') {
+        if taken || line.trim_start().starts_with("//") {
+            out.push_str(line);
+            continue;
+        }
+        let mut rest = line;
+        while let Some(c) = rest.chars().next() {
+            let long = match c {
+                '"' => {
+                    let mut far = false;
+                    let end = rest.char_indices().skip(1).find(|(_, c)| {
+                        let ends = *c == '"' && !far;
+                        far = *c == '\\' && !far;
+                        ends
+                    });
+                    end.map_or(rest.len(), |(i, _)| i + 1)
+                }
+                c if c.is_alphanumeric() || c == '_' => rest
+                    .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .unwrap_or(rest.len()),
+                c => c.len_utf8(),
+            };
+            let (word, after) = rest.split_at(long);
+            let a_type = before == ':' || before == '<' || (before == ',' && depth > 0);
+            match a_type.then(|| of(word)).flatten() {
+                Some(name) => out.push_str(&name),
+                None => out.push_str(word),
+            }
+            match c {
+                '<' => depth += 1,
+                '>' => depth = depth.saturating_sub(1),
+                ')' if tool => {
+                    taken = true;
+                    out.push_str(after);
+                    break;
+                }
+                _ => {}
+            }
+            if !c.is_whitespace() {
+                before = c;
+            }
+            rest = after;
+        }
+    }
+    out
+}
+
 /// The name of one item of what `near` names.
 fn one_of(near: &str) -> String {
     match near.strip_suffix("ies") {
@@ -1027,6 +1232,104 @@ fn one_of(near: &str) -> String {
         Some(s) if s.len() > 2 && !s.ends_with('s') && !s.ends_with("statu") => s.to_string(),
         _ => format!("{near} item"),
     }
+}
+
+/// The form a value is written in and the limits it is held to, where nothing
+/// said of it tells them: a service refuses a day that is written another
+/// way, or a code of four letters where it takes three.
+fn limits(v: &Value, says: &str) -> Option<String> {
+    let low = says.to_lowercase();
+    let has = |all: &[&str]| all.iter().any(|w| low.contains(w));
+    let is = |k: &str| {
+        v["type"] == json!(k) || v["type"].as_array().is_some_and(|t| t.contains(&json!(k)))
+    };
+    let mut out: Vec<String> = vec![];
+    // A day written out in its description shows how it is written.
+    let digits: Vec<&str> = low.split(|c: char| !c.is_ascii_digit()).collect();
+    let shown = (digits.windows(3)).any(|w| w[0].len() == 4 && w[1].len() == 2 && w[2].len() == 2);
+    let dated = shown || has(&["8601", "3339", "yyyy", "unix", "epoch"]);
+    match v["format"].as_str().unwrap_or("") {
+        "date-time" if !dated => out.push("As 2026-03-04T05:06:07Z".into()),
+        "date" if !dated => out.push("As 2026-03-04".into()),
+        "uuid" if !has(&["uuid", "guid"]) => out.push("A UUID".into()),
+        "byte" if !has(&["base64", "base 64", "base-64"]) => out.push("In base64".into()),
+        _ => {}
+    }
+    let told = |n: &str| {
+        low.split(|c: char| !c.is_ascii_digit() && c != '.' && c != '-')
+            .any(|w| w.trim_end_matches('.') == n)
+    };
+    let some = |k: &str| v[k].as_u64();
+    if is("string") && v["enum"].is_null() {
+        let (min, max) = (some("minLength").filter(|n| *n > 1), some("maxLength"));
+        let max = max.filter(|n| *n <= 10_000 && !told(&n.to_string()));
+        match (min, max) {
+            (Some(a), Some(b)) if a == b => out.push(format!("{a} characters")),
+            (Some(a), Some(b)) => out.push(format!("{a} to {b} characters")),
+            (None, Some(1)) => out.push("One character".into()),
+            (None, Some(b)) => out.push(format!("At most {b} characters")),
+            (Some(a), None) if !told(&a.to_string()) => {
+                out.push(format!("At least {a} characters"))
+            }
+            _ => {}
+        }
+        let like = v["pattern"].as_str().filter(|p| {
+            // (One that any words fit tells nothing.)
+            p.len() <= 40
+                && ![".*", ".+", "\\S", "[^"].iter().any(|any| p.contains(any))
+                && !says.contains(p)
+                && !p.contains('`')
+                && !p.chars().any(char::is_control)
+        });
+        if let Some(p) = like.filter(|_| out.is_empty() || v["format"].is_null()) {
+            out.push(format!("Of the form `{p}`"));
+        }
+    }
+    if is("integer") || is("number") {
+        // The ends of what a machine's number holds are no limit.
+        let end = |k: &str| {
+            let n = v[k].as_f64().filter(|n| n.abs() < 2_147_483_647.0)?;
+            Some((n, v[k].to_string()))
+        };
+        // `exclusiveMinimum: true` beside a `minimum`, or the number itself.
+        let of = |k: &str, not: &str| {
+            let alone = end(not).map(|(n, s)| (n, s, true));
+            let with = end(k).map(|(n, s)| (n, s, v[not] == json!(true)));
+            alone.or(with).filter(|(_, s, _)| !told(s))
+        };
+        let (lo, hi) = (
+            of("minimum", "exclusiveMinimum"),
+            of("maximum", "exclusiveMaximum"),
+        );
+        match (lo, hi) {
+            (Some((_, a, false)), Some((_, b, false))) => out.push(format!("{a} to {b}")),
+            (Some((_, a, x)), Some((_, b, y))) => {
+                let (x, y) = (
+                    if x { "Above" } else { "At least" },
+                    if y { "below" } else { "at most" },
+                );
+                out.push(format!("{x} {a}, {y} {b}"));
+            }
+            (Some((_, a, true)), None) => out.push(format!("Above {a}")),
+            (Some((n, a, false)), None) if n != 0.0 => out.push(format!("At least {a}")),
+            (None, Some((_, b, y))) => {
+                out.push(format!("{} {b}", if y { "Below" } else { "At most" }))
+            }
+            _ => {}
+        }
+    }
+    if is("array") {
+        let (min, max) = (some("minItems").filter(|n| *n > 1), some("maxItems"));
+        let max = max.filter(|n| *n <= 10_000 && !told(&n.to_string()));
+        match (min, max) {
+            (Some(a), Some(b)) if a == b => out.push(format!("{a} of them")),
+            (Some(a), Some(b)) => out.push(format!("{a} to {b} of them")),
+            (None, Some(b)) => out.push(format!("At most {b} of them")),
+            (Some(a), None) if !told(&a.to_string()) => out.push(format!("At least {a} of them")),
+            _ => {}
+        }
+    }
+    (!out.is_empty()).then(|| out.join(". "))
 }
 
 fn required(shape: &Value) -> HashSet<&str> {
@@ -1202,7 +1505,10 @@ impl Writer<'_> {
     /// One operation as a tool, or why there is none.
     fn tool(&mut self, o: &Op) -> Result<Tool, String> {
         let mut inputs: Vec<Input> = vec![];
-        let mut path = o.path.clone();
+        // What stands after a `#` tells one request of a document from another
+        // at the same address, and is not sent.
+        let mut path = o.path.split('#').next().unwrap_or("").to_string();
+        let mut fixed: Vec<(String, String)> = vec![];
         // What it takes beside its body: its own, then those of its path.
         let mut params: Vec<Value> = vec![];
         for from in [&o.op["parameters"], &o.item["parameters"]] {
@@ -1220,8 +1526,17 @@ impl Writer<'_> {
             let must = p["required"] == json!(true);
             let shape = &p["schema"];
             let own = follow(self.doc, shape).map_or(shape, |(v, _)| v);
-            let says = said_of(p, own, 160);
+            let says = self.told(p, own);
             let near = format!("{} {name}", o.name);
+            // One word is all that it may be, and it has to be there.
+            let only = match &own["enum"].as_array().map(|a| &a[..]) {
+                Some([Value::String(w)]) if must && !self.all => Some(w.as_str()),
+                _ => own["const"].as_str().filter(|_| must && !self.all),
+            };
+            let plain = |w: &str| {
+                let fine = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+                !w.is_empty() && w.chars().all(fine)
+            };
             match p["in"].as_str().unwrap_or("") {
                 "path" => {
                     let (mut ty, _) = self.in_a_line(shape, &near);
@@ -1240,6 +1555,10 @@ impl Writer<'_> {
                 }
                 // The key is the engine's to give.
                 "query" if self.door.query.as_deref() == Some(name) => {}
+                "query" if only.is_some_and(plain) && plain(name) => {
+                    let joined = if path.contains('?') { '&' } else { '?' };
+                    path.push_str(&format!("{joined}{name}={}", only.unwrap_or("")));
+                }
                 "query" => self.asked(o, p, name, must, says, &mut inputs),
                 "header" => {
                     let low = name.to_ascii_lowercase();
@@ -1248,6 +1567,10 @@ impl Writer<'_> {
                         || (self.door.headers.iter()).any(|h| h.eq_ignore_ascii_case(name))
                         || !crate::endpoint::header_name(name)
                     {
+                        continue;
+                    }
+                    if let Some(w) = only.filter(|w| w.chars().all(|c| matches!(c, ' '..='~'))) {
+                        fixed.push((name.to_string(), w.to_string()));
                         continue;
                     }
                     let (ty, null) = self.in_a_line(shape, &near);
@@ -1304,15 +1627,22 @@ impl Writer<'_> {
             if after.is_empty() && o.method == "DELETE" && inputs.len() > before {
                 after = " as json".into();
             }
-            if after.starts_with(" body ") {
-                // The others go in the address by themselves then.
-                for i in inputs.iter_mut() {
-                    if let Some(name) = i.sent.strip_prefix(" as query ") {
-                        i.sent = match name == quoted(&i.name) {
-                            true => String::new(),
-                            false => format!(" as {name}"),
-                        };
-                    }
+        }
+        // None that the document tells of: a service may refuse the `{}` that
+        // stands for nothing.
+        let told = follow(self.doc, &o.op["requestBody"])
+            .is_some_and(|(b, _)| b["content"].as_object().is_some_and(|c| !c.is_empty()));
+        if !told && matches!(o.method.as_str(), "POST" | "PUT" | "PATCH") {
+            after = " body none".into();
+        }
+        if bodied && after.starts_with(" body ") {
+            // The others go in the address by themselves then.
+            for i in inputs.iter_mut() {
+                if let Some(name) = i.sent.strip_prefix(" as query ") {
+                    i.sent = match name == quoted(&i.name) {
+                        true => String::new(),
+                        false => format!(" as {name}"),
+                    };
                 }
             }
         }
@@ -1364,6 +1694,15 @@ impl Writer<'_> {
             "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "RPC" => o.method.to_ascii_lowercase(),
             other => format!("method {}", quoted(other)),
         };
+        if let Some(kind) = self.asks_for(o).filter(|_| !after.starts_with(" as xml")) {
+            fixed.push(("Accept".into(), kind));
+        }
+        let heads: Vec<String> = (fixed.iter())
+            .map(|(k, v)| format!("{}: {}", quoted(k), quoted(v)))
+            .collect();
+        if !heads.is_empty() {
+            after.push_str(&format!(" headers {{ {} }}", heads.join("  ")));
+        }
         let request = format!("{verb} {}{after}", quoted(&path));
         let one = |i: &Input| {
             let usual = if i.may_miss { " = none" } else { "" };
@@ -1470,7 +1809,7 @@ impl Writer<'_> {
                     || own["oneOf"].is_array();
                 if deeper && style == "deepObject" && !self.all && called.len() < 200 {
                     let one = json!({"style": style, "explode": true, "schema": own});
-                    self.asked(o, &one, &called, must, said_of(v, own, 160), inputs);
+                    self.asked(o, &one, &called, must, self.told(v, own), inputs);
                     continue;
                 }
                 let (ty, null) = self.in_a_line(v, &format!("{near} {k}"));
@@ -1487,7 +1826,7 @@ impl Writer<'_> {
                     name: its,
                     ty: mark(ty, null || !must),
                     may_miss: !must,
-                    says: said_of(v, of, 160),
+                    says: self.told(v, of),
                 });
             }
             return;
@@ -1513,7 +1852,10 @@ impl Writer<'_> {
                 (
                     "Text".into(),
                     false,
-                    format!("{says}{dot}{gap}Several, with {by} between them"),
+                    format!(
+                        "{says}{dot}{gap}Several, with {by} between them{}",
+                        self.few(&whole["items"])
+                    ),
                 )
             }
             false => {
@@ -1533,6 +1875,18 @@ impl Writer<'_> {
             may_miss: !must,
             says,
         });
+    }
+
+    /// `: one, two or three`: the words that each of several is one of.
+    fn few(&self, item: &Value) -> String {
+        let own = follow(self.doc, item).map_or(item, |(v, _)| v);
+        let all = own["enum"].as_array().into_iter().flatten();
+        let all: Vec<&str> = all.filter_map(Value::as_str).collect();
+        let long: usize = all.iter().map(|w| w.len() + 2).sum();
+        match all.is_empty() || long > 400 {
+            true => String::new(),
+            false => format!(": {}", words(&all.join(", "), 400)),
+        }
     }
 
     /// Whether a list stands anywhere in this.
@@ -1584,8 +1938,15 @@ impl Writer<'_> {
                 if let Some((kind, held)) = xml {
                     return Ok(self.xml_body(o, body, kind, &held["schema"], inputs));
                 }
-                if of(&|k| k.starts_with("text/")).is_some() {
-                    return Ok(whole(inputs, "Text".into(), &Value::Null));
+                // Its type as the document says it, where that is one type
+                // and not the one it has by itself.
+                let as_said = |k: &str, usual: &str| match k.contains('*') || k.starts_with(usual) {
+                    true => String::new(),
+                    false => format!(" as {}", quoted(k)),
+                };
+                if let Some((k, _)) = of(&|k| k.starts_with("text/")) {
+                    let body = whole(inputs, "Text".into(), &Value::Null);
+                    return Ok(format!("{body}{}", as_said(k, "text/plain")));
                 }
                 let raw = |k: &str| {
                     ["application/octet-stream", "image/", "audio/", "video/"]
@@ -1593,8 +1954,15 @@ impl Writer<'_> {
                         .any(|p| k.starts_with(p))
                         || matches!(k, "application/pdf" | "application/zip")
                 };
-                if of(&raw).is_some() {
-                    return Ok(whole(inputs, "File".into(), &Value::Null));
+                if let Some((k, _)) = of(&raw) {
+                    let body = whole(inputs, "File".into(), &Value::Null);
+                    // (Of several, the file's own.)
+                    let one = if all.len() == 1 {
+                        as_said(k, "\0")
+                    } else {
+                        String::new()
+                    };
+                    return Ok(format!("{body}{one}"));
                 }
                 let kinds: Vec<&str> = all.keys().map(String::as_str).collect();
                 return Err(format!("its body is {}", kinds.join(" or ")));
@@ -1619,10 +1987,19 @@ impl Writer<'_> {
                     return Ok(format!("{body} as form"));
                 }
                 let (ty, _) = self.ty(shape, &format!("{} body", o.name));
+                // A text that is sent as JSON is in quotes there.
+                let quotes = ty == "Text" && kind.contains("json");
+                let ty = if quotes { "Json".into() } else { ty };
                 return Ok(whole(inputs, ty, own));
             };
             let must = required(&joined);
-            let may_miss_all = body["required"] != json!(true) && json_one.is_some();
+            // Many a document names the fields that must be there, and never
+            // says that the body must: they are needed all the same.
+            let whole_may_miss = match self.all {
+                true => body["required"] != json!(true),
+                false => body["required"] == json!(false),
+            };
+            let may_miss_all = whole_may_miss && json_one.is_some();
             for (k, v) in fields {
                 if !self.goes(v) || k.trim().is_empty() {
                     continue;
@@ -1643,7 +2020,7 @@ impl Writer<'_> {
                     name: its,
                     ty: mark(ty, null || !must),
                     may_miss: !must,
-                    says: said_of(v, of, 160),
+                    says: self.told(v, of),
                 });
             }
             // `items[]=a&items[]=b`, where it says that a list goes so.
@@ -1756,7 +2133,7 @@ impl Writer<'_> {
                 name: its,
                 ty: mark(ty, null || !must),
                 may_miss: !must,
-                says: said_of(v, of, 160),
+                says: self.told(v, of),
             });
         }
         self.sending = false;
@@ -1888,6 +2265,41 @@ impl Writer<'_> {
     }
 
     /// The type of what an operation answers.
+    /// What its request says that it takes for an answer, where the document
+    /// has an answer that is not `application/json`, which is asked for by
+    /// itself: `application/vnd.shop.v2+json`, a page, a document in XML.
+    fn asks_for(&self, o: &Op) -> Option<String> {
+        if o.method == "RPC" {
+            return None;
+        }
+        let all = o.op["responses"].as_object()?;
+        // (`default` is an answer where no other is.)
+        let any = all.keys().any(|k| k.starts_with('2'));
+        let good = (all.iter()).filter(|(k, _)| k.starts_with('2') || (!any && *k == "default"));
+        let good = good.filter_map(|(_, r)| follow(self.doc, r));
+        let kinds: Vec<&String> = (good.map(|(r, _)| &r["content"]))
+            .find_map(|c| c.as_object().filter(|c| !c.is_empty()))?
+            .keys()
+            .collect();
+        let bare = |k: &str| {
+            k.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+        };
+        if (kinds.iter()).any(|k| matches!(&*bare(k), "application/json" | "*/*" | "application/*"))
+        {
+            return None;
+        }
+        let first = |of: &dyn Fn(&str) -> bool| kinds.iter().find(|k| of(k)).map(|k| k.to_string());
+        let kind = first(&is_json)
+            .or_else(|| first(&crate::xml::values::is_its_type))
+            // (A file is asked for as whatever it is.)
+            .or_else(|| first(&|k| k.starts_with("text/")).filter(|k| kinds[0] == k))?;
+        kind.chars().all(|c| matches!(c, ' '..='~')).then_some(kind)
+    }
+
     fn answer(&mut self, o: &Op) -> String {
         let all = o.op["responses"].as_object();
         let good = |k: &str| k.starts_with('2') || k == "default";
@@ -1909,7 +2321,7 @@ impl Writer<'_> {
                 let shape = &held["schema"];
                 let empty = shape.as_object().is_none_or(|s| s.is_empty());
                 if empty {
-                    return "Json".into();
+                    return mark("Json".into(), !self.held);
                 }
                 let (ty, null) = self.ty(shape, &format!("{} answer", o.name));
                 return mark(ty, null);
@@ -2009,14 +2421,76 @@ fn door(doc: &Value, set: &str, ops: &[&Op], at: Option<&str>) -> Door {
         all.sort_by_key(|a| (a.iter().map(|n| rank(of(n))).max(), a.len()));
         *asked.entry(all.remove(0)).or_default() += 1;
     }
-    let Some((names, _)) = asked.into_iter().max_by_key(|(_, n)| *n) else {
-        return Door::default();
-    };
     let up = set.to_ascii_uppercase();
     let mut d = Door::default();
+    // Some documents name a way in, and never say which request asks for it.
+    let never = || {
+        let of = |v: &Value| v["security"].is_array();
+        !of(doc) && !operations(doc).iter().any(|o| of(o.op))
+    };
+    let named = || {
+        let all = ways.as_object().into_iter().flatten();
+        let all = all.map(|(n, _)| (rank(of(n)), n.clone()));
+        all.min().filter(|(r, _)| *r < 9).map(|(_, n)| vec![n])
+    };
+    let most = asked.into_iter().max_by_key(|(_, n)| *n).map(|(n, _)| n);
+    let names = match most {
+        Some(names) => names,
+        None => match named().filter(|_| never()) {
+            Some(names) => {
+                d.lines.push(
+                    "// The document names this way in, and not which requests ask for it: leave it out if none does."
+                        .into(),
+                );
+                names
+            }
+            None => {
+                // The header itself among what a request takes.
+                let takes = |o: &&&Op| {
+                    let all = [&o.op["parameters"], &o.item["parameters"]];
+                    (all.into_iter().filter_map(Value::as_array).flatten())
+                        .filter_map(|p| follow(doc, p))
+                        .any(|(p, _)| {
+                            let name = p["name"].as_str().unwrap_or("");
+                            p["in"] == json!("header") && name.eq_ignore_ascii_case("authorization")
+                        })
+                };
+                if ops.iter().any(|o| takes(&o)) {
+                    let key = format!("{up}_KEY");
+                    d.lines
+                        .push(format!("// {key} holds the whole header: `Bearer …`."));
+                    d.lines.push(format!("key: {key}"));
+                    d.lines.push("header: \"Authorization\"".into());
+                    d.keys.push(key);
+                }
+                return d;
+            }
+        },
+    };
     let mut more = vec![];
     for (i, name) in names.iter().enumerate() {
         let w = of(name);
+        // Each request is signed by itself (Amazon's Signature Version 4).
+        if i == 0 && w["x-amazon-apigateway-authtype"] == json!("awsSigv4") {
+            let of = |k: &str| format!("{up}_{k}");
+            d.lines.push(format!(
+                "aws {{ id: {}  secret: {} }}",
+                of("ID"),
+                of("SECRET")
+            ));
+            d.keys.extend([of("ID"), of("SECRET")]);
+            let its = [
+                "Content-Sha256",
+                "Date",
+                "Algorithm",
+                "Credential",
+                "Security-Token",
+                "Signature",
+                "SignedHeaders",
+            ];
+            d.headers.extend(its.iter().map(|h| format!("X-Amz-{h}")));
+            continue;
+        }
         let called = w["name"].as_str().unwrap_or("").to_string();
         let kind = w["type"].as_str().unwrap_or("");
         let place = w["in"].as_str().unwrap_or("");
@@ -2142,7 +2616,18 @@ fn shown(from: &str) -> String {
 
 /// Where the service is: its address, or None when the document does not say.
 fn address(doc: &Value, from: &str) -> Option<String> {
-    let first = &doc["servers"][0];
+    let mut first = &doc["servers"][0];
+    // Named with `http` first and `https` after: the same one, in private.
+    if let Some(open) = first["url"]
+        .as_str()
+        .and_then(|u| u.strip_prefix("http://"))
+    {
+        let its =
+            |s: &&Value| s["url"].as_str().and_then(|u| u.strip_prefix("https://")) == Some(open);
+        first = (doc["servers"].as_array().into_iter().flatten())
+            .find(its)
+            .unwrap_or(first);
+    }
     let mut url = first["url"].as_str().unwrap_or("/").to_string();
     for (name, v) in first["variables"].as_object().into_iter().flatten() {
         let usual = v["default"].as_str().unwrap_or("");
@@ -2321,10 +2806,16 @@ fn written(
     // have more of them tomorrow.
     let opened = match all_fields {
         true => false,
-        false => w.open(&tools),
+        false => w.open(&mut tools),
     };
     if opened {
         text.push_str("// A type that ends in `| Text` is of what the service answers: the day it has a new word, the\n// call is done all the same, and the program reads that word.\n");
+        let twice = w.types.values().any(|t| t.contains("\n\ntype "));
+        if twice {
+            text.push_str(
+                "// One that is sent too has the words alone, under a name in `Input`.\n",
+            );
+        }
     }
     if w.cleared {
         text.push_str("// Where the service also takes an empty text, to clear a value, the input is of the value's\n// type: write `Json` in its place to send one.\n");

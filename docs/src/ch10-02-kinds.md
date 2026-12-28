@@ -709,6 +709,7 @@ and gives each a code of its own:
 | `not_allowed` | a gate, the policy, a breaker or a tool's own `require` did not let the call out |
 | `limit_reached` | a limit of the policy, a budget, or the rounds of a `repeat` |
 | `tripped` | so many items of a loop failed that [its `trip`](ch03-05-control-flow.md#several-items-at-once) stopped it |
+| `not_sent` | what a call of an `api` was given cannot be sent, and no request went out: a file that is not there, a header of two lines, an address of another host |
 
 A service that answered keeps its own word, and so does a `fail … code "…"` of the program: `failure_code` is the engine's only
 where neither gave one.

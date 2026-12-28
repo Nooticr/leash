@@ -8,11 +8,22 @@
 - **Behaviour change: a declined card is of the kind `validation`, not `quota`.** A `402` whose answer says so (`card_declined`, `card_error`, `expired_card`) fails the same way when it is asked again, and `on fail quota { wait 1h  retry 1 }` asked
   for the same card once more. If you handle it under `on fail quota`, move it to `on fail validation`. Other `402`s stay `quota`.
 - **`leash tools add` from an OpenAPI document, tried on Stripe's own test server** (612 requests, all of which now compile). What the file you added earlier says does not change; add the document again to have these:
-  - The words of what a service *answers* end in `| Text`; those it is sent do not.
+  - The words of what a service *answers* end in `| Text`; those it is only sent do not, and where the same words go both ways there are two types, `Status` and `StatusInput`. (A record that goes both ways is one type, with the open words.)
   - Lists that the document sends in brackets (`style: deepObject`) are sent so: `expand[]=customer`, in a query, a form and a form with a file. The server refused them before.
   - A query that takes a value or a range of them is an input for each: `created`, `created_gte`, `created_lt`. It was one `Text` that could not say a range.
   - A field that also takes an empty text, to clear it, has the type of its value. It was `Json`.
   - A request that the document has at a server of its own (Stripe's uploads) is a tool of a second `api` at that address. It was sent to the main one.
+- **Requests held to their own documents.** The tools that `leash tools add` writes were called against a mock server that refuses what a service's document does not allow, 4,414 tools of 333 published documents, and what was Leash's fault is mended:
+  - `post "/orders/{id}/close" body none "…"` sends no body. An imported request that the document gives no body has it: `{}` was sent, and refused (415).
+  - Fields that a body requires are required, though the document never says that the body is. They could be left out.
+  - Forms and limits stand in the description of an input, where an agent reads them: `As 2026-03-04T05:06:07Z`, `A UUID`, `At most 80 characters`, `1 to 100`.
+  - What is answered in a JSON of its own name (`application/vnd.shop.v2+json`), in XML or as a text is asked for by that name (`Accept`), and a text or a file is sent under the type the document gives it. A text sent as JSON is in quotes.
+  - A header or a query that may be one word only is written in the request, and no input.
+  - What the document says nothing about is `Json?` in an answer: a `null` there failed the call, after it had done its work.
+  - Requests signed for AWS have `aws { … }`; a sign-in that the document names, and no request asks for, is written with a comment; of two addresses, the one on `https://` is taken.
+- **`headers { "Accept": "…" }` of a tool is sent in the place of the engine's own.** Both were sent. A `post`, `put` or `patch` without a body says `Content-Length: 0`, without which some servers answer 411.
+- **An agent is told more of a call that failed:** its HTTP status, and, where nothing could be sent, why: *`send` was not sent: scan.pdf is not there*. It heard only that the call had failed. A program reads the second as the code `not_sent`.
+- **A text given where one of a few words is wanted** is answered with what makes it one: `` `let x: Kind = …` ``.
 - **gRPC: a word that the `.proto` has no name for**, because the service's own is newer, comes as its number in a text (`"7"`) and goes back as it came. It failed the call, unless the field was `Json`: there it was the number 7 and is now that text.
 - **The book shows how to read a list that a service gives page by page**, by a cursor, a token or the address in a `Link` header.
 - **`leash resume` on a run that is not paused** says how that run goes on: one whose process was killed is run again with the same `--journal`.

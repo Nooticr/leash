@@ -309,6 +309,11 @@ impl Read {
         for (n, m) in &op.pairs {
             t.path = t.path.replace(&format!("{{{m}}}"), &format!("{{{n}}}"));
         }
+        t.empty = its.empty;
+        // (What a header written out says is text in quotes.)
+        t.accept = (its.made.iter())
+            .find(|m| m.header.as_deref() == Some("Accept"))
+            .and_then(|m| serde_json::from_str(&m.src).ok());
         t.form = its.form;
         t.parts = its.parts;
         t.json = its.json;

@@ -2013,6 +2013,8 @@ tool issue(id: Text, after: Text? = none) -> Json  reads post "/graphql"
   nothing else: no variable of the environment (those stand in the `headers` of the `api`), no step (`uuid()`, `now()`).
 - *How it is sent.* A `Text` as `text/plain`, or the type that `as "application/xml"` says; any other value as JSON, or `as form`, or `as xml "note"`. `as parts` and `as json` do not go with it, nor does a
   `File`.
+- *No body.* `post "/orders/{id}/close" body none "Closes one."` sends none, and says so (`Content-Length: 0`): some services refuse a request that has one it does not take. Its other inputs go in the query. Without it, a `post`, `put` or `patch` with no
+  other input sends `{}`. `body none` stands alone: not with `as …`, and not with a `get`, `head`, `options` or `delete`, which have no body by themselves.
 - *Where the inputs go.* One that the path names goes in the path, one that says a place (`as query "dry"`) there. One that the body or a header written out names goes there, and nowhere else by itself. With a body written
   out, an input that is named nowhere is an error. With `headers { ... }` alone, those that no header names go where they would.
 - *What is none.* A field that is an input whose default is `none`, left out by the call, is left out. Any other `none` is `null`. A header that is `none` is not sent.
@@ -2112,7 +2114,7 @@ api erp {
   that has no such element is its own words; a `Money` is `18.50 EUR`, or a number with a `currency` (or `currencyID`, `Ccy`) beside it. Names are compared as they are written, then without their prefix,
   then with `_` for `-` and `.`. What the type names and the document lacks is none where it may be, and else fails the call, saying what is there. A `Json` is the whole document (`{"order": {"@ref": "A-7", "line": […]}}`:
   one element of a name is itself, several are a list, and every value is a text). A `Text` is the document as it was written.
-- *What is asked for.* A tool that sends XML asks for XML first and takes JSON; any other asks for JSON. Where a service answers that it has none to give (`406`), a tool that only asks is sent once more, for XML. `headers { "Accept": "…" }` says it instead.
+- *What is asked for.* A tool that sends XML asks for XML first and takes JSON; any other asks for JSON. Where a service answers that it has none to give (`406`), a tool that only asks is sent once more, for XML or whatever there is. `headers { "Accept": "…" }` says it instead: it is sent in the place of the engine's own, and nothing is sent twice.
 - An entity that the document declares is not read (the call fails), nothing it names is fetched, and what is not well formed fails the call. There is no XML Schema, no signature and no order of elements but that of the inputs.
 
 `value.to_xml("order")` writes any value so in a text, and `Order.from_xml(text)`, `List<Line>.from_xml(text)` and `Json.from_xml(text)` read one, by the same rules (§5).
@@ -3098,7 +3100,10 @@ is new to both.
   not shown to the agent: it is told the tool answered something else, and
   the reason, which quotes the answer, goes on record for the people who
   follow the run. Of a record, only the fields its type names are passed on.
-  What a failing tool says is withheld the same way. A tool that failed and
+  What a failing tool says is withheld the same way, but for its HTTP status
+  (`failed (HTTP 404)`). A call whose inputs cannot be sent (a file that is
+  not there, a header of two lines, an address of another host) is not made,
+  and the agent is told why: those words are the engine's. A tool that failed and
   is asked again is asked the same call, with the same key: it may have done
   its work. A tool that answered, with something its contract does not
   allow, is not asked again in that attempt: it was called, and one yes from
@@ -4391,7 +4396,7 @@ name the program cannot say or a place that is not its own said with `as`; the s
 (`readOnly`) left out of what is sent and one it never shows (`writeOnly`) out of what is read; what the document says of each is its
 description; how a caller is let in is the `key`, `header`, `query`, `cookie`, `headers` or `oauth` of the `api`. A shape that is one of several is
 `Json`; a query that takes a value or a range of them (`style: deepObject`) is an input for each: `created`, `created_gte as "created[gte]"`. Where a list goes in brackets (`expand[]=a`), it is written so. A field that also takes an
-empty text, to clear it, has the type of its value, and the file says so once. The words of what the service *answers* end in [`| Text`](#4-workflow-and-task), for it may have a new one; those it is sent do not. A request that the document
+empty text, to clear it, has the type of its value, and the file says so once. The words of what the service *answers* end in [`| Text`](#4-workflow-and-task), for it may have a new one; those it is only sent do not, and where the same words go both ways, those of what is sent are a type of their own (`StatusInput` beside `Status`; a record that goes both ways is one type, with the open words). What the document does not say the kind of is `Json?` in an answer, for `null` is one too. Forms and limits (`date-time`, `uuid`, `maxLength`, `minimum`, `pattern`…) stand in the words of an input, where an agent reads them, and are not checked here: the service does. A header or a query that has to be there and may be one word only is written in the request, not asked for. A field that a body requires is required, unless the document says that the body itself may be left out (`required: false`). A request without a body says [`body none`](#3-tools-and-the-applications-code), a text goes under the type the document gives it, and where an answer comes in no plain JSON (`application/vnd.shop.v2+json`, `text/plain`, XML), `headers { "Accept": "…" }` asks for what there is. Of two addresses, one on `https://` is written; a sign-in that the document names, and no request asks for, is written with a comment that says so, and requests signed for AWS have an `aws { … }`. A request that the document
 has at a server of its own is a tool of a second `api`, `shop_files` beside `shop`, with the same key. A body that is XML goes `as xml`, its attributes and names said with `as`; where the document nests what an input cannot say (an attribute inside a list, a namespace), it is one `Text`, and its
 description shows how it is written. A request no tool makes (a body of another kind) is left out and said, in the file and by the command. `--only` chooses: a tag, a
 path and all below it, `GET /pets/{id}`, an operation's id, or `all`, which a document of more than 60 requests asks for. Nothing reads
@@ -7924,6 +7929,7 @@ program tells one from another without reading a reason. The kinds are as in §7
 | `not_allowed` | a gate, the policy, a breaker or a tool's own `require` did not let the call out |
 | `limit_reached` | a limit of the policy, a budget, or the rounds of a `repeat` |
 | `tripped` | so many items of a loop failed that its `trip` stopped it |
+| `not_sent` | what a call of an `api` was given cannot be sent, and no request went out: a file that is not there, a header of two lines, an address of another host, a part of the path that is empty |
 
 A service that answered has the last word: an HTTP 504 has its `status`, and the code its body gives or none. What the engine cannot name has no code.
 

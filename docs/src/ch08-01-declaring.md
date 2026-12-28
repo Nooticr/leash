@@ -281,7 +281,11 @@ The body is any value: a record, a list (`body ids.map(i => { id: i })`), what a
 | `body { … } as form` | the fields of a form |
 | `body { … } as xml "note"` | the XML element `<note>` |
 | `body "…{id}…" as "application/xml"` | that text, announced as that type |
+| `body none` | no body at all, not even `{}` |
 | `headers { "X-Request": "issue-{id}" }` | that header; with `none`, no header is sent |
+
+`body none` is for a request that only says what to do, such as `post "/orders/{id}/close" body none "Closes one."` A `post`
+with no input left for its body sends `{}`, and some services refuse a body they did not ask for (HTTP 415).
 
 Each input has to go somewhere. One that the path, the body or a header names goes there, and `leash check` refuses a
 body that leaves an input out. An input with the default `none` that a call leaves out is no field of the body. Any
@@ -395,6 +399,15 @@ name. (An `api` can also [name the document](#held-to-an-openapi-document) and b
   day, and a call that did its work should not fail for it. Of each answer, keep the
   fields your program reads: one that the service drops or changes later fails the call
   too.
+- Words that you send are closed: the compiler refuses one that the service does not
+  know. Where the same words are sent and answered, there are two types, `Status` and
+  `StatusInput`. A status you read becomes one to send with a `let` that says so:
+  `let s: StatusInput = order.status`.
+- A field typed `Json?` is one the document says nothing about. It may be `null`.
+- What an input must look like stands in its description (`As 2026-03-04T05:06:07Z`,
+  `At most 80 characters`, `1 to 100`). An agent reads that. The service checks it, not
+  Leash: write a [`require`](#conditions-on-the-arguments-require) of your own where a wrong value
+  costs you.
 - An input that takes a value or a range is several inputs: `created`, and
   `created_gte` and `created_lt` for the ends of a range.
 - A request that the document has at another address, as uploads often are, stands in a
@@ -1398,7 +1411,10 @@ What a contract does:
   is not made, and the agent is told why.
 - **The answer is held to the output type.** An answer of another shape is
   not shown to the agent: it is told the tool answered something else, and
-  the answer goes on the journal for the people who follow the run.
+  the answer goes on the journal for the people who follow the run. Of a call
+  that failed, the agent is told the HTTP status and no more, for the rest is
+  the service's text. A call that could not be sent at all, with a file that
+  is not there for example, is explained to it: those words are Leash's.
 - **`once`** is for a tool that does a thing. In one attempt of a task, a
   call that has already answered is not made again with the same
   arguments: the agent is given the answer it had. Without `once`, asking

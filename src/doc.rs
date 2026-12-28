@@ -540,6 +540,7 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                         b.split_whitespace().collect::<Vec<_>>().join(" ")
                     )
                 });
+                let whole = whole.or(t.empty.then(|| " body none".to_string()));
                 let form = t.body_as().map(|how| format!(" {how}"));
                 notes.push(format!(
                     "{} {}{}{}",

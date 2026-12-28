@@ -6182,6 +6182,23 @@ impl<'s> Parser<'s> {
         if self.is_kw("body") && written {
             self.bump();
             self.made(t, None)?;
+        } else if self.is_kw("body") && matches!(self.peek_n(1), Tok::Ident(w) if w == "none") {
+            let line = self.line();
+            self.bump();
+            self.bump();
+            if matches!(t.method.as_str(), "get" | "head" | "options" | "delete") {
+                return Err(format!(
+                    "line {line}: tool `{}`: a `{}` has no body by itself: leave `body none` out",
+                    t.name, t.method
+                ));
+            }
+            if self.is_kw("as") {
+                return Err(format!(
+                    "line {line}: tool `{}`: with `body none` it sends no body, and there is nothing for `as` to say of it: leave one of the two out",
+                    t.name
+                ));
+            }
+            t.empty = true;
         } else if self.is_kw("body") && matches!(self.peek_n(1), Tok::Ident(_)) {
             self.bump();
             t.whole = Some(self.ident()?);

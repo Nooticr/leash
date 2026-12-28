@@ -2581,13 +2581,17 @@ impl<'a> Typer<'a> {
                     (None, None) if matches!(plain(inner_g), Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) => self.err(
                         line,
                         format!(
-                            "{what} {} a text, where {} is expected: a {name} is one of {}, and a text could be anything",
+                            "{what} {} a text, where {} is expected: a {name} is one of {}, and a text could be anything. `let x: {} = …` holds it to them when the run gets there",
                             match g {
                                 Type::List(_) => "holds",
                                 _ => "is",
                             },
                             article(inner_w),
-                            crate::expr::one_of(&choices)
+                            crate::expr::one_of(&choices),
+                            match g {
+                                Type::List(_) => format!("List<{name}>"),
+                                _ => name.clone(),
+                            },
                         ),
                     ),
                     _ => self.err(
