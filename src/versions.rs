@@ -539,11 +539,38 @@ struct Held {
 /// The earlier versions this process holds: see `on_shared`.
 static HELD: Mutex<Vec<Held>> = Mutex::new(vec![]);
 
+/// How long a copy found as it was kept is taken to be so still: a list of a
+/// thousand runs that are on one version checks its files once.
+const CHECKED_FOR: Duration = Duration::from_secs(5);
+
+/// A copy whose files were checked: its store, its plan, what it holds, when.
+type Checked = (PathBuf, String, String, Instant);
+
+/// What the copy of this version holds, its files as they were kept.
+fn checked(store: &Path, plan: &str) -> Result<String, String> {
+    static CHECKED: Mutex<Vec<Checked>> = Mutex::new(vec![]);
+    let mut known = CHECKED.lock().unwrap_or_else(|e| e.into_inner());
+    known.retain(|(_, _, _, at)| at.elapsed() < CHECKED_FOR);
+    if let Some((_, _, holds, _)) = known.iter().find(|(s, p, _, _)| s == store && p == plan) {
+        return Ok(holds.clone());
+    }
+    drop(known);
+    let holds = holds(&unchanged(store, plan)?);
+    let mut known = CHECKED.lock().unwrap_or_else(|e| e.into_inner());
+    known.push((
+        store.to_path_buf(),
+        plan.to_string(),
+        holds.clone(),
+        Instant::now(),
+    ));
+    Ok(holds)
+}
+
 /// The same as `on`, the program shared by everything that asks for it: a
 /// server that starts on a new version has, for each of its tenants, runs
 /// that wait on the one before, and asks for it at each look at each of
 /// them. It is read once for every copy that holds the same files and the
-/// same locks; each copy is still held to its checksums each time.
+/// same locks; each copy is still held to its checksums (`checked`).
 pub fn on_shared(now: &Program, journal: &str) -> Result<Option<Arc<Program>>, String> {
     let Ok(text) = std::fs::read_to_string(journal) else {
         return Ok(None);
@@ -556,7 +583,7 @@ pub fn on_shared(now: &Program, journal: &str) -> Result<Option<Arc<Program>>, S
         return Ok(None);
     }
     let store = store_of(journal);
-    let holds = holds(&unchanged(&store, &plan)?);
+    let holds = checked(&store, &plan)?;
     let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
     // From this very copy, or from one still there and still the same.
     let found = held.iter_mut().find(|h| {
