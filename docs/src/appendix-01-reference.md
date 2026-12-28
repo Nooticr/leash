@@ -4157,7 +4157,7 @@ main(report: Text = "Sales 120, costs 80, staff 4.") {
 ```leash,fragment
 task <name> -> <result>: <type> {
   goal:    "..."
-  explore: <2 to 8>
+  explore: <2 to 8> [at least <1 or more>]
   pick:    "<what makes one better>"
   ensure ...
 }
@@ -4169,6 +4169,9 @@ candidates and hands in the number of the one to keep. Every candidate is
 held to the task's `ensure`s. The candidates are also a list,
 `<result>_candidates`. It costs N tasks and a turn. `explore` needs `pick`,
 takes 2 to 8, and cannot go with `requires`.
+
+Every candidate has to pass, or the task fails. With `at least M`, M are enough: the pick is among those that passed (none is asked where one is left), and
+`<result>_dropped` holds the number and the reason of each that did not. Fewer than M fail the task: its `on fail` notifies once, and may `skip`.
 
 **Example.**
 

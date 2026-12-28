@@ -550,6 +550,7 @@ fn probe(file: &File) -> Vec<String> {
         within: None,
         quiet: None,
         house: true,
+        open: None,
         kept: Default::default(),
         line,
         num: 1,

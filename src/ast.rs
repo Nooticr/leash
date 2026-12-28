@@ -1533,6 +1533,61 @@ pub enum Talks {
     Picks(String),
 }
 
+/// `explore: 3 at least 1`: an open task goes on with the candidates that
+/// passed. What each of the two tasks it is written out as is of it.
+#[derive(Debug, Clone)]
+pub enum Open {
+    /// One of several: out of attempts, it is one less, and nobody is told.
+    Candidate,
+    /// The pick among those that passed.
+    Pick(Box<Enough>),
+}
+
+#[derive(Debug, Clone)]
+pub struct Enough {
+    /// Those that passed, and the place and reason of each that did not.
+    pub kept: Expr,
+    pub dropped: Expr,
+    pub least: i64,
+    pub of: i64,
+}
+
+impl Enough {
+    /// `at least 2 of 3`
+    pub fn said(&self) -> String {
+        format!("at least {} of {}", self.least, self.of)
+    }
+
+    /// Why no pick is asked: too few passed.
+    pub fn few(&self, kept: usize, dropped: &Value) -> Option<String> {
+        if kept as i64 >= self.least {
+            return None;
+        }
+        let each: Vec<String> = dropped
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|d| {
+                let why = d[1].as_str().unwrap_or("");
+                // `main/draft[0]: ...`: its number says which it was.
+                let at = format!("[{}]: ", d[0].as_i64().unwrap_or(0) - 1);
+                let why = match why.split_once(&at) {
+                    Some((path, rest)) if !path.contains(' ') => rest,
+                    _ => why,
+                };
+                format!("candidate {}: {}", d[0], crate::expr::one_line(why))
+            })
+            .collect();
+        let of = self.of;
+        let passed = match (kept, self.least) {
+            (0, _) => format!("none of the {of} candidates passed the task's checks"),
+            (1, m) => format!("one of the {of} candidates passed the task's checks, and {m} must"),
+            (n, m) => format!("{n} of the {of} candidates passed the task's checks, and {m} must"),
+        };
+        Some(format!("{passed} ({})", each.join("; ")))
+    }
+}
+
 /// `one per user`, in a workflow: what its runs are of, worked out of its
 /// inputs. While one lives, no other begins for the same.
 #[derive(Debug, Clone)]
@@ -4125,6 +4180,8 @@ pub struct Task {
     /// has none to hold to): settled by the compiler where the agent is
     /// named, by the runtime where it is handed over as a value.
     pub house: bool,
+    /// `explore: 3 at least 1`: which of the tasks it is written out as.
+    pub open: Option<Open>,
     /// What the task reads of the memory, the knowledge and the sessions
     /// the program declares, and what it proposes to write to them.
     pub kept: TaskKept,

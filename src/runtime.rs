@@ -8729,6 +8729,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             break;
         }
+        // `explore: 3 at least 1`: what there is to pick from. One that is
+        // left is the one kept, and no agent is asked; too few, and no agent
+        // can do better.
+        let mut few: Option<String> = None;
+        if let Some(crate::ast::Open::Pick(e)) = &t.open {
+            let read = |me: &mut Self, of| me.eval(of).unwrap_or(Value::Null);
+            let kept = read(self, &e.kept).as_array().map_or(0, Vec::len);
+            few = e.few(kept, &read(self, &e.dropped));
+            if few.is_none() && kept == 1 {
+                return self.finish(t, &a, &p, json!(1), 0, 0, "nobody", None, level);
+            }
+        }
         let mut granted = 0u32;
         let mut granted_kind: HashMap<String, u32> = HashMap::new();
         let mut asked = 0u32;
@@ -8845,12 +8857,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // A gate that is shut, or a limit that is reached, will not give
             // way because the same call is made again.
             let last = self.journal.last_error(&a);
+            let given_up = few.is_some() && failed > 0;
+            if given_up {
+                at = rungs.len() - 1;
+            }
             let shut = last.contains("blocked by gate")
                 || last.contains("blocked: the policy allows")
                 || last.contains("blocked by egress")
                 || last.contains("blocked by the data policy");
             // Nor will another agent get past a person's no or a shut gate.
-            let plain_spent = if refused.is_empty() && !shut {
+            let plain_spent = if given_up {
+                true
+            } else if refused.is_empty() && !shut {
                 at + 1 == rungs.len() && used >= rungs[at].attempts + granted
             } else {
                 failed_plain > granted
@@ -8861,6 +8879,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // status` and the coverage can tell that it was handed up.
             if at > 0
                 && used == 0
+                && !given_up
                 && self
                     .journal
                     .recorded(&a, "task.escalated", at as u32)
@@ -8918,7 +8937,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let r = self.retries(c.acts, &last)?;
                     let more = granted_kind.get(&key).copied().unwrap_or(0);
                     let late = late.get(&key).copied().unwrap_or(0);
-                    if n <= r.count.saturating_add(more) && late <= more {
+                    if n <= r.count.saturating_add(more) && late <= more && !given_up {
                         self.tried_enough(&format!("task {}", t.name), n)?;
                         // Each retry is held back as the section says: its
                         // `wait`, and its `backoff` doubled each time.
@@ -8957,6 +8976,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let told_with = Some(told);
                 let last_kind = last["kind"].as_str().and_then(FailKind::parse);
                 let last_kind = last_kind.unwrap_or(FailKind::Other);
+                // One of several candidates: it is one less, and whether
+                // that matters is known once all are there.
+                if let Some(crate::ast::Open::Candidate) = &t.open {
+                    let why = self.journal.last_error(&a);
+                    return self.task_failed_as(&a, &p, &why, last_kind);
+                }
                 // Out of attempts: from here a human hears about it.
                 if !notified.contains(&key) {
                     notified.push(key.clone());
@@ -8973,6 +8998,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     return self.task_failed_as(&a, &p, &why, last_kind);
                 };
                 let message = self.in_names_of(hook, |me| me.render_with(msg, told_with.as_ref()));
+                // Nothing an answer could change: the person is told.
+                if given_up {
+                    self.note(&a, &p, role, &message);
+                    self.heard();
+                    let why = self.journal.last_error(&a);
+                    return self.task_failed_as(&a, &p, &why, last_kind);
+                }
                 let names: Vec<&str> = choices.iter().map(|c| c.name()).collect();
                 let context = json!({"task": t.name, "last_error": self.journal.last_error(&a),
                     "kind": last_kind.name()});
@@ -9074,6 +9106,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.emit(&a, &p, "task.started", attempt, said);
                 self.host.not_asked(&p, attempt);
                 Err(Fault::Kinded(why, 0))
+            } else if let Some(why) = &few {
+                let said = json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "provider": agent.provider, "few": true});
+                self.emit(&a, &p, "task.started", attempt, said);
+                self.host.not_asked(&p, attempt);
+                Err(Fault::Kinded(Failure::of_output(why), 0))
             } else if t.best.is_some() {
                 self.attempt_best(t, agent, &given, &a, &p, attempt)
             } else {
@@ -9102,7 +9139,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     resting = true;
                 }
             }
-            if !resting {
+            if !resting && few.is_none() {
                 self.it_answered(agent, &a, &p, attempt, &done)?;
             }
             // What was asked for this attempt is its own: a later check

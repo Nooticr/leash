@@ -42,7 +42,6 @@ Windows build under Wine.
 - **No realtime voice.** A recording is heard whole and an answer is spoken whole, one
   turn after another. For a call where people talk over each other, put a realtime
   service in front, and let it begin the workflows by HTTP.
-- **An open task needs every candidate to pass** before one is picked.
 - **A judge is as good as its model.** On this machine, models under 3B
   were not good judges (one said yes to every wrong result it was shown):
   `leash test --holes ask` measures the one a program has.

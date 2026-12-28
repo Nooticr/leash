@@ -41,6 +41,8 @@ pub struct Parser<'s> {
     noted: usize,
     /// `explore: N` and `pick: "..."` of the task just read, if it had them.
     explore: (Option<i64>, Option<String>),
+    /// `explore: 3 at least 1`: how many of them have to pass.
+    explore_least: Option<i64>,
     /// `note: Text = task draft { ... }`: what the task about to be read
     /// hands in, said before it.
     named: Option<(String, Type)>,
@@ -1124,6 +1126,7 @@ impl<'s> Parser<'s> {
             blocks: 0,
             noted: 0,
             explore: (None, None),
+            explore_least: None,
             named: None,
             named_at: None,
             uses_hub: false,
@@ -15156,6 +15159,7 @@ impl<'s> Parser<'s> {
     #[inline(never)]
     fn step_task(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
         self.explore = (None, None);
+        self.explore_least = None;
         let mut t = self.task()?;
         t.num = next_num(n);
         t.number_needs(n);
@@ -15183,7 +15187,28 @@ impl<'s> Parser<'s> {
                 t.name
             )),
             (Some(count), Some(criterion)) if (2..=8).contains(&count) => {
-                Ok(self.explored(t, count, criterion, n))
+                let least = self.explore_least.take();
+                if let Some(m) = least.filter(|m| !(1..=count).contains(m)) {
+                    return Err(format!(
+                        "line {line}: `explore: {count} at least {m}`: how many of the {count} candidates have to pass is a number from 1 to {count}"
+                    ));
+                }
+                let acts = t.on_fail.as_deref().unwrap_or_default();
+                if least.is_none() && crate::failure::skips(acts) {
+                    return Err(format!(
+                        "line {line}: task `{}` is open (`explore: {count}`), and every candidate has to pass: what is gone on without is said with how many are enough: `explore: {count} at least 1`",
+                        t.name
+                    ));
+                }
+                if least.is_some() && acts.iter().any(|a| matches!(a, Action::Ask(..))) {
+                    return Err(format!(
+                        "line {line}: task `{}` goes on with the candidates that pass (`at least`), and its `on fail` asks: there is no candidate left to try again. Write `skip`, make its type `{}?`, and ask in a step after it: `if {} == none {{ ask ... }}`",
+                        t.name,
+                        crate::expr::type_name(&t.out_type).trim_end_matches('?'),
+                        t.out_name
+                    ));
+                }
+                Ok(self.explored(t, (count, least), criterion, n))
             }
             (Some(_), Some(_)) => Err(format!(
                 "line {line}: `explore` takes 2 to 8 candidates"
@@ -18475,8 +18500,16 @@ impl<'s> Parser<'s> {
     /// criterion. It is built from what the language already has (a loop,
     /// a task, a branch), so every candidate is held to the task's own
     /// `ensure`s, and all of it is on the plan, in the journal and in the
-    /// audit like anything else.
-    fn explored(&mut self, t: Task, count: i64, criterion: String, n: &mut usize) -> Step {
+    /// audit like anything else. With `at least 1`, one that does not pass is
+    /// set aside as an item of an `isolated` loop is, and the pick is among
+    /// those left; too few of them, and it is the pick that fails.
+    fn explored(
+        &mut self,
+        t: Task,
+        (count, least): (i64, Option<i64>),
+        criterion: String,
+        n: &mut usize,
+    ) -> Step {
         let line = t.line;
         let out = t.out_name.clone();
         let (list, index, choice) = (
@@ -18484,8 +18517,11 @@ impl<'s> Parser<'s> {
             format!("{out}_number"),
             format!("{out}_choice"),
         );
+        let dropped = format!("{out}_dropped");
+        let skips = crate::failure::skips(t.on_fail.as_deref().unwrap_or_default());
         let mut candidate = t.clone();
         candidate.talks = Talks::Reads;
+        candidate.open = least.map(|_| Open::Candidate);
         candidate.goal.push(Part::Lit(
             // In brackets and addressed to the agent: a small model handed
             // this as a plain sentence gave the sentence back as its answer.
@@ -18501,7 +18537,7 @@ impl<'s> Parser<'s> {
             var: index,
             iter: Expr::List((1..=count).map(|i| Expr::Lit(Value::from(i))).collect()),
             parallel: Some(Width::Fixed(count)),
-            isolated: None,
+            isolated: least.map(|_| dropped.clone()),
             isolated_with: Lost::Why,
             again: None,
             trip: vec![],
@@ -18525,6 +18561,19 @@ impl<'s> Parser<'s> {
         goal.push(Part::Lit(format!(
             "\n\nThey are in `{list}`, in order, the first being number 1. Choose the one that best meets this: {criterion}\nHand in its number."
         )));
+        // One that passed: of all there are, or of those left.
+        let (last, last_src) = match least {
+            None => (Expr::Lit(Value::from(count)), count.to_string()),
+            Some(_) => (
+                Expr::Field(Box::new(Expr::Var(list.clone())), "len".to_string()),
+                format!("{list}.len"),
+            ),
+        };
+        let is_one = Expr::Binary(
+            Box::new(Expr::Var(choice.clone())),
+            "!=",
+            Box::new(Expr::Lit(Value::Null)),
+        );
         let within = Expr::Binary(
             Box::new(Expr::Binary(
                 Box::new(Expr::Var(choice.clone())),
@@ -18535,13 +18584,24 @@ impl<'s> Parser<'s> {
             Box::new(Expr::Binary(
                 Box::new(Expr::Var(choice.clone())),
                 "<=",
-                Box::new(Expr::Lit(Value::from(count))),
+                Box::new(last),
             )),
         );
+        let within_src = format!("{choice} >= 1 && {choice} <= {last_src}");
+        let (within, within_src) = match skips {
+            true => (
+                Expr::Binary(Box::new(is_one.clone()), "&&", Box::new(within)),
+                format!("{choice} != none && {within_src}"),
+            ),
+            false => (within, within_src),
+        };
         let picker = Step::Task(Task {
             name: format!("{}_pick", t.name),
             out_name: choice.clone(),
-            out_type: Type::Int,
+            out_type: match skips {
+                true => Type::Optional(Box::new(Type::Int)),
+                false => Type::Int,
+            },
             label: None,
             by: t.by.clone(),
             system: t.system.clone(),
@@ -18574,16 +18634,20 @@ impl<'s> Parser<'s> {
             unchecked_ok: false,
             reuse: None,
             reuse_most: None,
-            ensures: vec![Ensure::Expr(
-                within,
-                format!("{choice} >= 1 && {choice} <= {count}"),
-                None,
-            )],
+            ensures: vec![Ensure::Expr(within, within_src, None)],
             best: None,
             on_fail: t.on_fail.clone(),
             within: None,
             quiet: None,
             house: true,
+            open: least.map(|least| {
+                Open::Pick(Box::new(Enough {
+                    kept: Expr::Var(list.clone()),
+                    dropped: Expr::Var(dropped.clone()),
+                    least,
+                    of: count,
+                }))
+            }),
             kept: Default::default(),
             line,
             num: next_num(n),
@@ -18601,10 +18665,19 @@ impl<'s> Parser<'s> {
         };
         let keep = Step::If(IfStep {
             bind: Some(out),
-            cond: Expr::Lit(Value::Bool(true)),
-            src: "true".to_string(),
+            cond: match skips {
+                true => is_one.clone(),
+                false => Expr::Lit(Value::Bool(true)),
+            },
+            src: match skips {
+                true => format!("{choice} != none"),
+                false => "true".to_string(),
+            },
             then: kept(),
-            els: kept(),
+            els: match skips {
+                true => vec![Step::Yield(Expr::Lit(Value::Null), line)],
+                false => kept(),
+            },
             line,
             seq: self.next_block(),
             def: crate::journal::key_of(&[&t.def.to_string(), "keep"]),
@@ -18714,6 +18787,7 @@ impl<'s> Parser<'s> {
             best: None,
             on_fail: None,
             house: false,
+            open: None,
             kept: Default::default(),
             line,
             num: 0,
@@ -18889,6 +18963,11 @@ impl<'s> Parser<'s> {
                 }
             } else if self.setting("explore")? {
                 self.explore.0 = Some(self.int()?);
+                if self.is_kw("at") && self.is_kw_at(1, "least") {
+                    self.bump();
+                    self.bump();
+                    self.explore_least = Some(self.int()?);
+                }
             } else if self.setting("pick")? {
                 self.explore.1 = Some(self.label()?);
             } else if self.setting("autonomy")? {

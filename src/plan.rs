@@ -414,6 +414,9 @@ fn steps(
                         extra.push_str(&format!(" timeout {long}"));
                     }
                 }
+                if let Some(crate::ast::Open::Pick(e)) = &t.open {
+                    extra.push_str(&format!(" {}", e.said()));
+                }
                 if let Some(a) = t.autonomy {
                     extra.push_str(&format!(" autonomy={}", a.name()));
                 }

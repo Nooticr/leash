@@ -173,7 +173,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `reads` | what a task is given to read; a tool that only reads; in a `tools` set, the tools that only read | [Tasks](ch06-01-tasks.md), [Untrusted text and acting tools](ch08-02-untrusted.md) |
 | `answer` | a task setting (`answer: [calc]`); in a test, a person's answer | [Tasks](ch06-01-tasks.md), [Tests](ch14-01-tests.md) |
 | `best` | `best of N`: candidates, and another agent picks one | [Best of N, lessons and learning](ch06-04-learning.md) |
-| `explore`, `pick` | a task that explores, and the step that picks | [Best of N, lessons and learning](ch06-04-learning.md) |
+| `explore`, `at least`, `pick` | a task that explores (`explore: 3 at least 1`: how many have to pass), and the step that picks | [Best of N, lessons and learning](ch06-04-learning.md) |
 | `learns`, `lessons`, `teaches` | what was refused before, kept and shown to a task | [Best of N, lessons and learning](ch06-04-learning.md) |
 | `sample` | a judge that looks at a share of the results | [Judges](ch06-03-judges.md) |
 | `with` | what a judge is shown besides the text | [Judges](ch06-03-judges.md) |

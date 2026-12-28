@@ -5542,7 +5542,9 @@ fn play_run<'f>(
                     task.as_ref().is_none_or(|t| at == t)
                 };
                 let asks = |ev: &Value| {
-                    ev["kind"] == "task.started" && ev["data"]["resting"] != true
+                    ev["kind"] == "task.started"
+                        && ev["data"]["resting"] != true
+                        && ev["data"]["few"] != true
                         || ev["kind"] == "agent.turn" && ev["data"]["judge"] == true
                 };
                 let place = task

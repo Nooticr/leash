@@ -2358,6 +2358,11 @@ Every agent it may ask needs a `price` in that currency, which `leash check` loo
 In a test, `task draft costs 0.10 USD returns …` says what a turn costs: a `limit money` of the policy can be tried there too. The reason of a task that reached a
 budget of `credits` or `time` now says which: *budget exceeded: the workflow's time is spent*.
 
+**An open task goes on with the candidates that passed: `explore: 3 at least 1`.** `explore: 3` has a task written three times and the best one picked, and failed if one of the three
+could not meet the task's checks. With `at least 1`, that one is left out and nobody is told of it; the pick is among those that passed (`line_candidates`), and none is asked
+where one is left. Too few fail the task once, with what each was refused for: its `on fail` notifies, and may now `skip`. `line_dropped` holds the number and the reason of
+each that did not pass. ([When not every candidate passes](docs/src/ch06-01-tasks.md#when-not-every-candidate-passes).) `explore: 3` alone means what it did.
+
 **A test follows a whole process: `run begun` and `run above`.** A run that another begins (`spawn`, a signal, `when`, `on change`, `begin again`) was put on record in a test and never played: what the two did together was tried by nobody
 before a real run. `run begun pack(id: "A-17")` plays it, with what it was given, as whom it was begun, told of all that was said since; `run above order` then goes back to the run that waited for it.
 ([A whole process](docs/src/ch14-01-tests.md#a-whole-process-the-runs-that-a-run-begins).)

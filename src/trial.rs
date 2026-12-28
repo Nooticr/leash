@@ -579,7 +579,10 @@ fn read_run(
     // The tasks the agent began, and what became of each.
     let mut tasks: BTreeMap<&str, (bool, u64)> = BTreeMap::new();
     for e in events.iter().filter(|e| e["kind"] == "task.started") {
-        if e["data"]["agent"] == t.agent.as_str() && e["data"]["resting"] != true {
+        if e["data"]["agent"] == t.agent.as_str()
+            && e["data"]["resting"] != true
+            && e["data"]["few"] != true
+        {
             tasks
                 .entry(e["addr"].as_str().unwrap_or(""))
                 .or_insert((false, 0));

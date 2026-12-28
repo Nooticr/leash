@@ -5539,6 +5539,30 @@ own `ensure`s, a pick outside the candidates is refused, and all of it is on
 the plan, in the journal and in the audit. The candidates are also there as a
 list, `text_candidates`. It costs N times the task, plus a turn.
 
+Each candidate has the attempts its `on fail` gives it, and every one has to pass: one that keeps failing fails the task. `explore: 3 at least 1` says how many are
+enough (1 to N):
+
+```
+task draft -> text: Text? {
+  goal:    "An opening line for {lead.name}"
+  explore: 3 at least 1
+  pick:    "the one most specific to this company"
+  ensure text == none || text.words <= 30
+  on fail { retry 1  notify owner "No opening line: {failure_reason}"  skip }
+}
+```
+
+- *One that does not pass* is set aside, as an item of an `isolated` loop is (`item.failed`), and nobody is told of it: it is one candidate less. The pick
+  is among those that passed, which `text_candidates` holds; `text_dropped` is a `List<(Int, Text)>`, the number and the reason of each that did not.
+- *One left* is the one kept: there is nothing to pick from, and no agent is asked.
+- *Too few* fail the task, once, of the kind `output` (*none of the 3 candidates passed the task's checks (candidate 1: …)*, *one of the 3 candidates passed the task's checks,
+  and 2 must (…)*). Its `on fail` is then played without its retries, which each candidate has had: who it notifies is told, and `skip` goes on without it. No model is asked.
+- An `ask` in the task's own `on fail` is refused: there is no candidate left to try again. `skip`, and an `ask` in a step after it, is how a person is asked for one. In the `on fail`
+  of the agent or of a workflow around it, the message of an `ask` is told to that person, and the task fails.
+- A limit of the run that is reached (`limit turns`, `limit money`, a `budget`) is no candidate's failure: it ends the run, or the workflow, as anywhere.
+- The plan says it (`opener_pick … at least 1 of 3`). In a test, a candidate is answered by its number (`task draft when text_number == 1 returns …`), and the pick has a line only
+  where two or more passed.
+
 ### Best of N: candidates picked by another agent
 
 ```
@@ -13921,7 +13945,8 @@ read.
   member does not make `public`, a signal declared by two members, a signal
   heard that no member emits and `outside` does not list, a ring of signals
   from one member to another and back, a `public` name made of one that is not;
-- `explore` without `pick`, or with fewer than 2 or more than 8 candidates;
+- `explore` without `pick`, or with fewer than 2 or more than 8 candidates; `at least` more of them than there are; a `skip` where every candidate has to
+  pass, and an `ask` in its `on fail` where not all have to;
 - a text that is not one of a type's choices, a choice said twice; any text
   given where one of a few texts is wanted, unless it is written out and is
   one of them; two such types compared with each other; a type named like
