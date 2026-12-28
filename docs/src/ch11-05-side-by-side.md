@@ -500,7 +500,7 @@ test "both are too slow" {
 ```
 
 ```text
-ok    the second model is faster  (19 events)
+ok    the second model is faster  (20 events)
 ok    both are too slow  (16 events)
 2 test(s), 0 failed
 ```
@@ -570,7 +570,7 @@ test "told to the end" {
 
 ```text
 ok    stopped in the middle  (12 events)
-ok    told to the end  (15 events)
+ok    told to the end  (16 events)
 2 test(s), 0 failed
 ```
 
@@ -623,8 +623,8 @@ test "one is not" {
 ```
 
 ```text
-ok    two are enough  (17 events)
-ok    one is not  (20 events)
+ok    two are enough  (19 events)
+ok    one is not  (23 events)
 2 test(s), 0 failed
 ```
 

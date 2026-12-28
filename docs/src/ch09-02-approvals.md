@@ -304,9 +304,9 @@ leash test .
 ```
 
 ```text
-ok    two people, neither the starter, in office hours  (22 events)
-ok    on a Sunday the gate is shut  (12 events)
-ok    more than 500.00 in one run is refused  (12 events)
+ok    two people, neither the starter, in office hours  (24 events)
+ok    on a Sunday the gate is shut  (13 events)
+ok    more than 500.00 in one run is refused  (13 events)
 3 test(s), 0 failed
 
 checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
@@ -601,8 +601,8 @@ leash test .
 ```
 
 ```text
-ok    under the week's quota the mail goes  (11 events)
-ok    past it, the gate is shut  (10 events)
+ok    under the week's quota the mail goes  (13 events)
+ok    past it, the gate is shut  (11 events)
 2 test(s), 0 failed
 
 checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
@@ -721,8 +721,8 @@ test "the whole of it is spent" {
 ```
 
 ```text
-ok    a firm that costs too much is left out  (25 events)
-ok    the whole of it is spent  (25 events)
+ok    a firm that costs too much is left out  (28 events)
+ok    the whole of it is spent  (28 events)
 2 test(s), 0 failed
 ```
 

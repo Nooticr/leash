@@ -431,7 +431,7 @@ test "not before it has been quiet for ten minutes" {
 ```
 
 ```text
-ok    saved three times, summed up once, as it was last  (27 events)
+ok    saved three times, summed up once, as it was last  (28 events)
 ok    not before it has been quiet for ten minutes  (16 events)
 2 test(s), 0 failed
 ```
@@ -530,7 +530,7 @@ test "asked to watch a deploy, it looks again a quarter of an hour later" {
 ```
 
 ```text
-ok    asked to watch a deploy, it looks again a quarter of an hour later  (38 events)
+ok    asked to watch a deploy, it looks again a quarter of an hour later  (42 events)
 1 test(s), 0 failed
 ```
 

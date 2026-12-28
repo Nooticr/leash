@@ -201,11 +201,14 @@ fn doors(file: &File) -> impl Iterator<Item = (&Workflow, &Expose)> {
 
 /// What the server keeps of the pieces of a run it plays: all of them for the
 /// owner's feed (`--stream yes`), or only those a caller is sent.
+/// Where a trace tells of them (`--trace-events pieces`), all there are.
 pub fn kept(journal: &str, file: &File, all: bool) -> Sink {
     let file = file.clone();
+    let traced = crate::trace_out::pieces();
     writer(journal, move |p| {
         let sent = doors(&file).any(|(w, e)| heard(&file, w, e, &p.path, &p.task));
         match p.kind {
+            _ if traced => true,
             // A result that is no text, as its JSON comes: for a caller only.
             "part" => sent,
             "text" => all || sent,
@@ -221,32 +224,51 @@ const TELLING: usize = 4;
 /// Writes the pieces it is asked to keep beside a journal, one JSON line
 /// each, and no key in them, be it cut over several pieces.
 pub fn writer(journal: &str, keep: impl Fn(&Piece) -> bool + Send + Sync + 'static) -> Sink {
+    let mut to = crate::private::append(format!("{journal}.stream")).ok();
+    lines_of(keep, move |line| {
+        use std::io::Write;
+        if let Some(f) = &mut to {
+            let _ = writeln!(f, "{line}");
+        }
+    })
+}
+
+/// The same lines, handed to `to` one at a time.
+pub fn lines_of(
+    keep: impl Fn(&Piece) -> bool + Send + Sync + 'static,
+    to: impl FnMut(Value) + Send + 'static,
+) -> Sink {
     struct Held {
         text: String,
         of: Piece,
     }
-    let path = format!("{journal}.stream");
+    /// Which piece of its turn it is, by the path of its task.
+    type Place = HashMap<String, (u32, u32, u64)>;
     let state = std::sync::Mutex::new((
-        crate::private::append(&path).ok(),
+        (to, Place::new()),
         HashMap::<(String, &'static str), Held>::new(),
     ));
-    let put = |f: &mut std::fs::File, p: &Piece, text: &str| {
-        use std::io::Write;
+    fn put(f: &mut (impl FnMut(Value), Place), p: &Piece, text: &str) {
         if !text.is_empty() {
-            let line = json!({
+            let at = f.1.entry(p.path.clone()).or_default();
+            if (at.0, at.1) != (p.attempt, p.turn) {
+                *at = (p.attempt, p.turn, 0);
+            }
+            let n = at.2;
+            at.2 += 1;
+            (f.0)(json!({
                 "path": p.path, "task": p.task, "attempt": p.attempt, "turn": p.turn,
-                "kind": p.kind, "text": text,
-            });
-            let _ = writeln!(f, "{line}");
+                "kind": p.kind, "text": text, "n": n, "ts": crate::inbox::now_ms(),
+            }));
         }
-    };
+    }
     std::sync::Arc::new(move |p: &Piece| {
         // Shown to who watches it come, and kept nowhere.
         if p.unrecorded || !keep(p) {
             return;
         }
         let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
-        let (Some(f), held) = &mut *state else { return };
+        let (f, held) = &mut *state;
         let mut text = p.text.clone();
         if let Some(h) = held.remove(&(p.path.clone(), p.kind)) {
             if (h.of.attempt, h.of.turn) == (p.attempt, p.turn) {
@@ -295,6 +317,19 @@ impl Tail {
             at: 0,
             part: vec![],
         }
+    }
+
+    /// Read from the byte `at` on, where a line begins.
+    pub fn from(path: &str, at: u64) -> Tail {
+        Tail {
+            at,
+            ..Tail::new(path)
+        }
+    }
+
+    /// How far whole lines were read.
+    pub fn whole(&self) -> u64 {
+        self.at - self.part.len() as u64
     }
 
     /// What is there now is taken as already sent.

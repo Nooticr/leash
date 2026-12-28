@@ -64,7 +64,7 @@ reads two packages, each from a folder:
 
 ```text
 $ leash test examples/packages
-ok    the packages' tasks and tools are scripted like the program's own  (16 events)
+ok    the packages' tasks and tools are scripted like the program's own  (17 events)
 1 test(s), 0 failed
 ```
 

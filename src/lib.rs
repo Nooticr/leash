@@ -4369,6 +4369,7 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     // What each step did, by address: its attempts, the model that worked
     // and what it took, its checks and what it handed in.
     let mut more = played(&j.events);
+    let mut busy = busy(&j.events);
     for e in &open {
         if let Some(a) = e["addr"].as_str() {
             let m = more.entry(a.to_string()).or_insert_with(|| json!({}));
@@ -4527,6 +4528,10 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
             }
             if let (Some(n), "retrying") = (next_try.get(a), rests(now, a)) {
                 step["next_try"] = n.clone();
+            }
+            // What it has asked and not been answered yet.
+            if let (Some(b), "running") = (busy.remove(a), rests(now, a)) {
+                step["busy"] = b;
             }
             // Its result is one an earlier run had: which.
             if let Some(e) = reused.get(a.as_str()) {
@@ -4760,6 +4765,39 @@ pub fn status_graph(journal: &str, status: &Value, program: &Program) -> Result<
 
 /// The most of a step's output `leash status` shows, in characters.
 const OUTPUT_SHOWN: usize = 500;
+
+/// What each step has asked and waits to be answered: the model whose turn it
+/// is, or the tool it called; and since when.
+fn busy(events: &[Value]) -> std::collections::HashMap<String, Value> {
+    use serde_json::json;
+    let mut now: std::collections::HashMap<String, Value> = Default::default();
+    for e in events {
+        let Some(addr) = e["addr"].as_str() else {
+            continue;
+        };
+        let d = &e["data"];
+        let what = match e["kind"].as_str().unwrap_or("") {
+            "turn.asked" => {
+                let mut b = json!({"model": journal::asked_model(d), "agent": d["agent"], "since": e["ts"]});
+                if d["turn"].is_u64() {
+                    b["turn"] = d["turn"].clone();
+                }
+                b
+            }
+            "tool.called" => json!({"tool": d["tool"], "since": e["ts"]}),
+            k if ["agent.", "turn.", "tool.", "task.", "call.", "file."]
+                .iter()
+                .any(|its| k.starts_with(its)) =>
+            {
+                now.remove(addr);
+                continue;
+            }
+            _ => continue,
+        };
+        now.insert(addr.to_string(), what);
+    }
+    now
+}
 
 /// What each step of a run did, by its address, from the journal: how many
 /// attempts, the agent and model that worked and what they took (turns,

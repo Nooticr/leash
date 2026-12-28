@@ -266,7 +266,7 @@ leash test .
 ```
 
 ```text
-ok    a note that is too long is refused, then accepted  (19 events)
+ok    a note that is too long is refused, then accepted  (21 events)
 1 test(s), 0 failed
 ```
 

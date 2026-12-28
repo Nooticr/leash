@@ -96,7 +96,7 @@ leash test .
 ```
 
 ```text
-ok    a refund is approved, then the customer is answered  (22 events)
+ok    a refund is approved, then the customer is answered  (24 events)
 1 test(s), 0 failed
 
 checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
@@ -106,7 +106,7 @@ checks that would let a wrong result through (wrong results made from what the t
 ```
 
 The first line is the verdict: the test passed, and the run it played wrote
-22 events to its journal. The block after the count is about the program,
+24 events to its journal. The block after the count is about the program,
 not the test; it is explained in [What the checks would let
 through](#what-the-checks-would-let-through) below, and we will fix what it
 found.
@@ -456,11 +456,11 @@ leash test .
 ```
 
 ```text
-ok    a refund is approved, then the customer is answered  (29 events)
-ok    a question needs no one's yes  (17 events)
-ok    a refund the owner turns down fails the run  (14 events)
-ok    two days without an answer: the owner is reminded  (12 events)
-ok    the customer gives up before the owner answers  (12 events)
+ok    a refund is approved, then the customer is answered  (32 events)
+ok    a question needs no one's yes  (19 events)
+ok    a refund the owner turns down fails the run  (15 events)
+ok    two days without an answer: the owner is reminded  (13 events)
+ok    the customer gives up before the owner answers  (13 events)
 5 test(s), 0 failed
 ```
 
@@ -468,7 +468,7 @@ The block about checks is gone: with the new `ensure`, every wrong result
 `leash test` tried is refused. In the first test, `"A-17"` is handed in,
 refused by `reply.words >= 8`, and the second attempt passes; `expect event
 ensure.failed in answer` holds because the refusal is in the journal. The
-run has 29 events now, against 22 before: the refused attempt is on record.
+run has 32 events now, against 24 before: the refused attempt is on record.
 
 `returns … then returns …` counts attempts of one execution of the task.
 Inside a `for` loop, each item begins the count again, so a line that is
@@ -542,7 +542,7 @@ test "one that is in time writes the letter" {
 
 ```text
 ok    a writer that is too slow is not waited for  (12 events)
-ok    one that is in time writes the letter  (16 events)
+ok    one that is in time writes the letter  (17 events)
 2 test(s), 0 failed
 ```
 
@@ -696,7 +696,7 @@ test "each message is sorted on its own" {
 ```
 
 ```text
-ok    each message is sorted on its own  (11 events)
+ok    each message is sorted on its own  (13 events)
 1 test(s), 0 failed
 ```
 
@@ -756,7 +756,7 @@ test "the judge turns down a curt reply" {
 ```
 
 ```text
-ok    the judge turns down a curt reply  (27 events)
+ok    the judge turns down a curt reply  (32 events)
 1 test(s), 0 failed
 ```
 
@@ -859,7 +859,7 @@ test "the second message is read after the first" {
 ```
 
 ```text
-ok    the second message is read after the first  (22 events)
+ok    the second message is read after the first  (24 events)
 1 test(s), 0 failed
 ```
 
@@ -938,8 +938,8 @@ test "a client whose account is not there gives up" {
 ```
 
 ```text
-ok    each client is answered by its own account  (33 events)
-ok    a client whose account is not there gives up  (6 events)
+ok    each client is answered by its own account  (22 events)
+ok    a client whose account is not there gives up  (8 events)
 2 test(s), 0 failed
 ```
 
@@ -1014,8 +1014,8 @@ test "nobody packs it" {
 ```
 
 ```text
-ok    from the cart to the parcel  (16 events)
-ok    nobody packs it  (19 events)
+ok    from the cart to the parcel  (17 events)
+ok    nobody packs it  (20 events)
 2 test(s), 0 failed
 ```
 
@@ -1068,7 +1068,7 @@ test "another plan gives another text" {
 ```
 
 ```text
-ok    another plan gives another text  (26 events)
+ok    another plan gives another text  (31 events)
 1 test(s), 0 failed
 ```
 
@@ -1118,7 +1118,7 @@ test "one text is refused twice: the others are not written again" {
 ```
 
 ```text
-ok    one text is refused twice: the others are not written again  (37 events)
+ok    one text is refused twice: the others are not written again  (41 events)
 1 test(s), 0 failed
 ```
 
@@ -1233,7 +1233,7 @@ and branch no test reached is said at its file and line:
 
 ```text
 $ leash test examples/welcome --coverage yes
-ok    a note that is too long is refused, then accepted  (20 events)
+ok    a note that is too long is refused, then accepted  (22 events)
 1 test(s), 0 failed
 
 coverage of the plan (steps played and branches taken by at least one test):
@@ -1279,11 +1279,11 @@ the run gave is written beside, in a `.snap.new` file, to be read.
 
 ```text
 $ leash test examples/triage --holes off
-ok    a question is answered  (10 events)
+ok    a question is answered  (11 events)
 FAIL  a small refund goes out by itself
         examples/triage/main.leash:112: new snapshot, not yet accepted: snapshots/a-small-refund-goes-out-by-itself.snap.new written (`leash test --snapshots accept` keeps it)
-ok    a large refund waits for the owner  (14 events)
-ok    a shape the desk does not have is refused, and asked for again  (15 events)
+ok    a large refund waits for the owner  (15 events)
+ok    a shape the desk does not have is refused, and asked for again  (17 events)
 snapshots: 1 checked, 1 new
 4 test(s), 1 failed
 ```
@@ -1294,10 +1294,10 @@ accepted from a test that fails on another line.
 
 ```text
 $ leash test examples/triage --snapshots accept --holes off
-ok    a question is answered  (10 events)
-ok    a small refund goes out by itself  (12 events)
-ok    a large refund waits for the owner  (14 events)
-ok    a shape the desk does not have is refused, and asked for again  (15 events)
+ok    a question is answered  (11 events)
+ok    a small refund goes out by itself  (13 events)
+ok    a large refund waits for the owner  (15 events)
+ok    a shape the desk does not have is refused, and asked for again  (17 events)
 snapshots: 1 checked, 1 accepted
 4 test(s), 0 failed
 ```

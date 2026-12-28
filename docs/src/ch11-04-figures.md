@@ -97,8 +97,8 @@ $ leash test . --holes off
 ```
 
 ```text
-ok    the week's figure moves  (7 events)
-ok    no celebration during an incident  (6 events)
+ok    the week's figure moves  (8 events)
+ok    no celebration during an incident  (7 events)
 2 test(s), 0 failed
 ```
 
@@ -288,8 +288,8 @@ $ leash test . --holes off
 ```
 
 ```text
-ok    no post while an incident is open  (10 events)
-ok    a post goes out once marketing agrees  (17 events)
+ok    no post while an incident is open  (11 events)
+ok    a post goes out once marketing agrees  (19 events)
 2 test(s), 0 failed
 ```
 

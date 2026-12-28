@@ -169,6 +169,16 @@ money), each step, and the questions open. In a terminal it draws the same
 tree as `leash run`; `--watch yes` keeps it up to date until the run ends,
 which is how you follow a run that another process plays.
 
+A step that waits for a model or a tool says so, and for how long:
+
+```text
+1              ● main  running
+1.1              ● answer  running  (asked claude-haiku-5-5 12s ago)
+```
+
+The record has the same from the moment the model is asked, as a line `turn.asked`, so a call that hangs is told from a run that
+does nothing. To end one by itself, give the task a [time limit](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped).
+
 ## What runs cost: `leash costs`
 
 `leash status` gives what one run spent. `leash costs` adds up every run in a
@@ -812,7 +822,8 @@ and `leash serve --trace URL` [while its runs go on](ch15-02-serving.md#traces).
 With `LEASH_TRACE=http://collector:4318` in the environment, both do so without being told; `--trace no` leaves
 one run out.
 What a model was sent and answered stays in the journal, unless you add
-`--trace-words yes`. `--trace-events yes` also tells [what begins and happens as it does](ch15-02-serving.md#what-begins-and-happens-as-it-does).
+`--trace-words yes`. `--trace-events yes` also tells [what begins and happens as it does](ch15-02-serving.md#what-begins-and-happens-as-it-does),
+and `--trace-events pieces` each piece of a model's answer with it.
 
 ## Exit codes
 

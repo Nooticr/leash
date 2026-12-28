@@ -12894,7 +12894,7 @@ checks of task `t` have their record already (and that so many runs have gone
 by without being judged), so that a test can play a run that is passed over. `expect event` takes the journal's names: `task.done`,
 `task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`,
 `judge.sampled`, `task.candidate`, `candidate.dropped`, `candidate.picked`,
-`output.rejected`, `output.fixed`, `output.taken`, `tool.called`, `tools.together`, `tool.denied`,
+`output.rejected`, `output.fixed`, `output.taken`, `turn.asked`, `agent.turn`, `tool.called`, `tools.together`, `tool.denied`,
 `context.trimmed`, `context.summed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `fail.given`, `memory.read`, `memory.forgotten`,
 `memory.written`, `conversation.joined`, `knowledge.retrieved`, `data.masked`, `data.denied`,
 `spotlight.applied`, `task.made`, `workflow.made`, `made.refused`. `expect told describe "text"` holds if the agent of task
@@ -13181,7 +13181,7 @@ checked, and how many were new, changed, accepted or unused:
 
 ```
 $ leash test examples/triage --holes off
-ok    a question is answered  (10 events)
+ok    a question is answered  (11 events)
 FAIL  a small refund goes out by itself
         examples/triage/main.leash:112: new snapshot, not yet accepted: snapshots/a-small-refund-goes-out-by-itself.snap.new written (`leash test --snapshots accept` keeps it)
 ...
@@ -13808,7 +13808,7 @@ speaks or draws hands in are not. What got through is said once a task:
 
 ```
 $ leash test examples/welcome          # before `ensure note.words >= 8`
-ok    a note that is too long is refused, then accepted  (18 events)
+ok    a note that is too long is refused, then accepted  (20 events)
 1 test(s), 0 failed
 
 checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
@@ -15089,9 +15089,18 @@ under its own name (`leash.branch`, `leash.ensure.failed`), as it happens; and `
 `leash run` send them within about two seconds, each once, on their own: a collector that takes no records (404) still has the spans, and
 the log says so once a minute. `leash trace RUN --trace-events yes` writes all of them, as `resourceLogs` beside `resourceSpans`. What another command played
 meanwhile (`leash emit` wakes a run and plays it) is in the spans and in `leash trace`, not among those sent. A
-turn of a model is on record once the model has answered, so `chat` begins and ends together; the task and its attempt are told before the
-model is asked, and a tool before it is called. The pieces of an answer as it is written are in no trace: a door that says `streams: [answer]`, the
-live feed `GET /runs/{id}/events` and AG-UI have them (§12). A program can also tell its own: `on event task.started { call begun }` (§6; `handlers`).
+turn of a model is on record as it is asked (`turn.asked`) and once it has answered (`agent.turn`), so its `chat` begins before the model has said
+anything; a judge's (`judge`) and a file's hearing the same. A turn that was refused, let go of or never answered has its span too, in error or marked
+`leash.open`. `leash.waited_ms` is how long it waited for its turn at the provider. A program can also tell its own: `on event task.started { call begun }` (§6; `handlers`).
+
+**The pieces of an answer, as it is written.** `--trace-events pieces` (`run`, `serve`, `trace`) sends what `yes` does, and one record more for each piece
+a model writes: `leash.piece`, of the span of its turn, with `leash.piece` (which one of the turn it is, from 0), `leash.piece.kind` (`text`,
+`thinking`, `tool`, or `part` for a result that is no text, as its JSON comes) and `leash.piece.characters`; one of kind `tool` has the name of the tool the model begins
+to call. So a collector sees that a model writes, how fast, and where it stopped. *Their words* (`leash.piece.text`) go only with
+`--trace-words yes`, and then no check has read them yet. They never go of what a model thinks, nor in a program whose `policy` masks personal data before a
+model reads it (`mask emails before model`): half an address is not seen to be one. Those of an agent with `record: result` are told in no way, nor those of a task with `trace: no`.
+Asking for them asks the models for their answers in pieces, as `--stream yes` does, and keeps the pieces in `<journal>.stream`, which is what `leash trace RUN
+--trace-events pieces` reads. A tool of a program answers whole, and so do models that hear, speak and draw: they have no pieces.
 
 **The trace of whoever called.** A run begun by a request that has a W3C
 `traceparent` header (over HTTP, at an `expose`, a `route` or a `webhook`) is
@@ -16511,7 +16520,7 @@ place of the same site, and is otherwise dropped; a picture is written as a link
 | `leash prepare [--rebuild yes]` | builds the servers of the program's models and fetches the models, ahead of the first run; `--rebuild yes` builds the servers again |
 | `leash models` | the catalogue: the models a program can name, by what they do |
 | `leash explain [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine (who does a task, what holds its result, what happens when it fails, what a loop tells), the skills the program declares (each with the hash of its files), then what each agent is sent, word for word, as the tests play it: its task as the engine words it, the shape it hands in, what it is told after a refusal (§11) |
-| `leash trace <journal> [--to URL] [--out FILE] [--service NAME] [--trace-words yes] [--trace-events yes]` | a run as OpenTelemetry spans (§11, "A run as a trace"): printed as OTLP/JSON, written to a file, or sent to a collector |
+| `leash trace <journal> [--to URL] [--out FILE] [--service NAME] [--trace-words yes] [--trace-events yes\|pieces]` | a run as OpenTelemetry spans (§11, "A run as a trace"): printed as OTLP/JSON, written to a file, or sent to a collector |
 | `leash plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
 | `leash plan <program> [--workflow NAME] --format json` | the plan as data: `{"plan", "workflows": [...]}`, each workflow a tree of steps, each step with its `addr`, `name`, `kind` (`task`, `ask`, `call`, `run`, `workflow`, `spawn`, `if`, `match arm`, `branch`, `for`, `repeat`, `parallel`, `start`, `follow`, `watch`, `say`, `wait`, `emit`, `keep`, `post`, `break`, `continue`), `file`, `line`, what its kind says (a task's `agent`, `ensure` count, `ensures` and `tools`; an ask's `role` and `type`; a call's `tool`; an `if`'s `condition`) and its `children`; an `if` holds one `branch` for each side (below, *The plan and a run as data*) |
 | `leash status <journal> [program] --format json` | the state of a run as data: each step played with its `state`, when it began and last ended (`started_at`, `ended_at`, in ms; no `ended_at` while it is going), `attempts`, the `label` of a task that has one, `agent`, `model`, `turns`, tokens, `ms`, `ensures` (each with its verdict), `output` (cut to 500 characters) and the questions open at it (`asks`); with its program known, `graph`: the whole plan with each step's state, `skipped` for a branch not taken and `not played` for what the run has not reached |
@@ -16535,8 +16544,8 @@ place of the same site, and is otherwise dropped; a picture is written as a link
 | `leash versions` | lists the versions of the program that runs are on, and prunes those no run needs |
 | `leash run`, `serve` | real agents; refuse to start if a key is missing |
 | `leash run … --background yes` | begins the run and returns at once |
-| `leash run … --trace URL [--trace-words yes] [--trace-events yes]` | sends the run's trace to an OTLP/HTTP collector when it ends (a run that waits is sent when it does); with `--trace-events yes`, what begins and happens as it does |
-| `leash serve … --trace URL [--trace-words yes] [--trace-events yes] [--service NAME]` | sends what the runs do while they do it (§11, "A run as a trace") |
+| `leash run … --trace URL [--trace-words yes] [--trace-events yes\|pieces]` | sends the run's trace to an OTLP/HTTP collector when it ends (a run that waits is sent when it does); with `--trace-events yes`, what begins and happens as it does, with `pieces` each piece of a model's answer too |
+| `leash serve … --trace URL [--trace-words yes] [--trace-events yes\|pieces] [--service NAME]` | sends what the runs do while they do it (§11, "A run as a trace") |
 | `leash run … --unchecked fail` | ends in failure (`4`) when the run took a text no check of its task read (§5) |
 | `leash schedule` | when each scheduled workflow begins next |
 | `leash team [--runs DIR]` | the team's goal, figures, targets and runs, and who listens to which signal |
@@ -16910,7 +16919,9 @@ its `addr`, `path` and `state` (`running`, `retrying`, `waiting`, `done`,
 `ensures` (`{"ensure", "passed", "why", "attempt"}`, each check made),
 `output` (what it handed in or was answered, its first 500 characters),
 `asks` (the questions open at it), `failure` (`{"kind", "reason"}`, and `code`, `title`, `status`, `tool` and `step` where it has them) and, for a
-`retrying` one that is held back, `next_try` (`{"attempt", "at"}`, the moment in milliseconds). With
+`retrying` one that is held back, `next_try` (`{"attempt", "at"}`, the moment in milliseconds), and for a `running` one that waits for
+an answer, `busy`: `{"model", "agent", "turn", "since"}` for a model's, `{"tool", "since"}` for a tool's, `since` being the moment it was asked. The text says the same behind the step
+(`running  (asked claude-haiku-5-5 12s ago)`), so that a call that hangs is told from a run that does nothing. With
 the program named, or the one of the directory, on the version the run is
 on, it adds `graph`: the workflow the run plays, as `leash plan` gives it,
 each step with its `state` (`done`, `running`, `waiting`, `failed`,

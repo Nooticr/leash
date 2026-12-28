@@ -652,6 +652,12 @@ impl View {
                 st.failed = Some(s(&d["reason"]));
                 st.ask = None;
             }
+            // Whose answer is waited for: the model's own turn, or a judge's.
+            "turn.asked" => {
+                let other = d["what"].is_string();
+                let st = self.steps.entry(addr).or_default();
+                st.tool = other.then(|| format!("asking {}", s(&d["agent"])));
+            }
             "agent.turn" => {
                 if let Some(w) = self.writing.get_mut(ev["path"].as_str().unwrap_or("")) {
                     w.1 = true;
@@ -992,7 +998,7 @@ impl Line {
     }
 }
 
-fn dur(ms: u64) -> String {
+pub fn dur(ms: u64) -> String {
     let s = ms / 1000;
     if s < 60 {
         format!("{s}s")

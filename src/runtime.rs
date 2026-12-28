@@ -7810,7 +7810,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 ));
             }
         }
-        let _ = attempt;
         // A picture is not text: what the policy masks or denies cannot be
         // taken out of one, so a judge under such a policy is not shown any.
         if !kit.media.is_empty() {
@@ -7859,6 +7858,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         } else {
             Some(counts)
         };
+        if held_back.is_none() && !at.is_empty() {
+            let path = self.picking.path.clone();
+            let mut asked = asked_of(j, &key);
+            asked["what"] = json!("judge");
+            self.emit(&at, &path, "turn.asked", attempt, asked);
+        }
         let began = Instant::now();
         let said = match &held_back {
             None if kit.media.is_empty() && !kit.sure && kit.inputs.is_null() => self
@@ -8206,6 +8211,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             schema: json!({"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}),
         }];
         let key = format!("{}:{a}:heard-{}", self.run_id, &digest[..16]);
+        let mut asked = asked_of(ear, &key);
+        asked["what"] = json!("hear");
+        asked["file"] = json!(path.file_name().map(|n| n.to_string_lossy()));
+        self.emit(a, a, "turn.asked", n, asked);
         let turn = self
             .host
             .turn(&TurnRequest {
@@ -9882,6 +9891,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 kinds.join(", ")
             ));
         }
+        let mut asked = asked_of(&j, &key);
+        asked["what"] = json!("pick");
+        asked["candidates"] = json!(kept.len());
+        self.emit(a, p, "turn.asked", attempt, asked);
         let began = Instant::now();
         let said = self.host.pick_one(&told, &t.name, &prompt_m, &shown);
         let ms = began.elapsed().as_millis() as i64;
@@ -11668,6 +11681,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let reply = if let Some(r) = &replayed {
                 Ok(turn_of(r))
             } else {
+                let mut asked = asked_of(agent, &key);
+                asked["turn"] = json!(turn);
+                self.emit(a, p, "turn.asked", attempt, asked);
                 self.host
                     .turn(&TurnRequest {
                         agent,
@@ -18386,6 +18402,17 @@ fn laid_out(v: &Value, depth: usize) -> String {
         }
         other => other.to_string(),
     }
+}
+
+/// Whom a turn is asked of, as the journal says it when it is.
+fn asked_of(agent: &AgentDecl, key: &str) -> Value {
+    let mut of =
+        json!({"agent": agent.name, "model": agent.model, "provider": agent.provider, "key": key});
+    // One of the hub is called by its file: what it is, its repository says.
+    if let Some((repo, _)) = &agent.source {
+        of["repo"] = json!(repo);
+    }
+    of
 }
 
 /// What one turn asks the model, as a fingerprint: the same task asking the

@@ -54,6 +54,8 @@ What stopped the others, and what else a program may meet:
 - *In the tools of an MCP server.* A tool the program names in `use` that the server does not list fails its task, and `leash tools lock` refuses an input whose type is not the server's.
 - *In a loop.* More than `parallel 1000` is refused. `trip 40%` is read as the fifth item ends whether it failed or passed: a loop three of whose first five items failed goes no further, where it went on if the fifth had passed.
 - *In a trace.* A failure is told by its kind, its status and its code, and a question about a call by the tool's name. `--trace-words yes` adds the words.
+- *In what reads a run's record.* A line `turn.asked` stands before each `agent.turn`, so the lines of a run have other numbers, and a test's count of events is higher.
+  Records of 2.8.0 have none and are read as they are.
 - *In what a budget counts.* `budget { time: … }` counts the time of the program's own `call`s too, beside that of the agents' turns and tools. A workflow whose calls are long may come to its end sooner.
 - *On a machine with a proxy.* `NO_PROXY` holds for every request the engine makes, those to models included, and a proxy variable that is set and empty names none.
 - *In a client.* A caller sends a file and never names one. A wrong answer to a question is a `400`, where it was recorded and the question asked again. A tenant nobody
@@ -62,6 +64,15 @@ What stopped the others, and what else a program may meet:
   asked for in other words. Play your `eval`s again before you change a version that people rely on.
 
 ### What is new
+
+**A model is seen to be asked, and its answer as it comes.** A run's record told of a model's turn once it had answered. So a call that hung looked like a run that did nothing, a refused
+one was in no trace, and a trace told `chat` begun and ended in one moment. Now a line `turn.asked` is written as a model is asked, for a task, a judge, a choice between candidates and a file it hears:
+
+- `leash status` says what a running step waits for (`running  (asked claude-haiku-5-5 12s ago)`), its JSON as `busy`, and the page of a run counts the seconds.
+- A trace's `chat` begins when the model is asked. One that was refused, or that the run was killed in, has its span too, with the failure or `leash.open`.
+- A program hears it, `on event turn.asked { … }`, and a test counts it, `expect event turn.asked 3 times`.
+- `--trace-events pieces` tells a trace of each piece of an answer as the model writes it: its number, its kind and its length, and its words only with
+  `--trace-words yes` and in a program that masks no personal data.
 
 **A tool that some tenants do not have.** `optional: all`, or `optional: [open_issue]`, in a set of an MCP server's tools: one the
 server does not list is left out of what the agent is offered, where the task would fail. For a server that lists a service's tools

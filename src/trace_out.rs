@@ -10,6 +10,8 @@
 //!
 //! `--trace-events yes`: what begins, happens and ends is sent as well, as log
 //! records (`trace::logs_with`), in the same way and on its own.
+//! `--trace-events pieces`: and the pieces of the models' answers, as they are
+//! written (`<journal>.stream`).
 
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -29,6 +31,8 @@ pub struct To {
     pub words: bool,
     /// Not the spans: what begins, happens and ends, as it does.
     pub events: bool,
+    /// With those, the pieces of the models' answers.
+    pub pieces: bool,
 }
 
 impl To {
@@ -62,6 +66,33 @@ impl To {
 /// The events of a run that is kept in no file: the one this process plays.
 static HERE: Mutex<Option<Arc<Mutex<Vec<Value>>>>> = Mutex::new(None);
 
+/// The pieces of the answers its models wrote.
+static HERE_PIECES: Mutex<Vec<Value>> = Mutex::new(vec![]);
+
+/// Whether the pieces of the models' answers are sent anywhere.
+pub fn pieces() -> bool {
+    outs().any(|o| o.to.pieces)
+}
+
+/// Keeps the pieces of a run that no file keeps.
+pub fn keep_here() -> crate::host::Sink {
+    crate::aloud::lines_of(|_| true, |line| lock(&HERE_PIECES).push(line))
+}
+
+/// The pieces written past the first `at`, and how far that is. (Of a file,
+/// bytes, up to the end of its last whole line.)
+fn pieces_past(path: &str, at: u64) -> (Vec<Value>, u64) {
+    if path == KEPT_NOWHERE {
+        let all = lock(&HERE_PIECES);
+        let new = all.get(at as usize..).unwrap_or_default().to_vec();
+        return (new, all.len() as u64);
+    }
+    let mut tail = crate::aloud::Tail::from(&format!("{path}.stream"), at);
+    let lines = tail.more();
+    let new = lines.iter().filter_map(|l| serde_json::from_str(l).ok());
+    (new.collect(), tail.whole())
+}
+
 /// The path such a run has here.
 pub const KEPT_NOWHERE: &str = "";
 
@@ -83,6 +114,8 @@ struct Followed {
     sent: usize,
     /// How long the journal was then.
     len: u64,
+    /// How far the pieces of its models' answers were read.
+    pieces: u64,
     walking: bool,
     /// It moved since it was last sent.
     due: bool,
@@ -162,6 +195,10 @@ pub fn walks(path: &str) {
         let mut runs = lock(&out.runs);
         let run = runs.entry(path.to_string()).or_insert_with(|| Followed {
             sent: played(&std::fs::read_to_string(path).unwrap_or_default()),
+            pieces: match out.to.pieces {
+                true => pieces_past(path, 0).1,
+                false => 0,
+            },
             ..Default::default()
         });
         run.walking = true;
@@ -214,9 +251,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// What there is to send of these events: the spans that have ended, or what
 /// has happened; and what stands around them.
-fn ended(events: &[Value], to: &To) -> Result<(Value, Vec<Value>), String> {
+fn ended(events: &[Value], pieces: &[Value], to: &To) -> Result<(Value, Vec<Value>), String> {
     if to.events {
-        let mut told = crate::trace::logs_with(events, &to.service, to.words)?;
+        let mut told = crate::trace::logs_and(events, pieces, &to.service, to.words)?;
         let all = told["resourceLogs"][0]["scopeLogs"][0]["logRecords"].take();
         let Value::Array(all) = all else {
             return Ok((told, vec![]));
@@ -252,6 +289,7 @@ struct Read {
     path: String,
     lines: usize,
     len: u64,
+    pieces: u64,
     over: bool,
     took: Duration,
 }
@@ -264,15 +302,15 @@ impl Out {
         if !all && trouble.until.is_some_and(|t| now < t) {
             return;
         }
-        let due: Vec<(String, usize, u64)> = lock(&self.runs)
+        let due: Vec<(String, usize, u64, u64)> = lock(&self.runs)
             .iter()
             .filter(|(_, r)| r.walking || r.due)
             .filter(|(_, r)| all || r.not_before.is_none_or(|t| now >= t))
-            .map(|(p, r)| (p.clone(), r.sent, r.len))
+            .map(|(p, r)| (p.clone(), r.sent, r.len, r.pieces))
             .collect();
         let mut load = Load::default();
-        for (path, sent, len) in due {
-            let went = match self.read(&path, sent, len) {
+        for (path, sent, len, pieces) in due {
+            let went = match self.read(&path, sent, len, pieces) {
                 Some((read, trace, spans)) => self.put(&mut load, read, trace, spans),
                 None => {
                     // It stands, and all it did is sent: whoever plays it
@@ -296,12 +334,19 @@ impl Out {
 
     /// The spans that ended in a run past its first `sent` lines. None where
     /// it has not moved.
-    fn read(&self, path: &str, sent: usize, len: u64) -> Option<(Read, Value, Vec<Value>)> {
+    fn read(
+        &self,
+        path: &str,
+        sent: usize,
+        len: u64,
+        pieces: u64,
+    ) -> Option<(Read, Value, Vec<Value>)> {
         let began = Instant::now();
         let mut read = Read {
             path: path.to_string(),
             lines: sent,
             len,
+            pieces,
             over: true,
             took: Duration::ZERO,
         };
@@ -314,7 +359,13 @@ impl Out {
             // Taken away since: nothing more to say of it.
             return Some((read, Value::Null, vec![]));
         };
-        if is == len || is == 0 {
+        // Read before the journal: the turn that wrote a piece was on it by
+        // then.
+        let mut new = vec![];
+        if self.to.pieces {
+            (new, read.pieces) = pieces_past(path, pieces);
+        }
+        if (is == len && new.is_empty()) || is == 0 {
             return None;
         }
         read.len = is;
@@ -329,13 +380,13 @@ impl Out {
             });
             let before: HashSet<String> = match sent.min(events.len()) {
                 0 => HashSet::new(),
-                n => ended(&events[..n], &self.to)?
+                n => ended(&events[..n], &[], &self.to)?
                     .1
                     .iter()
                     .filter_map(|s| self.to.id(s))
                     .collect(),
             };
-            let (trace, mut spans) = ended(&events, &self.to)?;
+            let (trace, mut spans) = ended(&events, &new, &self.to)?;
             spans.retain(|s| self.to.id(s).is_none_or(|id| !before.contains(&id)));
             Ok((events.len().max(sent), over, trace, spans))
         });
@@ -409,7 +460,7 @@ impl Out {
             let Some(run) = runs.get_mut(&read.path) else {
                 continue;
             };
-            (run.sent, run.len) = (read.lines, read.len);
+            (run.sent, run.len, run.pieces) = (read.lines, read.len, read.pieces);
             run.not_before = Some(Instant::now() + read.took * 10);
             // What it writes as it stops is read at the next look.
             if !run.walking && read.over {

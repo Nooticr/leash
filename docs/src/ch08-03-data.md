@@ -208,7 +208,7 @@ ok: 1 workflow(s), 1 agent(s), 2 test(s) in 1 file(s)
     deny cards, ssns to model *
     deny emails, phones, cards, ibans, ssns to tool *
     allow emails to tool crm.*
-ok    the model reads a placeholder and the file gets the address  (18 events)
+ok    the model reads a placeholder and the file gets the address  (20 events)
 ok    a card number in the issue is never sent to a model  (12 events)
 2 test(s), 0 failed
 ```

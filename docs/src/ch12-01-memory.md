@@ -164,8 +164,9 @@ $ leash run . handle --input '{"ticket":{"customer_id":"c-42","text":"Where is m
 #2    1             handle           workflow.started    
 #3    1.1           reply            memory.read         customer c-42: version 0
 #4    1.1           reply            task.started        attempt 1  agent care
-#5    1.1           reply            task.attempt_failed unavailable: agent `care`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
-#6    1.1           reply            ask.waiting         owner: Answer this ticket yourself  [retry | provide | abort]
+#5    1.1           reply            turn.asked          turn 0 of care (qwen2.5:0.5b)
+#6    1.1           reply            task.attempt_failed unavailable: agent `care`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
+#7    1.1           reply            ask.waiting         owner: Answer this ticket yourself  [retry | provide | abort]
 -- waiting for a human
    1.1  owner: Answer this ticket yourself  [retry | provide | abort]
 ```
@@ -181,18 +182,18 @@ $ leash run . handle --journal runs/t1.jsonl
 ```
 
 ```text
--- resuming: 7 event(s) already in the journal
-#8    1.1           reply            ensure.passed       r.text.words >= 3
-#9    1.1           reply            task.done           by owner  {"text":"Your parcel left on Monday and arrives tomorrow.","…
-#10   1.1           reply            memory.written      customer c-42: now version 1
-#11   1             handle           workflow.done       
-#12   1             handle           run.done            Your parcel left on Monday and arrives tomorrow.
+-- resuming: 8 event(s) already in the journal
+#9    1.1           reply            ensure.passed       r.text.words >= 3
+#10   1.1           reply            task.done           by owner  {"text":"Your parcel left on Monday and arrives tomorrow.","…
+#11   1.1           reply            memory.written      customer c-42: now version 1
+#12   1             handle           workflow.done       
+#13   1             handle           run.done            Your parcel left on Monday and arrives tomorrow.
 -- done
 "Your parcel left on Monday and arrives tomorrow."
 ```
 
-The order is the point: the `ensure` passed (line 8), the task was done
-(line 9), and only then was the memory written (line 10). `leash memory`
+The order is the point: the `ensure` passed (line 9), the task was done
+(line 10), and only then was the memory written (line 11). `leash memory`
 shows what is kept:
 
 ```bash
@@ -221,8 +222,9 @@ $ leash run . handle --input '{"ticket":{"customer_id":"c-42","text":"And my ref
 #2    1             handle           workflow.started    
 #3    1.1           reply            memory.read         customer c-42: version 1
 #4    1.1           reply            task.started        attempt 1  agent care
-#5    1.1           reply            task.attempt_failed unavailable: agent `care`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
-#6    1.1           reply            ask.waiting         owner: Answer this ticket yourself  [retry | provide | abort]
+#5    1.1           reply            turn.asked          turn 0 of care (qwen2.5:0.5b)
+#6    1.1           reply            task.attempt_failed unavailable: agent `care`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
+#7    1.1           reply            ask.waiting         owner: Answer this ticket yourself  [retry | provide | abort]
 -- waiting for a human
    1.1  owner: Answer this ticket yourself  [retry | provide | abort]
 ```
@@ -947,8 +949,8 @@ $ leash test . --holes off
 ```
 
 ```text
-ok    a returning customer, mid-conversation  (12 events)
-ok    a reply that fails its checks leaves nothing behind  (13 events)
+ok    a returning customer, mid-conversation  (13 events)
+ok    a reply that fails its checks leaves nothing behind  (14 events)
 2 test(s), 0 failed
 ```
 

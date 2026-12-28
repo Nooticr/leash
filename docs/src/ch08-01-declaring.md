@@ -937,7 +937,7 @@ test "each request goes to the host its call says" {
 ```
 
 ```text
-ok    each request goes to the host its call says  (22 events)
+ok    each request goes to the host its call says  (23 events)
 1 test(s), 0 failed
 ```
 
@@ -1676,8 +1676,8 @@ leash test .
 ```
 
 ```text
-ok    the agent refunds the order  (12 events)
-ok    a refund past the ceiling is not made  (27 events)
+ok    the agent refunds the order  (14 events)
+ok    a refund past the ceiling is not made  (41 events)
 2 test(s), 0 failed
 
 checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):

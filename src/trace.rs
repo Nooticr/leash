@@ -152,6 +152,11 @@ struct Tracer {
     /// The kinds of personal data that the program's policy masks before a
     /// model reads: masked in whatever is written here.
     masks: Vec<Kind>,
+    /// address -> the turns asked there and not answered: what each was asked
+    /// under, and its span
+    turns: HashMap<String, Vec<(String, usize)>>,
+    /// (path, attempt, turn) -> the spans of the turns that had that place
+    placed: HashMap<(String, u32, u64), Vec<usize>>,
     /// address -> what its model has not been shown yet: the task, then what
     /// its tools answered.
     unread: HashMap<String, Vec<Value>>,
@@ -459,6 +464,146 @@ impl Tracer {
         }
     }
 
+    /// One log record, of the span it tells of.
+    fn record(
+        &self,
+        of: &Span,
+        ts: u64,
+        (name, id, body): (&str, &str, String),
+        own: Vec<(String, Value)>,
+        bad: bool,
+    ) -> Value {
+        let mut all: Vec<(String, Value)> = vec![("leash.span.name".into(), json!(of.name))];
+        all.extend(own);
+        // The same one, whenever the journal is read again.
+        all.push(("leash.event.id".into(), json!(format!("{}/{id}", of.id))));
+        let (number, text) = if bad { (17, "ERROR") } else { (9, "INFO") };
+        let at = (ts * 1_000_000).to_string();
+        let mut v = json!({
+            "timeUnixNano": at,
+            "observedTimeUnixNano": at,
+            "severityNumber": number,
+            "severityText": text,
+            "eventName": name,
+            "body": {"stringValue": body},
+            "attributes": attrs(&all),
+            "traceId": self.trace,
+            "spanId": of.id,
+        });
+        if !self.masks.is_empty() {
+            for part in ["attributes", "body"] {
+                redact::walk(&mut v[part], &mut |s| redact::personal(s, &self.masks));
+            }
+        }
+        v
+    }
+
+    /// A piece of a model's answer, under the turn that wrote it. Its words
+    /// go where all that is said does, but for what the model thought, and
+    /// but where the policy masks: half an address is not seen to be one.
+    fn piece(&self, p: &Value) -> Option<(u64, &str, Value)> {
+        let (path, ts, n) = (p["path"].as_str()?, p["ts"].as_u64()?, p["n"].as_u64()?);
+        let place = |k: &str| p[k].as_u64();
+        let at = (path.to_string(), place("attempt")? as u32, place("turn")?);
+        let its = self.placed.get(&at)?;
+        let began = |s: &&usize| self.spans[**s].start <= ts;
+        let of = &self.spans[*its.iter().rev().find(began).or(its.first())?];
+        if self.left_out.contains(&of.id) {
+            return None;
+        }
+        let (kind, text) = (p["kind"].as_str()?, p["text"].as_str()?);
+        let mut own: Vec<(String, Value)> = vec![
+            ("leash.piece".into(), json!(n)),
+            ("leash.piece.kind".into(), json!(kind)),
+        ];
+        if kind == "tool" {
+            own.push(("gen_ai.tool.name".into(), json!(text)));
+        } else {
+            let size = text.chars().count();
+            own.push(("leash.piece.characters".into(), json!(size)));
+            if self.words && kind != "thinking" && self.masks.is_empty() {
+                own.push(("leash.piece.text".into(), json!(text)));
+            }
+        }
+        let body = format!("piece {n}, in {}", of.name);
+        let told = ("leash.piece", &*format!("piece{n}"), body);
+        Some((ts, &of.id, self.record(of, ts, told, own, false)))
+    }
+
+    /// A model is asked: its turn, or what a judge says, begins.
+    fn turn(&mut self, ev: &Value, (addr, attempt): (&str, u32), start: u64) -> usize {
+        let d = &ev["data"];
+        let parent = match self.attempts.get(&(addr.to_string(), attempt)) {
+            Some(at) => *at,
+            None => self.owner(addr),
+        };
+        // A judge says its own: it is not the agent it judges.
+        let own = |k: &str, of: &HashMap<String, String>| match d[k].as_str() {
+            Some(own) => own.to_string(),
+            None => of.get(addr).cloned().unwrap_or_default(),
+        };
+        let model = own("model", &self.models);
+        let provider = own("provider", &self.providers);
+        let judge = d["judge"] == true || matches!(d["what"].as_str(), Some("judge" | "pick"));
+        let name = if judge { "judge" } else { "chat" };
+        let n = d["turn"].as_u64().unwrap_or(0).to_string();
+        let s = self.span(
+            &[
+                "turn",
+                addr,
+                &attempt.to_string(),
+                &n,
+                ev["kind"].as_str().unwrap_or(""),
+                &ev["k"].to_string(),
+            ],
+            Some(parent),
+            if model.is_empty() {
+                name.to_string()
+            } else {
+                format!("{name} {model}")
+            },
+            3,
+            start,
+        );
+        self.attr(s, "gen_ai.operation.name", "chat");
+        self.attr(s, "gen_ai.request.model", model);
+        if !provider.is_empty() {
+            self.attr(s, "gen_ai.provider.name", provider);
+        }
+        if let (Some(turn), false) = (d["turn"].as_u64(), judge) {
+            let path = ev["path"].as_str().unwrap_or("").to_string();
+            let its = self.placed.entry((path, attempt, turn)).or_default();
+            its.push(s);
+        }
+        if judge {
+            self.attr(s, "leash.judge", true);
+        } else if d["what"].is_null() {
+            let its = self.settings.get(addr).cloned().unwrap_or_default();
+            self.asked_with(s, &its);
+            if let Some(tools) = self.offers.get(addr) {
+                let tools = tools.to_string();
+                self.attr(s, "gen_ai.tool.definitions", tools);
+            }
+        }
+        s
+    }
+
+    /// The turn asked under this key is over: its span, if it was told as it
+    /// began.
+    fn answered(&mut self, addr: &str, key: &Value) -> Option<usize> {
+        let open = self.turns.get_mut(addr)?;
+        let i = open.iter().position(|(k, _)| key == k.as_str())?;
+        Some(open.remove(i).1)
+    }
+
+    /// What was asked there and has no answer has none to come.
+    fn unanswered(&mut self, addr: &str, ts: u64, why: &str) {
+        for (_, s) in self.turns.remove(addr).unwrap_or_default() {
+            self.close(s, ts);
+            self.spans[s].error = Some(why.to_string());
+        }
+    }
+
     fn close(&mut self, s: usize, ts: u64) {
         if self.spans[s].end.is_none() {
             let end = ts.max(self.spans[s].start);
@@ -539,16 +684,35 @@ fn scope() -> Value {
 /// with the span it is of. A collector has a span only once it is over; this
 /// is for whoever must know sooner.
 pub fn logs_with(events: &[Value], service: &str, words: bool) -> Result<Value, String> {
+    logs_and(events, &[], service, words)
+}
+
+/// The same, and after them the pieces of the models' answers as they were
+/// written (`<journal>.stream`): one record each, of the span of its turn.
+pub fn logs_and(
+    events: &[Value],
+    pieces: &[Value],
+    service: &str,
+    words: bool,
+) -> Result<Value, String> {
     let (t, resource) = built(events, service, words)?;
     let mut records = vec![];
+    // Each where it was written: before what came later, and before the end
+    // of its turn.
+    let mut pieces: std::collections::VecDeque<(u64, &str, Value)> =
+        pieces.iter().filter_map(|p| t.piece(p)).collect();
     for (ts, what) in &t.told {
         let of = match what {
             Told::Begun(s) | Told::Event(s, _) | Told::Ended(s) => &t.spans[*s],
         };
+        let ends = |id: &str| matches!(what, Told::Ended(_)) && id == of.id;
+        while let Some((_, _, p)) = pieces.pop_front_if(|(at, id, _)| *at < *ts || ends(id)) {
+            records.push(p);
+        }
         if t.left_out.contains(&of.id) {
             continue;
         }
-        let mut own: Vec<(String, Value)> = vec![("leash.span.name".into(), json!(of.name))];
+        let mut own: Vec<(String, Value)> = vec![];
         let (name, id, body) = match what {
             Told::Begun(_) => {
                 own.extend(of.attrs.iter().take(of.first).cloned());
@@ -577,29 +741,10 @@ pub fn logs_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 ("leash.span.ended", "ended".to_string(), body)
             }
         };
-        // The same one, whenever the journal is read again.
-        own.push(("leash.event.id".into(), json!(format!("{}/{id}", of.id))));
         let bad = matches!(what, Told::Ended(_)) && of.error.is_some();
-        let (number, text) = if bad { (17, "ERROR") } else { (9, "INFO") };
-        let at = (ts * 1_000_000).to_string();
-        let mut v = json!({
-            "timeUnixNano": at,
-            "observedTimeUnixNano": at,
-            "severityNumber": number,
-            "severityText": text,
-            "eventName": name,
-            "body": {"stringValue": body},
-            "attributes": attrs(&own),
-            "traceId": t.trace,
-            "spanId": of.id,
-        });
-        if !t.masks.is_empty() {
-            for part in ["attributes", "body"] {
-                redact::walk(&mut v[part], &mut |s| redact::personal(s, &t.masks));
-            }
-        }
-        records.push(v);
+        records.push(t.record(of, *ts, (name, &id, body), own, bad));
     }
+    records.extend(pieces.into_iter().map(|(_, _, p)| p));
     Ok(json!({"resourceLogs": [{
         "resource": resource,
         "scopeLogs": [{"scope": scope(), "logRecords": records}],
@@ -652,6 +797,8 @@ fn built(events: &[Value], service: &str, words: bool) -> Result<(Tracer, Value)
         within: String::new(),
         words,
         masks: masks_of(events),
+        turns: HashMap::new(),
+        placed: HashMap::new(),
         unread: HashMap::new(),
         asked: HashMap::new(),
         ids: HashMap::new(),
@@ -891,6 +1038,26 @@ fn built(events: &[Value], service: &str, words: bool) -> Result<(Tracer, Value)
                     t.asked.remove(addr);
                 }
             }
+            "turn.asked" => {
+                // Asked again under the same key: the first was refused.
+                let key = d["key"].as_str().unwrap_or("").to_string();
+                if let Some(s) = t.answered(addr, &d["key"]) {
+                    t.close(s, ts);
+                    t.spans[s].error = Some("it was not answered, and is asked again".into());
+                }
+                let s = t.turn(ev, (addr, attempt_of(ev)), ts);
+                t.turns.entry(addr.to_string()).or_default().push((key, s));
+            }
+            "turn.dropped" => {
+                let ms = d["ms"].as_u64().unwrap_or(0);
+                let why = format!("still answering after {ms} ms: not waited for");
+                t.unanswered(addr, ts, &why);
+            }
+            "file.heard" => {
+                for (_, s) in t.turns.remove(addr).unwrap_or_default() {
+                    t.close(s, ts);
+                }
+            }
             // The attempt waited on a person and goes on: the part before
             // the wait ends here, with no error.
             "task.attempt_resumed" => {
@@ -910,6 +1077,11 @@ fn built(events: &[Value], service: &str, words: bool) -> Result<(Tracer, Value)
                 }
             }
             "task.attempt_failed" | "task.attempt_interrupted" => {
+                let why = match kind == "task.attempt_failed" || d["failed"] == true {
+                    true => t.why(d, "reason"),
+                    false => "the process died during this turn".into(),
+                };
+                t.unanswered(addr, ts, &why);
                 if let Some(at) = t.open_attempt.remove(addr) {
                     t.close(at, ts);
                     t.attr(at, "leash.failure.kind", d["kind"].clone());
@@ -924,6 +1096,11 @@ fn built(events: &[Value], service: &str, words: bool) -> Result<(Tracer, Value)
                 }
             }
             "task.done" | "task.failed" => {
+                let why = match kind {
+                    "task.failed" => t.why(d, "reason"),
+                    _ => "it was not answered".into(),
+                };
+                t.unanswered(addr, ts, &why);
                 if let Some(at) = t.open_attempt.remove(addr) {
                     t.close(at, ts);
                     if kind == "task.failed" {
@@ -945,49 +1122,19 @@ fn built(events: &[Value], service: &str, words: bool) -> Result<(Tracer, Value)
             }
             "agent.turn" => {
                 let ms = d["ms"].as_u64().unwrap_or(0);
-                let attempt = attempt_of(ev);
-                let parent = t
-                    .attempts
-                    .get(&(addr.to_string(), attempt))
-                    .copied()
-                    .unwrap_or_else(|| t.owner(addr));
-                // A judge says its own: it is not the agent it judges.
-                let own = |k: &str, of: &HashMap<String, String>| match d[k].as_str() {
-                    Some(own) => own.to_string(),
-                    None => of.get(addr).cloned().unwrap_or_default(),
+                let judge = d["judge"] == true;
+                let asked = match d["replayed"] == true {
+                    true => None,
+                    false => t.answered(addr, &d["key"]),
                 };
-                let model = own("model", &t.models);
-                let provider = own("provider", &t.providers);
-                let name = if d["judge"] == true { "judge" } else { "chat" };
-                let n = d["turn"].as_u64().unwrap_or(0).to_string();
-                let s = t.span(
-                    &[
-                        "turn",
-                        addr,
-                        &attempt.to_string(),
-                        &n,
-                        kind,
-                        &ev["k"].to_string(),
-                    ],
-                    Some(parent),
-                    if model.is_empty() {
-                        name.to_string()
-                    } else {
-                        format!("{name} {model}")
-                    },
-                    3,
-                    ts.saturating_sub(ms),
-                );
-                t.attr(s, "gen_ai.operation.name", "chat");
-                t.attr(s, "gen_ai.request.model", model);
-                if !provider.is_empty() {
-                    t.attr(s, "gen_ai.provider.name", provider);
+                // Of an engine that did not say when it asked, and one read
+                // back from the record.
+                let s = asked
+                    .unwrap_or_else(|| t.turn(ev, (addr, attempt_of(ev)), ts.saturating_sub(ms)));
+                if judge {
+                    t.asked_with(s, &d["settings"]);
                 }
-                let its = match d["judge"] == true {
-                    true => d["settings"].clone(),
-                    false => t.settings.get(addr).cloned().unwrap_or_default(),
-                };
-                t.asked_with(s, &its);
+                t.attr(s, "leash.waited_ms", d["waited_ms"].clone());
                 if d["resent"].is_object() {
                     t.attr(s, "leash.tries", d["resent"]["times"].clone());
                     t.attr(s, "leash.tried_again_for", d["resent"]["why"].clone());
@@ -1002,19 +1149,16 @@ fn built(events: &[Value], service: &str, words: bool) -> Result<(Tracer, Value)
                 if d["replayed"] == true {
                     t.attr(s, "leash.replayed", true);
                 }
-                match d["judge"] == true {
-                    true => t.attr(s, "leash.judge", true),
-                    false => {
-                        if let Some(tools) = t.offers.get(addr) {
-                            let tools = tools.to_string();
-                            t.attr(s, "gen_ai.tool.definitions", tools);
-                        }
-                    }
-                }
                 if t.words {
                     t.said(s, addr, d);
                 }
-                t.close(s, ts);
+                // Judges are asked one after the other, and what they said is
+                // written down together.
+                let end = match judge && asked.is_some() {
+                    true => ts.min(t.spans[s].start + ms),
+                    false => ts,
+                };
+                t.close(s, end);
                 turns += 1;
                 tokens_in += d["input_tokens"].as_i64().unwrap_or(0);
                 tokens_out += d["output_tokens"].as_i64().unwrap_or(0);

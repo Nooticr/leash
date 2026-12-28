@@ -6935,7 +6935,7 @@ on event <event name> { <actions> }
 **Meaning.** Listens to what happens inside the workflow, by the journal's
 event names: `task.done`, `task.attempt_failed`, `task.failed`,
 `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`, `judge.sampled`, `candidate.dropped`, `candidate.picked`, `output.rejected`, `output.fixed`, `output.taken`,
-`tool.called`, `tools.together`, `tool.denied`, `context.trimmed`, `context.summed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `fail.given`
+`turn.asked` (a model is asked), `agent.turn` (it has answered), `tool.called`, `tools.together`, `tool.denied`, `context.trimmed`, `context.summed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `fail.given`
 `queue.aside` (an item failed for the last time), `item.failed`, `tries.spent` (a `try` gave up) and others. It does not see the run begin or end (use `before workflow`,
 `on finalize`, `on error`, `on cancel`). An event that does not exist is
 refused.
@@ -10021,8 +10021,8 @@ no program, `leash run` uses the current directory.
 | `leash adopt <program> <RUN.jsonl> [--workflow NAME] [--as NAME]` | keeps a workflow an agent wrote in that run as `workflows/NAME.leash`, for a person to read; never writes over a file |
 | `leash history <RUN.jsonl>` | the points of a run one can go back to |
 | `leash fork <program> <RUN.jsonl> --to NEW.jsonl [--failed \| --before STEP \| --at EVENT] [--set STEP=JSON ...] [--as ROLE] [--instead yes [--reason WHY]]` | a new run from a point of an old one, with an input, a step's result or a `let` changed; `--failed`: from what failed in it, all that ended kept; `--instead yes`: in the place of the old run, which ends and puts right what it did after that point |
-| `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME] [--trace-words yes] [--trace-events yes]` | the run as OpenTelemetry spans; `--trace-words yes`: with what the models and the tools were given and said, and what each step gave; `--trace-events yes`: with each beginning, event and end as a log record |
-| `leash serve <program> --trace URL [--trace-words yes] [--trace-events yes] [--service NAME]` | what the runs do, sent to an OTLP collector while they do it; `--trace-events yes`: [what begins and happens as it does](ch15-02-serving.md#what-begins-and-happens-as-it-does) |
+| `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME] [--trace-words yes] [--trace-events yes\|pieces]` | the run as OpenTelemetry spans; `--trace-words yes`: with what the models and the tools were given and said, and what each step gave; `--trace-events yes`: with each beginning, event and end as a log record; `--trace-events pieces`: and the pieces of the models' answers, where they were kept |
+| `leash serve <program> --trace URL [--trace-words yes] [--trace-events yes\|pieces] [--service NAME]` | what the runs do, sent to an OTLP collector while they do it; `--trace-events yes`: [what begins and happens as it does](ch15-02-serving.md#what-begins-and-happens-as-it-does), and with `pieces` each piece of a model's answer |
 | `leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]` | carries a waiting run to the program as it is now |
 | `leash versions [prune] <program> [--runs DIR]` | the versions runs are on; prune those no run needs |
 | `leash versions plan <program> [--runs DIR] [--json yes] [--check yes]` | before deploying: which waiting runs would move and why others would not; `--check yes` exits 1 if any would stay on an earlier version |
@@ -10063,7 +10063,7 @@ Flags of `leash run`:
 | `--view tree\|lines` | the plan as a live tree, or one line an event |
 | `--unchecked fail` | end in failure (4) when the run took a text no check read |
 | `--background yes` | start the run and return at once |
-| `--trace URL` | send the run's trace to an OTLP collector when it ends; said several times, to each; the variable `LEASH_TRACE` says it for every `run` and `serve`, and `--trace no` sends none; `--trace-events yes` beside it tells what begins and happens as it does |
+| `--trace URL` | send the run's trace to an OTLP collector when it ends; said several times, to each; the variable `LEASH_TRACE` says it for every `run` and `serve`, and `--trace no` sends none; `--trace-events yes` beside it tells what begins and happens as it does, `--trace-events pieces` the pieces of the models' answers too |
 | `--env-file FILE` | where keys come from, before the environment and `.env` |
 
 Exit codes: `0` done, `2` waiting for a person, `3` cancelled, `1` failed or

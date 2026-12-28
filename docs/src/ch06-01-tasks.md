@@ -53,7 +53,7 @@ leash test desk
 ```
 
 ```text
-ok    a refund request gets a reply  (13 events)
+ok    a refund request gets a reply  (15 events)
 1 test(s), 0 failed
 
 checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
@@ -114,7 +114,7 @@ leash test desk
 ```
 
 ```text
-ok    a refund request gets a reply  (14 events)
+ok    a refund request gets a reply  (16 events)
 1 test(s), 0 failed
 ```
 
@@ -546,9 +546,9 @@ test "none is good" {
 ```
 
 ```text
-ok    two are good, and one of them is picked  (28 events)
-ok    one is good: there is nothing to pick  (31 events)
-ok    none is good  (40 events)
+ok    two are good, and one of them is picked  (33 events)
+ok    one is good: there is nothing to pick  (36 events)
+ok    none is good  (46 events)
 3 test(s), 0 failed
 ```
 

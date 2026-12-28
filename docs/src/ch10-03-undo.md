@@ -131,7 +131,7 @@ test "all went well: nothing is undone" {
 ```
 
 ```text
-ok    a refused card lets go of the hotel  (17 events)
+ok    a refused card lets go of the hotel  (18 events)
 ok    all went well: nothing is undone  (12 events)
 2 test(s), 0 failed
 ```

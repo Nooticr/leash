@@ -388,6 +388,12 @@ function one(id) {
   document.addEventListener("visibilitychange", seen);
   look();
   follow();
+  // While a model or a tool is waited for, nothing comes but the time.
+  (function tick() {
+    if (over) return;
+    if (run && !document.hidden && (run.steps || []).some((s) => s.busy)) draw();
+    setTimeout(tick, 2000);
+  })();
 
   // What holds every run of a workflow, or of the program, is let go of by
   // whoever said it, from the command line: not from the page of one run.
@@ -548,7 +554,9 @@ function one(id) {
       const parts = s.path.split("/").slice(1).map((x) => x.replace(/\[(\d+)\]/g, (_, n) => ` ${Number(n) + 1}`));
       if (s.label) parts[parts.length - 1] = s.label;
       name.title = s.label ? s.path : "";
-      fill(name, parts.join(" / "), el("span", { class: "by" }, [s.agent, s.attempts > 1 && `${s.attempts} tries`].filter(Boolean).map((x, i) => (i ? ", " : " ") + x).join("")));
+      // Since when a model or a tool is waited for: one that hangs is seen.
+      const waits = s.busy && s.state === "running" && to - s.busy.since > 3000 && `waiting ${long(to - s.busy.since)} for ${s.busy.tool || s.busy.model}`;
+      fill(name, parts.join(" / "), el("span", { class: "by" }, [s.agent, s.attempts > 1 && `${s.attempts} tries`, waits].filter(Boolean).map((x, i) => (i ? ", " : " ") + x).join("")));
       how.replaceChildren(state(s.state));
       // What went wrong is what a person came for.
       if (s.state === "failed" && was !== "failed") d.open = true;
@@ -568,6 +576,7 @@ function one(id) {
     const p = (...x) => el("div", { class: "line" }, time, ...x);
     switch (e.kind) {
       case "task.started": return p(el("b", null, `Try ${d.attempt}`), ` asked of ${d.agent}${d.model ? ` (${d.model})` : ""}`, el("pre", null, d.goal), d.system && el("details", null, el("summary", null, "Its standing words"), el("pre", null, d.system)));
+      case "turn.asked": return p("Asked ", el("b", null, d.agent), (d.repo || d.model) && ` (${d.repo ? d.repo.split("/").pop() : d.model})`, d.what === "hear" ? ` what ${d.file} says` : d.what === "pick" ? ` which of ${d.candidates} is best` : d.what === "judge" ? " for its verdict" : "");
       case "agent.turn": return p(`The model answered in ${long(d.ms)}, having read ${many(d.input_tokens || 0, "token")} and written ${many(d.output_tokens || 0, "token")}`, d.text && el("pre", null, d.text));
       case "ensure.passed": return p("Held: ", el("code", null, d.ensure));
       case "ensure.failed": return p(el("b", { class: "wrong" }, "Refused: "), el("code", null, d.ensure), d.why && ` ${d.why}`, d.output !== undefined && el("pre", null, words(d.output)));

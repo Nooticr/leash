@@ -719,7 +719,7 @@ It found a grave fault too: a tool that writes to a database, `once` for each or
 **Since:** [models](../../docs/src/ch05-02-providers.md#models-that-oracles-cloud-keeps) (7) and [agents](../../docs/src/ch05-02-providers.md#an-agent-built-in-oracles-cloud) in Oracle's cloud (24), held to Oracle's own library and not tried there; [`issuer: discover`](../../docs/src/ch08-06-accounts.md#a-server-that-says-where-people-sign-in-issuer-discover) for any
 `api` (30); settings and memory in [traces](../../docs/src/ch15-02-serving.md#traces) (34); correlation ids and the place of an answer, over MQTT 5 and AMQP (O12). Nobody has rated any of this again.
 
-Left as it is: Oracle's databases have no driver here, and the pieces of an answer are in no trace. A key in the program and PKCE without a hash are refused on purpose.
+Left as it is: Oracle's databases have no driver here, and the pieces of an answer were in no trace (they can be since: `--trace-events pieces`). A key in the program and PKCE without a hash are refused on purpose.
 
 ### The twenty-third: what was left, and seven new features
 
@@ -763,7 +763,7 @@ What the last reader of each called partly met, all rounds together, and why it 
 | Oracle's databases | Agent Specification 27 | There is no driver for them here. A service or an MCP server in front of one is the way |
 | A year's notice before a word goes | Agent Specification 29 | A promise that only the owner of the project can make |
 | New kinds of steps from a plug-in | Agent Specification 32 | On purpose: what the compiler does not know it cannot check. A package brings workflows, tools and agents |
-| A turn of a model told to a trace as it begins; the pieces of an answer in a trace | Agent Specification 34 | A trace tells a turn once it has ended. The pieces are words that no check has read yet: they go to the run's own reader (`streams`), and to no third system |
+| The pieces of a tool's answer in a trace | Agent Specification 34 | A tool of a program answers whole. (Added since, and rated by nobody: a model's turn is told to a trace as it begins, and with `--trace-events pieces` each piece of its answer) |
 
 On purpose otherwise, where the readers called the whole met: a key is never written in a program, and a sign-in is always made with a hashed proof (PKCE with S256).
 

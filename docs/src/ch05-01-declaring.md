@@ -330,7 +330,7 @@ test "a long page is read as its summary" {
 
 ```bash
 $ leash test . --holes off
-ok    a long page is read as its summary  (23 events)
+ok    a long page is read as its summary  (27 events)
 1 test(s), 0 failed
 ```
 

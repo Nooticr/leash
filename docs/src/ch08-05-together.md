@@ -119,8 +119,8 @@ $ leash test .
 ```
 
 ```text
-ok    a refund is for billing  (18 events)
-ok    a question the front desk can answer stays there  (9 events)
+ok    a refund is for billing  (22 events)
+ok    a question the front desk can answer stays there  (10 events)
 2 test(s), 0 failed
 ```
 

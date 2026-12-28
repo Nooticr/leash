@@ -383,17 +383,19 @@ leash run desk --view lines
 #1    1             main             run.started         main by owner  plan 2e4d9ecc6d35…
 #2    1             main             workflow.started    
 #3    1.1           thanks           task.started        attempt 1  agent writer
-#4    1.1           thanks           agent.turn          turn 0 -> submit
-#5    1.1           thanks           ensure.passed       note.contains(name)
-#6    1.1           thanks           ensure.failed       note.words >= 5
-#7    1.1           thanks           task.attempt_failed output: ensure failed: note.words >= 5 (note.words is 1): a sentence, not a name
-#8    1.1           thanks           task.started        attempt 2  agent writer
-#9    1.1           thanks           agent.turn          turn 0 -> submit
-#10   1.1           thanks           ensure.passed       note.contains(name)
-#11   1.1           thanks           ensure.passed       note.words >= 5
-#12   1.1           thanks           task.done           by writer  Thank you, Ana, for your order!
-#13   1             main             workflow.done       
-#14   1             main             run.done            Thank you, Ana, for your order!
+#4    1.1           thanks           turn.asked          turn 0 of writer
+#5    1.1           thanks           agent.turn          turn 0 -> submit
+#6    1.1           thanks           ensure.passed       note.contains(name)
+#7    1.1           thanks           ensure.failed       note.words >= 5
+#8    1.1           thanks           task.attempt_failed output: ensure failed: note.words >= 5 (note.words is 1): a sentence, not a name
+#9    1.1           thanks           task.started        attempt 2  agent writer
+#10   1.1           thanks           turn.asked          turn 0 of writer
+#11   1.1           thanks           agent.turn          turn 0 -> submit
+#12   1.1           thanks           ensure.passed       note.contains(name)
+#13   1.1           thanks           ensure.passed       note.words >= 5
+#14   1.1           thanks           task.done           by writer  Thank you, Ana, for your order!
+#15   1             main             workflow.done       
+#16   1             main             run.done            Thank you, Ana, for your order!
 -- done
 "Thank you, Ana, for your order!"
 ```

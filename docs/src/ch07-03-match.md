@@ -439,9 +439,9 @@ leash test .
 ```
 
 ```text
-ok    a small refund goes out by itself  (11 events)
-ok    a large refund waits for the owner  (13 events)
-ok    the owner says no  (13 events)
+ok    a small refund goes out by itself  (12 events)
+ok    a large refund waits for the owner  (14 events)
+ok    the owner says no  (14 events)
 3 test(s), 0 failed
 
 checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):

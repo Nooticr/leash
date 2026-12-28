@@ -600,9 +600,9 @@ leash test desk
 ```
 
 ```text
-ok    every reply is sent when each is good and approved; the run parks for three days  (20 events)
-ok    an email whose reply the checks keep refusing is left for a person, and the other is answered  (35 events)
-ok    a refusal by the owner fails that email only  (26 events)
+ok    every reply is sent when each is good and approved; the run parks for three days  (22 events)
+ok    an email whose reply the checks keep refusing is left for a person, and the other is answered  (38 events)
+ok    a refusal by the owner fails that email only  (27 events)
 3 test(s), 0 failed
 
 checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):

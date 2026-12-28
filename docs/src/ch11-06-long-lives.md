@@ -232,7 +232,7 @@ test "she chooses another hour, and nothing is written twice" {
 ```
 
 ```text
-ok    at two in the morning, where Ana is  (19 events)
+ok    at two in the morning, where Ana is  (20 events)
 ok    she chooses another hour, and nothing is written twice  (12 events)
 2 test(s), 0 failed
 ```

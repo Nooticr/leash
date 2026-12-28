@@ -752,7 +752,7 @@ leash test desk
 ```
 
 ```text
-ok    the note and the total  (14 events)
+ok    the note and the total  (15 events)
 1 test(s), 0 failed
 ```
 

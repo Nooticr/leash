@@ -1372,11 +1372,14 @@ collector shows them together:
 | `leash.branch`, `leash.ensure.failed`, `leash.notify`... | something happens in a step | which branch was taken, which check refused |
 | `leash.span.ended` | it is over | all that its span has, and how long it took (`leash.span.ms`); its severity is `ERROR` if it failed |
 
-- A model's turn is told once the model has answered. Its task is told before the model is asked, and a tool before it is called.
+- A model's turn is told as the model is asked, and again when it has answered or failed. A call that hangs is a `chat` that has begun and not ended.
 - Each record is sent once, and has an id of its own (`leash.event.id`).
 - Many places that take spans take no log records. They answer `404`, the server's log says so, and the spans go on as before.
 - `leash run` takes it as well, and `leash trace run.jsonl --trace-events yes` writes all the records of a run that is over.
-- The pieces of an answer while a model writes it are in no trace. A page reads them [as they are written](#the-answer-as-it-is-written-streams).
+- `--trace-events pieces` tells all of this and one record more, `leash.piece`, for each piece of an answer as the model writes it: which one it is, its kind and
+  how many characters it has. Its words (`leash.piece.text`) go only if you also say `--trace-words yes`. No check has read them yet. The words are left out in
+  a program whose `policy` masks personal data, because half an address cannot be told from a word. A page of your own reads an answer
+  [as it is written](#the-answer-as-it-is-written-streams), without a trace.
 
 **A service of your own that must know when a step begins** can be told by the program. A hook sends each event as it happens, with its `kind`, `path` and `data`,
 to an address of yours:

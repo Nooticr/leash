@@ -2385,6 +2385,14 @@ pub fn brief(v: &Value) -> Value {
     }
 }
 
+/// The model a `turn.asked` was put to, in a word: of the hub, the last part
+/// of its repository's name.
+pub fn asked_model(d: &Value) -> &str {
+    let of = |k: &str| d[k].as_str().filter(|m| !m.is_empty());
+    let repo = of("repo").and_then(|r| r.rsplit('/').next());
+    repo.or(of("model")).unwrap_or("")
+}
+
 pub fn fmt_event(ev: &Value) -> String {
     let d = &ev["data"];
     let s = |v: &Value| v.as_str().unwrap_or("").to_string();
@@ -2759,6 +2767,18 @@ pub fn fmt_event(ev: &Value) -> String {
             short(&d["workflow"], 40),
             short(&d["child"], 60)
         ),
+        "turn.asked" => {
+            let of = match asked_model(d) {
+                "" => s(&d["agent"]),
+                m => format!("{} ({m})", s(&d["agent"])),
+            };
+            match d["what"].as_str() {
+                Some("hear") => format!("{of}: what {} says", s(&d["file"])),
+                Some("pick") => format!("{of}: which of {} candidates", d["candidates"]),
+                Some(_) => format!("{of}: its verdict"),
+                None => format!("turn {} of {of}", d["turn"]),
+            }
+        }
         "agent.turn" if d["pick"].is_u64() => {
             let by = d["agent"]
                 .as_str()

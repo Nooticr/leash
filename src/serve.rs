@@ -7568,7 +7568,8 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 let stopped = server.clone();
                 let elsewhere = server.clone();
                 let mut engine = Engine::live(&program);
-                if server.stream || crate::aloud::any(&program.file) {
+                let traced = crate::trace_out::pieces();
+                if server.stream || traced || crate::aloud::any(&program.file) {
                     let sink = crate::aloud::kept(&path, &program.file, server.stream);
                     engine = engine.stream(sink);
                 }
