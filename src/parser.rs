@@ -7865,6 +7865,9 @@ impl<'s> Parser<'s> {
                         if matches!(self.peek(), Tok::Sym("(")) {
                             return self.stop("which call it answers is said with `when`: `tool pay when sku == \"a\" returns \"ok\"`");
                         }
+                        if self.is_kw("costs") {
+                            return self.stop("the money a run counts is what its models cost: `costs` is said of a `task`");
+                        }
                         return self.err("expected `returns` or `fails`");
                     };
                     says.push(match takes {
@@ -7949,10 +7952,12 @@ impl<'s> Parser<'s> {
                 let mut attempts = vec![];
                 loop {
                     let mut a = ScriptAttempt::default();
+                    self.costs(&n, &mut a)?;
                     while self.eat_kw("calls") {
                         let tool = self.tool_alone()?;
                         a.calls.push((tool, self.named_args()?));
                     }
+                    self.costs(&n, &mut a)?;
                     if self.eat_kw("takes") {
                         a.takes = match self.bump() {
                             Tok::Dur(d) if crate::expr::duration_ms(&d).is_some() => Some(d),
@@ -7963,6 +7968,7 @@ impl<'s> Parser<'s> {
                             }
                         };
                     }
+                    self.costs(&n, &mut a)?;
                     if self.is_kw("so_far") {
                         let at = self.pos;
                         self.bump();
@@ -7978,6 +7984,8 @@ impl<'s> Parser<'s> {
                     }
                     if self.eat_kw("returns") {
                         a.returns = Some(self.expr()?);
+                    } else if self.is_kw("fails") && a.costs.is_some() {
+                        return self.stop("a model that did not answer is not paid: `costs` stands before what it answers, `returns ...`");
                     } else if self.eat_kw("fails") {
                         a.fails = Some(self.expr()?);
                     } else if self.is_kw("hands")
@@ -12750,17 +12758,108 @@ impl<'s> Parser<'s> {
         self.expect_sym("{")?;
         let mut b = Budget::default();
         while !self.is_sym("}") {
+            let at = self.pos;
             let key = self.ident()?;
+            if [
+                "money", "price", "usd", "eur", "dollars", "spend", "max_cost",
+            ]
+            .contains(&key.as_str())
+            {
+                self.pos = at;
+                return self.stop(&format!(
+                    "a budget has no `{key}`: the most it may spend on models is its `cost`: `cost: 0.50 USD`"
+                ));
+            }
+            if ["tokens", "max_tokens"].contains(&key.as_str()) {
+                self.pos = at;
+                return self.stop("a budget counts model turns (`credits: 20`), work (`time: 10m`) and money (`cost: 0.50 USD`): tokens are limited for a whole run, by the policy: `policy { limit tokens 250000 }`");
+            }
             self.expect_sym(":")?;
+            if key == "cost" {
+                b.cost = Some(self.cost("cost:")?);
+                self.eat_sym(",");
+                continue;
+            }
             match (key.as_str(), self.bump()) {
                 ("credits", Tok::Int(n)) => b.credits = Some(n),
                 ("time", Tok::Dur(d)) => b.time = Some(d),
-                _ => return self.err("budget takes `credits: <number>` and `time: <duration>`"),
+                _ => {
+                    return self.err(
+                        "budget takes `credits: <number>`, `time: <duration>` and `cost: <amount>`",
+                    )
+                }
             }
             self.eat_sym(",");
         }
         self.expect_sym("}")?;
         Ok(b)
+    }
+
+    /// `costs 0.10 USD`, in what a test says a task does.
+    fn costs(&mut self, task: &str, a: &mut ScriptAttempt) -> PResult<()> {
+        let at = self.pos;
+        if !self.is_kw("costs") {
+            return Ok(());
+        }
+        self.bump();
+        if a.costs.is_some() {
+            self.pos = at;
+            return self.stop("what a turn costs is said once");
+        }
+        let said = self.cost("costs")?;
+        let Most::Fixed { micros, currency } = said.most else {
+            self.pos = at;
+            return self.stop(&format!(
+                "`costs` is followed by an amount written out: `task {task} costs 0.10 USD returns ...`"
+            ));
+        };
+        a.costs = Some((micros, currency));
+        Ok(())
+    }
+
+    /// `0.50 USD`, `0.005 USD`, or a `Money` that is worked out.
+    fn cost(&mut self, word: &str) -> PResult<Cost> {
+        let line = self.line();
+        let at = self.pos;
+        let amount = match self.peek() {
+            Tok::Dec(d) | Tok::Str(d) => Some(d.clone()),
+            Tok::Int(n) => Some(n.to_string()),
+            _ => None,
+        };
+        if let Some(amount) = amount {
+            self.bump();
+            let named = matches!(self.peek(), Tok::Ident(c) if c.len() == 3 && c.chars().all(|x| x.is_ascii_uppercase()));
+            if !named {
+                self.pos = at;
+                return self.stop(&format!(
+                    "`{word} {amount}` says no currency: `{word} {amount} USD`"
+                ));
+            }
+            let currency = self.ident()?;
+            // (`0.10 USD * items.len` is worked out.)
+            if matches!(self.peek(), Tok::Sym("}" | ",") | Tok::Ident(_)) {
+                if crate::money::decimals(&currency).is_none() {
+                    return Err(format!("line {line}: {}", crate::money::unknown(&currency)));
+                }
+                let micros = decimal_micros(&amount)
+                    .filter(|m| *m > 0)
+                    .ok_or(format!(
+                        "line {line}: `{word} {amount} {currency}`: it is an amount above zero, with six decimals at most"
+                    ))?;
+                return Ok(Cost {
+                    src: format!("{amount} {currency}"),
+                    most: Most::Fixed { micros, currency },
+                    line,
+                });
+            }
+            self.pos = at;
+        }
+        let (on, src) = self.expr_src()?;
+        Ok(Cost {
+            most: Most::Of(on),
+            src,
+            line,
+        })
     }
 
     fn access(&mut self) -> PResult<Access> {

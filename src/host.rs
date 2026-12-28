@@ -444,6 +444,9 @@ pub struct Turn {
     /// the provider counts them; not in `input_tokens`.
     pub cache_read: u64,
     pub cache_write: u64,
+    /// What the turn cost, where the host says so itself, in millionths of a
+    /// currency: a test's `costs 0.10 USD`. The tokens say nothing then.
+    pub paid: Option<(i64, String)>,
 }
 
 /// What a handler receives when a hook says `call name`.

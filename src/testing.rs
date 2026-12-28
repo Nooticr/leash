@@ -102,6 +102,8 @@ struct TestHost<'a> {
     asked: Arc<Mutex<HashMap<String, usize>>>,
     /// Where each task stands in what its line says, by its place in the run.
     stands: Arc<Mutex<HashMap<String, Stand>>>,
+    /// What the turn being answered costs, as the test says.
+    paid: Option<(i64, String)>,
     /// Of each question, by its id, the `answer` lines whose `when` holds
     /// where it is asked; or why one could not be read there.
     open: Open,
@@ -891,6 +893,9 @@ impl TestHost<'_> {
             })?;
         let (nth, calls) = self.part(req, attempts);
         let script = &attempts[nth];
+        if calls || script.calls.is_empty() {
+            self.paid.clone_from(&script.costs);
+        }
         if let Some(line) = at {
             let mut parts = self.parts.lock().unwrap();
             let got = parts.entry(line).or_insert(0);
@@ -1376,7 +1381,21 @@ impl TestHost<'_> {
     }
 
     fn turn_said(&mut self, req: &TurnRequest) -> Result<Turn, String> {
-        let answered = self.scripted(req);
+        let mut answered = self.scripted(req);
+        // What the test says the turn costs.
+        let paid = self.paid.take();
+        if let (Ok(turn), Some((micros, currency))) = (&mut answered, paid) {
+            let theirs = req.agent.price.as_ref().map(|p| p.2.as_str());
+            if theirs != Some(currency.as_str()) {
+                self.met(format!(
+                    "`task {}` costs {} {currency}, and agent `{}` has no `price` in {currency}: a run counts nothing of it",
+                    req.task,
+                    crate::spending::written(micros),
+                    req.agent.name
+                ));
+            }
+            turn.paid = Some((micros, currency));
+        }
         let messages = req
             .messages
             .iter()
@@ -1637,6 +1656,7 @@ impl Host for TestHost<'_> {
             asked: self.asked.clone(),
             parts: self.parts.clone(),
             stands: self.stands.clone(),
+            paid: None,
             open: self.open.clone(),
             tape: self.tape.clone(),
             dbs: self.dbs.clone(),
@@ -2757,6 +2777,7 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
             asked: with.asked.clone(),
             parts: with.parts.clone(),
             stands: one.stands.clone(),
+            paid: None,
             open: Arc::default(),
             tape: None,
             dbs: with.dbs.of(&one.tenant.0),
@@ -3983,6 +4004,7 @@ fn play_run<'f>(
             asked: asked.clone(),
             parts: parts.clone(),
             stands: stands.clone(),
+            paid: None,
             open: open.clone(),
             tape: tape.clone(),
             dbs: world.dbs.of(&tenant_id),
@@ -4071,6 +4093,7 @@ fn play_run<'f>(
                 asked: asked.clone(),
                 parts: parts.clone(),
                 stands: stands.clone(),
+                paid: None,
                 open: Arc::default(),
                 tape: tape.clone(),
                 dbs: world.dbs.of(&tenant_id),

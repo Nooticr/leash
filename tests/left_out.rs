@@ -29,6 +29,7 @@ impl Host for Agent {
             output_tokens: 1,
             cache_read: 0,
             cache_write: 0,
+            paid: None,
         })
     }
     fn tool_spec(&mut self, full: &str) -> ToolSpec {

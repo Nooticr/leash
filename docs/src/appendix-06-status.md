@@ -36,8 +36,6 @@ Windows build under Wine.
   application says who is acting. A door that is
   [`signed_in`](ch15-02-serving.md#callers-who-signed-in-signed_in) knows the person from a token that was signed for them,
   and its page signs them in. The page that shows every run (`--view yes`) still asks for the server's token.
-- **Money is limited by the policy only.** A workflow's own `budget` is still
-  in credits and time.
 - **A run that died holds its lock** until it is played again or a person lets
   go of it ([Locks](ch12-04-locks.md)). Between machines, a lock is held on NATS
   and nothing else, and while NATS does not answer nobody is let in.
@@ -352,8 +350,6 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   among the choices; the choices are the program's to make safe. A person
   asked to approve a call is shown what it holds, and a text can address
   that person as it can a model.
-- **Money** is limited per run by the policy; a workflow's own `budget` is still
-  in credits and time.
 - **The analyzer** finds what is unused by the names written in the
   program: two things of one name in two modules hide each other's
   silence. It does not say that a `_` arm would take a shape added later,
@@ -542,8 +538,6 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   and a server that cannot be reached stops a locked program from running.
 - **`approve`** covers the calls agents make, not the `check`s the engine makes
   in an `ensure`.
-- **In a test**, a workflow begun by a `spawn` or a signal is put on record and
-  not played.
 - **Where an agent goes** is followed by name, not by position: of a list
   of agents, any item may be any of them, and of a record, any field. A
   task that rests on `desk.worker` asks an `on fail` of every agent `desk`

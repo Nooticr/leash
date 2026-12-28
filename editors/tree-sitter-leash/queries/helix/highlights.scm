@@ -223,7 +223,7 @@
     "access" "acts" "add" "after" "against" "agent" "ahead" "allow" "always" "and" "anyway" "api" "approve"
     "approves" "as" "ask" "asked" "at" "auto" "autonomy" "await" "back" "backoff" "because" "before" "best"
     "budget" "by" "call" "called" "calls" "cancel" "cascade" "cases" "change" "changed" "check" "choices"
-    "close" "context" "cron" "decide" "defer" "deny" "disclose" "edits" "egress" "emit" "emitted" "ensure"
+    "close" "context" "costs" "cron" "decide" "defer" "deny" "disclose" "edits" "egress" "emit" "emitted" "ensure"
     "eval" "event" "expect" "explore" "expose" "finalize" "follow" "forbid" "from" "gate" "gather"
     "given" "go" "goal" "handlers" "held" "history" "hold" "hour" "idempotent" "injection_scan" "input" "isolated" "jitter" "journals" "judge"
     "keep" "knowledge" "knows" "label" "later" "learns" "least" "lessons" "let" "limit" "listen" "live" "loaded"

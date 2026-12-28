@@ -9340,6 +9340,10 @@ impl<'a> Checker<'a> {
                         self.names(&r.on, scopes, &mut vec![], r.line);
                         self.names(&r.says, scopes, &mut vec![], r.line);
                     }
+                    let cost = w.body.budget.as_ref().and_then(|b| b.worked_out());
+                    if let Some((e, c)) = cost {
+                        self.names(e, scopes, &mut vec![], c.line);
+                    }
                     self.workflow(w, scopes, inh.clone());
                     scopes.pop();
                     if let Some(n) = &w.out_name {
@@ -12558,6 +12562,10 @@ impl<'a> Checker<'a> {
                 let scopes = vec![known];
                 self.names(&r.on, &scopes, &mut vec![], r.line);
                 self.names(&r.says, &scopes, &mut vec![], r.line);
+            }
+            if let Some((e, c)) = w.body.budget.as_ref().and_then(|b| b.worked_out()) {
+                let known = w.params.iter().map(|p| p.name.clone()).collect();
+                self.names(e, &vec![known], &mut vec![], c.line);
             }
             if let Some(one) = &w.body.one_per {
                 if let Some(why) = w.not_startable() {

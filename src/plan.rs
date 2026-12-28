@@ -179,6 +179,9 @@ fn workflow(
     if let Some(c) = w.body.budget.as_ref().and_then(|b| b.credits) {
         extra.push(format!("credits={c}"));
     }
+    if let Some(c) = w.body.budget.as_ref().and_then(|b| b.cost.as_ref()) {
+        extra.push(format!("cost={}", c.src));
+    }
     let mut n = Node::new(
         addr.to_string(),
         &w.name,

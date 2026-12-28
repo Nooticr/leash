@@ -1148,11 +1148,12 @@ impl Journal {
         self.failed.get(addr).copied().unwrap_or(0)
     }
     /// What has been spent at this address and below it: model turns paid
-    /// for, and time in model turns and tool calls. Everything a budget
+    /// for, time in model turns and tool calls, and money in a currency (in
+    /// millionths). Everything a budget
     /// counts is on the event that incurred it, so a resumed run starts from
     /// the true total and not from zero.
-    pub fn spent_under(&self, prefix: &str) -> (i64, i64) {
-        let (mut credits, mut ms) = (0, 0);
+    pub fn spent_under(&self, prefix: &str, currency: &str) -> (i64, i64, i64) {
+        let (mut credits, mut ms, mut micros) = (0, 0, 0);
         for e in &self.events {
             let addr = e["addr"].as_str().unwrap_or("");
             let below = addr == prefix
@@ -1167,6 +1168,9 @@ impl Journal {
                 Some("agent.turn") => {
                     credits += i64::from(d["replayed"] != true);
                     ms += d["ms"].as_i64().unwrap_or(0);
+                    if d["money"]["currency"] == currency {
+                        micros += d["money"]["micros"].as_i64().unwrap_or(0);
+                    }
                 }
                 Some("tool.returned") => ms += d["ms"].as_i64().unwrap_or(0),
                 // In a test, how long an answer took (`takes 2s`).
@@ -1175,7 +1179,7 @@ impl Journal {
             }
             credits += d["credits"].as_i64().unwrap_or(0);
         }
-        (credits, ms)
+        (credits, ms, micros)
     }
 
     /// How the run ended, if it has: `Ok(output)` or `Err(reason)`.

@@ -185,6 +185,7 @@ pub mod signs;
 pub mod skills;
 pub mod snapshot;
 mod span;
+pub mod spending;
 pub mod stackless;
 pub mod staff;
 mod started;
@@ -429,6 +430,10 @@ fn verify_as_written(file: &mut ast::File) -> Vec<String> {
     // have their types.
     if errs.is_empty() {
         errs = taint::analyze(file);
+    }
+    // Whether what its budgets limit is counted.
+    if errs.is_empty() {
+        errs = spending::check(file);
     }
     // Who its people are, in a program that is right but for their names.
     if errs.is_empty() {
@@ -5344,38 +5349,13 @@ impl Program {
 
     /// The workflows a run of one may play or begin, itself among them.
     fn reached(&self, workflow: &str) -> Vec<String> {
-        type In<'f> = (&'f ast::File, condense::Sums<'f>);
-        fn walk(f: &In, steps: &[ast::Step], met: &mut Vec<String>) {
-            for s in steps {
-                match s {
-                    ast::Step::Workflow(w) => walk(f, &w.body.steps, met),
-                    ast::Step::Run(r) => named(f, &r.target, met),
-                    ast::Step::Task(t) => {
-                        let offered = t.tools.iter().filter_map(|n| f.0.offered_workflow(n));
-                        let sums = f.1.of(t).iter().copied();
-                        offered.chain(sums).for_each(|w| named(f, &w.name, met));
-                    }
-                    _ => {}
-                }
-                for b in s.blocks() {
-                    walk(f, b, met);
-                }
-            }
+        let mut met = match self.file.workflow(workflow) {
+            Some(w) => spending::reached(&self.file, &w.body.steps, true),
+            None => vec![],
+        };
+        if !met.iter().any(|n| n == workflow) {
+            met.push(workflow.to_string());
         }
-        fn named(f: &In, name: &str, met: &mut Vec<String>) {
-            if !met.iter().any(|n| n == name) {
-                met.push(name.to_string());
-                if let Some(w) = f.0.workflow(name) {
-                    walk(f, &w.body.steps, met);
-                }
-            }
-        }
-        let mut met = vec![];
-        named(
-            &(&self.file, condense::Sums::new(&self.file)),
-            workflow,
-            &mut met,
-        );
         met
     }
 

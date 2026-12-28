@@ -106,7 +106,7 @@ What to notice:
 | `await` | wait for a workflow begun with `start` | [start and await](#start-and-await) |
 | `before` | a hook played before each task or the workflow | [before and after](#before-and-after) |
 | `break` | leave the loop around: no later item is begun | [break and continue](#break-and-continue) |
-| `budget` | credits and time for one workflow | [Workflow settings](#workflow-settings) |
+| `budget` | credits, time and money for one workflow | [Workflow settings](#workflow-settings) |
 | `by` | the agent of one task; the key of a queue or a watch | [Task settings](#task-settings) |
 | `call` | the engine calls a tool itself; a hook calls a handler | [call](#call), [Hook actions](#hook-actions) |
 | `check` | inside `ensure`: the engine calls a tool to check | [ensure](#ensure) |
@@ -3678,7 +3678,7 @@ agents: [<agent>, ...]
 system: "<system text>"
 conversation: <session>[(<key>)][.vouch("<why>")]
 autonomy: <auto | notify | ask>
-budget { credits: <number>  time: <duration> }
+budget { credits: <number>  time: <duration>  cost: <amount> }
 access { run: [<role>, ...]  watch: [<role>, ...]  decide: [<role>, ...] }
 person: <role>(<person>, ...)
 schedule ...
@@ -3698,7 +3698,7 @@ usually come first.
 | `system:` | added to the system prompt of every task inside |
 | `conversation: talk`, `talk(ticket)` | all its steps are of one conversation of this [session](#session), the run's own or the one with this key: each task is told what was said before it, and what it was asked and answered is added. `conversation: none` on a task or an `ask` keeps it out. `conversation` is the key ([One conversation for a whole workflow](ch12-01-memory.md#one-conversation-for-a-whole-workflow)) |
 | `autonomy:` | see [autonomy](#autonomy) |
-| `budget { credits: N  time: D }` | model turns (credits) and time spent in turns and calls, for this workflow; not time spent waiting (see [try](#try) `within`) |
+| `budget { credits: N  time: D  cost: 0.50 USD }` | model turns (credits), time spent in turns and calls, and what the models cost, for this workflow and those it runs; not time spent waiting (see [try](#try) `within`). `cost` may be a `Money` worked out from the inputs; every agent asked needs a `price` in its currency |
 | `access { … }` | see [access](#access) |
 | `person: clerk(handler)` | every question to a `clerk` in it, and in the workflows it plays with `run`, is for this person, unless the question names somebody ([Who the people are](ch11-08-people.md#who-the-people-are)) |
 | `schedule`, `expose`, `route`, `notes`, `on signal`, `on ready`, `on change`, `when` | see their own entries |
@@ -9067,6 +9067,7 @@ never asked for.
 | `task t … then says "<words>" then …` | the words of a speaker who was given the floor |
 | `task t fails "<words>" then returns v` | its model does not answer, with these words (`529 overloaded`): the kind of the failure is read from them; then it does |
 | `task t takes <duration> returns v` | the answer comes after so long, when a `later` brings it on; without it, at once |
+| `task t costs <amount> returns v` | what the turn of its model costs (`0.10 USD`), for a `budget { cost: … }` or a `limit money`; without it, nothing. Its agent has a `price` in that currency |
 | `task t when <condition> returns v` | answers only when the condition holds (the loop's item, `round` …) |
 | `tool x [when <condition>] returns v` | what a tool answers (the condition reads its arguments) |
 | `tool x returns v then returns w` | in turn, for each set of arguments: the first call, the next, the last for every call after; `fails "<words>"` in the place of a `returns`: that call fails |

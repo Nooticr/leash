@@ -85,6 +85,14 @@ pub struct Spend {
     used: i64,
     ms: Option<i64>,
     used_ms: i64,
+    cost: Option<Limit>,
+    used_micros: i64,
+}
+
+/// The `cost` of a budget: so many millionths of a currency.
+struct Limit {
+    micros: i64,
+    currency: String,
 }
 
 /// A value written one way only: the entries of every object in the order
@@ -133,6 +141,9 @@ fn turn_money(agent: &AgentDecl, t: &crate::host::Turn) -> Value {
     let Some((p_in, p_out, currency)) = &agent.price else {
         return Value::Null;
     };
+    if let Some((micros, _)) = t.paid.as_ref().filter(|(_, c)| c == currency) {
+        return json!({"currency": currency, "micros": micros});
+    }
     let (p_in, p_out) = (*p_in as i128, *p_out as i128);
     // Read back from the cache: at the price the program gives, or else at
     // a Claude model's own share of the input price. Another provider's
@@ -232,7 +243,7 @@ fn now_ms() -> u64 {
 enum Fault {
     /// A reason, and the model turns it cost.
     Attempt(String, i64),
-    Budget(&'static str),
+    Budget(String),
     /// A limit of the program's policy is reached.
     Policy(String),
     /// A person must say yes to a tool call first: the run waits.
@@ -5151,14 +5162,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Pays for the next model turn before it is taken, or says what is
     /// spent. Taken one budget at a time, so two items working side by side
     /// cannot both spend the last credit.
-    fn reserve(&self) -> Result<(), &'static str> {
+    fn reserve(&self, asked: &AgentDecl) -> Result<(), String> {
         // One till for the whole run: looking and paying are one gesture.
         let till = self.till.clone();
         let _till = crate::orders::gesture(&till, &self.orders);
         for b in &self.budgets {
             let b = b.lock().unwrap();
             if b.credits.is_some_and(|c| b.used + 1 > c) {
-                return Err("the workflow's credits are spent");
+                return Err("the workflow's credits are spent".into());
+            }
+            let Some(most) = &b.cost else { continue };
+            if b.used_micros >= most.micros {
+                return Err(format!(
+                    "the workflow's budget of {} {} is spent",
+                    crate::spending::written(most.micros),
+                    most.currency
+                ));
+            }
+            // (One that a run was handed: `spending::check` knows the others.)
+            let paid = asked.price.as_ref().map(|p| p.2.as_str());
+            if paid != Some(most.currency.as_str()) {
+                return Err(format!(
+                    "agent `{}` has no `price` in {}: what it spends would escape the budget of the workflow",
+                    asked.name, most.currency
+                ));
             }
         }
         self.time_left()?;
@@ -5166,6 +5193,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
             b.lock().unwrap().used += 1;
         }
         Ok(())
+    }
+
+    /// What a turn cost, once it is over.
+    fn charge_money(&mut self, cost: &Value) {
+        let Some(micros) = cost["micros"].as_i64() else {
+            return;
+        };
+        for b in &self.budgets {
+            let mut b = b.lock().unwrap();
+            if b.cost
+                .as_ref()
+                .is_some_and(|c| cost["currency"] == c.currency)
+            {
+                b.used_micros += micros;
+            }
+        }
     }
 
     /// Whether the time of every budget around has something left: asked
@@ -5236,6 +5279,31 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     // ---- workflows ----
 
+    /// The amount a budget's `cost` says, or comes to.
+    fn cost_of(&mut self, c: &crate::ast::Cost) -> Result<Limit, String> {
+        let on = match &c.most {
+            crate::ast::Most::Fixed { micros, currency } => {
+                return Ok(Limit {
+                    micros: *micros,
+                    currency: currency.clone(),
+                })
+            }
+            crate::ast::Most::Of(e) => e,
+        };
+        let m = crate::money::Money::read(&self.eval(on)?)?;
+        match crate::spending::micros(&m).filter(|n| *n > 0) {
+            Some(micros) => Ok(Limit {
+                micros,
+                currency: m.currency,
+            }),
+            None => Err(format!(
+                "it comes to {} {}, and is an amount above zero",
+                m.amount(),
+                m.currency
+            )),
+        }
+    }
+
     /// Runs a workflow whose scope the caller has already pushed, and whose
     /// shared notes are read.
     fn workflow_played(&mut self, wf: &'a Workflow, addr: &str, path: &str) -> R<Value> {
@@ -5264,6 +5332,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
         }
+        // What it may spend, from its inputs.
+        let own_budget = (b.budget.as_ref())
+            .filter(|x| x.credits.is_some() || x.time.is_some() || x.cost.is_some());
+        let cost = match own_budget.and_then(|x| x.cost.as_ref()) {
+            None => None,
+            Some(c) => match self.cost_of(c) {
+                Ok(limit) => Some(limit),
+                Err(why) => {
+                    let why = format!("`{}`, `cost: {}`: {why}", wf.name, c.src);
+                    self.emit(addr, path, "workflow.failed", 0, json!({"reason": why}));
+                    return Err(Stop::Failed(why));
+                }
+            },
+        };
         // Whoever its `on fail` hands a task up to with values of their own
         // is given them now, from what the workflow reads as it begins.
         let raised_len = self.raised.len();
@@ -5298,19 +5380,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.flows.push(wf.name.clone());
         let accesses = self.accesses.len();
         self.accesses.extend(wf.body.access.as_ref());
-        let own_budget = b
-            .budget
-            .as_ref()
-            .filter(|x| x.credits.is_some() || x.time.is_some());
         if let Some(x) = own_budget {
             // What the run already spent under this workflow, in this process
             // or an earlier one, is spent: the count starts from the journal.
-            let (used, used_ms) = self.journal.with(|j| j.spent_under(addr));
+            let of = cost.as_ref().map_or("", |c| c.currency.as_str());
+            let (used, used_ms, used_micros) = self.journal.with(|j| j.spent_under(addr, of));
             self.budgets.push(Arc::new(Mutex::new(Spend {
                 credits: x.credits,
                 ms: x.time.as_deref().and_then(expr::duration_ms),
+                cost,
                 used,
                 used_ms,
+                used_micros,
             })));
         }
         if let Some(first) = named.first() {
@@ -7174,7 +7255,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.over_limit().is_some()
             || self.budgets.iter().any(|b| {
                 let b = b.lock().unwrap();
-                b.credits.is_some_and(|c| b.used >= c) || b.ms.is_some_and(|m| b.used_ms >= m)
+                b.credits.is_some_and(|c| b.used >= c)
+                    || b.ms.is_some_and(|m| b.used_ms >= m)
+                    || (b.cost.as_ref()).is_some_and(|c| b.used_micros >= c.micros)
             })
     }
 
@@ -7728,9 +7811,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Err(why);
         }
         // A judge is a model turn like another: it is paid for.
-        if let Err(why) = self.reserve() {
-            return Err(why.to_string());
-        }
+        self.reserve(j)?;
         // A judge is a model that reads the words too: masked as its own
         // turns are, and not asked at all what its policy does not let that
         // model have.
@@ -7804,6 +7885,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             "input_tokens": input, "output_tokens": output_tokens,
             "money": money(j, input, output_tokens),
         });
+        self.charge_money(&turn["money"]);
         if let Some(s) = crate::house::said_settings(j) {
             turn["settings"] = s;
         }
@@ -9051,7 +9133,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Err(Fault::Budget(why)) => {
                     self.emit(&a, &p, "budget.exceeded", attempt, json!({"reason": why}));
                     self.note_deciders(&a, &p, "Budget spent: the workflow stops here");
-                    let why = failure::coded(failure::LIMIT_REACHED, "budget exceeded".into());
+                    let why =
+                        failure::coded(failure::LIMIT_REACHED, format!("budget exceeded: {why}"));
                     return self.task_failed(&a, &p, &why);
                 }
                 Err(Fault::Handed(over, turns)) => {
@@ -9729,7 +9812,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(why) = self.over_limit() {
             return Err(why);
         }
-        self.reserve().map_err(|why| why.to_string())?;
+        self.reserve(&j)?;
         // What the picker reads is masked and held back as for a judge.
         let mut masker =
             crate::data_policy::Masker::new(crate::data_policy::masked(self.file, &j.name));
@@ -9778,6 +9861,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             "input_tokens": input, "output_tokens": output_tokens,
             "money": money(&j, input, output_tokens),
         });
+        self.charge_money(&turn["money"]);
         if let Some(s) = crate::house::said_settings(&j) {
             turn["settings"] = s;
         }
@@ -11458,7 +11542,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
             if replayed.is_none() {
-                if let Err(why) = self.reserve() {
+                if let Err(why) = self.reserve(agent) {
                     self.flying.fetch_sub(1, Ordering::SeqCst);
                     return Err(Fault::Budget(why));
                 }
@@ -11662,6 +11746,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let waited = self.host.waited();
                 let ms = began.elapsed().as_millis() as i64 - waited;
                 self.charge(0, ms);
+                self.charge_money(&turn_money(agent, &reply));
                 // The day's total first, the turn's own record after: a process
                 // killed between the two has counted the turn, never missed it.
                 if let Err(why) = self.account(

@@ -8264,7 +8264,7 @@ stood for, and each limit says so when it is reached:
 | `up to N` | the rounds of one `repeat up to N until` | what it says; worked out, no more than `limit rounds` | its own number |
 | `limit turns` | model turns per run | none; 1 000 when the program has a `repeat until` with no `up to`, or `stages` that can come back with no `at most`, that calls a model and no `limit turns` | `limit turns N` |
 | `limit money` | what a run spends | none | `limit money "2.00" USD` |
-| `budget` | credits and time of one workflow | none | the workflow's own `budget` |
+| `budget` | credits, time and money of one workflow | none | the workflow's own `budget` |
 | a stop | the owner telling the run to stop | | `leash cancel` (§11) |
 
 All of them but the money and the clock are counts of what the *program* does,
@@ -12796,6 +12796,11 @@ returns "ok"` fails the first go and gives the second its answer, as a `tool`'s 
 the model has written while it is waited for, and `task draft so_far "Dear An" fails "529
 overloaded"` what it had when it failed: what `work(draft).so_far` gives then.
 
+`task draft costs 0.10 USD returns …` says what the turn of its model costs; without it, a turn of a test costs nothing. It is how a test
+reaches a `budget { cost: … }` or a `limit money`. Each part of the line has its own, as it has its `takes`: `task draft costs 0.04 USD calls find(q:
+"cups") then costs 0.02 USD returns …`. A part that calls tools and then hands in has two turns, and its `costs` is of the first. The agent has a
+`price` in that currency, or the test fails: a run would count nothing of it. A judge costs nothing in a test.
+
 `signal` lines are sent one at a time, in the order written, each once the run waits
 again, so a `race` or a loop hears them in that order; and a run hears the signals it
 emits itself. `uuid()`, `random(a, b)`, `run_id()`, `run_version()` and `this_run()` give the same each time a test is played.
@@ -14405,7 +14410,18 @@ an input carries the key it was first sent with, whichever run sends it.
 
 A `budget` credit is one model turn, paid before it is taken: even with several
 side by side, the last credit is spent only once. `time` counts the time spent
-in model turns and tool calls, those a `call` makes among them, not the wait for a person; in a test, what a line says it `takes`. A passing error from
+in model turns and tool calls, those a `call` makes among them, not the wait for a person; in a test, what a line says it `takes`.
+
+`cost` is money: `budget { cost: 0.50 USD }`, or `cost: order.margin`, a `Money` worked out from the workflow's inputs as it begins. An amount
+written out may be finer than a cent (`0.005 USD`, six decimals at most). It counts what the models cost at their `price`: the
+workflow's own turns, its judges' and pickers', and those of the workflows it runs, whose turns are spent of their own budget and of every
+one around them; a run that it `spawn`s has a budget of its own. What a turn costs is known when it is over, so the budget is looked at before
+each turn: one begun is not cut, the next is not taken, and a run can go past by the turns under way. The task that asked for it then fails,
+of kind `limit_reached`: *budget exceeded: the workflow's budget of 0.50 USD is spent*. What was spent is on the journal, so it is spent
+still when the run goes on. Money that is not counted cannot be limited: every agent the workflow may ask needs a `price` in the currency of its
+budget. That is looked at before a run, and again before the turn of an agent that the run was handed.
+
+A passing error from
 the service (429, 5xx, a dropped connection) is retried by the engine before it
 counts as a failed attempt, waiting as its `Retry-After` says, at most 20
 seconds a try. What is still failing then is a failure of a kind (`transient`
@@ -17371,8 +17387,6 @@ prints the command if it is not; `leash deploy` never stores credentials.
   among the choices; the choices are the program's to make safe. A person
   asked to approve a call is shown what it holds, and a text can address
   that person as it can a model.
-- **Money** is limited per run by the policy; a workflow's own `budget` is still
-  in credits and time.
 - **The analyzer** finds what is unused by the names written in the
   program: two things of one name in two modules hide each other's
   silence. It does not say that a `_` arm would take a shape added later,

@@ -357,6 +357,9 @@ pub struct View {
     label: Option<String>,
     credits_max: Option<i64>,
     time_max: Option<String>,
+    /// The `cost` of its budget, written out, and what the run spent of it.
+    cost_max: Option<(i64, String)>,
+    micros: i64,
     pub journal: Option<String>,
     steps: HashMap<String, St>,
     /// `(address of the workflow, loop def)` → how many items, how many at once.
@@ -415,6 +418,15 @@ impl View {
             label: wf.body.label.clone(),
             credits_max: budget.and_then(|b| b.credits),
             time_max: budget.and_then(|b| b.time.clone()),
+            cost_max: budget
+                .and_then(|b| b.cost.as_ref())
+                .and_then(|c| match &c.most {
+                    crate::ast::Most::Fixed { micros, currency } => {
+                        Some((*micros, currency.clone()))
+                    }
+                    crate::ast::Most::Of(_) => None,
+                }),
+            micros: 0,
             journal: None,
             steps: HashMap::new(),
             loops: HashMap::new(),
@@ -646,6 +658,9 @@ impl View {
                 }
                 let asked = d["replayed"] != true;
                 self.credits += i64::from(asked);
+                if (self.cost_max.as_ref()).is_some_and(|(_, c)| d["money"]["currency"] == *c) {
+                    self.micros += d["money"]["micros"].as_i64().unwrap_or(0);
+                }
                 let st = self.steps.entry(addr).or_default();
                 st.turns += u64::from(asked);
                 st.tokens.0 += d["input_tokens"].as_u64().unwrap_or(0);
@@ -1878,6 +1893,18 @@ impl View {
         right.push(dur(elapsed), C::Plain);
         if let Some(t) = &self.time_max {
             right.push(format!("/{t}"), C::Dim);
+        }
+        if let Some((most, currency)) = &self.cost_max {
+            let warn = self.micros as i128 * 100 / (*most).max(1) as i128 >= 80;
+            right.push(" · ", C::Dim);
+            right.push(
+                crate::spending::written(self.micros),
+                if warn { C::Amber } else { C::Plain },
+            );
+            right.push(
+                format!("/{} {currency}", crate::spending::written(*most)),
+                C::Dim,
+            );
         }
         let col = width.saturating_sub(right.width() + 1).max(h.width() + 2);
         h.pad_to(col);

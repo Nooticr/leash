@@ -687,6 +687,36 @@ impl Hook {
 pub struct Budget {
     pub credits: Option<i64>,
     pub time: Option<String>,
+    pub cost: Option<Cost>,
+}
+
+/// `cost: 0.50 USD`, `cost: order.margin`: the most a workflow may spend on
+/// models (`spending.rs`).
+#[derive(Debug, Clone)]
+pub struct Cost {
+    pub most: Most,
+    pub src: String,
+    pub line: usize,
+}
+
+/// An amount written out may be finer than the smallest coin of its currency
+/// (`0.005 USD`, in millionths here): a run of a small model costs less than
+/// a cent. One worked out is a `Money`, from the inputs of the workflow.
+#[derive(Debug, Clone)]
+pub enum Most {
+    Fixed { micros: i64, currency: String },
+    Of(Expr),
+}
+
+impl Budget {
+    /// What its `cost` is worked out from, if it is.
+    pub fn worked_out(&self) -> Option<(&Expr, &Cost)> {
+        let c = self.cost.as_ref()?;
+        match &c.most {
+            Most::Of(e) => Some((e, c)),
+            Most::Fixed { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -877,6 +907,10 @@ impl Body {
         out.extend(self.one_per.iter_mut().map(|o| &mut o.on));
         for r in &mut self.requires {
             out.extend([&mut r.on, &mut r.says]);
+        }
+        let cost = self.budget.as_mut().and_then(|b| b.cost.as_mut());
+        if let Some(Most::Of(e)) = cost.map(|c| &mut c.most) {
+            out.push(e);
         }
         for l in &mut self.listens {
             let on = l.skip.iter_mut().chain(l.urgent.iter_mut());
@@ -7570,6 +7604,9 @@ pub struct ScriptAttempt {
     /// `takes 20m`: when its answer comes. The run waits for it, as for a
     /// `wait` of that long: `later` moves the time.
     pub takes: Option<String>,
+    /// `costs 0.10 USD`: what the turn of its model costs, in millionths; the
+    /// first, where this part of the line takes several.
+    pub costs: Option<(i64, String)>,
     /// `so_far "Once upon a"`: what the model has written when that time has
     /// not gone by yet, for a task that is stopped.
     pub so_far: Option<Expr>,

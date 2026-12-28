@@ -2350,6 +2350,14 @@ came `notes.read in main/book[1]` ``. ([In every order](docs/src/ch14-01-tests.m
 - Played over the 222 programs of this repository (3,321 orders of the 87 tests that have anything side by side) and over the book's listings, it found no fault of the engine, and one test of the book that said who came
   first where nothing decides it. That test is mended.
 
+**A workflow's own limit in money: `budget { cost: 0.50 USD }`.** A `budget` counted model turns and time; money was limited for a whole run only, by the
+policy. `cost: 0.50 USD`, `cost: 0.005 USD` or `cost: order.margin` is the most one workflow may spend on models each time it is run, its judges and the
+workflows it runs included. It is looked at before each turn: one begun is not cut, the next is not taken, and the task fails, of kind `limit_reached`,
+with *budget exceeded: the workflow's budget of 0.50 USD is spent*. In an `isolated` loop, an item that spends its share is set aside and the others go on.
+Every agent it may ask needs a `price` in that currency, which `leash check` looks at. `leash run` shows what is spent beside the limit.
+In a test, `task draft costs 0.10 USD returns …` says what a turn costs: a `limit money` of the policy can be tried there too. The reason of a task that reached a
+budget of `credits` or `time` now says which: *budget exceeded: the workflow's time is spent*.
+
 **A test follows a whole process: `run begun` and `run above`.** A run that another begins (`spawn`, a signal, `when`, `on change`, `begin again`) was put on record in a test and never played: what the two did together was tried by nobody
 before a real run. `run begun pack(id: "A-17")` plays it, with what it was given, as whom it was begun, told of all that was said since; `run above order` then goes back to the run that waited for it.
 ([A whole process](docs/src/ch14-01-tests.md#a-whole-process-the-runs-that-a-run-begins).)

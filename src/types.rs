@@ -839,6 +839,13 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             let says = t.expr(&r.says, &scopes, &mut vec![], r.line);
             t.fits(&says, &Type::Text, r.line, "what a `require` says");
         }
+        if let Some((e, c)) = w.body.budget.as_ref().and_then(|b| b.worked_out()) {
+            let inputs = w.params.iter();
+            let inputs = inputs.map(|p| (p.name.clone(), Some(p.ty.clone())));
+            let scopes: Scopes = vec![inputs.collect()];
+            let got = t.expr(e, &scopes, &mut vec![], c.line);
+            t.fits(&got, &Type::Money, c.line, "the `cost` of a budget");
+        }
         let Some(one) = &w.body.one_per else { continue };
         let inputs = w
             .params
@@ -8023,6 +8030,10 @@ impl<'a> Typer<'a> {
                     self.boolean(&got, r.line, &format!("`require {}`", r.src));
                     let says = self.expr(&r.says, scopes, &mut vec![], r.line);
                     self.fits(&says, &Type::Text, r.line, "what a `require` says");
+                }
+                if let Some((e, c)) = w.body.budget.as_ref().and_then(|b| b.worked_out()) {
+                    let got = self.expr(e, scopes, &mut vec![], c.line);
+                    self.fits(&got, &Type::Money, c.line, "the `cost` of a budget");
                 }
                 self.workflow(w, scopes);
                 scopes.pop();
