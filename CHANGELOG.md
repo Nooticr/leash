@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 2.9.0 (2026-12-28)
+
+Work that is ended early and put right, worklists for people, money with its currency, links to many other
+systems, and fixes for security holes in 2.8.0. Read the next section before you upgrade.
 
 ### Upgrading from 2.8.0
 

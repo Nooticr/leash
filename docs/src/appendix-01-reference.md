@@ -8029,7 +8029,7 @@ workflow digest(topic: Text = "the week") -> Text {
 
 ```leash,fragment
 program <name>.<name> {
-  leash: "2.8"
+  leash: "2.9"
   version: "1.4.0"  title: "<text>"  summary: "<text>"
   tags: ["<word>", ...] | { <key>: <text, number, true or false>, ... }
   metadata: { <name>: <text, number, true, false, none, [...] or { ... }>, ... }

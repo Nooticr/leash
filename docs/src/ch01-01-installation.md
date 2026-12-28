@@ -13,7 +13,7 @@ network.
 
 ## Installing with the installer
 
-The current release of Leash, **v2.8.0**, ships a binary for **Linux on
+The current release of Leash, **v2.9.0**, ships a binary for **Linux on
 x86_64 and on ARM (aarch64)**. On such a machine, run this in a terminal:
 
 ```bash
@@ -66,16 +66,16 @@ curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh 
 | `--allow-root` | lets the script run as root |
 | `--help` | prints what the script does and its options |
 | `LEASH_HOME` | where Leash goes, instead of `~/.leash` |
-| `LEASH_VERSION` | a version to install, such as `2.8.0`, instead of the latest |
+| `LEASH_VERSION` | a version to install, such as `2.9.0`, instead of the latest |
 | `LEASH_DOWNLOAD_URL` | a base address that holds the archives and `SHA256SUMS`, instead of the GitHub release (a mirror inside a company network, for instance) |
 | `LEASH_TARGET` | the platform to fetch, instead of the one detected |
 
-The variables go before `sh`: `curl ... | LEASH_VERSION=2.8.0 sh`.
+The variables go before `sh`: `curl ... | LEASH_VERSION=2.9.0 sh`.
 
 ### Other platforms
 
 The installer already knows the names of the macOS archives
-(`x86_64-apple-darwin`, `aarch64-apple-darwin`), but v2.8.0 does not ship
+(`x86_64-apple-darwin`, `aarch64-apple-darwin`), but v2.9.0 does not ship
 them yet. On a Mac the installer stops with a message that names the archive
 it could not find; build from source instead, as described below.
 
@@ -108,7 +108,7 @@ otherwise refuses. `LEASH_HOME`, `LEASH_VERSION` and `LEASH_DOWNLOAD_URL`
 work as on Linux. Saved as a file, the script takes the same options as
 switches: `.\install.ps1 -NoModifyPath`.
 
-The Windows archive (`x86_64-pc-windows-msvc`) is not part of v2.8.0 either;
+The Windows archive (`x86_64-pc-windows-msvc`) is not part of v2.9.0 either;
 until it is, build from source.
 
 ### Without the installer
@@ -152,12 +152,12 @@ leash --version
 ```
 
 ```text
-leash 2.8.0 (25ac5bc78 2026-12-22)
+leash 2.9.0 (23cc2957f 2026-12-28)
 ```
 
 The line holds the version, and in brackets the commit the binary was
-built from. A binary from a release also prints the day it was built; one
-built with a plain `cargo build`, like the one above, has no day to print. If
+built from, which is another one for yours, and the day it was built. One
+that you built yourself with a plain `cargo build` has no day to print. If
 you see the version, Leash is installed. If the shell says `command not
 found`, the folder that holds `leash` is not on your `PATH` yet: open a new
 terminal, or read `~/.leash/env` as above.

@@ -423,7 +423,7 @@ call of it says wins.
 It is no step and is in no plan: a run that waits goes on when it was written,
 changed or taken out.
 
-`leash: "2.8"` is the version of Leash the program is written for: one number
+`leash: "2.9"` is the version of Leash the program is written for: one number
 to three. It is played by that version and the later ones, up to the next
 first number. An earlier Leash refuses it with that one error, whatever else
 it could not read in it; one with a later first number does too, until

@@ -485,13 +485,13 @@ are under way.
 
 ### Which Leash it is written for
 
-`leash: "2.8"` says the version of Leash the program needs. A later one takes it,
-2.9 or 2.12 (what a later version refuses that an earlier one let pass is at the top of its part of the
+`leash: "2.9"` says the version of Leash the program needs. A later one takes it,
+2.10 or 2.12 (what a later version refuses that an earlier one let pass is at the top of its part of the
 [changelog](https://github.com/nooticr/leash/blob/main/CHANGELOG.md)), and an earlier one refuses it in one line instead of twenty errors
 about words it does not know:
 
 ```text
-main.leash:2: this program is written for Leash 2.9 or later, and this is Leash 2.8.0: `leash --version` says which is installed, and a later one is to be put in its place
+main.leash:2: this program is written for Leash 2.10 or later, and this is Leash 2.9.0: `leash --version` says which is installed, and a later one is to be put in its place
 ```
 
 Leash 3 will refuse it too, for what the program says may mean something else
