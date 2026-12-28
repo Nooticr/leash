@@ -757,9 +757,15 @@ fn written(m: &Out) -> Vec<u8> {
     if let Some(k) = m.key {
         p[10] = V::Text(k.into());
     }
+    let own = [(4, "reply-to"), (5, "correlation-id")].map(|(at, name)| {
+        let (which, v) = m.own(name, |_| true)?;
+        p[at] = V::Text(v.into());
+        Some(which)
+    });
     of(&mut out, 0x73, V::List(p));
-    let heads = m.headers.iter().filter(|(k, _)| k != "content-type");
-    let heads = heads.map(|(k, v)| {
+    let heads = m.headers.iter().enumerate();
+    let heads = heads.filter(|(at, (k, _))| k != "content-type" && !own.contains(&Some(*at)));
+    let heads = heads.map(|(_, (k, v))| {
         let k = match k.strip_prefix("ce-") {
             Some(rest) => format!("cloudEvents:{rest}"),
             None => k.clone(),

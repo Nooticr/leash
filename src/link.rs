@@ -511,6 +511,7 @@ pub fn link(file: &mut File) -> Vec<String> {
                 let each = |e: &mut Expr| bare(e, &agents, &run_names, &mut vec![]);
                 match s {
                     TestStep::Expect(Expectation::Expr(e, _), _)
+                    | TestStep::Expect(Expectation::Rows { are: e, .. }, _)
                     | TestStep::Expect(Expectation::Snapshot { of: e, .. }, _)
                     | TestStep::Given(_, e)
                     | TestStep::Answer(_, _, Some(e), ..) => each(e),

@@ -687,6 +687,36 @@ impl Hook {
 pub struct Budget {
     pub credits: Option<i64>,
     pub time: Option<String>,
+    pub cost: Option<Cost>,
+}
+
+/// `cost: 0.50 USD`, `cost: order.margin`: the most a workflow may spend on
+/// models (`spending.rs`).
+#[derive(Debug, Clone)]
+pub struct Cost {
+    pub most: Most,
+    pub src: String,
+    pub line: usize,
+}
+
+/// An amount written out may be finer than the smallest coin of its currency
+/// (`0.005 USD`, in millionths here): a run of a small model costs less than
+/// a cent. One worked out is a `Money`, from the inputs of the workflow.
+#[derive(Debug, Clone)]
+pub enum Most {
+    Fixed { micros: i64, currency: String },
+    Of(Expr),
+}
+
+impl Budget {
+    /// What its `cost` is worked out from, if it is.
+    pub fn worked_out(&self) -> Option<(&Expr, &Cost)> {
+        let c = self.cost.as_ref()?;
+        match &c.most {
+            Most::Of(e) => Some((e, c)),
+            Most::Fixed { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -878,6 +908,10 @@ impl Body {
         for r in &mut self.requires {
             out.extend([&mut r.on, &mut r.says]);
         }
+        let cost = self.budget.as_mut().and_then(|b| b.cost.as_mut());
+        if let Some(Most::Of(e)) = cost.map(|c| &mut c.most) {
+            out.push(e);
+        }
         for l in &mut self.listens {
             let on = l.skip.iter_mut().chain(l.urgent.iter_mut());
             out.extend(on.map(|(_, cond, _)| cond));
@@ -977,6 +1011,7 @@ impl Step {
                 let named = a.people.iter_mut().chain(also).chain(later);
                 out.extend(named.filter_map(|p| p.who.as_mut()));
                 out.extend(a.show.iter_mut());
+                out.extend(a.draft.iter_mut());
                 out.extend(a.press.exprs_mut());
                 for (e, _) in &mut a.ensures {
                     e.exprs_mut(&mut out);
@@ -1497,6 +1532,61 @@ pub enum Talks {
     Yes,
     /// It picks one of the list of this name: the one picked is.
     Picks(String),
+}
+
+/// `explore: 3 at least 1`: an open task goes on with the candidates that
+/// passed. What each of the two tasks it is written out as is of it.
+#[derive(Debug, Clone)]
+pub enum Open {
+    /// One of several: out of attempts, it is one less, and nobody is told.
+    Candidate,
+    /// The pick among those that passed.
+    Pick(Box<Enough>),
+}
+
+#[derive(Debug, Clone)]
+pub struct Enough {
+    /// Those that passed, and the place and reason of each that did not.
+    pub kept: Expr,
+    pub dropped: Expr,
+    pub least: i64,
+    pub of: i64,
+}
+
+impl Enough {
+    /// `at least 2 of 3`
+    pub fn said(&self) -> String {
+        format!("at least {} of {}", self.least, self.of)
+    }
+
+    /// Why no pick is asked: too few passed.
+    pub fn few(&self, kept: usize, dropped: &Value) -> Option<String> {
+        if kept as i64 >= self.least {
+            return None;
+        }
+        let each: Vec<String> = dropped
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|d| {
+                let why = d[1].as_str().unwrap_or("");
+                // `main/draft[0]: ...`: its number says which it was.
+                let at = format!("[{}]: ", d[0].as_i64().unwrap_or(0) - 1);
+                let why = match why.split_once(&at) {
+                    Some((path, rest)) if !path.contains(' ') => rest,
+                    _ => why,
+                };
+                format!("candidate {}: {}", d[0], crate::expr::one_line(why))
+            })
+            .collect();
+        let of = self.of;
+        let passed = match (kept, self.least) {
+            (0, _) => format!("none of the {of} candidates passed the task's checks"),
+            (1, m) => format!("one of the {of} candidates passed the task's checks, and {m} must"),
+            (n, m) => format!("{n} of the {of} candidates passed the task's checks, and {m} must"),
+        };
+        Some(format!("{passed} ({})", each.join("; ")))
+    }
 }
 
 /// `one per user`, in a workflow: what its runs are of, worked out of its
@@ -2339,12 +2429,12 @@ impl WaitSignal {
     }
 }
 
-/// `fixes.status(id)`, or `fixes.figures()` (no key), or `loans(id)`, inside
-/// the condition of a `wait until`: how it stands each time the condition is
-/// asked, under the name put in its place.
+/// `fixes.status(id)`, or `fixes.figures()` (no key), or `loans(id)`, or
+/// `archive.status(run)`, inside the condition of a `wait until`: how it
+/// stands each time the condition is asked, under the name put in its place.
 #[derive(Debug, Clone)]
 pub struct QueueRead {
-    /// The queue, or the memory.
+    /// The queue, the memory, or the workflow one of whose runs it is.
     pub queue: String,
     pub key: Option<Expr>,
     pub bind: String,
@@ -3873,6 +3963,8 @@ pub struct EgressLine {
 
 #[derive(Debug, Clone)]
 pub struct Workflow {
+    /// One written among the steps of another, with an `undo` right after it.
+    pub undone: bool,
     pub name: String,
     pub params: Vec<Param>,
     pub out_name: Option<String>,
@@ -4091,6 +4183,8 @@ pub struct Task {
     /// has none to hold to): settled by the compiler where the agent is
     /// named, by the runtime where it is handed over as a value.
     pub house: bool,
+    /// `explore: 3 at least 1`: which of the tasks it is written out as.
+    pub open: Option<Open>,
     /// What the task reads of the memory, the knowledge and the sessions
     /// the program declares, and what it proposes to write to them.
     pub kept: TaskKept,
@@ -4422,6 +4516,9 @@ pub struct Run {
     /// It goes back to a workflow it may stand in (`depth`): what is drawn
     /// of the program stops there. Filled once the program is whole.
     pub deeper: bool,
+    /// An `undo` stands right after it: what puts right all that it did, once
+    /// it has come to its end.
+    pub undone: bool,
     /// `person: clerk(handler)` of the workflow it stands in: whom a question
     /// to that role is for in what it plays, where that says nothing itself.
     pub whom: Whom,
@@ -4464,6 +4561,9 @@ pub struct AskStep {
     pub out_type: Type,
     pub label: Option<String>,
     pub show: Option<Expr>,
+    /// `draft: before`: what the answer starts as. The person changes what is
+    /// wrong in it, and what they leave out stays as it is there.
+    pub draft: Option<Expr>,
     pub timeout: Option<(String, Vec<Action>)>,
     /// `else admin after 4h`: unanswered that long, the question is put to
     /// this role as well, on record, once.
@@ -4530,6 +4630,11 @@ impl AskStep {
     pub fn named(&self) -> impl Iterator<Item = (&str, &AskedOf)> {
         self.groups()
             .flat_map(|(role, people)| people.iter().map(move |p| (role, p)))
+    }
+
+    /// What the person is given to look at.
+    pub fn seen(&self) -> impl Iterator<Item = &Expr> {
+        self.show.iter().chain(&self.draft)
     }
 
     /// The roles it is put to from the start, and who of each.
@@ -4683,6 +4788,8 @@ pub struct For {
     /// `} once 3 as early { ... }` follows it: which items came in, and in
     /// what order, is asked by the branch beside it.
     pub counted: bool,
+    /// A `stop` in an item of a loop side by side names a step of the others.
+    pub deep: bool,
     pub steps: Vec<Step>,
     pub line: usize,
     pub seq: usize,
@@ -4782,6 +4889,12 @@ pub struct Branches {
     /// Which block of its workflow this is, as for an `if`.
     pub seq: usize,
     pub def: u32,
+    /// One step, wherever it stands, that a `stop` elsewhere names: nothing
+    /// goes on beside it, and the program has no block there.
+    pub lone: bool,
+    /// A `stop` in one of its branches names a step, or a branch, inside
+    /// another of them.
+    pub deep: bool,
 }
 
 /// `report after news, prices if long { ... }`.
@@ -4806,10 +4919,13 @@ pub struct Branch {
     pub maybe: bool,
     /// Another branch may `stop` it, or it goes on `while` others do.
     pub stopped: bool,
+    /// Only a `stop` outside of its block does.
+    pub afar: bool,
 }
 
 /// `stop news, size`: branches of a `parallel` around this step that go no
-/// further. The others go on, and so does whoever said it.
+/// further, or steps of another line of work. The others go on, and so does
+/// whoever said it.
 #[derive(Debug, Clone)]
 pub struct StopStep {
     pub names: Vec<(String, StopAt)>,
@@ -4818,21 +4934,44 @@ pub struct StopStep {
     pub def: u32,
 }
 
-/// The branch a `stop` names.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// What a `stop` names.
+#[derive(Debug, Clone, PartialEq)]
 pub enum StopAt {
-    /// No `parallel` around the step has a branch of that name.
+    /// Nothing that goes on beside the step has that name.
     Unknown,
     /// The step stands in it itself.
     Own,
     /// The block by its number in the workflow, and the branch of it.
     Branch { seq: usize, lane: usize },
+    /// Steps, or branches of blocks, in what goes on beside this step in the
+    /// block `seq` around it: other branches of a `parallel`, other ways of a
+    /// `race`, the other items of a `for ... parallel`.
+    Deep { seq: usize, of: Vec<Deep> },
+}
+
+/// One place that a `stop` reaches from another branch.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Deep {
+    /// The branch, or the way, around it, of the block that the `stop` is in
+    /// too. (The items of a loop share their steps: it is any but its own.)
+    pub within: usize,
+    /// Its own block, and which branch of it.
+    pub seq: usize,
+    pub lane: usize,
 }
 
 impl StopStep {
     pub fn said(&self) -> String {
         let names: Vec<&str> = self.names.iter().map(|(n, _)| n.as_str()).collect();
         format!("stop {}", names.join(", "))
+    }
+
+    /// The places it reaches that are no branches of a block around it.
+    pub fn deep(&self) -> impl Iterator<Item = &Deep> {
+        self.names.iter().flat_map(|(_, to)| match to {
+            StopAt::Deep { of, .. } => of.as_slice(),
+            _ => &[],
+        })
     }
 }
 
@@ -4925,6 +5064,8 @@ pub struct Race {
     /// `try within 10m { ... }`: the steps of the `try` against a wait that
     /// ends in a failure. How long it is, as written.
     pub limit: Option<String>,
+    /// A `stop` in one of its ways names a step, or a branch, inside another.
+    pub deep: bool,
     pub line: usize,
     /// Which block of its workflow this is, as for an `if`.
     pub seq: usize,
@@ -5607,6 +5748,13 @@ impl Step {
     /// comes: its line, and how it is written with an end. A `race` has
     /// another way that ends it, and a branch perhaps another that stops it.
     pub fn waits_open(&self) -> Option<(usize, String)> {
+        self.waits_open_but(&[])
+    }
+
+    /// The same, but for the branches told apart by their block and their
+    /// place in it: somebody ends those.
+    pub fn waits_open_but(&self, ended: &[(usize, usize)]) -> Option<(usize, String)> {
+        let open = |s: &Step| s.waits_open_but(ended);
         match self {
             Step::WaitSignal(w) if w.open => Some((
                 w.line,
@@ -5623,15 +5771,57 @@ impl Step {
             }
             Step::Listen(l) => {
                 let does = l.ears.iter().flat_map(Ear::does);
-                does.into_iter().find_map(Step::waits_open)
+                does.into_iter().find_map(open)
             }
             // Nor does a branch wait for ever that another may stop.
-            Step::Branches(b) => (b.list.iter().filter(|b| !b.stopped))
-                .flat_map(|b| &b.steps)
-                .find_map(Step::waits_open),
+            Step::Branches(b) => {
+                let mut ended = ended.to_vec();
+                for one in b.list.iter().filter(|_| b.deep) {
+                    ended.extend(stops_deep(&one.steps));
+                }
+                let goes_on = |(i, one): &(usize, &Branch)| match one.afar {
+                    true => !ended.contains(&(b.seq, *i)),
+                    false => !one.stopped,
+                };
+                let all = b.list.iter().enumerate().filter(goes_on);
+                all.flat_map(|(_, b)| &b.steps)
+                    .find_map(|s| s.waits_open_but(&ended))
+            }
             Step::Workflow(w) => w.body.steps.iter().find_map(Step::waits_open),
-            s => s.blocks().into_iter().flatten().find_map(Step::waits_open),
+            s => s.blocks().into_iter().flatten().find_map(open),
         }
+    }
+
+    /// The name a `stop` in another branch reaches it by: a task has its own,
+    /// another step that of what it gives. None: it takes no time, or goes on
+    /// by itself (`spawn`, `start`).
+    pub fn stops_as(&self) -> Option<&str> {
+        let name = match self {
+            Step::Task(t) => Some(&t.name),
+            Step::Run(r) if !r.background && !r.again => Some(&r.out_name),
+            Step::Ask(a) => Some(&a.out_name),
+            Step::Call(c) if !c.unread() => Some(&c.out_name),
+            Step::WaitSignal(w) => Some(&w.out_name),
+            Step::WaitHeld(w) => w.out_name.as_ref(),
+            Step::For(f) => f.bind.as_ref(),
+            Step::Repeat(r) => r.bind.as_ref(),
+            Step::If(i) => i.bind.as_ref(),
+            Step::Race(r) => r.bind.as_ref(),
+            Step::Hold(h) if !h.whole => h.bind.as_ref(),
+            Step::Listen(l) => l.bind.as_ref(),
+            Step::Stages(g) => g.bind.as_ref(),
+            // A loop, and what its `once` begins, are one statement.
+            Step::Branches(b) => match b.list.as_slice() {
+                [first, Branch {
+                    after: After::Items { .. },
+                    ..
+                }] => counted_loop(&first.steps).and_then(|(f, _)| f.bind.as_ref()),
+                _ => None,
+            },
+            _ => None,
+        };
+        name.map(String::as_str)
+            .filter(|n| !n.is_empty() && !n.contains(['(', '\u{b7}']))
     }
 
     /// Whether its steps are played in branches, side by side.
@@ -5743,6 +5933,7 @@ impl Step {
             Step::If(i) if i.arm => format!("match arm {}", i.src),
             Step::If(i) => format!("if {}", i.src),
             Step::Repeat(r) => format!("repeat until {}", r.src),
+            Step::Branches(b) if b.lone => b.list[0].steps[0].label(),
             Step::Parallel(..) | Step::Branches(_) => "parallel".into(),
             Step::Race(_) => "race".into(),
             Step::Listen(l) => l.called(),
@@ -5773,6 +5964,30 @@ impl Step {
             Step::Noted(_) => "with metadata".into(),
             Step::Seq(_) => "steps".into(),
         }
+    }
+}
+
+/// The loop whose items a `once` after these steps counts, and how many blocks
+/// of one step (`Branches::lone`) it stands in: a `stop` elsewhere may name it.
+pub fn counted_loop(steps: &[Step]) -> Option<(&For, usize)> {
+    steps.iter().find_map(|s| match s {
+        Step::For(f) => Some((f, 0)),
+        Step::Branches(b) if b.lone => {
+            counted_loop(&b.list.first()?.steps).map(|(f, deep)| (f, deep + 1))
+        }
+        _ => None,
+    })
+}
+
+/// The workflows that these steps may end with, by their numbers: the last
+/// step, where it is one, or that of the way an `if` takes.
+pub fn ends_with(steps: &[Step]) -> Vec<usize> {
+    let mut steps = steps.iter().rev();
+    match steps.find(|s| !matches!(s, Step::Undo(_))) {
+        Some(Step::Run(r)) if !r.background => vec![r.num],
+        Some(Step::Workflow(w)) => vec![w.num],
+        Some(Step::If(i)) => [ends_with(&i.then), ends_with(&i.els)].concat(),
+        _ => vec![],
     }
 }
 
@@ -5872,6 +6087,19 @@ pub fn ends(steps: &[Step]) -> bool {
         Some(Step::For(f)) => f.again.as_ref().is_some_and(|a| !a.skips()) && ends(&f.steps),
         _ => false,
     }
+}
+
+/// What the `stop`s among these steps reach in other branches: the block of
+/// each, and which branch of it.
+pub fn stops_deep(steps: &[Step]) -> Vec<(usize, usize)> {
+    let mut out = vec![];
+    for s in steps {
+        match s {
+            Step::Stop(x) => out.extend(x.deep().map(|d| (d.seq, d.lane))),
+            _ => out.extend(s.blocks().into_iter().flat_map(stops_deep)),
+        }
+    }
+    out
 }
 
 /// The first `begin again` among these steps, in whatever block it stands
@@ -6431,7 +6659,9 @@ pub struct AgentDecl {
     /// for small models and servers that have no tool calls of their own.
     pub tool_calls: Option<String>,
     /// Which of OpenAI's two interfaces the agent is asked over: `chat`
-    /// (chat completions), as unsaid, or `responses` (`live/responses.rs`).
+    /// (chat completions), as unsaid, or `responses` (`live/responses.rs`);
+    /// or `oci`, Oracle's own (`live/oracle.rs`), of a model or of a
+    /// `remote` agent that its cloud runs (`live/hosted.rs`).
     pub interface: Option<String>,
     pub max_tokens: Option<i64>,
     /// Model turns allowed for one attempt at a task.
@@ -7423,6 +7653,10 @@ pub struct ApiTool {
     pub acts: bool,
     /// `reads`: the tool changes nothing, though its request is a `post`.
     pub reads: bool,
+    /// A `call` of it somewhere has an `undo` beside it. Whatever its
+    /// contract leaves unsaid, it does something: such a call is let finish,
+    /// and is not forgotten. Set once the whole program is read.
+    pub undone: bool,
     /// What each input is for: the `///` comments on the inputs of a
     /// workflow offered as a tool.
     pub about: Vec<(String, String)>,
@@ -7572,6 +7806,9 @@ pub struct ScriptAttempt {
     /// `takes 20m`: when its answer comes. The run waits for it, as for a
     /// `wait` of that long: `later` moves the time.
     pub takes: Option<String>,
+    /// `costs 0.10 USD`: what the turn of its model costs, in millionths; the
+    /// first, where this part of the line takes several.
+    pub costs: Option<(i64, String)>,
     /// `so_far "Once upon a"`: what the model has written when that time has
     /// not gone by yet, for a task that is stopped.
     pub so_far: Option<Expr>,
@@ -7707,10 +7944,10 @@ pub enum Expectation {
     /// sent, as its first message, holds this text.
     Told(String, String),
     /// `expect cancelled account("ana")`, `expect told account("ana") "..."`:
-    /// what the run said to another.
+    /// what the run said to another. `None`: to one of that workflow.
     Reached {
         workflow: String,
-        which: Expr,
+        which: Option<Expr>,
         text: Option<String>,
         /// It was told to stop, and not only told.
         stopped: bool,
@@ -7723,6 +7960,26 @@ pub enum Expectation {
         of: Expr,
         src: String,
     },
+    /// `expect db shop "select id, state from orders" == [{ id: 7, state:
+    /// "paid" }]`: the rows a database of the test gives once the run is over.
+    Rows {
+        db: String,
+        sql: String,
+        are: Expr,
+        src: String,
+    },
+}
+
+/// What a database of a test holds.
+#[derive(Debug, Clone)]
+pub struct GivenDb {
+    pub db: String,
+    /// The statements that make its tables and put rows in them.
+    pub text: Expr,
+    /// The variable with the connection string of a server for tests; none
+    /// for SQLite, in a file of the test's own.
+    pub on: Option<String>,
+    pub line: usize,
 }
 
 /// A call a test looks for: a tool, and the arguments it was given (those
@@ -7848,6 +8105,10 @@ pub enum TestStep {
     /// the item (`state`, `priority`, `due`, `assignee`, `stage`, `next`,
     /// `evidence`, `reopened`, `attempts`, `reason`, `until`, `handoff`).
     GivenQueue(String, Expr, usize),
+    /// `given db shop holds schema`, `given db shop holds schema on TEST_DB`:
+    /// what a database holds before the run, so that its tools play their own
+    /// queries on it.
+    GivenDb(GivenDb),
     /// `events shop fails "503" then sends`: what becomes of each signal that
     /// a step waits to see sent (`emit x(v) sent within 10s`), in turn: why it
     /// is not, or none where it is.
@@ -7926,6 +8187,8 @@ pub struct Trial {
 pub struct TestDecl {
     pub name: String,
     pub workflow: String,
+    /// Whether it is one of its own, or one the test has already.
+    pub which: WhichRun,
     pub args: Vec<(String, Expr)>,
     pub role: String,
     /// `run main() as clerk who ana`: the person who starts the run.
@@ -7947,6 +8210,19 @@ pub struct TestDecl {
     /// The runs that come after this one, each a `run` line with what is said
     /// of it: they find what the ones before them left.
     pub then: Vec<TestDecl>,
+}
+
+/// Which run a `run` line of a test speaks of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WhichRun {
+    /// `run order(id: "o-1") as clerk`: one that the line begins.
+    #[default]
+    New,
+    /// `run begun ship(order: "o-1")`: one that a run above it began (a
+    /// `spawn`, a signal, a condition). What it gives tells which.
+    Begun,
+    /// `run above order`: one that waited, and went on beside those after it.
+    Above,
 }
 
 /// `webhook "/github" "issues" { action: "opened" }`, in a test: what another
@@ -8006,6 +8282,7 @@ impl TestStep {
             TestStep::Given(..)
                 | TestStep::GivenKept(..)
                 | TestStep::GivenQueue(..)
+                | TestStep::GivenDb(..)
                 | TestStep::GivenHeld(..)
                 | TestStep::GivenRun(..)
         ) || matches!(self, TestStep::Signs(s) if !s.is)
@@ -8855,14 +9132,15 @@ impl Workflow {
 }
 
 impl AgentDecl {
+    /// An agent that Oracle's cloud runs, spoken with at its endpoint.
+    pub fn hosted(&self) -> bool {
+        self.provider == "remote" && self.interface.as_deref() == Some("oci")
+    }
+
     /// Why no silence of it can be told from work, if none can: its answer
-    /// does not come in pieces.
+    /// does not come in pieces. (Of a `remote` agent it is each request to it,
+    /// that hands the work over or asks how it stands.)
     pub fn answers_whole(&self) -> Option<String> {
-        if self.provider == "remote" {
-            return Some(
-                "a `remote` agent's run is waited for as long as its `timeout` says".into(),
-            );
-        }
         let kind = self.does?;
         Some(format!("it {}, and answers whole", kind.says()))
     }
@@ -8933,7 +9211,11 @@ impl AgentDecl {
         }
         let url = match &self.url_var {
             Some(of) => std::env::var(of).ok().or_else(|| Some(String::new())),
-            None => self.url.clone(),
+            // One the run says (`url: at`) is not known before.
+            None => (self.url.clone()).or_else(|| {
+                let said = self.given.iter().any(|(k, _)| k == "url");
+                said.then(String::new)
+            }),
         };
         let own = url.is_none_or(|u| {
             url::Url::parse(u.trim()).is_ok_and(|u| {

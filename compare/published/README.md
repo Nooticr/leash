@@ -1,17 +1,17 @@
 # Published workflows, written by readers of the book
 
 The other pages of this folder were written by whoever knows Leash best. This one asks what
-somebody else can do with it. In twenty rounds, AI agents that had never seen Leash were given the book, the
+somebody else can do with it. In twenty-five rounds, AI agents that had never seen Leash were given the book, the
 compiler and the pages where other projects show their workflows, and told to read nothing
 of this repository. What they found missing or broken was then repaired, and the next round began with others.
-Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 799 in which forty-one others wrote the patterns of published catalogues.
+Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 1,011 in which forty-eight others wrote the patterns of published catalogues and tried what is new.
 
 **In short.** All 170 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
 somebody outside can notice, the last round found 89% the same or as good as the same, on pages nobody had tried and after a second reader
 of six of the twelve, and called one thing in 279 not possible. For the six that were read twice it is 82%, and that is the figure to go by.
-Of the 152 patterns of the Workflow Patterns Initiative, the last to rate each found 149 with direct support and 3 with partial support. Of the 52 that Google Cloud, Microsoft, AWS and Camunda
+Of the 152 patterns of the Workflow Patterns Initiative, the last to rate each found 150 with direct support and 2 with partial support. Of the 52 that Google Cloud, Microsoft, AWS and Camunda
 publish, 51 and 1; all 55 of the Enterprise Integration Patterns have it. None of these is without any. **What other languages of this kind have is another matter:** of the 39 things in the
-Open Workflow Specification, the last to rate each found 37 in full and 2 in part; of the 31 in the Amazon States Language, 28 and 3; and of the 35 in the Open Agent Specification, 22 in full and 13 in part. None is missing altogether.
+Open Workflow Specification, the last to rate each found every one met in full, and so with the 31 in the Amazon States Language; of the 35 in the Open Agent Specification, 31 are in full and 4 in part. None is missing altogether.
 Some of it was added since, and that has not been rated by anybody.
 
 ## The first and the second round
@@ -689,6 +689,111 @@ certificate asked once (20); `poll` for a remote agent (24); a client's certific
 
 Left as it is, on purpose: a key in the program, PKCE without a hash, a kind of step that a package invents. Oracle's databases and the three protocols have no driver here. And a year's notice is a promise that only the owner of the project can make.
 
+### The twenty-second: what was not whole, once more
+
+One reader, who had the book and the compiler alone. It rated 15 of the 18 things that the twenty-first had not called whole, and three that it had, put among them. It was told nothing of what had been said of any. The criterion was the same.
+
+| | Rated | `+` | `+/-` | `-` | The round before |
+|---|---|---|---|---|---|
+| Open Agent Specification, not whole before | 11 | 5 | 6 | 0 | 0 and 11 |
+| The two workflow languages, not whole before | 4 | 3 | 1 | 0 | 0 and 4 |
+| Whole before | 3 | 3 | 0 | 0 | 3 and 0 |
+| **All** | **18** | **11** | **7** | **0** | |
+
+So the 31 things of the Amazon States Language are met in full, 27 of the 35 of the Open Agent Specification, and still 37 of the 39 of the Open Workflow Specification. Three were not asked about again, since nothing had changed there: versions and plug-ins (29 and 32 of the Agent Specification), and documents whose
+address is worked out in the run (O38).
+
+**Two of the eleven need a word.** A request whose method is a value of the call (`method "{verb}"`) was added while the reader was at work, and it was handed the newer compiler. With the one it began with, 11 and 20 stood at `+/-` for that alone. It says so itself, under both. It was also stopped once by a limit on its use, and went on
+after it with the same notes.
+
+[Its words](twentysecond/RATINGS.md) stand beside 16 programs. The two that need a certificate of a server that no longer runs (7 and 24) are left out, as are what shows a refusal alone, the stand-ins and the scripts of its real runs, and every key.
+
+What it found partly met, and why:
+
+- **The Agent Specification.** Oracle's own form of asking a model, and an endpoint that serves one model for one client (7). An agent that Oracle's cloud runs (24). Oracle's databases, and a store in memory that takes SQL (27). A service that is no MCP server and says itself where people sign in, and PKCE without a hash (30).
+  A key written in the program (33). In a trace: how the model was asked to write, a word added to a conversation, and the pieces of an answer as they come (34).
+- **The Open Workflow Specification.** The correlation id that a message of MQTT 5 has a place for (O12).
+
+It found a grave fault too: a tool that writes to a database, `once` for each order, took the write as made when the program had been pointed at another database since. The run said it was written, and no row was there. That is mended, and the [changelog](../../CHANGELOG.md) has the rest.
+
+**Since:** [models](../../docs/src/ch05-02-providers.md#models-that-oracles-cloud-keeps) (7) and [agents](../../docs/src/ch05-02-providers.md#an-agent-built-in-oracles-cloud) in Oracle's cloud (24), held to Oracle's own library and not tried there; [`issuer: discover`](../../docs/src/ch08-06-accounts.md#a-server-that-says-where-people-sign-in-issuer-discover) for any
+`api` (30); settings and memory in [traces](../../docs/src/ch15-02-serving.md#traces) (34); correlation ids and the place of an answer, over MQTT 5 and AMQP (O12). Nobody has rated any of this again.
+
+Left as it is: Oracle's databases have no driver here, and the pieces of an answer were in no trace (they can be since: `--trace-events pieces`). A key in the program and PKCE without a hash are refused on purpose.
+
+### The twenty-third: what was left, and seven new features
+
+One reader, who had the book and the compiler alone. First it rated what the last to rate each had not called whole: six things of the Open Agent Specification, two of the Open Workflow Specification and three patterns, with three things that had been whole,
+drawn at random and put among them. It was told nothing of what had been said of any. The criterion was the same. Then it used, as somebody would who opens the book for the first time, seven features that nobody outside had seen, and tried to break them.
+
+| | Rated | `+` | `+/-` | `-` | Before |
+|---|---|---|---|---|---|
+| Open Agent Specification, not whole before | 6 | 4 | 2 | 0 | 0 and 6 |
+| Open Workflow Specification, not whole before | 2 | 2 | 0 | 0 | 0 and 2 |
+| Patterns, partly met before | 3 | 0 | 3 | 0 | 0 and 3 |
+| Whole before, drawn at random | 3 | 3 | 0 | 0 | 3 and 0 |
+| **All** | **14** | **9** | **5** | **0** | |
+
+So the 39 things of the Open Workflow Specification are met in full, and 31 of the 35 of the Open Agent Specification. Of the three patterns, nothing had changed, and nothing did. Versions and plug-ins (29 and 32 of the Agent Specification) were not asked about again.
+
+Its words are in [`RATINGS.md`](twentythird/RATINGS.md) and [`FEATURES.md`](twentythird/FEATURES.md), beside 24 programs that are played with the others. Left out, as before, are what shows a refusal or a fault alone, the program that reads documents from an address of its own (O38), the stand-ins, the scripts and records of its real runs, and every key
+and certificate. The words name some of these. One more, [`P27-datastores`](twentythird/with-a-database/P27-datastores/main.leash), wants a Postgres for its tests.
+
+**Of the seven features, two held in all that it tried**: `leash test --crash`, and `wait until !other.status(id).alive`. In the others, and beside them, it found nine faults, the first two of them grave:
+
+- A key with a `+` or a `/` in it, that a service said back as an address writes it, stood readable in the run's record, its trace and the terminal. (In 2.8.0 too.)
+- `leash test --orders` never turned around the branches of a `parallel` that have names, and said `ok` to the hotel that sells its last room twice.
+- `on fail` for two kinds counted its retries for each, and not together.
+- `run begun` played a run that had been cancelled before.
+- A record inside a `draft` had to be given whole. Half an answer was kept with a name that is no field, and spoiled the answer after it. A wrong answer to a question that was asked again was told that it had been answered. An empty list or text could not be sent from the page.
+- One lost request to a `remote` agent used up its whole time.
+
+These are mended, each with a test of its own, and so are some ten messages and lines of the book that misled it. Nobody has looked at any of it again. It asked no real model and no cloud: its stand-ins, and a Postgres and a broker on the same machine.
+
+### The twenty-fourth: work that is ended early
+
+One reader, who had the book and the compiler alone. It rated one pattern once more, *Cancel Region* (25), since `stop` had come to reach a step inside another branch. Then it was asked to break what ends work early: `stop`, `race`, `first`, `while`, a time limit, `leash cancel`, and
+what is played then, `undo` and `on cancel`. It wrote 65 programs, and ran some of them against a service on the same machine, with the run killed again and again.
+
+**The pattern stays at `+/-`.** `stop` ends whatever stands in another branch of a `parallel` around it, at any depth. It does not reach a step in another way of the same `race`, in the items of its own loop, inside a workflow that is `run`, or later in its own line. For these the program is written another way. So it is still
+149 and 3 of the 152.
+
+[Its words](twentyfourth/RATINGS.md) stand beside the 29 programs that pass today, also with the run killed at each line and with what is side by side turned around. The others it wrote are left out: they show a refusal, or something the book had not said and now does, or expect what is not so, or need its service.
+
+**It found eight faults, some of them grave.** What had been booked by a way that lost its race could stay booked, with nobody told. `on error` was played for work that was stopped, each time the run was taken up. An `undo` was cut off by the time limit that had called for it, or played with no lock. A signal was lost with the work that had
+heard it. They are mended, and the [changelog](../../CHANGELOG.md) has each. So are the messages and lines of the book that it says misled it, and a named `if` can be stopped now, as other blocks can. Two further faults came to light while these were mended: a `try` that began again found its queue empty, and `leash fork` repeated calls beside the step it went back to.
+
+Its own programs were played again after that, the ones with a service too. Of those left out, nothing that still fails is a fault to us, and [the book](../../docs/src/ch11-05-side-by-side.md#what-becomes-of-the-others) says of each what happens. Nobody from outside has looked at it since.
+
+### The twenty-fifth: the same pattern, and the same trouble
+
+One reader, who had the book and the compiler alone, and was not told what had been said of either. `stop` had come to reach a step in another way of a `race`, and in the other items of a loop. It rated *Cancel Region* (25) once more, and then tried to break what ends work early, first of all the new reach.
+Five of its programs it ran against a slow service on the same machine, more than 600 times in all, most of them killed or told to stop in the middle.
+
+**The pattern is `+`.** One `stop` ended seven steps of different kinds, in a sequence, an `if`, a loop, a `race` and a nested `parallel`, and the rest went on. So it is 150 and 2 of the 152. What `stop` does not name it weighed too, a step inside a `run` and what comes later in its own line, and did not count it against the pattern.
+
+[Its words](twentyfifth/RATINGS.md) stand beside the 80 programs that pass today, also with the run killed at each line. Seven of these it had written and not played; we did.
+
+**It found three faults, and three places where the book left somebody wrong.** Two branches that stopped each other at the same moment could both be stopped, and one of them still sent its order. A `once` was left out where a `stop` named its loop, and what it is given had lost the mark of text from outside. An `undo` could take locks
+in an order in which two runs wait for each other for ever. One of the programs it had not played showed a fourth: a loop over a queue, stopped by its name, kept what it had taken. All are mended, each with a test. The twelve programs it left for what falls due at one moment were played 40 times each, and all held.
+Where an `undo` stands ahead of a call that is stopped by its name, `leash analyze` says now that it is not played. Nobody from outside has looked at any of this since.
+
+## What is still not whole
+
+What the last reader of each called partly met, all rounds together, and why it stands so. None is missing altogether.
+
+| What | From | Why it stands |
+|---|---|---|
+| A branch goes back to a place in another, in any shape of loops | pattern 38 | A program is made of blocks, and that is what lets the compiler say what is held, undone and paid at each line. A net can be written, with signals, as the reader did |
+| Any step takes a copy of a source and gives it back at its end | data pattern 29 | It is so for a memory and a task. For a database or a service the program writes the two halves, for only it knows what to do when somebody else wrote between them |
+| Sound that comes and goes while it is made | AWS, speech | No model is asked over a line that stays open both ways |
+| Oracle's databases | Agent Specification 27 | There is no driver for them here. A service or an MCP server in front of one is the way |
+| A year's notice before a word goes | Agent Specification 29 | A promise that only the owner of the project can make |
+| New kinds of steps from a plug-in | Agent Specification 32 | On purpose: what the compiler does not know it cannot check. A package brings workflows, tools and agents |
+| The pieces of a tool's answer in a trace | Agent Specification 34 | A tool of a program answers whole. (Added since, and rated by nobody: a model's turn is told to a trace as it begins, and with `--trace-events pieces` each piece of its answer) |
+
+On purpose otherwise, where the readers called the whole met: a key is never written in a program, and a sign-in is always made with a hashed proof (PKCE with S256).
+
 ## What it was worth
 
 The readers found more faults than missing words, and the worst were ones that the project's
@@ -722,6 +827,7 @@ have besides is a run that goes on after a crash, and a check before it starts.
   `fifth/temporal-claim-check` and `fifth/inngest-coding-agent` gave an id that no step makes, and `ninth/langsmith-goals` kept two records in the order in which they
   would be read, where the last kept is now the newest.
   `seventh/pydantic-sql-gen` sent a history whose `role` was any text, which was always refused and had slipped through: it has a type of two now.
+  `twentieth/agent-spec/29-version` looked for "Leash 2.8" in its result, the version of that day: it looks for "Leash 2." now.
 - The texts, prompts and styles in these programs are those of the pages they follow, and belong to their authors.
 
 ## Play them again

@@ -105,6 +105,7 @@ impl Place {
     }
     fn put(&self, memory: &str, value: Value, expect: u64) {
         self.memory(Mop::Put {
+            was: false,
             memory: memory.into(),
             key: "ana".into(),
             value,

@@ -42,17 +42,6 @@ fn numbers(v: &Value) -> Option<Vec<usize>> {
     all.map(|n| n.as_u64().map(|n| n as usize)).collect()
 }
 
-/// The loop whose items a branch counts: the only step of the one before it.
-fn counted(list: &[Branch], lane: usize) -> Option<&For> {
-    list[lane.checked_sub(1)?]
-        .steps
-        .iter()
-        .find_map(|s| match s {
-            Step::For(f) => Some(f),
-            _ => None,
-        })
-}
-
 impl<'a, 'h> Runtime<'a, 'h> {
     #[inline(never)]
     pub(super) fn branches_step(
@@ -82,7 +71,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let stops = {
             let of = b.list.iter().map(|b| b.steps.as_slice());
             let shown = crate::race::Places::of(of, addr, idx).shown();
-            stops::Stops::of(b, format!("{addr}{idx}"), shown)
+            stops::Stops::of(b, (addr, path), format!("{addr}{idx}"), shown)
         };
         let racing = counts.iter().any(Option::is_some)
             || stops.is_some()
@@ -104,11 +93,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
             seq: b.seq,
             def: b.def,
             stops,
+            timed: false,
         };
+        let reached = c.stops.clone();
+        let reached = reached.filter(|_| b.list.iter().any(|b| b.stopped));
+        if let Some(of) = &reached {
+            // What it did before is known to it before it hears more.
+            self.stopped_before(of);
+            self.within_reach(of);
+        }
         self.stops.extend(c.stops.clone());
         let came = self.contest(&c, addr, path, idx);
         if c.stops.is_some() {
             self.stops.pop();
+        }
+        if let Some(of) = &reached {
+            self.out_of_reach(of);
         }
         let came = came?;
         if let Some(v) = came.left {
@@ -432,9 +432,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// One of them has failed the block.
     fn fails(&mut self, c: &Contest, at: &Place, b: &mut Board, lane: usize, why: String) {
-        let d = json!({"seq": c.seq, "def": c.def, "of": c.count(), "lane": lane,
+        let mut d = json!({"seq": c.seq, "def": c.def, "of": c.count(), "lane": lane,
             "reason": why, "failure": self.failed_with(&why),
             "left": {"at": at.shown(), "but": []}});
+        self.had_begun(&at.steps, &mut d);
         self.emit(&at.own(), at.path, "race.failed", c.seq as u32, d);
         b.end = Some(End::Failed(why));
         b.began = self.began.take();
@@ -452,10 +453,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         at: &Place,
         read: impl Fn(&Tally) -> T,
     ) -> T {
-        let Some(f) = counted(list, lane) else {
+        // It is the only step of the branch before.
+        let before = lane.checked_sub(1).and_then(|l| list.get(l));
+        let Some((f, deep)) = before.and_then(|b| crate::ast::counted_loop(&b.steps)) else {
             return T::default();
         };
-        let key = (format!("{}[{}]", at.own(), lane - 1), f.seq);
+        let within = "[0]".repeat(deep);
+        let key = (format!("{}[{}]{within}", at.own(), lane - 1), f.seq);
         self.tally().get(&key).map(read).unwrap_or_default()
     }
 
@@ -495,8 +499,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             e["data"]["nth"].as_u64().map(|n| n as usize)
         };
         let shared = self.counted.clone();
-        let mut all = shared.lock().unwrap_or_else(|e| e.into_inner());
-        let tally = all.entry((own.clone(), c.seq)).or_insert_with(|| {
+        let mut all = crate::orders::gesture(&shared, &self.orders);
+        let tally = all.it().entry((own.clone(), c.seq)).or_insert_with(|| {
             let before = (0..c.count()).filter_map(|l| place(self, l)).max();
             Tally {
                 so_far: before.map_or(0, |n| n + 1),
@@ -656,6 +660,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut w = self.worker(&mut *host);
         let p = format!("{}/{}{}", at.path, f.var, at.idx);
         loop {
+            // (Written down once, however often it is looked for.)
+            let again = b.awaits.replace(b.grown) == Some(b.grown);
             let wait = SigWait {
                 signal: Some(&m.signal),
                 bind: &f.var,
@@ -665,6 +671,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 def: m.def,
                 follow: false,
                 fresh: false,
+                again,
             };
             match w.await_signal(&a, &p, b.grown, &wait) {
                 Ok(Some((item, _))) => {

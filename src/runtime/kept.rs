@@ -970,6 +970,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
             of.into_iter().flatten().max_by_key(|(v, _)| *v).cloned()
         };
         let id = format!("{}:{a}#remember", self.run_id);
+        let run = self.run_id.clone();
+        let put = |value: Value, expect: u64| Mop::Put {
+            memory: w.name.clone(),
+            key: key.clone(),
+            value,
+            expect,
+            run: run.clone(),
+            was,
+        };
+        // Written already, by a process that died before its line was: asked
+        // for at a version that no subject has, it is answered as it was then,
+        // or not at all.
+        let done = match self.fresh {
+            true => None,
+            false => self.memorized(&id, put(Value::Null, u64::MAX), &shown).ok(),
+        };
         let mut tries = 0;
         let (version, value, before) = loop {
             let get = Mop::Get {
@@ -979,6 +995,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let got = self.memorized("", get.clone(), &shown)?;
             let version = got["version"].as_u64().unwrap_or(0);
             let stored = self.or_blank(got["value"].clone(), &w.name, &key);
+            // What is there is what this run knows of it.
+            if let Some(r) = &done {
+                break (version, stored, r.get("was").cloned());
+            }
             // What this run read of it, and another has changed since.
             if let Some((v0, was)) = read.as_ref().filter(|_| session.is_none()) {
                 let moved = w.fields.iter().find(|(field, e, _)| {
@@ -1011,20 +1031,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let value = self.proposed(w, &shown, &stored, None, None);
             self.scopes.pop();
             let value = value.map_err(Stop::Failed)?;
-            let put = Mop::Put {
-                memory: w.name.clone(),
-                key: key.clone(),
-                value: value.clone(),
-                expect: version,
-                run: self.run_id.clone(),
-            };
+            let put = put(value.clone(), version);
             match self.memorized(&id, put, &shown) {
-                Ok(r) if r["version"].as_u64() == Some(version + 1) => {
-                    break (version + 1, value, got["value"].clone())
-                }
-                // Written already, before this process died: what is there is
-                // what this run knows of it.
-                Ok(_) => break (version, stored, Value::Null),
+                Ok(_) => break (version + 1, value, Some(got["value"].clone())),
                 Err(e) => {
                     let after = self.memorized("", get, &shown)?;
                     // Another run wrote it in between: once more, on what it
@@ -1044,7 +1053,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         let mut d =
             json!({"memory": w.name, "key": key, "kind": kind, "value": value, "version": version});
-        if was {
+        if let Some(before) = before.filter(|_| was) {
             d["was"] = before;
         }
         self.emit(a, p, "memory.written", 0, d);
@@ -1102,6 +1111,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         by: self.run_id.clone(),
                     },
                     false => Mop::Put {
+                        was: false,
                         memory: name.clone(),
                         key: key.clone(),
                         value: value.clone(),
@@ -1167,6 +1177,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // left between two of them goes on so.)
             let one_by_one = wrote.iter().flatten().any(|e| e["data"]["of"].is_null());
             let put = |prop: &Value| Mop::Put {
+                was: false,
                 memory: of(prop, "memory"),
                 key: of(prop, "key"),
                 value: prop["value"].clone(),

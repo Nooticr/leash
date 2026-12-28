@@ -40,7 +40,7 @@ pub fn type_name(workflow: &str) -> String {
 }
 
 fn asked_of(file: &File) -> Vec<String> {
-    fn walk(steps: &[Step], out: &mut Vec<String>) {
+    fn walk(file: &File, steps: &[Step], out: &mut Vec<String>) {
         for s in steps {
             if let Step::Keep(k) = s {
                 if let KeepOp::Stand { workflow, .. } = &k.op {
@@ -49,15 +49,23 @@ fn asked_of(file: &File) -> Vec<String> {
                     }
                 }
             }
-            if let Step::Workflow(w) = s {
-                walk(&w.body.steps, out);
+            // `wait until !archive.status(id).alive`
+            if let Step::WaitHeld(w) = s {
+                for l in &w.looks {
+                    if file.workflow(&l.queue).is_some() && !out.contains(&l.queue) {
+                        out.push(l.queue.clone());
+                    }
+                }
             }
-            s.blocks().into_iter().for_each(|b| walk(b, out));
+            if let Step::Workflow(w) = s {
+                walk(file, &w.body.steps, out);
+            }
+            s.blocks().into_iter().for_each(|b| walk(file, b, out));
         }
     }
     let mut out = vec![];
     for w in &file.workflows {
-        walk(&w.body.steps, &mut out);
+        walk(file, &w.body.steps, &mut out);
     }
     out
 }
@@ -287,6 +295,13 @@ fn as_told(s: &Value, id: &str, shown: Value) -> Value {
     })
 }
 
+/// Whether the run of this id was stopped by this step (`Reach::step`).
+pub fn stopped_by(dir: &Path, id: &str, step: &str) -> bool {
+    an_id(id)
+        && crate::status(&journal_of(dir, id).to_string_lossy())
+            .is_ok_and(|s| s["cancelled"]["from"] == step)
+}
+
 /// The same of a run whose journal is held in memory (a test's).
 pub(crate) fn stand_in_memory(j: &crate::journal::Journal, id: &str) -> Option<Value> {
     let mut s = crate::standing(j, "").ok()?;
@@ -479,6 +494,7 @@ pub fn knows(file: &File, wf: &Workflow) -> bool {
                     | KeepOp::StopEvery { .. }
                     | KeepOp::Tell { .. }
             ),
+            Step::WaitHeld(w) => w.looks.iter().any(|l| file.workflow(&l.queue).is_some()),
             Step::Workflow(w) => asks(file, &w.body.steps, seen),
             Step::Run(r) if !seen.contains(&r.target) => {
                 seen.push(r.target.clone());
@@ -531,11 +547,143 @@ fn one_way(v: &Value) -> Value {
     }
 }
 
+/// How the run stands that a step names: by what it is of, where its workflow
+/// is `one per` something (`of`), or by its id.
+pub fn stand_by(
+    dir: &Path,
+    workflow: &str,
+    which: &Value,
+    of: bool,
+    now: u64,
+) -> Result<Value, String> {
+    let id = which.as_str().filter(|id| an_id(id));
+    if !of {
+        let id = which
+            .as_str()
+            .ok_or_else(|| format!("the id of a run is a text, and this is {which}"))?;
+        return stand(dir, id, workflow);
+    }
+    // Named by a run of it all the same (what a `spawn` gave).
+    if let Some(s) = id
+        .filter(|id| accepted(dir, id))
+        .and_then(|id| stand(dir, id, workflow).ok())
+    {
+        return Ok(s);
+    }
+    place_named(workflow, which, dir).stand(workflow, now)
+}
+
+/// How a run stood when it was last looked at, and by which files that is
+/// told: while they are as they were, so is the run.
+struct Seen {
+    files: Vec<(PathBuf, Option<(std::time::SystemTime, u64)>)>,
+    stands: Value,
+    /// When it was read, and how long that took.
+    at: std::time::Instant,
+    took: std::time::Duration,
+}
+
+/// How many runs are remembered so, at most.
+const SEEN: usize = 4096;
+
+static LAST_SEEN: std::sync::Mutex<Option<std::collections::HashMap<(PathBuf, String), Seen>>> =
+    std::sync::Mutex::new(None);
+
+fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// The same for whoever looks each second whether a run has changed. A
+/// journal is not read again for as long as nothing was written to it, and
+/// one that is long and always written to takes a twentieth of the time at
+/// most. `alive`: that is all that is asked, and its last lines say it.
+pub(crate) fn seen(
+    dir: &Path,
+    workflow: &str,
+    which: &Value,
+    of: bool,
+    alive: bool,
+    now: u64,
+) -> Result<Value, String> {
+    let key = (dir.to_path_buf(), format!("{workflow} {of} {which}"));
+    let lock = || LAST_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = lock().as_ref().and_then(|all| all.get(&key)) {
+        let still = |(p, was): &(PathBuf, _)| stamp(p) == *was;
+        if s.files.iter().all(still) || s.at.elapsed() < s.took * 20 {
+            return Ok(s.stands.clone());
+        }
+        let run = s.stands["run"].as_str().filter(|r| alive && an_id(r));
+        let goes_on =
+            |r| crate::journal::ending(&journal_of(dir, r)).is_ok_and(|e| e.over.is_none());
+        if s.stands["alive"] == true && run.is_some_and(goes_on) {
+            return Ok(s.stands.clone());
+        }
+    }
+    let at = std::time::Instant::now();
+    // Which files those are is known once it is read, and what is written
+    // while it is makes it news at the next look.
+    let place = of.then(|| place_named(workflow, which, dir).file);
+    let first = which.as_str().filter(|id| an_id(id));
+    let mut files: Vec<PathBuf> = place.into_iter().collect();
+    files.extend(first.map(|id| journal_of(dir, id)));
+    let stamped = |files: &[PathBuf]| -> Vec<_> {
+        let all = files.iter().map(|p| (p.clone(), stamp(p)));
+        all.collect()
+    };
+    let mut before = stamped(&files);
+    let mut stands = stand_by(dir, workflow, which, of, now)?;
+    if let Some(run) = stands["run"].as_str().filter(|r| an_id(r)) {
+        let path = journal_of(dir, run);
+        if !files.contains(&path) {
+            before.extend(stamped(&[path]));
+            stands = stand_by(dir, workflow, which, of, now)?;
+        }
+    }
+    let mut all = lock();
+    let all = all.get_or_insert_with(Default::default);
+    // One about to begin, or to hand over to the next, may change with no
+    // word in these files.
+    let settled = match stands["state"].as_str() {
+        Some("none" | "starting") => false,
+        _ => match stands["run"]
+            .as_str()
+            .map(|r| crate::journal::ending(&journal_of(dir, r)))
+        {
+            Some(Ok(e)) => e.over.is_none() || stands["alive"] == false,
+            _ => false,
+        },
+    };
+    if settled {
+        if all.len() >= SEEN {
+            all.clear();
+        }
+        let stands = stands.clone();
+        let took = at.elapsed();
+        all.insert(
+            key,
+            Seen {
+                files: before,
+                stands,
+                at,
+                took,
+            },
+        );
+    } else {
+        all.remove(&key);
+    }
+    Ok(stands)
+}
+
 /// The place of the run that is of this.
 pub fn place_of(wf: &Workflow, of: &Value, dir: &Path) -> Place {
+    place_named(&wf.name, of, dir)
+}
+
+fn place_named(workflow: &str, of: &Value, dir: &Path) -> Place {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
-    h.update(wf.name.as_bytes());
+    h.update(workflow.as_bytes());
     h.update(b"\0");
     h.update(one_way(of).to_string().as_bytes());
     let name: String = h
@@ -726,6 +874,15 @@ pub struct Reach {
     pub role: String,
     /// The run that asks.
     pub from: String,
+    /// The step of it that does, by its address.
+    pub at: String,
+}
+
+impl Reach {
+    /// Who asks, as the run that is stopped keeps it.
+    pub fn step(&self) -> String {
+        format!("{} {}", self.from, self.at)
+    }
 }
 
 /// Says it to the run of that id in the folder, and answers whether there was
@@ -743,7 +900,13 @@ pub fn reach(program: &crate::Program, dir: &Path, ask: &Reach) -> Result<bool, 
             "" => format!("run `{}` asked for it", ask.from),
             r => r.to_string(),
         };
-        return match crate::cancel(program, &path, &ask.role, &reason) {
+        let said = crate::host::Stopped {
+            by: ask.role.clone(),
+            reason,
+            next: None,
+            from: Some(ask.step()),
+        };
+        return match crate::stop(program, &path, &said) {
             Ok(_) => Ok(true),
             // It ended a moment ago, by itself.
             Err(_) if over() => Ok(false),

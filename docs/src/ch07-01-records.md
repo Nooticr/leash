@@ -380,8 +380,8 @@ leash test .
 ```
 
 ```text
-ok    a message is read into a ticket  (8 events)
-ok    a subject that is too long is handed back  (12 events)
+ok    a message is read into a ticket  (9 events)
+ok    a subject that is too long is handed back  (14 events)
 2 test(s), 0 failed
 
 checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):

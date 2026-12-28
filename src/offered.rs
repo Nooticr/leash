@@ -376,11 +376,15 @@ fn tool_acts(
             .map(|why| format!("`{name}` starts `{full}`, where {why}"));
     }
     let full = file.full_tool(name).unwrap_or_else(|| name.to_string());
-    let does = match file.contract(&full) {
+    one_acts(file, &full).then(|| format!("`{full}` acts"))
+}
+
+/// Whether a tool, by its whole name, does more than read.
+pub(crate) fn one_acts(file: &File, full: &str) -> bool {
+    match file.contract(full) {
         Some(c) => crate::taint::acts(c),
-        None => file.short_contract(&full).map(|(a, _)| a).unwrap_or(true),
-    };
-    does.then(|| format!("`{full}` acts"))
+        None => file.short_contract(full).map(|(a, _)| a).unwrap_or(true),
+    }
 }
 
 fn steps_act(

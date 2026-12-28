@@ -310,20 +310,10 @@ impl Shifts {
         self.again.retain(|_, (_, at)| *at > now - SKIP_KEPT_MS);
         let said = |e: std::io::Error| format!("shifts: cannot keep them: {e}");
         std::fs::create_dir_all(folder).map_err(said)?;
-        let tmp = folder.join(format!("{FILE}.tmp"));
         let mut v = self.json();
         v["skipped"] = json!(self.skipped);
         v["again"] = json!(self.again);
-        crate::private::write(&tmp, v.to_string()).map_err(said)?;
-        std::fs::File::open(&tmp)
-            .and_then(|f| f.sync_all())
-            .map_err(said)?;
-        std::fs::rename(&tmp, folder.join(FILE)).map_err(said)?;
-        // The rename itself, where a folder can be flushed.
-        if let Ok(d) = std::fs::File::open(folder) {
-            let _ = d.sync_all();
-        }
-        Ok(())
+        crate::durable::replace(&folder.join(FILE), v.to_string().as_bytes()).map_err(said)
     }
 
     /// The run a moment begins: its own, or the one after it where the day's

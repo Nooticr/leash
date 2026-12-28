@@ -1,0 +1,23 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+agent wri { provider: anthropic model: "claude-haiku-5-5" on fail { retry 1 notify owner "f" abort } }
+main() {
+  agent: wri
+  parallel {
+    for p in ["a","b"] {
+      if p == "a" { parallel { task w1 -> t1: Text { goal: "g" ensure t1.exists } call act(w: "{t1 ?? "none"}") } and { ask clerk -> k: Text { show: "k" } say "k {k ?? "none"}" } }
+      else { ask clerk -> j: Text { show: "j" } say "j {j ?? "none"}" }
+    }
+    say "end"
+  } and {
+    for i in [1,2] { race { ask owner -> c: Text { show: "c{i}" } stop w1, k, j } or { wait 1d } }
+  }
+  return "ok"
+}
+test "t" { run main() as owner tool act returns "x" task w1 takes 1h returns "never" later 1m answer c when i == 1 with provide "z" expect said "k none" expect said "j none" expect said "end" expect called act(w: "none") later 1d expect result == "ok" }

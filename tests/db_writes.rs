@@ -127,6 +127,15 @@ fn scenario(url: &str, label: &str, answers: bool, ask: &dyn Fn(&str) -> i64) {
         assert_eq!(count("payments"), kept, "{label} {tenant}");
     }
 
+    // The database is put back to what it was before them: it says what was
+    // done, whatever the runs' own list has.
+    ask("delete from payments where amount > 0");
+    ask("delete from leash_once where tool <> ''");
+    for kept in [1, 1] {
+        assert_eq!(play(&src, &runs, "acme", "paid", &json!({})), 1, "{label}");
+        assert_eq!(count("payments"), kept, "{label}: put back");
+    }
+
     // What the database refuses leaves no word that it was done.
     let before = count("leash_once");
     let said = play(&src, &runs.join("wrong"), "acme", "wrong", &json!({}));
@@ -151,7 +160,10 @@ fn a_tool_writes_once_on_sqlite() {
         true => c.execute(q, []).unwrap() as i64,
         false => c.query_row(q, [], |r| r.get(0)).unwrap(),
     };
-    let url = format!("\"sqlite://{}\"", path.display());
+    let url = format!(
+        "\"sqlite://{}\"",
+        path.display().to_string().replace('\\', "/")
+    );
     scenario(&url, "sqlite", true, &ask);
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -299,4 +311,51 @@ main(mail: Text untrusted) -> Text {{
     assert!(e.contains("note") && e.contains("acts"), "{e}");
     let reads = src(r#"sql "select 1 from n where w = {tenant} and t = {text}""#);
     assert!(Program::parse(&reads).is_ok());
+}
+
+/// The database says whether a write was made, and not the runs' own list:
+/// the program may be given another one, or the same made anew.
+#[test]
+fn another_database_is_written_to_too() {
+    let d = dir("another");
+    let made = |name: &str| {
+        let at = d.join(name);
+        let _ = std::fs::remove_file(&at);
+        let c = rusqlite::Connection::open(&at).unwrap();
+        c.execute_batch("create table payments (tenant text, ref text primary key, amount int);")
+            .unwrap();
+        format!("sqlite:{}", at.display().to_string().replace('\\', "/"))
+    };
+    let rows = |name: &str| -> i64 {
+        let c = rusqlite::Connection::open(d.join(name)).unwrap();
+        c.query_row("select count(*) from payments", [], |r| r.get(0))
+            .unwrap()
+    };
+    let (a, b) = (made("a.db"), made("b.db"));
+    let pays = |url: &str| {
+        play(
+            &shop(&format!("{url:?}"), true),
+            &d,
+            "one",
+            "paid",
+            &json!({}),
+        )
+    };
+    for _ in 0..2 {
+        // Back and forth: once in each, and the answer is the first one's.
+        assert_eq!(pays(&a), 1);
+        assert_eq!(pays(&b), 1);
+        assert_eq!((rows("a.db"), rows("b.db")), (1, 1));
+    }
+    made("b.db");
+    assert_eq!((pays(&b), rows("b.db")), (json!(1), 1), "made anew");
+    // Where it is done, nothing is sent: the run says what it found.
+    pays(&b);
+    let last = (0..).map(|i| d.join(format!("tenants/one/paid-{i}.jsonl")));
+    let last = last.take_while(|j| j.exists()).last().unwrap();
+    let said = std::fs::read_to_string(last).unwrap();
+    assert!(
+        said.contains("once.found") && !said.contains("tool.called"),
+        "{said}"
+    );
 }

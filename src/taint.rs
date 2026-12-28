@@ -2231,7 +2231,17 @@ impl<'f> Taint<'f> {
                     for (role, p) in a.named() {
                         self.asked_of(role, p, a.line);
                     }
-                    self.bind(&a.out_name, V::clean(Some(a.out_type.clone())));
+                    // What is left as it was in the draft, nobody wrote anew.
+                    let t = match &a.draft {
+                        Some(e) => {
+                            self.line = a.line;
+                            let v = self.ev(e, &mut vec![]);
+                            self.as_said(&a.out_type, &v)
+                        }
+                        None => T::default(),
+                    };
+                    let ty = Some(a.out_type.clone());
+                    self.bind(&a.out_name, V { t, ty });
                     let key = crate::expr::work_key(&a.out_name);
                     self.bind(&key, V::clean(Some(crate::work::answered())));
                 }
@@ -2387,10 +2397,8 @@ impl<'f> Taint<'f> {
                             name: Some(name), ..
                         } = &one.after
                         {
-                            let of = b.list[0].steps.iter().find_map(|s| match s {
-                                Step::For(f) => f.bind.clone(),
-                                _ => None,
-                            });
+                            let of = crate::ast::counted_loop(&b.list[0].steps);
+                            let of = of.and_then(|(f, _)| f.bind.clone());
                             let v = of.and_then(|n| self.vars.get(&n).cloned());
                             self.bind(name, v.unwrap_or_default());
                         }

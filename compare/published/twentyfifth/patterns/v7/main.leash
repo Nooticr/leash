@@ -1,0 +1,19 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+main() {
+  parallel {
+    n = repeat up to 3 until done { ask clerk -> a: Text { show: "r{round}" }  let done = (a ?? "ok") == "ok" yield a ?? "none" }
+    hold desk { ask clerk -> h: Text { show: "h" }  call act(w: h ?? "-") }
+    t = try { ask clerk -> q: Text { show: "q" }  yield q ?? "-" } on fail { notify owner "x" skip }
+    match round_of("a") { 1 => { ask clerk -> m: Text { show: "m" } say "{m ?? "-"}" }  _ => { say "z" } }
+  } and { wait for signal go timeout 9d -> g  stop a, h, q, m }
+  return "{t}"
+}
+fn round_of(x: Text) -> Int = 1
+test "t" { run main() as owner tool act returns "x" answer a with provide "no" signal go("x") expect result == "-" expect called act(w: "-") }

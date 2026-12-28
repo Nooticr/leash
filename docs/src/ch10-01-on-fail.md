@@ -47,21 +47,24 @@ $ leash run . --view lines
 #1    1             main             run.started         main by owner  plan 0b7c718484f0…
 #2    1             main             workflow.started    
 #3    1.1           draft            task.started        attempt 1  agent clerk
-#4    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/cha
-#5    1.1           draft            task.started        attempt 2  agent clerk
-#6    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/cha
-#7    1.1           draft            task.started        attempt 3  agent clerk
+#4    1.1           draft            turn.asked          turn 0 of clerk (qwen2.5:0.5b)
+#5    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/cha
+#6    1.1           draft            task.started        attempt 2  agent clerk
+#7    1.1           draft            turn.asked          turn 0 of clerk (qwen2.5:0.5b)
 #8    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/cha
-#9    1.1           draft            task.failed         unavailable: agent `clerk`: http://127.0.0.1:9/v1/cha
-#10   1             main             workflow.failed     main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat
-#11   1             main             notify.sent         -> owner: `main` failed: main/draft: agent `clerk`: h
-#12   1             main             run.failed          main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat
+#9    1.1           draft            task.started        attempt 3  agent clerk
+#10   1.1           draft            turn.asked          turn 0 of clerk (qwen2.5:0.5b)
+#11   1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/cha
+#12   1.1           draft            task.failed         unavailable: agent `clerk`: http://127.0.0.1:9/v1/cha
+#13   1             main             workflow.failed     main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat
+#14   1             main             notify.sent         -> owner: `main` failed: main/draft: agent `clerk`: h
+#15   1             main             run.failed          main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat
 ```
 
 This is the engine's own policy. The task had three attempts: the first, then
 two retries. When the last was refused, the task failed, the workflow failed
 with it, and the engine sent a message to the owner, who started the run
-(`notify.sent` at line 11). Even a program that says nothing about failure
+(`notify.sent` at line 14). Even a program that says nothing about failure
 does not fail in silence.
 
 The engine's policy is a sensible floor, not a plan. It does not know who
@@ -142,15 +145,18 @@ policy written in a workflow holds for every task inside it. Run it:
 #1    1             main             run.started         main by owner  plan 1e5274bccc00…
 #2    1             main             workflow.started    
 #3    1.1           draft            task.started        attempt 1  agent clerk
-#4    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conn
-#5    1.1           draft            task.started        attempt 2  agent clerk
-#6    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conn
-#7    1.1           draft            task.started        attempt 3  agent clerk
+#4    1.1           draft            turn.asked          turn 0 of clerk (qwen2.5:0.5b)
+#5    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conn
+#6    1.1           draft            task.started        attempt 2  agent clerk
+#7    1.1           draft            turn.asked          turn 0 of clerk (qwen2.5:0.5b)
 #8    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conn
-#9    1.1           draft            notify.sent         -> owner: The note for Ana failed
-#10   1.1           draft            task.failed         unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conn
-#11   1             main             workflow.failed     main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
-#12   1             main             run.failed          main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
+#9    1.1           draft            task.started        attempt 3  agent clerk
+#10   1.1           draft            turn.asked          turn 0 of clerk (qwen2.5:0.5b)
+#11   1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conn
+#12   1.1           draft            notify.sent         -> owner: The note for Ana failed
+#13   1.1           draft            task.failed         unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conn
+#14   1             main             workflow.failed     main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
+#15   1             main             run.failed          main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
 ```
 
 Three attempts again, but now the message is ours, sent at the task
@@ -328,10 +334,12 @@ $ leash run . --view lines --journal run.jsonl
 #1    1             main             run.started         main by owner  plan 36ccdb212dde…
 #2    1             main             workflow.started    
 #3    1.1           draft            task.started        attempt 1  agent clerk
-#4    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conn
-#5    1.1           draft            task.started        attempt 2  agent clerk
-#6    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conn
-#7    1.1           draft            ask.waiting         owner: The note for Ana is not getting there  [retry | provide | abort]
+#4    1.1           draft            turn.asked          turn 0 of clerk (qwen2.5:0.5b)
+#5    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conn
+#6    1.1           draft            task.started        attempt 2  agent clerk
+#7    1.1           draft            turn.asked          turn 0 of clerk (qwen2.5:0.5b)
+#8    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conn
+#9    1.1           draft            ask.waiting         owner: The note for Ana is not getting there  [retry | provide | abort]
 -- waiting for a human
    1.1  owner: The note for Ana is not getting there  [retry | provide | abort]
 ```
@@ -344,7 +352,7 @@ $ leash status run.jsonl .
 ```
 
 ```text
-plan 36ccdb212dde   run: waiting   7 event(s)
+plan 36ccdb212dde   run: waiting   9 event(s)
 version: the newest
 cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 2 attempt(s) refused (2 unavailable), 0.0s busy
 1              ● main  running
@@ -362,25 +370,25 @@ $ leash run . --view lines --journal run.jsonl
 ```
 
 ```text
--- resuming: 8 event(s) already in the journal
-#9    1.1           draft            ensure.passed       note.contains(name)
-#10   1.1           draft            task.done           by owner  Welcome to the team, Ana.
-#11   1             main             workflow.done       
-#12   1             main             run.done            Welcome to the team, Ana.
+-- resuming: 10 event(s) already in the journal
+#11   1.1           draft            ensure.passed       note.contains(name)
+#12   1.1           draft            task.done           by owner  Welcome to the team, Ana.
+#13   1             main             workflow.done       
+#14   1             main             run.done            Welcome to the team, Ana.
 -- done
 "Welcome to the team, Ana."
 ```
 
-Look at line 9: what the person provided is held to the same `ensure` as a
+Look at line 11: what the person provided is held to the same `ensure` as a
 model's answer. A person who provides a note that does not name Ana is
 refused exactly as the model would be. Had the owner answered `abort` instead,
 the run would have ended so:
 
 ```text
--- resuming: 8 event(s) already in the journal
-#9    1.1           draft            task.failed         aborted by a human
-#10   1             main             workflow.failed     main/draft: aborted by a human
-#11   1             main             run.failed          main/draft: aborted by a human
+-- resuming: 10 event(s) already in the journal
+#11   1.1           draft            task.failed         aborted by a human
+#12   1             main             workflow.failed     main/draft: aborted by a human
+#13   1             main             run.failed          main/draft: aborted by a human
 -- failed: main/draft: aborted by a human
    at main.leash:15, in main/draft
 ```
@@ -440,7 +448,7 @@ $ leash test . --holes off
 ```
 
 ```text
-ok    the larger model takes what the small one could not do  (16 events)
+ok    the larger model takes what the small one could not do  (20 events)
 1 test(s), 0 failed
 ```
 
@@ -867,6 +875,8 @@ the `try` has failed with *it was not done within 2h*, a `transient` failure. Wh
 - With `retry`, each try has the whole time anew. Where one `try within` stands in another, the shorter of what is left holds.
 - It is from 1 second to 10 years, and may be worked out: `try within hours * 1h { … }`.
 - A call or a model that is at work when the time ends is given up; what a tool that acts was asked may have been done all the same.
+  An `undo` below that call is not reached then: write it [ahead of the call](ch10-03-undo.md#when-the-answer-never-came).
+- The `undo`s it did reach are let take their time, though its own is over.
 - `run order(sku) -> got { within: 10m  on fail { skip } }` is the same for one workflow.
 - **A whole workflow** that must be over in time has its steps between those braces: `try within 1d { … } on fail { abort }`.
 
@@ -1149,8 +1159,8 @@ $ leash test . --holes off
 ```
 
 ```text
-ok    a note is written, and the application hears of it  (12 events)
-ok    the owner gives up on it  (18 events)
+ok    a note is written, and the application hears of it  (13 events)
+ok    the owner gives up on it  (20 events)
 2 test(s), 0 failed
 ```
 
@@ -1172,7 +1182,8 @@ Each hook has its own reason to exist:
 - **`on cancel`** plays when someone stops the run while this workflow is
   under way (`leash cancel`). It tidies up and tells, so it holds only `log`,
   `notify` and `call`. `on finalize` plays after it; `on error` does not,
-  since a run that was stopped did not fail.
+  since a run that was stopped did not fail. A workflow that is given up while the run goes on (it
+  lost a [`race`](ch11-05-side-by-side.md), one beside it failed, its time was over) plays its `on cancel` too.
 
 `before`, `after`, `on event` and `on fail` hold for everything inside the
 workflow, nested workflows included. `on error`, `on finalize` and `on cancel`

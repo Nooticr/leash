@@ -524,6 +524,31 @@ test "the second is kept" {
     );
 }
 
+/// The same where one of them is left, and no pick is asked.
+#[test]
+fn of_several_candidates_the_only_one_that_passed_is_said() {
+    plays(
+        r#"
+main(about: Text = "tea") -> Text {
+  access { run: [owner]  decide: [owner] }
+  conversation: talk("t-1")
+  task best -> b: Text { by: writer  goal: "A title for {about}."  explore: 2 at least 1  pick: "the shortest"  ensure b.len > 5 else "it says something" }
+  return b
+}
+test "the second is kept" {
+  given talk("t-1") = [TalkTurn { user: "Hi", assistant: "Hello" }]
+  run main() as owner
+  task best when b_number == 1 returns "No"
+  task best returns "Of tea"
+  expect done
+  expect talk.first.len == 2
+  expect talk.first.last.user == "A title for tea."
+  expect talk.first.last.assistant == "Of tea"
+}
+"#,
+    );
+}
+
 /// What is said in it comes from outside: a task that reads it has no tool
 /// that acts, unless the program says why it may.
 #[test]

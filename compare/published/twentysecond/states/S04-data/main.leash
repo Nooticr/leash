@@ -1,0 +1,31 @@
+// S4: any JSON goes in, from step to step, and out; the page's two numbers added.
+use roles { owner }
+
+api svc {
+  url: "http://127.0.0.1:30400"
+  tool mirror(j: Json) -> Json reads post "/echo/mirror" body j "Gives back what it is sent."
+}
+
+/// The page's example: what Add gives is the number 7 alone.
+workflow add(val1: Number, val2: Number) -> Number { access { run: [owner] }  return val1 + val2 }
+/// The whole input as one value, `{}` where none is given.
+main(input: Json = {}) -> Json { access { run: [owner] }  run second(input: input) -> out  return out }
+workflow second(input: Json) -> Json { let again: Json = input  return again }
+/// Out to a service and back.
+workflow through(input: Json = {}) -> Json { access { run: [owner] }  call mirror(j: input) -> r: Json  return r.at("body") ?? {} }
+/// A step may give anything: an object, a list, a text, a number, a truth.
+workflow shapes() -> List<Json> { access { run: [owner] }
+  let a: Json = { a: [1, { b: none }] }
+  let b: Json = "alone"
+  let c: Json = 7
+  let d: Json = true
+  return [a, b, c, d]
+}
+
+test "3 and 4" { run add(val1: 3, val2: 4) as owner  expect result == 7 }
+test "nothing given is an empty object" { run main() as owner  expect result.kind == "object" && result.len == 0 }
+test "a text alone" { run main(input: "alone") as owner  expect result.text == "alone" }
+test "a number alone" { run main(input: 2.5) as owner  expect result.number == 2.5 }
+test "a truth alone" { run main(input: false) as owner  expect result.bool == false }
+test "a list, with a null and an object in it" { run main(input: [1, none, { a: { b: "c" } }]) as owner  expect result.at("3.a.b")?.text == "c" && result.items.len == 3 }
+test "shapes" { run shapes() as owner  expect result.map(j => j.kind) == ["object", "text", "number", "bool"] }

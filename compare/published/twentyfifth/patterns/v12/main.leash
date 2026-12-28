@@ -1,0 +1,20 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+workflow visit(n: Int) -> Text { on cancel { log gone } ask clerk -> z: Text { show: "z" } return z }
+main() {
+  parallel {
+    parallel pause { wait 3d }
+    run visit(1) -> v
+    say "v {v ?? "none"}"
+    call look(w: "later") -> l: Text
+    say "l {l ?? "none"}"
+  } and { wait for signal go timeout 9d -> g  stop pause, v, l wait 1d say "done" }
+  return "ok"
+}
+test "t" { run main() as owner signal go("x") expect waiting expect said "v none" expect said "l none" later 1d expect result == "ok" }

@@ -5,6 +5,8 @@
 
 mod a2a;
 pub mod accounts;
+pub(crate) mod hosted;
+pub(crate) mod oracle;
 mod responses;
 mod rpc;
 
@@ -344,15 +346,30 @@ impl Turned {
             .map(|w| format!(" (retry after {w}s)"))
             .unwrap_or_default();
         let short = cut(&self.text);
-        let lacks = match self.lacks.as_slice() {
-            [] => String::new(),
-            all => format!(" (it is not allowed `{}`)", all.join("`, `")),
-        };
+        let lacks = not_allowed(&self.lacks);
         crate::redact::text(&format!(
             "HTTP {} from {}: {short}{lacks}{after}",
             self.code,
             crate::net::hide(url)
         ))
+    }
+}
+
+/// The scopes that a service says a token lacks for what it was asked.
+fn lacking(code: u16, r: &ureq::Response) -> Vec<String> {
+    let asks = r.all("www-authenticate");
+    let asks: Vec<String> = asks.into_iter().map(String::from).collect();
+    let asked = crate::accounts::leads::challenge(&asks);
+    match asked.too_little && code == 403 {
+        true => asked.scopes,
+        false => vec![],
+    }
+}
+
+fn not_allowed(scopes: &[String]) -> String {
+    match scopes {
+        [] => String::new(),
+        all => format!(" (it is not allowed `{}`)", all.join("`, `")),
     }
 }
 
@@ -1345,6 +1362,8 @@ impl LiveHost {
                         .map(|w| format!(" (retry after {w}s)"))
                         .unwrap_or_default();
                     let head = Head::of(&r);
+                    let lacks = lacking(code, &r);
+                    self.wants_more(ep, &lacks);
                     let text = r.into_string().unwrap_or_default();
                     // `fails 409 as ok`: that is the answer, whole.
                     if crate::failure::done(Some(code), &text, &tool.fails) {
@@ -1358,8 +1377,9 @@ impl LiveHost {
                     let short = cut(&text);
                     // Services echo the key they were given, and the address
                     // with it.
+                    let lacks = not_allowed(&lacks);
                     return Err(crate::redact::text(&format!(
-                        "HTTP {code} from {method} {shown}: {short}{after}"
+                        "HTTP {code} from {method} {shown}: {short}{lacks}{after}"
                     )));
                 }
                 Err(e) if tries < most.min(3) && asks_on(&url, &e) => {
@@ -1616,13 +1636,7 @@ impl LiveHost {
                         self.goes_again(tries, &format!("HTTP {code}"));
                         wait.unwrap_or(tries * 2).min(OWN_WAIT_SECS)
                     } else {
-                        let asks = r.all("www-authenticate");
-                        let asks: Vec<String> = asks.into_iter().map(String::from).collect();
-                        let asked = crate::accounts::leads::challenge(&asks);
-                        let lacks = match asked.too_little && code == 403 {
-                            true => asked.scopes,
-                            false => vec![],
-                        };
+                        let lacks = lacking(code, &r);
                         *self.lacks.borrow_mut() = lacks.clone();
                         return Ok(Err(Turned {
                             code,
@@ -1938,6 +1952,20 @@ impl LiveHost {
         let mut body = body.clone();
         body["stream"] = json!(true);
         body["stream_options"] = json!({"include_usage": true});
+        self.chat_streamed(req, url, headers, &body, shown, Ok)
+    }
+
+    /// An answer put together from its pieces, each told as it comes. `turned`
+    /// puts a piece into the form of a chat completion.
+    fn chat_streamed(
+        &self,
+        req: &TurnRequest,
+        url: &str,
+        headers: &[(&str, String)],
+        body: &Value,
+        shown: bool,
+        mut turned: impl FnMut(Value) -> Result<Value, String>,
+    ) -> Result<Value, String> {
         let mut text = String::new();
         let mut refusal = String::new();
         let mut calls: Vec<Value> = vec![];
@@ -1946,7 +1974,8 @@ impl LiveHost {
         let mut timings = Value::Null;
         self.begun(req, |p| *p = Default::default());
         let (mut words, mut said, mut spoke) = (handing(req), handing(req), false);
-        let told = self.post_events(url, headers, &body, |_, v| {
+        let told = self.post_events(url, headers, body, |_, v| {
+            let v = turned(v)?;
             if v["usage"].is_object() {
                 usage = v["usage"].clone();
             }
@@ -2609,8 +2638,10 @@ impl LiveHost {
         if a.answers_json() {
             return self.openai_json(req);
         }
-        // The Responses API: the same request, and its answer, in its form.
+        // The Responses API, and Oracle's: the same request, and its answer,
+        // in their form.
         let newer = a.interface.as_deref() == Some("responses");
+        let oracle = a.interface.as_deref() == Some("oci");
         let mut messages = vec![];
         if !req.system.is_empty() {
             messages.push(json!({"role": "system", "content": req.system}));
@@ -2687,6 +2718,7 @@ impl LiveHost {
         }
         match a.thinking.as_deref() {
             None => {}
+            Some("off") if oracle => body["reasoning_effort"] = json!("none"),
             // As a server of one's own is told it: its chat template.
             Some("off") if !newer && !hosted(a) => {
                 body["chat_template_kwargs"] = json!({"enable_thinking": false});
@@ -2713,6 +2745,8 @@ impl LiveHost {
         let ask = |body: &Value| match pieces {
             true if newer => self.responded(req, base, &headers, body, true, Wait::Pieces),
             false if newer => self.responded(req, base, &headers, body, true, Wait::Whole),
+            true if oracle => self.oracle(req, base, &headers, body, true, Wait::Pieces),
+            false if oracle => self.oracle(req, base, &headers, body, true, Wait::Whole),
             true => self.openai_streamed(req, &url, &headers, body, true),
             false => self.post_json(&url, &headers, body),
         };
@@ -2877,9 +2911,11 @@ impl LiveHost {
         // field it does not know, so it is not sent there.
         let hosted = hosted(a);
         let newer = a.interface.as_deref() == Some("responses");
+        let oracle = a.interface.as_deref() == Some("oci");
         match a.thinking.as_deref() {
             Some("off") if hosted || newer => {}
-            Some(level) if hosted || newer => body["reasoning_effort"] = json!(level),
+            Some("off") if oracle => body["reasoning_effort"] = json!("none"),
+            Some(level) if hosted || newer || oracle => body["reasoning_effort"] = json!(level),
             Some(level) => {
                 body["chat_template_kwargs"] = json!({"enable_thinking": level != "off"});
             }
@@ -2950,6 +2986,8 @@ impl LiveHost {
         let ask = |body: &Value| match pieces {
             true if newer => self.responded(req, base, &headers, body, worded, Wait::Pieces),
             false if newer => self.responded(req, base, &headers, body, worded, Wait::Whole),
+            true if oracle => self.oracle(req, base, &headers, body, worded, Wait::Pieces),
+            false if oracle => self.oracle(req, base, &headers, body, worded, Wait::Whole),
             true => self.openai_streamed(req, &url, &headers, body, worded),
             false => self.post_json(&url, &headers, body),
         };
@@ -2985,6 +3023,9 @@ impl LiveHost {
                         true => ask(&body),
                         false => match match newer {
                             true => self.responded(req, base, &headers, &body, worded, Wait::Once),
+                            _ if oracle => {
+                                self.oracle(req, base, &headers, &body, worded, Wait::Once)
+                            }
                             false => self.post_json_once(&url, &headers, &body),
                         } {
                             Err(e) if !refused(&e) => ask(&body),
@@ -3183,12 +3224,29 @@ impl LiveHost {
         body: &[u8],
         limit: Duration,
     ) -> Result<Said, String> {
+        self.asks_bytes("POST", url, headers, with_key, body, limit)
+    }
+
+    /// The same with another method: a GET sends no body.
+    fn asks_bytes(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(String, String)],
+        with_key: bool,
+        body: &[u8],
+        limit: Duration,
+    ) -> Result<Said, String> {
         crate::net::guard(url, with_key)?;
-        let mut req = self.agent_for(url)?.post(url).timeout(limit);
+        let mut req = self.agent_for(url)?.request(method, url).timeout(limit);
         for (k, v) in headers {
             req = req.set(k, v);
         }
-        let r = match req.send_bytes(body) {
+        let said = match method {
+            "GET" => req.call(),
+            _ => req.send_bytes(body),
+        };
+        let r = match said {
             Ok(r) | Err(ureq::Error::Status(_, r)) => r,
             Err(e) => return Err(unreachable(url, &e)),
         };
@@ -3293,7 +3351,8 @@ impl LiveHost {
                 None => format!("its `url` is an http(s) address, and \"{url}\" is not one"),
             });
         }
-        let its_own = |n: &str| n == "submit" || req.asked.is_some_and(|q| q.tool == n);
+        let hosted = a.hosted();
+        let its_own = |n: &str| hosted || n == "submit" || req.asked.is_some_and(|q| q.tool == n);
         if let Some(extra) = req.tools.iter().find(|t| !its_own(&t.name)) {
             return Err(format!(
                 "it is a remote agent and works with its own tools: `{}` cannot be handed over",
@@ -3317,6 +3376,7 @@ impl LiveHost {
         let known = self.cards.lock().ok().and_then(|c| c.get(url).cloned());
         let card = match known {
             Some(card) => card,
+            None if hosted => Value::Null,
             None => {
                 let (code, card) = self.get_json(url, &headers, Duration::from_secs(30))?;
                 let card = if card["contract"] == crate::endpoint::CONTRACT {
@@ -3376,6 +3436,9 @@ impl LiveHost {
             }
             told.join("\n\n")
         };
+        if hosted {
+            return hosted::turn(self, req, url, &headers, &the_task(), &out);
+        }
         // Begun under a name of its own: a process that died while it
         // waited asks again and finds the run it had begun.
         use sha2::{Digest, Sha256};
@@ -3612,10 +3675,20 @@ impl LiveHost {
                 .saturating_sub(began.elapsed())
                 .as_secs()
                 .clamp(1, hold);
-            let (code, next) = self.get_json(
-                &format!("{url}/runs/{id}?wait={left}"),
-                &headers,
-                Duration::from_secs(left + 30),
+            // (It holds the question so long itself: a silence is counted
+            // from there.)
+            let more = crate::quiet::limit().map_or(30_000, |q| q.as_millis() as u64);
+            let (code, next) = crate::quiet::looked(
+                began + limit,
+                || {
+                    self.get_json(
+                        &format!("{url}/runs/{id}?wait={left}"),
+                        &headers,
+                        Duration::from_millis(left * 1000 + more),
+                    )
+                },
+                // No answer at all: one that says no is heard.
+                |_| true,
             )?;
             if next["state"].is_null() {
                 return Err(format!(
@@ -5590,18 +5663,7 @@ impl LiveHost {
                 .iter()
                 .find(|t| t.name == name)
                 .ok_or_else(|| format!("db `{set}` has no tool `{name}`"))?;
-            let dsn = match self.key_for(ep)? {
-                Some(k) => k,
-                None => match (&ep.url, &ep.key) {
-                    (Some(u), _) => u.clone(),
-                    (None, Some(var)) => {
-                        return Err(format!(
-                            "db `{set}`: the variable {var} is not set: it holds the database's connection string"
-                        ))
-                    }
-                    (None, None) => return Err(format!("db `{set}` has no `url`")),
-                },
-            };
+            let dsn = self.database(set, ep)?;
             // The database the program said it is: its queries were checked
             // as that one reads them, so a connection string to another is
             // not one they may run on.
@@ -5776,7 +5838,34 @@ impl LiveHost {
     }
 }
 
+impl LiveHost {
+    /// The connection string of a `db`.
+    fn database(&self, set: &str, ep: &Endpoint) -> Result<String, String> {
+        if let Some(k) = self.key_for(ep)? {
+            return Ok(k);
+        }
+        match (&ep.url, &ep.key) {
+            (Some(u), _) => Ok(u.clone()),
+            (None, Some(var)) => Err(format!(
+                "db `{set}`: the variable {var} is not set: it holds the database's connection string"
+            )),
+            (None, None) => Err(format!("db `{set}` has no `url`")),
+        }
+    }
+}
+
 impl Host for LiveHost {
+    fn in_database(&mut self, full: &str, key: &str) -> Option<bool> {
+        let (set, _) = full.split_once('.')?;
+        let ep = self.tools.get(set).filter(|e| e.db)?;
+        let dsn = self.database(set, ep).ok()?;
+        let root = self.file.root.as_deref();
+        let of = (dsn.as_str(), &self.certs);
+        // One that does not answer is asked by the call itself, which fails
+        // as any call of it does.
+        let done = crate::db::done(of, root, &self.tenant, call_limit(ep), (full, key));
+        Some(done.unwrap_or(false))
+    }
     fn live(&self) -> bool {
         true
     }
@@ -6570,7 +6659,7 @@ fn through(wire: &Wire, url: &str, certs: &crate::tls::Certs) -> Result<ureq::Ag
     Ok(certs.client(url, wire.carry(client, addrs))?.build())
 }
 
-fn call_limit(ep: &Endpoint) -> Duration {
+pub(crate) fn call_limit(ep: &Endpoint) -> Duration {
     let ms = ep
         .timeout
         .as_deref()

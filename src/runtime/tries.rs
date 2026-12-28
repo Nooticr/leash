@@ -13,6 +13,7 @@
 //! no failure of the piece, and is not dealt with here.
 
 use super::call::NO_WAY;
+use super::hands::Given;
 use super::*;
 use crate::ast::Again;
 
@@ -146,6 +147,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
             acts: policy,
             agent_owned: false,
         }];
+        fn over_of<'s>(f: &For, addr: &'s str, path: &'s str, idx: &'s str) -> undo::Over<'s> {
+            undo::Over {
+                addr,
+                path,
+                idx,
+                seq: f.seq as u32,
+                what: None,
+                why: None,
+            }
+        }
         // How many times it fell under each part of the policy.
         let mut fell: HashMap<String, u32> = HashMap::new();
         for n in 0u32.. {
@@ -219,7 +230,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let kind = f_["kind"].as_str().and_then(FailKind::parse);
             let kind = kind.unwrap_or(FailKind::Other);
             let (sect, of) = match self.in_charge(&levels, &f_)? {
-                Some(c) => (c.acts, c.key()),
+                Some(c) => (c.acts, c.counted()),
                 None => (failure::plain(policy), "plain".to_string()),
             };
             let nth = fell.entry(of).or_default();
@@ -240,6 +251,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if waits > 0 {
                     self.hold(&own, &p, kind, n + 1, nth, waits)?;
                 }
+                self.hands_back(&f.steps, &over_of(f, addr, path, &here), Given::Again)?;
                 continue;
             }
             let skips = failure::skips(sect);
@@ -262,6 +274,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if !skips {
                 return Err(Stop::Failed(why));
             }
+            self.hands_back(
+                &f.steps,
+                &over_of(f, addr, path, &here),
+                Given::Failed(&why),
+            )?;
             if let Some(b) = &f.bind {
                 self.bind(b, Value::Null);
             }

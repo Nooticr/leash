@@ -144,7 +144,7 @@ noted on 1.1
 `pass`, `release` and `begin` may be `fresh` (`--fresh yes`, or `"fresh": true`): the draft is thrown away, and whoever has it now begins from nothing.
 
 None of them ends the question. Each is on record with its hour and its person. Over HTTP they are answers too: `POST /runs/{id}/answers` with `{"ask": "1.1", "answer": "claim", "as": "clerk",
-"who": "ana"}`, with `to`, `note` or `value` (a draft) beside it. In a test they stand where an answer does, as in the third test above; `refused` at the end of a line says
+"who": "ana"}`, with `to`, `note` or `value` (a draft) beside it. Where the question has a [`draft:`](ch09-01-ask.md#an-answer-that-starts-from-what-is-there-draft) of its own, what somebody wrote so far stands over it. In a test they stand where an answer does, as in the third test above; `refused` at the end of a line says
 that the person is not let.
 
 ## What time does to it

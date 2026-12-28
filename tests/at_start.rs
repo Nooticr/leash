@@ -31,8 +31,21 @@ fn refused(src: &str, why: &str) {
     );
 }
 
-/// A server, started and stopped: what it wrote.
-fn served(dir: &std::path::Path, more: &[&str]) -> String {
+/// The runs on record, by the names of their files.
+fn runs(dir: &std::path::Path) -> Vec<String> {
+    let all = std::fs::read_dir(dir.join("runs")).into_iter().flatten();
+    let mut of: Vec<String> = all
+        .flatten()
+        .map(|f| f.file_name().to_string_lossy().to_string())
+        .filter(|n| n.ends_with(".jsonl"))
+        .collect();
+    of.sort();
+    of
+}
+
+/// A server, started, and stopped once so many runs are on record: what it
+/// wrote.
+fn served(dir: &std::path::Path, more: &[&str], on_record: usize) -> String {
     let port = support_port::free_port().to_string();
     let log = dir.join("log");
     let out = std::fs::File::create(&log).unwrap();
@@ -46,10 +59,11 @@ fn served(dir: &std::path::Path, more: &[&str]) -> String {
         .spawn()
         .unwrap();
     let mut said = String::new();
-    for _ in 0..200 {
+    for _ in 0..1200 {
         std::thread::sleep(Duration::from_millis(50));
         said = std::fs::read_to_string(&log).unwrap();
-        let began = said.matches("scheduled at start").count() == 2;
+        // A run is announced before it is on record.
+        let began = said.matches("scheduled at start").count() == 2 && runs(dir).len() >= on_record;
         if began && (more.is_empty() || said.contains("hello you")) {
             break;
         }
@@ -65,20 +79,12 @@ fn a_run_begins_each_time_a_server_starts() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("main.leash"), UP).unwrap();
-    let first = served(&dir, &["--says", "yes"]);
+    let first = served(&dir, &["--says", "yes"], 2);
     assert!(first.contains("says: hello you"), "{first}");
-    let runs = || {
-        let all = std::fs::read_dir(dir.join("runs")).unwrap().flatten();
-        let mut of: Vec<String> = all
-            .map(|f| f.file_name().to_string_lossy().to_string())
-            .filter(|n| n.ends_with(".jsonl"))
-            .collect();
-        of.sort();
-        of
-    };
+    let runs = || runs(&dir);
     assert_eq!(runs().len(), 2, "{:?}", runs());
     std::thread::sleep(Duration::from_millis(1100));
-    let second = served(&dir, &[]);
+    let second = served(&dir, &[], 3);
     // What it says is on its record, and in no log unless asked for.
     assert!(!second.contains("hello you"), "{second}");
     assert!(

@@ -19,7 +19,7 @@ This section turns the refund program into one that serves two shops.
 
 *Listing 15-10: a refund desk for many shops (shops/main.leash)*
 
-```leash
+```leash,unplayed
 use roles { owner, support }
 
 tenant Shop {

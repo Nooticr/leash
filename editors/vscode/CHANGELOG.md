@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 - *Show Workflow* and *Show Run* draw a `race` with its ways side by side, the
   branches of a `parallel { … } and { … }`, and the steps under a `hold`, which

@@ -255,6 +255,32 @@ fn settings(a: &AgentDecl) -> Vec<String> {
             continue;
         }
         let newer = a.interface.as_deref() == Some("responses");
+        if a.interface.as_deref() == Some("oci") {
+            let own = match k.as_str() {
+                "topP" => "`top_p: ...`",
+                "maxTokens" | "maxCompletionTokens" => "`max_tokens: ...`",
+                "reasoningEffort" => "`thinking: ...`",
+                "stopSequences" => "`stop: [...]`",
+                "preambleOverride" => "`system: ...`",
+                "message" | "chatHistory" | "toolResults" | "toolChoice" | "toolsChoice"
+                | "isStream" | "streamOptions" | "responseFormat" | "numGenerations" | "isEcho"
+                | "isRawPrompting" | "compartmentId" | "servingMode" => {
+                    refuse(
+                        "parameters",
+                        &format!("holds `{k}`, which the engine writes itself in each request"),
+                    );
+                    continue;
+                }
+                _ => "",
+            };
+            if !own.is_empty() {
+                refuse(
+                    "parameters",
+                    &format!("holds `{k}`, which is a setting of the agent: {own}"),
+                );
+                continue;
+            }
+        }
         // How much of its reasoning is told, which has no word of its own.
         if newer && k == "reasoning" && v.is_object() && v.get("effort").is_none() {
             continue;
@@ -524,6 +550,7 @@ fn probe(file: &File) -> Vec<String> {
         within: None,
         quiet: None,
         house: true,
+        open: None,
         kept: Default::default(),
         line,
         num: 1,
@@ -590,6 +617,7 @@ fn probe(file: &File) -> Vec<String> {
         .map(|(i, t)| {
             let line = t.line;
             Workflow {
+                undone: false,
                 name: format!("house_probe_{i}"),
                 params: vec![],
                 out_name: None,
@@ -855,6 +883,25 @@ pub enum Door {
     /// An agent behind a URL (`provider: http`): it is sent them all, as
     /// `settings`, and does what it likes with them.
     Custom,
+}
+
+/// How the agent says that its model is to write, for the record: nothing,
+/// where it leaves all of it to the model's own defaults.
+pub fn said_settings(a: &AgentDecl) -> Option<serde_json::Value> {
+    use serde_json::{json, Value};
+    let mut said = json!({});
+    sampling(&mut said, a, Door::Custom);
+    let mut s = said["settings"].take();
+    if s.is_null() {
+        s = json!({});
+    }
+    if let Some(n) = a.max_tokens {
+        s["max_tokens"] = json!(n);
+    }
+    if let Some(level) = &a.thinking {
+        s["thinking"] = json!(level);
+    }
+    (s != json!({})).then_some(s).filter(Value::is_object)
 }
 
 /// `temperature`, `top_p`, `stop` and `seed`, put in a request body as the

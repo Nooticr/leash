@@ -1,0 +1,17 @@
+// The issue of the page: the cancelling task lies in the region, and is cancelled last.
+use roles { owner }
+main() -> Text {
+  access { run: [owner] }
+  parallel a { ask owner -> x: Bool { label: "Cancel all?" }  if x { stop b, rest } }
+  and rest after a { say "a goes on"  let aa = "a" }
+  and b { ask owner -> y: Text { label: "b?" } }
+  and c { ask owner -> z: Text { label: "c?" } }
+  return "{aa ?? "-"}{y ?? "-"}{z}"
+}
+test "a cancels b and itself" {
+  run main() as owner
+  answer x with provide true
+  answer z with provide "c"
+  expect !said "a goes on"
+  expect result == "--c"
+}

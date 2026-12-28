@@ -839,6 +839,13 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             let says = t.expr(&r.says, &scopes, &mut vec![], r.line);
             t.fits(&says, &Type::Text, r.line, "what a `require` says");
         }
+        if let Some((e, c)) = w.body.budget.as_ref().and_then(|b| b.worked_out()) {
+            let inputs = w.params.iter();
+            let inputs = inputs.map(|p| (p.name.clone(), Some(p.ty.clone())));
+            let scopes: Scopes = vec![inputs.collect()];
+            let got = t.expr(e, &scopes, &mut vec![], c.line);
+            t.fits(&got, &Type::Money, c.line, "the `cost` of a budget");
+        }
         let Some(one) = &w.body.one_per else { continue };
         let inputs = w
             .params
@@ -1091,6 +1098,10 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                         }
                     }
                 }
+                TestStep::GivenDb(d) => {
+                    let got = t.expr(&d.text, &scopes, &mut vec![], d.line);
+                    t.wants_text(&got, d.line, "what a database holds");
+                }
                 TestStep::GivenKept(_, k, e) => {
                     read(k, test.line, &mut t);
                     read(e, test.line, &mut t);
@@ -1130,8 +1141,15 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                         }
                     }
                 }
-                TestStep::Expect(Expectation::Expr(e, _), line)
-                | TestStep::Expect(Expectation::Snapshot { of: e, .. }, line) => {
+                TestStep::Expect(Expectation::Expr(e, written), line) => {
+                    let got = t.expr(e, &scopes, &mut vec![], *line);
+                    t.expected(e, &got, *line, written);
+                }
+                TestStep::Expect(Expectation::Rows { are, .. }, line) => {
+                    let got = t.expr(are, &scopes, &mut vec![], *line);
+                    t.wants_rows(&got, *line);
+                }
+                TestStep::Expect(Expectation::Snapshot { of: e, .. }, line) => {
                     read(e, *line, &mut t)
                 }
                 TestStep::Expect(other, line) => {
@@ -2412,12 +2430,12 @@ impl<'a> Typer<'a> {
 
     /// `account(user)`, in a step that speaks of a run: what the workflow is
     /// `one per` of, or the id of the run.
-    fn which_run(&mut self, workflow: &str, which: &Expr, scopes: &Scopes, k: &crate::ast::Keep) {
-        let got = self.expr(which, scopes, &mut vec![], k.line);
+    fn which_run(&mut self, workflow: &str, which: &Expr, scopes: &Scopes, line: usize) {
+        let got = self.expr(which, scopes, &mut vec![], line);
         let Some(want) = subject_type(self.f, workflow, &self.of_runs) else {
             return;
         };
-        self.member(which, &Some(want.clone()), k.line);
+        self.member(which, &Some(want.clone()), line);
         let of = self
             .f
             .workflow(workflow)
@@ -2427,7 +2445,7 @@ impl<'a> Typer<'a> {
         self.fits(
             &got,
             &want,
-            k.line,
+            line,
             &format!("what says which run of `{workflow}` is meant ({of})"),
         );
     }
@@ -3071,6 +3089,27 @@ impl<'a> Typer<'a> {
 
     /// A text written out where one of a few texts is expected must be one
     /// of them.
+    /// `draft: before`, in a question: what its answer may be.
+    fn draft_of(&mut self, a: &crate::ast::AskStep, e: &Expr, scopes: &Scopes) {
+        let of = self.expr(e, scopes, &mut vec![], a.line);
+        self.unsaid(&of, a.line, "a question");
+        let of_type = crate::expr::type_name(&a.out_type);
+        if a.out_type == Type::Approval {
+            return self.err(a.line, format!("`draft` is what an answer starts as, for a person to correct, and `{}: Approval` is a yes or a no: what it is about goes in `show`, and one that may be corrected is asked for as its type, `ask {} -> {}: Text {{ draft: … }}`", a.out_name, a.role, a.out_name));
+        }
+        if crate::sent::holds_a_file(&a.out_type, self.f) {
+            return self.err(a.line, format!("`draft` starts an answer that is written, and `{}: {of_type}` holds a file, which is sent: `show` shows the one there is", a.out_name));
+        }
+        // One that may be none starts nothing where it is.
+        let want = match &a.out_type {
+            Type::Optional(_) => a.out_type.clone(),
+            t => Type::Optional(Box::new(t.clone())),
+        };
+        self.member(e, &Some(want.clone()), a.line);
+        let what = format!("the `draft` of `{}`", a.out_name);
+        self.fits(&of, &want, a.line, &what);
+    }
+
     fn member(&mut self, e: &Expr, want: &Ty, line: usize) {
         if let Some(want) = want {
             self.mix_for(e, want);
@@ -3127,6 +3166,69 @@ impl<'a> Typer<'a> {
                     format!("{what} is {}: it must be true or false", article(g)),
                 );
             }
+        }
+    }
+
+    /// `given db shop holds 3`: it is given statements.
+    fn wants_text(&mut self, got: &Ty, line: usize, what: &str) {
+        let Some(g) = got else { return };
+        if !matches!(plain(g), Type::Text | Type::Json) {
+            self.err(
+                line,
+                format!(
+                    "{what} is a text of statements (`create table ...`), not {}",
+                    article(g)
+                ),
+            );
+        }
+    }
+
+    /// `expect db shop "..." == 3`: a query gives rows.
+    fn wants_rows(&mut self, got: &Ty, line: usize) {
+        let Some(g) = got else { return };
+        if !matches!(plain(g), Type::List(_) | Type::Json) {
+            self.err(
+                line,
+                format!(
+                    "a query gives rows, a list of them, not {}: `== [{{ n: 3 }}]`",
+                    article(g)
+                ),
+            );
+        }
+    }
+
+    /// `expect "Yes"`: a value that is neither true nor false never holds,
+    /// whatever the run did. What may be a yes or a no is let through.
+    fn expected(&mut self, e: &Expr, got: &Ty, line: usize, written: &str) {
+        let Some(g) = got else { return };
+        let of = match g {
+            Type::Optional(of) => plain(of),
+            g => plain(g),
+        };
+        let never = matches!(
+            of,
+            Type::Text
+                | Type::Int
+                | Type::Number
+                | Type::Money
+                | Type::Duration
+                | Type::Url
+                | Type::List(_)
+                | Type::Map(_)
+                | Type::Tuple(_)
+        );
+        if never {
+            let say = match as_written(e) {
+                Some(name) => format!("{name} == ..."),
+                None => format!("result == {written}"),
+            };
+            self.err(
+                line,
+                format!(
+                    "`expect {written}` is {}: it must be true or false (`expect {say}`)",
+                    article(g)
+                ),
+            );
         }
     }
 
@@ -7950,6 +8052,10 @@ impl<'a> Typer<'a> {
                     let says = self.expr(&r.says, scopes, &mut vec![], r.line);
                     self.fits(&says, &Type::Text, r.line, "what a `require` says");
                 }
+                if let Some((e, c)) = w.body.budget.as_ref().and_then(|b| b.worked_out()) {
+                    let got = self.expr(e, scopes, &mut vec![], c.line);
+                    self.fits(&got, &Type::Money, c.line, "the `cost` of a budget");
+                }
                 self.workflow(w, scopes);
                 scopes.pop();
                 if let Some(n) = &w.out_name {
@@ -7998,6 +8104,9 @@ impl<'a> Typer<'a> {
                 if let Some(e) = &a.show {
                     let of = self.expr(e, scopes, &mut vec![], a.line);
                     self.unsaid(&of, a.line, "a question");
+                }
+                if let Some(e) = &a.draft {
+                    self.draft_of(a, e, scopes);
                 }
                 if let Some((_, acts)) = &a.timeout {
                     self.actions(acts, scopes, a.line);
@@ -8274,6 +8383,12 @@ impl<'a> Typer<'a> {
                     if let (Some(key), Some(m)) = (&l.key, self.f.memory(&l.queue)) {
                         self.subject(key, &format!("{}(...)", l.queue), scopes, w.line);
                         let ty = Type::Optional(Box::new(m.ty.clone()));
+                        bind(&mut inner, &l.bind, Some(ty), None);
+                        continue;
+                    }
+                    if let (Some(which), Some(_)) = (&l.key, self.f.workflow(&l.queue)) {
+                        self.which_run(&l.queue, which, scopes, w.line);
+                        let ty = Type::Named(crate::others::type_name(&l.queue));
                         bind(&mut inner, &l.bind, Some(ty), None);
                         continue;
                     }
@@ -8818,7 +8933,7 @@ impl<'a> Typer<'a> {
                         which,
                         bind: name,
                     } => {
-                        self.which_run(workflow, which, scopes, k);
+                        self.which_run(workflow, which, scopes, k.line);
                         let made = self
                             .f
                             .workflow(workflow)
@@ -8831,7 +8946,7 @@ impl<'a> Typer<'a> {
                         reason,
                         bind: name,
                     } => {
-                        self.which_run(workflow, which, scopes, k);
+                        self.which_run(workflow, which, scopes, k.line);
                         if let Some(r) = reason {
                             let got = self.expr(r, scopes, &mut vec![], k.line);
                             self.fits(&got, &Type::Text, k.line, "why a run is stopped");
@@ -8884,7 +8999,7 @@ impl<'a> Typer<'a> {
                         text,
                         bind: name,
                     } => {
-                        self.which_run(workflow, which, scopes, k);
+                        self.which_run(workflow, which, scopes, k.line);
                         let got = self.expr(text, scopes, &mut vec![], k.line);
                         self.fits(&got, &Type::Text, k.line, "what is told");
                         if let Some(n) = name {
@@ -9023,12 +9138,15 @@ impl<'a> Typer<'a> {
                     } = &one.after
                     {
                         let all = made.last().into_iter().flatten();
-                        let of = b.list[0].steps.iter().find_map(|s| match s {
-                            Step::For(f) => f.bind.as_ref(),
-                            _ => None,
-                        });
+                        let of = crate::ast::counted_loop(&b.list[0].steps);
+                        let of = of.and_then(|(f, _)| f.bind.as_ref());
                         let ty = all.clone().find(|(n, _)| Some(n) == of);
-                        let ty = ty.and_then(|(_, t)| t.clone());
+                        // The loop may be stopped, and is none then; what
+                        // came in by then is there.
+                        let ty = ty.and_then(|(_, t)| t.clone()).map(|t| match t {
+                            Type::Optional(t) => *t,
+                            t => t,
+                        });
                         alone.last_mut().unwrap().insert(name.clone(), ty);
                     }
                     if let After::Items {

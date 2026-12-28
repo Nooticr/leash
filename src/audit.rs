@@ -541,13 +541,17 @@ impl Walker<'_> {
                 }
                 Step::Stop(s) => {
                     let a = format!("{addr}.{}{idx}", s.num);
+                    let key_of = crate::journal::key_of;
                     let to = s.names.iter().filter_map(|(_, to)| match to {
-                        StopAt::Branch { seq, lane } => Some((seq.to_string(), lane.to_string())),
+                        StopAt::Branch { seq, lane } => Some((
+                            "branch.stopped",
+                            key_of(&[&seq.to_string(), &lane.to_string()]),
+                        )),
+                        StopAt::Deep { .. } => Some(("stop.said", 0)),
                         _ => None,
                     });
-                    let keys = to.map(|(seq, lane)| crate::journal::key_of(&[&seq, &lane]));
                     let keys: Vec<String> =
-                        keys.map(|n| format!("{a}|branch.stopped|{n}|0")).collect();
+                        to.map(|(kind, n)| format!("{a}|{kind}|{n}|0")).collect();
                     self.audit.planned += 1;
                     match keys.iter().all(|k| self.keys.contains(k)) {
                         true => self.audit.done += 1,

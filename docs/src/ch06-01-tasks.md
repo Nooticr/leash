@@ -53,7 +53,7 @@ leash test desk
 ```
 
 ```text
-ok    a refund request gets a reply  (13 events)
+ok    a refund request gets a reply  (15 events)
 1 test(s), 0 failed
 
 checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
@@ -114,7 +114,7 @@ leash test desk
 ```
 
 ```text
-ok    a refund request gets a reply  (14 events)
+ok    a refund request gets a reply  (16 events)
 1 test(s), 0 failed
 ```
 
@@ -488,13 +488,73 @@ plan e22b87681f0f
 1.3               say                      say       
 ```
 
-So every candidate is held to the task's own `ensure`s, with attempts of its own (a candidate that keeps failing fails the task), and the candidates are
+So every candidate is held to the task's own `ensure`s, with attempts of its own (a candidate that keeps failing fails the task, unless
+[fewer are enough](#when-not-every-candidate-passes)), and the candidates are
 also a list, `line_candidates`. Each candidate is told its number,
 `line_number`, which is also how the test above answers each one differently.
 `explore` takes 2 to 8, needs `pick`, and cannot go with `requires` (each
 candidate would call the tool). It costs N tasks and one more turn. When the
 candidates should be picked by another, larger model, use `best of` instead;
 see [Best of N, lessons and learning](ch06-04-learning.md).
+
+### When not every candidate passes
+
+One good line out of three is all that is needed, so why fail for the two others? `explore: 3 at least 1` says how many have to pass.
+
+*Listing 6-7b: one good opener is enough (desk/main.leash)*
+
+```leash
+use roles { owner }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(name: Text = "Ana", item: Text = "a teapot") -> Text {
+  on fail { notify owner "The note was not written" abort }
+  task opener -> line: Text? {
+    goal:    "The first line of a thank-you note to {name}, who bought {item}"
+    explore: 3 at least 1
+    pick:    "the warmest line that names what was bought"
+    ensure line == none || line.contains(name) && line.words >= 4
+    on fail { retry 1  notify owner "No opener: {failure_reason}"  skip }
+  }
+  return line ?? "Dear {name}, thank you."
+}
+
+test "two are good, and one of them is picked" {
+  run main() as owner
+  task opener when line_number == 1 returns "Thanks."
+  task opener when line_number == 2 returns "Ana, your teapot is on its way."
+  task opener returns "Dear Ana, enjoy your new teapot."
+  task opener_pick returns 2
+  expect result == "Dear Ana, enjoy your new teapot."
+  expect !notified owner
+}
+
+test "one is good: there is nothing to pick" {
+  run main() as owner
+  task opener when line_number == 2 returns "Ana, your teapot is on its way."
+  task opener returns "Thanks."
+  expect result == "Ana, your teapot is on its way."
+}
+
+test "none is good" {
+  run main() as owner
+  task opener returns "Thanks."
+  expect result == "Dear Ana, thank you."
+  expect notified owner "none of the 3 candidates passed"
+}
+```
+
+```text
+ok    two are good, and one of them is picked  (33 events)
+ok    one is good: there is nothing to pick  (36 events)
+ok    none is good  (46 events)
+3 test(s), 0 failed
+```
+
+Each candidate has the retries of the task's `on fail`. One that still does not pass is one candidate less, and nobody hears of it; the pick is among those that
+passed. If too few do, the task has failed: the owner is told once, with what each was refused for, and here the run goes on without the line (`skip`, which is
+why the type is `Text?`). `line_candidates` holds those that passed, and `line_dropped` the number and the reason of each that did not, as two parts: `line_dropped.map(d => "{d.0}: {d.1}")`. The pick has to succeed whatever `at least` says: if its agent cannot be reached, the task has failed.
 
 Every task in this section ended with a few `ensure` lines. The
 [next section](ch06-02-ensure.md) is about what those lines can say, and what

@@ -1,0 +1,114 @@
+# Ratings, round 22
+
+`L` below is /tmp/claude-0/s/058474719369/scratchpad/tgt2/debug/leash. Stand-in services: `stand/stand.py` on 127.0.0.1:304xx.
+
+## P7 Model configuration: `+/-`
+Asks for: model id, provider, address (default one of the provider), kind of interface (chat_completions, responses), key as a reference, any generation parameters,
+for one call too; OpenAI-compatible with client key, certificate, CA; vLLM, Ollama; OpenAI; Oracle (compartment, serving mode ON_DEMAND or DEDICATED, provider, 4 ways of
+signing in, api type `oci` (the default by the text and by the JSON schema, lines 527 and 3905, 8571) or the two of OpenAI, conversation store); Gemini by AI Studio (key) and Vertex (project,
+location, credentials as file or text, or what the machine has).
+Shown: `P07-model/main.leash`, run for real (`run . all`): 12 agents, each request read in `stand/http.log`, `mtls.log`: parameters of any type, per call by a variant (`colder`, `sized(77)`), responses, mTLS with
+the client's certificate seen by the server, Gemini's key, a service account's signed statement exchanged for a token, `identity: google` by GOOGLE_APPLICATION_CREDENTIALS, OCI signatures by API key, by security token, by resource principal; compartment and store as headers.
+Not met: "one of 3 string values, namely oci, openai_chat_completions and openai_responses. By default, the API type is set to oci", and with it `serving_mode` DEDICATED and `provider`. `interface: oci` is refused
+("`interface` is `chat` ... or `responses` ... not `oci`", `tmp/ocinative.leash`). Its body can be written by hand as a tool of an `api` with `oci { … }` (`P07-model/native.leash`, sent for real to the echo), for one round, not as the model of an agent. (The page's class block names only the other two.)
+Not for real: instance principal (it asks 169.254.169.254), any real cloud.
+
+## P8 Retry policy: `+`
+Asks for: number of retries; timeout of a request; first wait, longest wait, growth; jitter none, equal, full, full for 5xx and equal for 4xx (default), decorrelated (0 to 1s added);
+every 5xx but 501; a list of statuses, each with the codes it must have; then an error that ends the run; never at a TLS failure, not at 401, 403, 400, 422.
+Shown: `P08-retry/main.leash` (4 tests; 10 real runs against `stand.py`): `failures patient { ... }` used by an agent and by an `api`; 503 twice then answered (waits 174, 189 ms), 501 once, 429 `TooManyRequests` retried and 429 `Other` not,
+409 retried, 401 and 422 not, `timeout: 2s` held, an unknown authority not retried (kind `other`), 500 for ever: 3 retries, then failed. `by 1.5`, `jitter decorrelated`, `jitter 0s to 1s` are taken (`tmp/bk.leash`).
+Remark: `tries: 1` must be said, or the engine's own patience multiplies (the book says so). Near `up to`, `jitter 0s to 1s` shortens the wait itself (374 ms where the first wait was 500 ms), as the book says; the page would cut only the sum.
+
+## P11 Remote tools: `+`
+Asks for: any request as a tool of an agent: address, method, query, headers, secret headers, body, each with placeholders; a body that is a text goes as it is, a value as JSON, a form with the header for one;
+a list of addresses: scheme, host and port exact, the path by its beginning, nothing else read.
+Shown: `P11-remote-tools/main.leash` (3 tests; real runs: `run .`, `run . at_address to=...` with ten addresses): all of that, in `api … tool …`, with `egress allow ["http://127.0.0.1:30400/echo/orders/"]`. Another scheme, port, host, path, `..`, `%2e%2e` and `user@host` are refused before anything is sent; the query and the fragment are not read.
+The method from an input: `method "{how}"` with `type Verb = "PUT" | "PATCH"` (`tool change`; all the usual methods in `tmp/verb.leash`, where an agent that says BREW is told which there are and goes on).
+**This form was added while I was reading.** The compiler I began with (2.8.0, f0a2a9616) refused it ("is no method of a request: one word, as in "PROPFIND""), and I had the item at `+/-` for that alone. The one rebuilt at 06:15 (commit a5765f9 as I was told; `--version` says 5476f152e) has it.
+Remark: the input must be of a type that lists the methods, not any text; a tool whose list holds GET cannot have a `body` written out. I hold neither for a missing part.
+
+## P12 MCP tools and tool boxes: `+`
+Asks for: one tool of a server as a step or for an agent; a box with all of its tools, found when used, or some by name; a named one must be there; words of one's own; a signature held to the server's; one text as answer; a yes before each tool of a box, or of one;
+a retry, with attempts and waits, when a tool is missing from the list or unknown at the call, and only then.
+Shown: `P12-mcp/main.leash` (5 tests) and real runs against `stand/mcp.py`: `use: all` with `approve tool_call box.*`, `use: [search as find]`, a contract for `count-words`; missing from the first two lists: two waits, then done; missing for good: 3 retries, then failed; unknown at the call twice, by the program and by an agent: retried;
+another type or name of an input: `leash tools check` names it, and with `tools.lock` the run does not begin.
+Remarks: without the lock a signature that no longer fits lets the run begin. The list of `use: all` is read as the run begins, not before each use.
+
+## P15 The shared conversation: `+`
+Asks for: a conversation that every step and agent of a flow is given and can add to, the messages with kind, words, sender, recipient; sub-flows and sub-agents share it, and what they said is there afterwards; a flow run by an agent node has its own.
+Shown: `P15-conversation/main.leash` (1 test of 9 expectations; `leash explain` shows the words sent; one real run with a person's answer): `conversation: talk` in the head of the flow and of the sub-flow, `names`, `calls`; a workflow that does not say it is told nothing and adds nothing; `remember talk(conversation)` and `recall`.
+Remark: a turn keeps who spoke (`by`, `from`) and what kind, not to whom ("should have, at least, a type ..., content, the sender, and the recipient"): for a task it is the agent in `by`; for a `say` or an `ask` it is not kept.
+
+## P20 LLM node, API node, tool node: `+`
+Asks for: one round with a model from a template, a text or a shape as output, with its own parameters; a request with placeholders in address, method, query, headers, secret headers, body, an allow list, a retry policy, inputs and outputs from the service's document or by hand, parts of the answer as outputs; a tool run with inputs and outputs.
+Shown: `P20-nodes/main.leash` (2 tests; real runs `run .`, `run . request`, `request n=3`): `prompt:` sends the words and nothing else; a record is asked for by its shape; a variant has its own temperature and limit; `HttpReply` gives status, type, body; two 503 retried, three end the run; `operation "putPet"` of `pets.yaml`; `call run_python`.
+The method from an input, `method "{verb}"`: `run . request verb=PUT`. **Added while I was reading** (see P11): with the compiler I began with the item was `+/-` for that alone.
+Remark: a text from a model must have an `ensure` (its length will do): the compiler refuses a node that takes any words.
+
+## P24 Remote agents: `+/-`
+Asks for: an agent elsewhere used as one of the program's; A2A: address, timeout, headers, own certificate and trusted authority, retry of requests; session: longest wait, time between looks, number of retries; an agent of Oracle's cloud by its endpoint id, with Oracle's sign-in and a retry policy; messages relayed both ways.
+Shown: `P24-remote/main.leash` (2 tests) and real runs against `stand/a2a.py`: `ok`, `slow/3` (looked at each 300 ms), `ask` (its question answered by `questions:`), `down/2` (retried), `down/9` (4 attempts, then failed), `never` (stopped at 4 s, `tasks/cancel` sent, 4 attempts), headers and key seen, https with both certificates, the conversation kept from one task to the next.
+Not met: "OciAgent ... agent_endpoint_id ... client_config ... retry_policy": `provider: remote` speaks A2A only. Oracle's agent is rebuilt by hand as an `api` with `oci { }` (sign-in and retry are there; the two calls, the session and the relay are the program's): `workflow oracle_agent`, run against `stand/stand.py`. It cannot be the `by:` of a task.
+
+## P27 Datastores: `+/-`
+Asks for: collections of records with a fixed schema, asked in SQL; Oracle by TLS, and by mutual TLS with a wallet; PostgreSQL with user, password, address, six `sslmode`s, own certificate and key, authority, revocation list; a store in memory as a drop-in for development; secrets outside.
+Shown: `P27-datastores/main.leash` (3 tests); real runs with a PostgreSQL 16 of my own on 127.0.0.1:30410 (`try.sh`): records with an object inside read, joined, stored once, changed, deleted; an agent's tool; `disable`, `prefer`, `require`, `verify-ca`, `verify-full`, client certificate asked for and given, authority unknown, name of another host, certificate revoked; the same program on a file of SQLite; `memory` as the program's own store with no database.
+Not met: "OracleDatabaseDatastore", with "TlsOracleDatabaseConnectionConfig" and "MTlsOracleDatabaseConnectionConfig": `kind: oracle` -> "`kind` is `postgres`, `mysql` or `sqlite`, not `oracle`".
+Smaller: `require`, `prefer`, `allow` refuse a certificate of an unknown authority, and `verify-ca` one for another host name: with these four words the page (PostgreSQL's own meaning) lets them through. No store in memory for SQL (`sqlite::memory:` is taken as a file name).
+The bug of `once by` with two databases, as small as it goes: `bugs/once-other-db/try.sh` (two SQLite files; the second insert is said to be made, `b.db` holds no row).
+
+## P28 Transforms: `+`
+Asks for: a message over so many characters is read by the agent as a summary, by a model, instructions and a template of one's own; a conversation over so many messages, or characters, with the last few left as they are; summaries kept, with a number, a lifetime, a collection of their own, or not kept.
+Shown: `P28-transforms/main.leash` (6 tests: 10000 characters stand and 10001 do not, 25 turns stand and 26 do not, by characters, what is left, a summary that fails); real runs: the same message in two conversations asks the summing model once, after its 4 s again, and again when two others pushed it out (`reuse: 4s at most 2`).
+Remark: it counts turns (a question with its answer), not messages. A cache has always an end (`reuse: <time>`) and at most 10000 entries.
+
+## P30 Authentication: `+/-`
+Asks for: one sign-in block for any tool or node; addresses found from an issuer, or given one by one (authorize, token, refresh, revoke, userinfo); a client registered beforehand (secret by header, by form, private key, none), one whose id is the address of its document, one that registers itself; where people come back to; scopes, fixed or as the service says; PKCE, required or not, by S256 or plain; a resource; tokens kept secret and for a person, renewed; `state` checked; a page that says where one is sent.
+Shown: `P30-auth/main.leash` (2 tests) and `P30-auth/ways/main.leash`, served for real on 30420 against `stand/oauth.py`, a person's browser played by `browser.py`: issuer, explicit addresses, `renew:`, `revoke:` (told by `leash accounts . drop`), Basic, form, `signs:`, no secret, an https address as `client:`, `client: register` with and without an address, `redirect:`, `scopes:`, `resource:`, `pkce: required` (a place that says nothing of it is refused), an MCP server found by `issuer: discover` with the scope of its challenge, a token of 4 s renewed. The page names the host, the scopes, and that the program gave itself its name. No token on a journal. Userinfo is a `get` of an `api` with the same sign-in.
+Not met: `scope_policy: "use_challenge_or_supported"` for what is no MCP server ("intentionally generic so it can be used for MCP servers ... and for non-MCP tools"): an `api` takes no `issuer: discover`, and with no `scopes:` asks for none, though the issuer lists `scopes_supported` (`tmp/disc.leash`). And `method: Literal["plain", "S256"]`: S256 only; a place that lists only `plain` cannot be signed in to (the page itself advises S256).
+
+## P33 Sensitive fields: `+/-`
+Asks for: keys, certificates, credentials and secret headers left out of whatever is exported, a reference in their place; their values given when it is loaded; a configuration that has them written in it loads too.
+Shown: `P33-sensitive/main.leash` (1 test, played with no secret there; real run over https with a client certificate): the program holds names of variables; the values come from the environment, `--env-file` or a `.env`; `leash doctor` lists each and whether it is set, and a run without them names all seven. Two tools that send the secrets back, and an error with them: `[secret:SHOP_KEY]` in the result, before the model, on the journal, in `plan`, `explain`, `trace` (0 leaks of 6 outputs), a password in Basic's base64 too.
+Not met: "If developers have already inlined the sensitive information into their configurations, runtimes and SDKs should allow loading these configurations too": `P33-sensitive/safe/main.leash` is refused ("the key itself is never written in a program"). On purpose, and a `.env` beside the program is loaded with it; but the third of the three guidelines is not followed.
+
+## P34 Tracing: `+/-`
+Asks for: a tree of spans (a model's answer, a tool, an agent, a swarm, a manager with workers, a flow, a node) with start and end; events with their time: request and answer of a model and of a tool, their pieces as they stream, a yes asked and given, begin and end of each part with inputs, outputs and the branch taken, a message added to the conversation, a snapshot of the state, an exception, a person asked; ids that tie them; several receivers, told as it happens; what is sensitive masked unless asked for; never in the way of the run.
+Shown: `P34-tracing/main.leash` (1 test) and `P34-tracing/srv`, real runs against `stand/otlp.py`: `--trace` twice, each with its own key; the tree run / workflow / agent / attempt / chat / tool / worker, `leash.handed.to`, `leash.branch`, the question as a span with who answered, 404 with its kind; `--trace-events yes`: begin and end as they come; without `--trace-words` none of the words, no key in either, a task with `trace: no` in neither; `leash.state` where it waits; a collector that answers 503 is sent it again and the run does not wait; `traceparent`; `on event task.started { call step }` to an address of one's own.
+Not met: "LlmGenerationStreamingChunkReceived" and "ToolExecutionStreamingChunkReceived" (the book: "The pieces of an answer while a model writes it are in no trace"); "llm_generation_config: The LLM generation parameters used for this call" (temperature 0.3 is nowhere in the trace); "ConversationMessageAdded" (a turn added to a `session` has no event there).
+
+## P35 Evaluation: `+`
+Asks for: samples with an id and any fields, from data or from earlier runs; measures that count or ask a model, each with its retries and a word for when it fails (raise, none, zero, one's own); several measures on each sample, so many at once; the same measure repeated, or several judges, put together (mean, others, one's own); what one step finds used by several measures; a report by sample and measure with time, tokens, failed attempts; as data and as a table.
+Shown: `P35-evaluation/main.leash` (2 tests; `leash eval . --out rep.json`, `rep.csv` for real against the stand-in): the page's three samples, strict 1/3 and relaxed 2/3, with no model; a judge; `repeated` (three times, the mean), `ensemble` (three models, the mean); a judge that is away counted as not held with its reason, as none, as zero; `failed_tries`, seconds and tokens of each measure in the report; `--case`, `--times`, `--parallel`.
+Remarks: a score is a yes or a number; another kind of value stands in the report's `said`. A mean is `.average`; other ways to put values together are a line of the program. No method takes the marks off letters (the page's `ignore_glyph`): a `fn` of seven `replace`s.
+
+## O12 Call AsyncAPI: `+/-`
+Asks for: the service's AsyncAPI document (3, or 2.6 with a channel), an operation of it, a server by its name with variables, one of 19 protocols, a sign-in; publish a payload with headers; subscribe with a filter, for a time, with a number of messages, while something holds (asked after each) or until (asked before each); for each message, with its index, steps with an output; a message has payload, headers and a correlation id.
+Shown: `O12-asyncapi/main.leash` with `shop.yaml` (4 tests: number, filter and index; time; until that holds before any; published). For real with `try.py` (listeners first, then four messages; number, time, while, until each gave the messages it should), before the machine was restarted: MQTT 3.1.1, MQTT 5, NATS, Redis, Kafka, Pulsar, RabbitMQ, STOMP, ActiveMQ by AMQP 1.0, and the document's `jms` and `solace` servers with `url: "amqp1://..."` to ActiveMQ; after it: WebSocket and Mercure (over TLS) against `stand/push.py`, MQTT 5 with a 2.6 document against a mosquitto of my own. A message of another shape is kept with its reason and the next one comes.
+Checked by the compiler only, not run (their stand-ins were gone after the restart): SQS, SNS, Google Pub/Sub, Anypoint MQ, HTTP (send).
+Not met: "correlationId: The message's correlation id, if any": the one MQTT 5 has a place of its own for is not given to the program (`tmp/v2`: published with `correlation-data corr-9` and a user property, `received(o).attributes` has `topic` and `xshop` alone), and SPEC.md says that a document's `correlationId` is not held to. AMQP's `correlation-id` property was not tried. One that stands in a header or in the payload is there.
+Smaller: `until` of a `listen` is asked after each message; that it holds before the first is an `if` of the program. `jms`, `ibmmq` and `solace` are spoken to by AMQP 1.0, with the address in the block. HTTP and SNS do not hear in the block, but by a `webhook` or a queue of SQS. The hearing needs `leash serve`.
+Bug met: `bugs/operation-place` (an `http` server in the document moves every operation's place).
+
+## S4 Data: JSON from state to state; numbers: `+`
+Asks for: what goes in, from state to state and out is any JSON, also a text, a number or a truth alone; `{}` where nothing is given; numbers as JSON has them, typically double precision; the page's Add, 3 and 4 give 7.
+Shown: `S04-data/main.leash` (7 tests) and real runs: 16 values in, through a second workflow, to a service and back, out: `null` in an object and in a list, the order of keys, 3.141592653589793, 1.7976931348623157e+308, 5e-324, 9007199254740993 and 18446744073709551615 as they came.
+Remark: it reckons in decimal with 15 digits: 0.1 + 0.2 is 0.3, and 3.141592653589793 + 0 is 3.14159265358979, one digit less than a double keeps. Only what is worked out is rounded, not what is passed on.
+
+## S11 Retrying: `+`
+Asks for: retriers, each for a list of error names, the first that names the error counts; first wait (1 s), number (3; 0 is never), growth (2.0, at least 1), longest wait, jitter by a strategy; a wildcard, alone and last; each retrier's own count over the whole visit, begun again at the next; then the catch; for Task, Parallel and Map.
+Shown: `S11-retrying/main.leash` (5 tests: tries counted, each retrier's own count, an error no retrier names, the first that names it, and the waits by the run's clock, 8 s; with one retry more, or 6 s for 5, those of them fail that should) and `S11-retrying/try.py` against `stand.py`, waits taken from its log. The page's example, ErrorA, ErrorB, ErrorC, ErrorB: 1.0, 2.0, 5.0 s, then Z. ErrorA, ErrorC, ErrorB: 1.0, 5.0, 2.0, then well. Entered twice: 1, 2 and again 1, 2. `backoff 3s by 2 up to 4s` at a time-out: 3 and 4 s. All but a time-out, 3 times with jitter: 0.67, 1.18, 3.13; the time-out itself: not once more. A `parallel` and a `for` as one piece in `try { ... } on fail when ...`: tried again whole, by the same retriers.
+Remark: names of errors are compared with `when failure_code == "ErrorA" || ...`; a list of them after `on fail` is only of the nine kinds. `tries: 1` must stand on the `api`, or the engine's own patience comes on top (as in P8). `failure_code` of a failure the program itself makes is its `fail "..." as <kind> code "..."`.
+
+## S29 How many failures a map tolerates: `+`
+Asks for: a share of the items, 0 to 100 (0 where none is said: any failure is one too many; 100: it goes on though all fail); a number (0 where none is said); with both, the map fails when either is breached; each given or worked out.
+Shown: `S29-tolerance/main.leash` (11 tests; seven changes of the program, among them `trip 2` for `trip over 2` and one of the two thresholds left out, each make the tests fail that should and no other) and 7 real runs: 12.5 and 25 of the hundred, 2 failures of 8; a share of 150 or -1 and a number of -1 are refused as the loop begins, each with its own message; a list with nothing in it.
+`for ... isolated as lost trip over count in all or over share% of all { }`: `count` and `share` are inputs, or a sum in brackets; what stands around the loop can tell by `failure_code == "tripped"`.
+Remark: a `for` without `isolated` has the page's default (the first failure is the end). `isolated as lost` alone has the other: it puts up with all. `trip 2` (without `over`) stops at the second, not after it.
+
+## S31 Functions: `+`
+Asks for: Base64 there and back, up to 10 000 characters; a hash of any data, put into a text, by MD5, SHA-1, SHA-256, SHA-384 or SHA-512, the way named by a value; two objects merged, shallow or deep; a random whole number between two, the same for the same seed; the sum of two whole numbers; a text split at a character; a UUID of version 4.
+Shown: `S31-functions/main.leash` (15 tests; the digests were worked out with Python's `hashlib`) and real runs: seed 1 twice 958, seed 2 twice 530, without a seed 605, 893, 724; `random(9, 1)` fails and says why; three UUIDs, each read by Python as version 4; the SHA-1 and the Base64 of 10 000 characters as `sha1sum` and `base64` give them; an algorithm of another name is refused at the start.
+`.to_base64`, `.from_base64`, `.md5` to `.sha512`, `random(a, b, seed: s)`, `+`, `.split(",")`, `uuid(4)`; merging two `Json` is jq's own `+` and `*`, in one expression: `a.jq(r". * $other", other: b)` (two `Map`s have `.merge`, which is shallow).
+Remark: a digest that another system is to find again is made of `.to_text`, JSON on one line; `.to_json` is laid out over several lines, which the row of the reference for `Json` does not say. On the page, the SHA-1 of "input data" lacks a digit and what Base64Decode gives is not what the text says; Python and Leash agree on both.

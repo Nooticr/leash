@@ -1,0 +1,46 @@
+// P34: a run with everything the page has a span or an event for.
+use roles { owner }
+
+agent clerk  { provider: openai  url: MODEL_URL  model: "m1"  key: MODEL_KEY  temperature: 0.3 }
+agent second from clerk { model: "m2" }
+api shop {
+  url: "http://127.0.0.1:30400"  key: SHOP_KEY  tries: 1
+  tool look(id: Text) -> Json reads get "/echo/orders/{id}" "Look at an order."
+  tool wipe(id: Text) -> Json once post "/echo/wipe/{id}" "Deletes one."
+  tool gone(id: Text) -> Json reads get "/fail/404/gone/99/echo/{id}" "Is not there."
+}
+policy { approve tool_call shop.wipe by owner }
+handlers watcher { url: "http://127.0.0.1:30400/echo/hook"  use: [step] }
+session talk by run { window 20 turns  keep 1d }
+
+/// A worker: an agent played as a tool of another.
+workflow worker(what: Text) -> Text {
+  task work_ -> done_: Text { by: second  goal: "Work on {what}. SAY<<worked>>"  ensure done_.words <= 20 }
+  return done_
+}
+main(secret_words: Text = "words nobody should see") -> Text {
+  access { run: [owner]  decide: [owner] }
+  conversation: talk
+  on event task.started { call step }
+  task managed -> a: Text { by: clerk  tools: [look, worker]  goal: "Manage: {secret_words}. CALL<<look {\"id\":\"7\"}>> CALL<<worker {\"what\":\"it\"}>>"  ensure a.words <= 20 }
+  task swarm_ -> b: Text { by: clerk  handoffs: [second] up to 2  goal: "Swarm on it. CALL<<hand_over {\"to\":\"second\",\"why\":\"knows more\"}>>"  ensure b.words <= 20 }
+  if a.words > 0 { say "some" } else { say "none" }
+  got = try { call gone(id: "9") -> g: Json  yield "there" } on fail { skip }
+  if got == none { say "caught {work(got).failure?.kind ?? "other"}" }
+  call wipe(id: "7") -> w: Json
+  task hidden -> h: Text { by: clerk  trace: no  goal: "Hidden goal."  ensure h.words <= 20 }
+  return "{b}"
+}
+test "the steps are there to be told" {
+  run main() as owner
+  task managed calls look(id: "7") calls worker(what: "it") returns "ok"
+  tool look returns {}
+  task work_ returns "worked"
+  task swarm_ returns "ok"
+  tool gone fails "404 gone"
+  answer w with approve as owner
+  tool wipe returns {}
+  task hidden returns "ok"
+  expect done
+  expect event task.started 4 times
+}

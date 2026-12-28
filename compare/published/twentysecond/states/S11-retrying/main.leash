@@ -1,0 +1,115 @@
+// S11: the page's retriers.
+use roles { owner }
+
+api svc {
+  url: "http://127.0.0.1:30400"  tries: 1  timeout: 2s
+  tool x(way: Text, id: Text) -> Json reads get "/seq/{id}/{way}/echo/x" "Fails in the ways it is told, one after the other."
+  tool slow(id: Text) -> Json reads get "/slow/5/echo/{id}" "Takes five seconds."
+}
+
+/// "X" of "Complex retry scenarios": two retriers, each with its own count, then the catch.
+workflow x_(way: Text, id: Text) -> Text {
+  access { run: [owner] }
+  call x(way: way, id: id) -> r: Json? {
+    on fail when failure_code == "ErrorA" || failure_code == "ErrorB" { retry 2 backoff 1s by 2 }
+    on fail when failure_code == "ErrorC" { retry 3 backoff 5s by 2 }
+    on fail { skip }
+  }
+  return if r == none { "Z after {work(r).failure?.code ?? "?"}" } else { "Y" }
+}
+/// The same state entered twice: the counts begin again.
+workflow twice(way: Text, id: Text) -> List<Text> {
+  access { run: [owner] }
+  run x_(way: way, id: "{id}-1") -> a
+  run x_(way: way, id: "{id}-2") -> b
+  return [a, b]
+}
+/// Waits of 3 s, then 4 where 6 would come.
+workflow capped(id: Text) -> Json {
+  access { run: [owner] }
+  call slow(id: id) -> r: Json { on fail when failure_code == "timed_out" { retry 2 backoff 3s by 2 up to 4s }  on fail { notify owner "{failure_code}"  abort } }
+  return r
+}
+/// Any error but a time-out, with the page's defaults: 3 times, 1 s, twice as long each time.
+workflow all_but(way: Text, id: Text, late: Bool = false) -> Text {
+  access { run: [owner] }
+  if late { call slow(id: id) -> s: Json? { on fail as any_but_late }  return if s == none { "Z" } else { "Y" } }
+  call x(way: way, id: id) -> r: Json? { on fail as any_but_late }
+  return if r == none { "Z" } else { "Y" }
+}
+failures any_but_late {
+  on fail when failure_code == "timed_out" { retry 0  skip }
+  on fail when failure_code != "timed_out" { retry 3 backoff 1s by 2 jitter }
+  on fail { skip }
+}
+/// A Parallel State as one piece, with the same two retriers.
+workflow both(way: Text, id: Text) -> Text {
+  access { run: [owner] }
+  got = try {
+    parallel { call x(way: way, id: id) -> r: Json } and { run well() -> n }
+    yield n + 1
+  } on fail when failure_code == "ErrorA" || failure_code == "ErrorB" { retry 2 backoff 100ms by 2 }
+    on fail when failure_code == "ErrorC" { retry 1 backoff 500ms }
+    on fail { skip }
+  return "{got ?? -1}"
+}
+workflow well() -> Int { return 2 }
+/// How many milliseconds the visit of the page's example took.
+workflow took(way: Text, id: Text) -> Int {
+  access { run: [owner] }
+  let from = now("ms")
+  run x_(way: way, id: id) -> z
+  let to = now("ms")
+  return from.ms_until(to)
+}
+/// A Map State as one piece, with a retrier of its own.
+workflow all_of(ways: List<Text>, id: Text) -> Text {
+  access { run: [owner] }
+  got = try {
+    rs = for w in ways { call x(way: w, id: "{id}-{w.len}") -> r: Json  yield r }
+    yield rs.len
+  } on fail when failure_code == "ErrorA" { retry 2 backoff 100ms by 2 }
+    on fail { skip }
+  return "{got ?? -1}"
+}
+main() -> Text { access { run: [owner] } return "" }
+/// The first retrier that names the error is the one that counts.
+workflow first(id: Text) -> Text {
+  access { run: [owner] }
+  call x(way: "-", id: id) -> r: Json? {
+    on fail when failure_code == "ErrorA" { retry 1 backoff 1s }
+    on fail when failure_code.starts_with("Error") { retry 4 backoff 1s }
+    on fail { skip }
+  }
+  return if r == none { "Z" } else { "Y" }
+}
+
+test "the page's four failures: 1, 2 and 5 seconds, then Z" {
+  run x_(way: "-", id: "t") as owner
+  tool x fails "500 \{\"error\": \{\"code\": \"ErrorA\"\}\}" then fails "500 \{\"error\": \{\"code\": \"ErrorB\"\}\}" then fails "500 \{\"error\": \{\"code\": \"ErrorC\"\}\}" then fails "500 \{\"error\": \{\"code\": \"ErrorB\"\}\}"
+  expect result == "Z after ErrorB"
+  expect event tool.called 4 times
+}
+test "its waits come to 1 + 2 + 5 seconds" {
+  run took(way: "-", id: "t") as owner
+  tool x fails "500 \{\"error\": \{\"code\": \"ErrorA\"\}\}" then fails "500 \{\"error\": \{\"code\": \"ErrorB\"\}\}" then fails "500 \{\"error\": \{\"code\": \"ErrorC\"\}\}" then fails "500 \{\"error\": \{\"code\": \"ErrorB\"\}\}"
+  expect result >= 8000 && result < 8500
+}
+test "each retrier has its own count" {
+  run x_(way: "-", id: "t") as owner
+  tool x fails "500 \{\"error\": \{\"code\": \"ErrorC\"\}\}" then fails "500 \{\"error\": \{\"code\": \"ErrorA\"\}\}" then fails "500 \{\"error\": \{\"code\": \"ErrorC\"\}\}" then fails "500 \{\"error\": \{\"code\": \"ErrorB\"\}\}" then fails "500 \{\"error\": \{\"code\": \"ErrorC\"\}\}" then returns { ok: true }
+  expect result == "Y"
+  expect event tool.called 6 times
+}
+test "an error that no retrier names is not tried again" {
+  run x_(way: "-", id: "t") as owner
+  tool x fails "500 \{\"error\": \{\"code\": \"ErrorD\"\}\}"
+  expect result == "Z after ErrorD"
+  expect event tool.called 1 times
+}
+test "the first that names it counts" {
+  run first(id: "t") as owner
+  tool x fails "500 \{\"error\": \{\"code\": \"ErrorA\"\}\}"
+  expect result == "Z"
+  expect event tool.called 2 times
+}

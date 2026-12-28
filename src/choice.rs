@@ -128,12 +128,8 @@ pub fn read(body: &Value) -> Result<Value, String> {
 pub fn keep(folder: &Path, chosen: &Value) -> Result<(), String> {
     let said = |e: std::io::Error| format!("agents: cannot keep them: {e}");
     std::fs::create_dir_all(folder).map_err(said)?;
-    let tmp = folder.join(format!("{FILE}.tmp"));
-    crate::private::write(&tmp, json!({ "agents": chosen }).to_string()).map_err(said)?;
-    std::fs::File::open(&tmp)
-        .and_then(|f| f.sync_all())
-        .map_err(said)?;
-    std::fs::rename(&tmp, folder.join(FILE)).map_err(said)
+    let text = json!({ "agents": chosen }).to_string();
+    crate::durable::replace(&folder.join(FILE), text.as_bytes()).map_err(said)
 }
 
 /// What the tenant's folder keeps, as it was given.

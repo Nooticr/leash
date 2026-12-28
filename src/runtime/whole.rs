@@ -37,7 +37,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // What the branches of a run write is one after the other, there as
         // on the journal.
         let turn = self.noting.clone();
-        let turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+        let turn = crate::orders::gesture(&turn, &self.orders);
         let kept = match self.journal.recorded(&a, KEPT, 0).filter(same) {
             Some(ev) => ev["data"]["kept"].clone(),
             None => match self.stop_here() {

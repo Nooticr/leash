@@ -104,7 +104,8 @@ main.leash:3:3: `wait` takes up to 10 years (30s, 5m, 1h, 3d, 180d); for somethi
 ### A wait the run works out
 
 How long is not always known when the program is written. `wait n * 6h` waits as many
-times six hours as `n` says, and `wait until day` waits up to a day or a moment:
+times six hours as `n` says, and `wait until day` waits up to a day or a moment. A moment says where it is meant
+(`2027-01-04T09:00:00Z`, or `+01:00`); one that does not is read in the program's [`zone`](ch11-03-watchers.md), as a day is:
 
 *Listing 11-10: two days before the guest arrives (main.leash)*
 
@@ -683,8 +684,8 @@ wait until <condition> timeout <duration> [-> <name>]
   a [note](ch12-03-notes.md) (`shop.mugs`), one of the team's
   [figures](ch11-04-figures.md) (`margin`), what is [remembered](ch12-01-memory.md) of a subject
   (`(loans(id)?.margin ?? 100) < 85`; `loans(id)` is `none` until somebody writes of it), how an item of a queue stands
-  (`fixes.status(id).state == "done"`), or how the whole queue does (`fixes.figures().open == 0`).
-  The rest of the condition may read anything the run has. One that reads none of
+  (`fixes.status(id).state == "done"`), how the whole queue does (`fixes.figures().open == 0`), or how [another run](#waiting-for-another-run) does
+  (`!archive.status(id).alive`). The rest of the condition may read anything the run has. One that reads none of
   these is refused, since nothing could make it come true.
 - What a branch beside it works out is told with a note: `note desk.sum += x` there, `wait until desk.sum > 10` here.
 - If the condition holds already, there is no wait at all.
@@ -729,6 +730,69 @@ Which of the three to write follows from who knows:
 | told: somebody says it, once, with a value | `wait for signal paid where … timeout 3d -> bill` |
 | kept: the program's own runs write it down | `wait until shop.mugs > 0 timeout 7d -> held` |
 | known to a service, which says nothing by itself | [`follow get_loan(id: id) -> loan: Loan every 10m for 2d until loan.margin < 85`](ch11-03-watchers.md) |
+
+### Waiting for another run
+
+A run that is [spawned](ch04-03-calling.md#spawn-a-run-of-its-own) goes on by itself, and the one that began it does not wait. Where it has to after all,
+it waits for that run to end, and then reads how it went:
+
+*Listing 11-14b: a run that waits for the one it began (main.leash)*
+
+```leash
+use roles { owner }
+
+tools books {
+  url: "https://books.example.com/mcp"
+  tool export(year: Int) -> Text once "Writes the year's books to a file, and gives its address."
+}
+
+workflow archive(year: Int) -> Text {
+  call export(year: year) -> file: Text
+  return file
+}
+
+workflow close(year: Int) -> Text {
+  spawn archive(year: year) -> kept
+  say "Closing {year}"
+  wait until !archive.status(kept).alive timeout 1d -> over
+  if !over { return "{year}: still at it after a day" }
+  let a = archive.status(kept)
+  return "{year}: {a.result ?? a.error ?? a.state}"
+}
+
+test "it is kept" {
+  run close(year: 2026) as owner
+  expect waiting
+  run begun archive
+  tool export returns "books/2026.zip"
+  run above close
+  expect result == "2026: books/2026.zip"
+}
+
+test "it hears that it failed" {
+  run close(year: 2026) as owner
+  run begun archive
+  tool export fails "disk full"
+  expect failed "disk full"
+  run above close
+  expect result.contains("disk full")
+}
+
+test "a day goes by" {
+  run close(year: 2026) as owner
+  later 1d
+  expect result.contains("still at it")
+}
+```
+
+- `archive.status(kept)` is read as in [One run for each](ch11-07-one-for-each.md): by the id that `spawn` gave, or by what the workflow is
+  `one per`. Any of its fields may be in the condition, `state`, `asks` and `shown` too.
+- `alive` is false however the run ended: done, failed or cancelled. A run that was never there is not alive either.
+- `run begun` plays the spawned run in the same test, and `run above` goes back to the first
+  ([A whole process](ch14-01-tests.md#a-whole-process-the-runs-that-a-run-begins)). To speak of one that is not played, write `given archive("r-1") failed after 2h "disk full"`.
+- Whoever waits goes on as soon as the other run ends. That holds with no server too: the `leash run` that plays the other one goes on with this one as it ends.
+
+To wait for the result of a workflow in the same run, there is no need of all this: that is what `run` and `start … await` do.
 
 ## Signals that do not flood: `gather`, `at most`, `skip`
 
@@ -974,7 +1038,7 @@ signal alert (evt-9): already received at 2026-12-15 10:00:00Z: the same event, 
   comes, or the time runs out, and takes the signal exactly once. With
   `from now`, one said before the wait began is not heard.
 - `wait until … timeout … -> held` parks it until the program's notes, figures or
-  queues are as the condition says.
+  queues, or another run, are as the condition says.
 - `gather`, `at most` and `skip` let a listener turn many signals into few
   runs, with no model asked for those it skips; `urgent` lets the few that
   cannot wait begin their run at once, alone; `received` says which

@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const PROGRAM: &str = r#"use roles { owner }
-tools cli { allow: [sh] root: "." paths: any env: [SHOP_TOKEN] }
-tools kept { allow: [cat] root: "." paths: any }
+tools cli { allow: ["python3" as send] root: "." paths: any env: [SHOP_TOKEN] }
+tools kept { allow: ["python3" as look] root: "." paths: any }
 main(note: Text) {
-  call cat(args: ["link.txt"]) -> link: Text
+  call look(args: ["-c", "import sys; sys.stdout.write(open('link.txt').read())"]) -> link: Text
   ask owner -> ok: Approval { label: "Send it?" }
-  call sh(args: ["-c", "printf '%s|%s' \"$1\" \"$2\" > sent.txt", "sh", link, note]) -> sent: Text
+  call send(args: ["-c", "import sys; open('sent.txt', 'w').write('|'.join(sys.argv[1:]))", link, note]) -> sent: Text
   return "sent"
 }
 "#;

@@ -1,0 +1,23 @@
+use roles { owner, clerk }
+type S { id: Text }
+signal off: S
+main(xs: List<Text> = ["a", "b"]) {
+  got = for x in xs parallel 2 {
+    parallel w1 {
+      ask owner -> work: Text { label: "work?" show: x }
+      say "{x}: {work ?? "none"}"
+    } and w while w1 {
+      wait for signal off where s.id == x -> s
+      stop work
+    }
+    yield "{x} {work ?? "none"}"
+  }
+  return got.join(",")
+}
+test "one item's task is withdrawn" {
+  run main() as owner
+  signal off(S { id: "a" })
+  expect waiting
+  answer work when x == "b" with provide "B"
+  expect result == "a none,b B"
+}

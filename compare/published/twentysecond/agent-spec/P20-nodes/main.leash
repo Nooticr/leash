@@ -1,0 +1,61 @@
+// P20: a node that asks a model once, one that makes a request, one that runs a tool.
+use roles { owner }
+use tools { run_python }
+
+agent plain  { provider: openai  url: MODEL_URL  model: "m"  temperature: 0.7  max_tokens: 200 }
+agent strict from plain { temperature: 0.0  max_tokens: 50 }
+
+type Verb = "POST" | "PUT"
+type Facts { city: Text  people: Int }
+
+/// LlmNode, one text: the prompt is what is sent, and the words are the result.
+workflow words(topic: Text) -> Text {
+  task say_it -> line: Text { by: plain  prompt: "Write about {topic}. SAY<<Paris is large.>>"  ensure line.words <= 200 }
+  return line
+}
+/// LlmNode, several outputs: held to their shapes.
+workflow shapes(topic: Text) -> Facts {
+  on fail { notify owner "{failure_reason}"  abort }
+  task facts -> f: Facts { by: strict  prompt: "Facts of {topic}. SAY<<Paris>>"  ensure f.people > 0 }
+  return f
+}
+/// ApiNode: address, query, headers, body with what comes in; the parts of the answer go out; retried.
+api any_ {
+  url: "http://127.0.0.1:30400"
+  key: SOME_KEY
+  tries: 1
+  tool send(verb: Verb, path: Text, q: Text, h: Text, body_: Json, n: Int) -> HttpReply once method "{verb}" "/fail/503/busy/{n}/echo/{+path}{?q}" body body_ headers { "X-H": "h-{h}" } "Any call."
+}
+api pets { openapi: "pets.yaml"  tool put_pet(pet_id: Int, dry_run: Bool, name: Text) -> Json operation "putPet" "Puts one." }
+
+workflow request(n: Int = 2, verb: Verb = "POST") -> Json {
+  access { run: [owner] }
+  call send(verb: verb, path: "a/b", q: "tea & milk", h: "1", body_: { list: [1, 2] }, n: n) -> r: HttpReply { on fail transient { retry 2 backoff 100ms by 2 } on fail { notify owner "{failure_reason}"  abort } }
+  call put_pet(pet_id: 7, dry_run: true, name: "Rex") -> p: Json
+  return { status: r.status, kind: r.type, body: Json.from_json(r.body), pet: p.at("path"), pet_method: p.at("method"), pet_query: p.at("query"), pet_body: p.at("body") }
+}
+/// ToolNode: a tool of the engine, given what comes in.
+workflow tool_node(a: Int, b: Int) -> Int {
+  call run_python(code: "import sys; print(int(sys.argv[1]) * int(sys.argv[2]))", args: ["{a}", "{b}"]) -> out: Text
+  return out.trim.to_int ?? 0
+}
+main() -> Text {
+  access { run: [owner] }
+  run words(topic: "Paris") -> w
+  run shapes(topic: "Paris") -> f
+  run tool_node(a: 6, b: 7) -> n
+  return "{w} {f.city} {f.people} {n}"
+}
+
+test "one round, a text; one round, a shape" {
+  run main() as owner
+  task say_it returns "Paris is large."
+  task facts returns Facts { city: "Paris", people: 2 }
+  tool run_python returns "42\n"
+  expect result == "Paris is large. Paris 2 42"
+}
+test "another shape is refused" {
+  run shapes(topic: "Paris") as owner
+  task facts returns { city: "Paris", people: "many" }
+  expect failed
+}

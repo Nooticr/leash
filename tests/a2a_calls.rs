@@ -129,7 +129,7 @@ fn one(
         Fails(code) => whole(code, "{}".into()),
         Streams(events, breaks) => {
             // In pieces of HTTP/1.1, so that an end is told from a break.
-            write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n").ok()?;
+            write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n").ok()?;
             for (wait, e) in events {
                 std::thread::sleep(Duration::from_millis(wait));
                 let data = format!(
@@ -1203,6 +1203,56 @@ fn a_remote_agent_is_heard_as_it_goes_on() {
         when("said", "heard This is three.") > when("agent.turn", ""),
         "{journal}"
     );
+}
+
+/// A question about how the task stands that nobody answers is asked again,
+/// and not the task given anew; a request that hangs for good is given up.
+#[test]
+fn what_nobody_answers_is_asked_again() {
+    let looks = Arc::new(Mutex::new(0));
+    let hung = Duration::from_secs(30);
+    let a = Agent::new(false, false, move |method, _| {
+        if method == "SendMessage" {
+            return Answers(json!({"task": task("TASK_STATE_WORKING", json!({}))}));
+        }
+        let nth = {
+            let mut looks = looks.lock().unwrap();
+            *looks += 1;
+            *looks
+        };
+        if nth == 2 {
+            std::thread::sleep(hung);
+        }
+        match nth {
+            1 => Answers(task("TASK_STATE_WORKING", json!({}))),
+            _ => Answers(task("TASK_STATE_COMPLETED", with_text("Three."))),
+        }
+    });
+    let quiet = |at: &str, more: &str| {
+        given(at, COUNTS).replace("timeout: 5s", &format!("timeout: 2m  quiet: 1s {more}"))
+    };
+    let began = Instant::now();
+    let (out, journal) = played("quiet", &quiet(&a.at, ""));
+    let Outcome::Done(v) = &out else {
+        panic!("{out:?}\n{journal}")
+    };
+    assert_eq!(v, "Three. in C1");
+    assert!(began.elapsed() < hung);
+    assert_eq!(a.params("SendMessage").len(), 1);
+
+    let a = Agent::new(false, false, move |_, _| {
+        std::thread::sleep(hung);
+        Refuses(-32601)
+    });
+    let once = r#"on fail { notify owner "x"  abort }"#;
+    let (out, journal) = played("hangs", &quiet(&a.at, once));
+    assert!(matches!(out, Outcome::Failed(_)), "{out:?}");
+    assert!(
+        journal.contains("it went quiet: nothing came for 1s"),
+        "{journal}"
+    );
+    assert!(journal.contains(r#""kind":"transient""#), "{journal}");
+    assert!(began.elapsed() < hung);
 }
 
 /// A stream that breaks is no end of the task there.

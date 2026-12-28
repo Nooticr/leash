@@ -81,22 +81,32 @@ impl LiveHost {
                 e.name
             )
         })?;
+        // A server of MCP is greeted, and any other is asked for the address
+        // it stands at.
+        let mcp = e.apis.is_empty();
         let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": e.speaks.greeting()});
         // As its calls are made, but for the token.
         let fixed = e.headers.iter();
         let fixed = fixed.filter_map(|h| Some((h.name.clone(), h.text.clone()?)));
-        let mut headers: Vec<(String, String)> = vec![
-            ("content-type".into(), "application/json".into()),
-            (
-                "accept".into(),
-                "application/json, text/event-stream".into(),
-            ),
-        ];
+        let mut headers: Vec<(String, String)> = match mcp {
+            true => vec![
+                ("content-type".into(), "application/json".into()),
+                (
+                    "accept".into(),
+                    "application/json, text/event-stream".into(),
+                ),
+            ],
+            false => vec![("accept".into(), "application/json".into())],
+        };
         headers.extend(fixed);
         let asks = || {
             let body = hello.to_string();
             let within = Duration::from_secs(30);
-            let said = self.post_bytes(&server, &headers, true, body.as_bytes(), within)?;
+            let (method, body) = match mcp {
+                true => ("POST", body.as_bytes()),
+                false => ("GET", &[][..]),
+            };
+            let said = self.asks_bytes(method, &server, &headers, true, body, within)?;
             Ok((said.code, said.asks))
         };
         let get = |u: &str| self.reads(e, u);

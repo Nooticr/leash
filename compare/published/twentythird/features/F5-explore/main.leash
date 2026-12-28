@@ -1,0 +1,27 @@
+use roles { owner }
+agent w { provider: openai url: MODEL_URL model: "m" key: MODEL_KEY price { input: "1.00" output: "5.00" currency: USD } }
+workflow letter(id: Text) -> Text {
+  agent: w
+  on fail { notify owner "failed: {failure_reason}" abort }
+  task line -> l: Text? { goal: "A line for {id}" explore: 4 at least 2 pick: "the warmest"
+    ensure l == none || l.contains(id) else "names {id}"
+    on fail { retry 1 notify owner "dropped: {failure_reason}" skip } }
+  return "{l ?? "none"} | {l_candidates.len} | {l_dropped.map(d => "{d.0}").join(",")} | {l_dropped.map(d => d.1).join(";")}"
+}
+test "two pass of four: the picked.0 is among those that passed" { run letter(id: "K1") as owner
+  task line when l_number == 2 returns "K1 two" task line when l_number == 4 returns "K1 four" task line returns "no" task line_pick returns 2
+  expect result.starts_with("K1 four | 2 | 1,3") }
+test "the picker names a dropped one" { run letter(id: "K1") as owner
+  task line when l_number == 2 returns "K1 two" task line when l_number == 4 returns "K1 four" task line returns "no" task line_pick returns 4 then returns 1
+  expect result.starts_with("K1 two | 2 | 1,3") }
+test "one of four: fewer than two" { run letter(id: "K1") as owner
+  task line when l_number == 2 returns "K1 two" task line returns "no"
+  expect notified owner "dropped" 1 times expect result.starts_with("none") }
+test "the model is down for two of them" { run letter(id: "K1") as owner
+  task line when l_number == 2 fails "503" task line when l_number == 3 fails "503" task line returns "K1 good" task line_pick returns 1
+  expect result.starts_with("K1 good | 2 | 2,3") }
+test "all pass" { run letter(id: "K1") as owner task line returns "K1 good" task line_pick returns 3 expect result.starts_with("K1 good | 4 |") expect !notified owner }
+test "a candidate says none" { run letter(id: "K1") as owner task line when l_number < 4 returns none task line returns "K1 x" task line_pick returns 4 expect result.starts_with("K1 x | 4 |") }
+test "the picker fails, two good lines are there" { run letter(id: "K1") as owner task line returns "K1 good" task line_pick fails "503"
+  expect result.starts_with("none | 4") expect notified owner "dropped" 1 times }
+test "a word put to the task between two candidates" { run letter(id: "K1") as owner task line when l_number == 1 fails "503" then returns "K1 at last" task line returns "no" then returns "K1 second" task line_pick returns 1 expect result.starts_with("K1 at last | 4 |") }

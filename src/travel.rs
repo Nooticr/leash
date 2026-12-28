@@ -63,6 +63,7 @@ const POINTS: &[&str] = &[
     "branch.begun",
     "branch.skipped",
     "branch.stopped",
+    "stop.said",
     "branch.settled",
     "race.won",
     "race.failed",
@@ -155,9 +156,8 @@ pub fn history(journal: &str) -> Result<Vec<Point>, String> {
                 "race.won" | "race.failed" | "loop.enough" | "block.left" => {
                     crate::journal::race_told(e)
                 }
-                "branch.begun" | "branch.skipped" | "branch.stopped" | "branch.settled" => {
-                    crate::journal::branch_told(e)
-                }
+                "branch.begun" | "branch.skipped" | "branch.stopped" | "branch.settled"
+                | "stop.said" => crate::journal::branch_told(e),
                 "run.failed" | "workflow.failed" => short(&d["reason"], 80),
                 "run.forked" if d["failed"].is_array() => format!(
                     "goes on from what failed in {}",
@@ -509,7 +509,7 @@ pub fn fork_if(
     may(&kept, done.at)?;
     let tmp = format!("{to}.writing");
     crate::private::write(&tmp, text).map_err(|e| format!("{to}: {e}"))?;
-    std::fs::rename(&tmp, to).map_err(|e| format!("{to}: {e}"))?;
+    crate::durable::rename(&tmp, to).map_err(|e| format!("{to}: {e}"))?;
     if let Some(h) = head {
         crate::chain::keep_head(to, &h, signer.as_ref())?;
     }
@@ -536,6 +536,14 @@ pub fn next(run: &str, kept: &[Value], at: usize) -> Next {
                 let all = d["items"].as_array().into_iter().flatten();
                 let of = d["queue"].as_str().unwrap_or("");
                 items.extend(all.filter_map(|i| Some((of.into(), i["id"].as_str()?.into()))));
+            }
+            "queue.released" => {
+                let back = |k: &str| d[k].as_array().cloned().unwrap_or_default();
+                let back = [back("items"), back("failed")].concat();
+                items.retain(|(q, id): &(String, String)| {
+                    let same = |i: &Value| i["queue"] == q.as_str() && i["id"] == id.as_str();
+                    !back.iter().any(same)
+                });
             }
             // One held around it already is not its own, and one of a
             // workspace is held by the member: the new run takes that anew.

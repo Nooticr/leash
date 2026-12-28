@@ -556,7 +556,7 @@ fn the_runs_of_a_folder_are_listed_with_what_each_waits_for() {
     assert!(out.contains("2 run(s): "), "{out}");
     let line = |id: &str| out.lines().find(|l| l.contains(id)).unwrap().to_string();
     assert!(line("two.jsonl").ends_with("a letter"), "{out}");
-    let waits = line("/r.jsonl");
+    let waits = line(&format!("{}r.jsonl", std::path::MAIN_SEPARATOR));
     assert!(waits.contains("pays") && waits.contains("waiting"), "{out}");
     assert!(waits.contains("asks owner: "), "{out}");
     let (_, out) = leash(&["runs", &at, "--state", "done", "--json", "yes"]);

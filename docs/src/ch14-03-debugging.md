@@ -76,12 +76,13 @@ events as they are written, the same lines `leash run` prints:
 
 ```text
 #3    1.1           draft            task.started        attempt 1  agent writer
-#4    1.1           draft            agent.turn          turn 0 -> submit
-#5    1.1           draft            ensure.passed       note.contains(name)
-#6    1.1           draft            ensure.passed       note.words >= 8
-#7    1.1           draft            ensure.failed       note.words <= 40
-#8    1.1           draft            task.attempt_failed output: ensure failed: note.words <= 40 (note.words is 45): at most forty words
-#9    1.1           draft            task.started        attempt 2  agent writer
+#4    1.1           draft            turn.asked          turn 0 of writer (claude-haiku-5-5)
+#5    1.1           draft            agent.turn          turn 0 -> submit
+#6    1.1           draft            ensure.passed       note.contains(name)
+#7    1.1           draft            ensure.passed       note.words >= 8
+#8    1.1           draft            ensure.failed       note.words <= 40
+#9    1.1           draft            task.attempt_failed output: ensure failed: note.words <= 40 (note.words is 45): at most forty words
+#10   1.1           draft            task.started        attempt 2  agent writer
 ```
 
 Any expression of the language can be typed in the console, and is read

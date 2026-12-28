@@ -65,7 +65,7 @@ fn the_book_names_every_pattern() {
         assert_eq!(cells.len(), 6, "{row}");
         *fits.entry(cells[3].to_string()).or_insert(0) += 1;
     }
-    assert_eq!(fits.len(), 2, "each is written: {fits:?}");
+    assert_eq!(fits.len(), 2, "each is one of two: {fits:?}");
     for (how, said) in [
         ("yes", "{} of the forty-three are called *yes*"),
         ("another way", "and {} *another way*"),

@@ -231,7 +231,7 @@ test "refunds sees what billing found" {
 ```
 
 ```text
-ok    refunds sees what billing found  (16 events)
+ok    refunds sees what billing found  (19 events)
 1 test(s), 0 failed
 ```
 
@@ -366,22 +366,25 @@ then one; `big` hands in a sentence.
 #1    1             main             run.started         main by owner  plan bc4bcf7ef1df…
 #2    1             main             workflow.started    
 #3    1.1           sum              task.started        attempt 1  agent small
-#4    1.1           sum              agent.turn          turn 0 -> submit
-#5    1.1           sum              ensure.failed       summary.words <= 12
-#6    1.1           sum              ensure.passed       summary.words >= 4
-#7    1.1           sum              task.attempt_failed output: ensure failed: summary.words <= 12 (summary.words is 18): at most twelve words
-#8    1.1           sum              task.started        attempt 2  agent small
-#9    1.1           sum              agent.turn          turn 0 -> submit
-#10   1.1           sum              ensure.passed       summary.words <= 12
-#11   1.1           sum              ensure.failed       summary.words >= 4
-#12   1.1           sum              task.attempt_failed output: ensure failed: summary.words >= 4 (summary.words is 1): a sentence, not a word
-#13   1.1           sum              task.started        attempt 3  agent big
-#14   1.1           sum              agent.turn          turn 0 -> submit
-#15   1.1           sum              ensure.passed       summary.words <= 12
-#16   1.1           sum              ensure.passed       summary.words >= 4
-#17   1.1           sum              task.done           by big  Leash runs agents in a fixed plan, checked.
-#18   1             main             workflow.done       
-#19   1             main             run.done            Leash runs agents in a fixed plan, checked.
+#4    1.1           sum              turn.asked          turn 0 of small
+#5    1.1           sum              agent.turn          turn 0 -> submit
+#6    1.1           sum              ensure.failed       summary.words <= 12
+#7    1.1           sum              ensure.passed       summary.words >= 4
+#8    1.1           sum              task.attempt_failed output: ensure failed: summary.words <= 12 (summary.words is 18): at most twelve words
+#9    1.1           sum              task.started        attempt 2  agent small
+#10   1.1           sum              turn.asked          turn 0 of small
+#11   1.1           sum              agent.turn          turn 0 -> submit
+#12   1.1           sum              ensure.passed       summary.words <= 12
+#13   1.1           sum              ensure.failed       summary.words >= 4
+#14   1.1           sum              task.attempt_failed output: ensure failed: summary.words >= 4 (summary.words is 1): a sentence, not a word
+#15   1.1           sum              task.started        attempt 3  agent big
+#16   1.1           sum              turn.asked          turn 0 of big
+#17   1.1           sum              agent.turn          turn 0 -> submit
+#18   1.1           sum              ensure.passed       summary.words <= 12
+#19   1.1           sum              ensure.passed       summary.words >= 4
+#20   1.1           sum              task.done           by big  Leash runs agents in a fixed plan, checked.
+#21   1             main             workflow.done       
+#22   1             main             run.done            Leash runs agents in a fixed plan, checked.
 -- done
 "Leash runs agents in a fixed plan, checked."
 ```
@@ -501,7 +504,7 @@ leash test desk
 ```
 
 ```text
-ok    each reader reviews, and the one chosen again  (27 events)
+ok    each reader reviews, and the one chosen again  (30 events)
 1 test(s), 0 failed
 
 checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):

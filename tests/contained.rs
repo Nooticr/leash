@@ -34,7 +34,7 @@ impl Place {
         std::fs::create_dir_all(d.join("bin")).unwrap();
         let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stand_in/containers.py");
         std::fs::copy(from, d.join("bin/docker")).unwrap();
-        Place(d.canonicalize().unwrap())
+        Place(leash::real::path(&d).unwrap())
     }
 
     fn command(&self, args: &[&str]) -> Command {

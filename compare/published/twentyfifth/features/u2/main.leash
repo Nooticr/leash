@@ -1,0 +1,33 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+// inner first/try/parallel/loop/won race: all undone when the workflow fails or is stopped later
+workflow w() -> Text {
+  i = race { call act(w: "r") -> a: Text undo { call und(w: "r") } yield a } or { wait 2d yield "x" }
+  f = for n in [1,2,3] parallel 3 first 2 { call act(w: "f{n}") -> b: Text undo { call und(w: "f{n}") } yield b }
+  t = try { call act(w: "t") -> c: Text undo { call und(w: "t") } yield c } on fail { notify owner "x" skip }
+  l = for n in [1,2] isolated as lost { call act(w: "l{n}") -> d: Text undo { call und(w: "l{n}") } yield d }
+  parallel p { call act(w: "p") -> e: Text undo { call und(w: "p") } } and { say "x" stop p }
+  o = for n in [1,2] parallel 2 { call act(w: "o{n}") -> g: Text undo { call und(w: "o{n}") } yield g } once 1 { call act(w: "once") undo { call und(w: "once") } }
+  ask clerk -> y: Text { show: "y" }
+  if y == "fail" { fail "no" }
+  return "end"
+}
+main() {
+  parallel { run w() -> x } and { ask owner -> o: Text { show: "o" } if o == "stop" { stop x } }
+  return x ?? "none"
+}
+test "stopped" { run main() as owner tool act returns "ok" tool und returns "u" answer o with provide "stop" expect result == "none"
+  expect called und(w: "r") 1 times expect called und(w: "t") 1 times expect called und(w: "l1") 1 times expect called und(w: "l2") 1 times expect called und(w: "p") 1 times
+  expect called und(w: "o1") 1 times expect called und(w: "o2") 1 times expect called und(w: "once") 1 times expect called und(w: "f1") 1 times expect called und(w: "f2") 1 times }
+test "failed" { run main() as owner tool act returns "ok" tool und returns "u" answer y with provide "fail" expect failed
+  expect called und(w: "r") 1 times expect called und(w: "t") 1 times expect called und(w: "l1") 1 times expect called und(w: "l2") 1 times expect called und(w: "p") 1 times
+  expect called und(w: "o1") 1 times expect called und(w: "o2") 1 times expect called und(w: "once") 1 times expect called und(w: "f1") 1 times expect called und(w: "f2") 1 times }
+test "cancelled" { run main() as owner tool act returns "ok" tool und returns "u" cancel as owner "c" expect cancelled
+  expect called und(w: "r") 1 times expect called und(w: "t") 1 times expect called und(w: "l1") 1 times expect called und(w: "l2") 1 times expect called und(w: "p") 1 times
+  expect called und(w: "o1") 1 times expect called und(w: "o2") 1 times expect called und(w: "once") 1 times expect called und(w: "f1") 1 times expect called und(w: "f2") 1 times }

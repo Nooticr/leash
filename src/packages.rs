@@ -25,6 +25,7 @@
 
 use crate::ast::PackageDecl;
 use crate::lexer::{lex, Tok};
+use crate::real::Real as _;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -365,9 +366,9 @@ fn visit(
         (dir, None, None)
     };
     let dir = dir
-        .canonicalize()
+        .real()
         .map_err(|e| format!("{at}: {}: {e}", dir.display()))?;
-    if root.canonicalize().is_ok_and(|r| r == dir) {
+    if root.real().is_ok_and(|r| r == dir) {
         return Err(format!(
             "{at}: the package `{}` is this program's own folder: a program is not its own package",
             d.name
@@ -484,6 +485,8 @@ pub struct Fetched {
 
 fn git_cmd(dir: Option<&Path>, args: &[&str]) -> Result<String, String> {
     let mut c = Command::new("git");
+    // The files as they were committed, on every system: their hash is locked.
+    c.args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"]);
     if let Some(d) = dir {
         c.arg("-C").arg(d);
     }
@@ -838,10 +841,10 @@ pub fn fetch(
                                 how = "from the machine's cache";
                                 let dir = cache.join(format!("{}-{c}", d.name));
                                 if dir.exists() {
-                                    std::fs::remove_dir_all(&dir)
+                                    crate::durable::remove_dir_all(&dir)
                                         .map_err(|e| format!("{}: {e}", dir.display()))?;
                                 }
-                                std::fs::rename(&stage, &dir)
+                                crate::durable::rename(&stage, &dir)
                                     .map_err(|e| format!("{}: {e}", dir.display()))?;
                                 return Ok(Found {
                                     dir,
@@ -849,7 +852,7 @@ pub fn fetch(
                                     sha256: sha,
                                 });
                             }
-                            let _ = std::fs::remove_dir_all(&stage);
+                            let _ = crate::durable::remove_dir_all(&stage);
                         }
                     }
                 }
@@ -882,7 +885,7 @@ pub fn fetch(
             let commit = match shallow {
                 Ok(c) if commit.as_deref().is_none_or(|w| w == c) => c,
                 _ => {
-                    let _ = std::fs::remove_dir_all(&clone);
+                    let _ = crate::durable::remove_dir_all(&clone);
                     git_cmd(
                         None,
                         &[
@@ -946,24 +949,27 @@ pub fn fetch(
             let shared = shared_dir().join(&commit);
             if !shared.exists() {
                 let part = shared_dir().join(format!(".part-{}", stamp()));
-                if copy_files(&stage, &part).is_ok() && std::fs::rename(&part, &shared).is_ok() {
+                if copy_files(&stage, &part).is_ok()
+                    && crate::durable::rename(&part, &shared).is_ok()
+                {
                 } else {
-                    let _ = std::fs::remove_dir_all(&part);
+                    let _ = crate::durable::remove_dir_all(&part);
                 }
             }
             let dir = cache.join(format!("{}-{commit}", d.name));
             if dir.exists() {
-                std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                crate::durable::remove_dir_all(&dir)
+                    .map_err(|e| format!("{}: {e}", dir.display()))?;
             }
-            std::fs::rename(&stage, &dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            crate::durable::rename(&stage, &dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             Ok(Found {
                 dir,
                 commit,
                 sha256,
             })
         })();
-        let _ = std::fs::remove_dir_all(&clone);
-        let _ = std::fs::remove_dir_all(&stage);
+        let _ = crate::durable::remove_dir_all(&clone);
+        let _ = crate::durable::remove_dir_all(&stage);
         let f = result?;
         lines.push(format!(
             "{:<16} {} at {}{}  {}  {how}",

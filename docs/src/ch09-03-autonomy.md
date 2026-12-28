@@ -695,15 +695,15 @@ leash test refund-rules
 ```
 
 ```text
-ok    a small refund goes alone  (14 events)
-ok    a larger one goes, and the owner is told  (15 events)
-ok    a large one waits for the owner  (19 events)
-ok    the owner says no: nothing is sent, nothing is tried again  (13 events)
-ok    past what the code allows, never  (11 events)
-ok    the owner lets refunds up to 100.00 go alone  (14 events)
-ok    yes, and from now on: the owner answers approve always  (19 events)
-ok    set looser than the code allows, it is held to the code's ceiling  (19 events)
-ok    the owner tightens: small refunds now wait too  (13 events)
+ok    a small refund goes alone  (16 events)
+ok    a larger one goes, and the owner is told  (17 events)
+ok    a large one waits for the owner  (21 events)
+ok    the owner says no: nothing is sent, nothing is tried again  (14 events)
+ok    past what the code allows, never  (12 events)
+ok    the owner lets refunds up to 100.00 go alone  (16 events)
+ok    yes, and from now on: the owner answers approve always  (21 events)
+ok    set looser than the code allows, it is held to the code's ceiling  (21 events)
+ok    the owner tightens: small refunds now wait too  (14 events)
 ok    a run proposes, the owner agrees  (7 events)
 10 test(s), 0 failed
 ```

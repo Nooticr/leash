@@ -237,7 +237,7 @@ impl Seen for FileSeen {
             .join(format!(".{}.{}.tmp", plain(name), std::process::id()));
         crate::private::write(&tmp, serde_json::to_string(items).unwrap_or_default())
             .map_err(|e| format!("{}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+        crate::durable::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
     }
 }
 

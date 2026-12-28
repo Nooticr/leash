@@ -599,10 +599,10 @@ leash test desk
 ```
 
 ```text
-ok    a question gets an answer  (13 events)
-ok    a refund waits for the owner  (7 events)
-ok    a refund the owner approves is promised  (11 events)
-ok    an answer of one word is refused, and the owner is told  (25 events)
+ok    a question gets an answer  (15 events)
+ok    a refund waits for the owner  (8 events)
+ok    a refund the owner approves is promised  (12 events)
+ok    an answer of one word is refused, and the owner is told  (29 events)
 4 test(s), 0 failed
 
 checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
@@ -628,9 +628,9 @@ to `"Your parcel arrives today."`:
 ```text
 FAIL  a question gets an answer
         desk/main.leash:48: expected result == "Your parcel arrives today.": result is "Your parcel left this morning and arrives tomorrow."
-ok    a refund waits for the owner  (7 events)
-ok    a refund the owner approves is promised  (11 events)
-ok    an answer of one word is refused, and the owner is told  (25 events)
+ok    a refund waits for the owner  (8 events)
+ok    a refund the owner approves is promised  (12 events)
+ok    an answer of one word is refused, and the owner is told  (29 events)
 4 test(s), 1 failed
 ```
 
@@ -695,30 +695,32 @@ leash run desk message="Where is my parcel?" --view lines
 ```
 
 ```text
-#1    1             main             run.started         main by owner  plan ed01b6616359…
+#1    1             main             run.started         main by owner  plan 962e1ea308fb…
 #2    1             main             workflow.started    
 #3    1.1           sort             task.started        attempt 1  agent desk
-#4    1.1           sort             agent.turn          turn 0 -> submit
-#5    1.1           sort             task.done           by desk  question
-#6    1             main             branch.taken        kind == "refund"  (else branch)
-#7    1.3           answer           task.started        attempt 1  agent desk
-#8    1.3           answer           agent.turn          turn 0 -> submit
-#9    1.3           answer           ensure.passed       answer.words >= 5
-#10   1.3           answer           ensure.passed       answer.words <= 60
-#11   1.3           answer           task.done           by desk  Your parcel left our shop this morning and should reach you …
-#12   1             main             workflow.done       
-#13   1             main             run.done            Your parcel left our shop this morning and should reach you tomorrow.
+#4    1.1           sort             turn.asked          turn 0 of desk (qwen_0_5b)
+#5    1.1           sort             agent.turn          turn 0 -> submit
+#6    1.1           sort             task.done           by desk  question
+#7    1             main             branch.taken        kind == "refund"  (else branch)
+#8    1.3           answer           task.started        attempt 1  agent desk
+#9    1.3           answer           turn.asked          turn 0 of desk (qwen_0_5b)
+#10   1.3           answer           agent.turn          turn 0 -> submit
+#11   1.3           answer           ensure.passed       answer.words >= 5
+#12   1.3           answer           ensure.passed       answer.words <= 60
+#13   1.3           answer           task.done           by desk  Your parcel left our shop this morning and should reach you …
+#14   1             main             workflow.done       
+#15   1             main             run.done            Your parcel left our shop this morning and should reach you tomorrow.
 -- done
 "Your parcel left our shop this morning and should reach you tomorrow."
 ```
 
-Follow it down. The task `sort` started, the model took one turn and called
-`submit`, and the task was done with `question`. The `if` took its `else`
-branch, and the journal says which and why. The task `answer` started; the
-model handed in its answer; both checks passed, each on a line of its own;
-the task was done; the run handed back the answer. Nobody started this run
-with a role, so it was started as the first role that may start it,
-`owner`.
+Follow it down. The task `sort` started, the model was asked (`turn.asked`)
+and answered by calling `submit`, and the task was done with `question`. The
+`if` took its `else` branch, and the journal says which and why. The task
+`answer` started; the model handed in its answer; both checks passed, each on
+a line of its own; the task was done; the run handed back the answer. Nobody
+started this run with a role, so it was started as the first role that may
+start it, `owner`.
 
 ### A run that waits for a person
 
@@ -730,13 +732,14 @@ leash run desk message="Please refund order 7." --journal runs/refund.jsonl --vi
 ```
 
 ```text
-#1    1             main             run.started         main by owner  plan ed01b6616359…
+#1    1             main             run.started         main by owner  plan 962e1ea308fb…
 #2    1             main             workflow.started    
 #3    1.1           sort             task.started        attempt 1  agent desk
-#4    1.1           sort             agent.turn          turn 0 -> submit
-#5    1.1           sort             task.done           by desk  refund
-#6    1             main             branch.taken        kind == "refund"  (then branch)
-#7    1.2           ok               ask.waiting         owner: Refund this customer?  [approve | reject]
+#4    1.1           sort             turn.asked          turn 0 of desk (qwen_0_5b)
+#5    1.1           sort             agent.turn          turn 0 -> submit
+#6    1.1           sort             task.done           by desk  refund
+#7    1             main             branch.taken        kind == "refund"  (then branch)
+#8    1.2           ok               ask.waiting         owner: Refund this customer?  [approve | reject]
 -- waiting for a human
    1.2  owner: Refund this customer?  [approve | reject]
 ```
@@ -766,15 +769,15 @@ leash run desk message="Please refund order 7." --journal runs/refund.jsonl --vi
 ```
 
 ```text
--- resuming: 8 event(s) already in the journal
-#9    1.2           ok               ask.done            
-#10   1             main             workflow.done       
-#11   1             main             run.done            Your refund is on its way.
+-- resuming: 9 event(s) already in the journal
+#10   1.2           ok               ask.done            
+#11   1             main             workflow.done       
+#12   1             main             run.done            Your refund is on its way.
 -- done
 "Your refund is on its way."
 ```
 
-The engine walked the plan again, found the first eight events already in
+The engine walked the plan again, found the first nine events already in
 the journal (including the answer), skipped the steps they cover, called no
 model, and played what was left. Had the machine restarted in the meantime,
 or the owner taken a week to answer, the result would be the same.
@@ -785,19 +788,19 @@ application.
 ### Reading the journal
 
 The journal holds every event of the run, one JSON object a line. Here is
-line 8, the owner's answer:
+line 9, the owner's answer:
 
 ```text
-{"ts":1797277357929,"plan":"ed01b6616359a20c1d759b554fe28c3d50ac1c7d3760a4f92ea6d3c80bbbc5ae","addr":"1.2","path":"main/ok","kind":"ask.answered","k":"1.2|ask.answered|4279044388|0","data":{"id":"1.2","answer":"approve","value":null,"by":"owner","who":"Tiphaine"},"prev":"44e6e802bbf374aac95e49a688f0c218be3864ce8672942fb71062ad164bfc39","h":"cda748cecec98b0dca71d889ebba798dbc16c39b7a55ae076c1b9f4fa52514fa"}
+{"ts":1798458907319,"plan":"962e1ea308fbcb1685ce80e3ac61e3418dafc5ee4b76edef44fd89d793e80270","addr":"1.2","path":"main/ok","kind":"ask.answered","k":"1.2|ask.answered|4279044388|0","data":{"id":"1.2","answer":"approve","value":null,"by":"owner","who":"Tiphaine"},"prev":"e29501576bcb9caaf7cada9a1dc8e38cc8c2c6297fe4a2945a3d477b81b5330e","h":"89b8ba3c2d7cf0a397dc1e0e16e9c71f458d8f38577e28272d3e107e0cff259b"}
 ```
 
 The question at `1.2` was answered `approve`, by the role `owner`, by
 Tiphaine, at the time in `ts`. A month from now, when someone asks who
-approved the refund for order 7, this is the answer. And line 6 records
+approved the refund for order 7, this is the answer. And line 7 records
 which branch was taken, and on what condition:
 
 ```text
-{"ts":1797277351602,"plan":"ed01b6616359a20c1d759b554fe28c3d50ac1c7d3760a4f92ea6d3c80bbbc5ae","addr":"1","path":"main","kind":"branch.taken","k":"1|branch.taken|1|0","data":{"seq":1,"def":3308599423,"taken":"then","condition":"kind == \"refund\""},"prev":"00113aaba58f7abd6d845fec3f136c64a54da15b393c8eaac74326f807cea8b6","h":"02f8f9f8849f408791d6746f51f9831e010a4bd63199275c9bf97e19374853c4"}
+{"ts":1798458907300,"plan":"962e1ea308fbcb1685ce80e3ac61e3418dafc5ee4b76edef44fd89d793e80270","addr":"1","path":"main","kind":"branch.taken","k":"1|branch.taken|1|0","data":{"seq":1,"def":3308599423,"taken":"then","condition":"kind == \"refund\""},"prev":"56a0c1807695d884b73e57cada3ea2a1ebfa894b6447fa0b9f56cabc3f309bcb","h":"2cde7c14586ceec8cbb055a9f42af82d0cdbeac653e8ee6f9d3f6d5c0f04c288"}
 ```
 
 `leash audit` reads the whole journal against the plan:
@@ -809,14 +812,14 @@ leash audit desk runs/refund.jsonl
 ```text
 3 of 3 planned step(s) played
 no call to a tool that acts
-chain: intact, 11 line(s) chained; head 5ee56b2abe8f4e0a338fffe626d24117222304d0e5bde218bfc507565643c554
-head: the head the engine kept beside it (5ee56b2abe8f) is its last line
+chain: intact, 12 line(s) chained; head 42033208f1e89cbf614c2cdf0bd081fe6d4dda83c41ad35423b799b1bae12d55
+head: the head the engine kept beside it (42033208f1e8) is its last line
 ```
 
 Three steps were planned on the path the run took (the sort, the question,
 the workflow around them), and three were played. Nothing was skipped. And
 because each line carries the hash of the one before it, the journal cannot
-be changed quietly. Copy it, change the name in line 8 from Tiphaine to
+be changed quietly. Copy it, change the name in line 9 from Tiphaine to
 someone else, and audit the copy with `--verify`:
 
 ```bash
@@ -826,8 +829,9 @@ leash audit desk runs/edited.jsonl --verify
 ```text
 3 of 3 planned step(s) played
 no call to a tool that acts
-chain: BROKEN at line 8 (event 8, ask.answered 1.2): its hash does not match what it says: the line was edited
-  the 7 event(s) before it hold; nothing from it on can be trusted
+chain: BROKEN at line 9 (event 9, ask.answered 1.2): its hash does not match what it says: the line was edited
+  the 8 event(s) before it hold; nothing from it on can be trusted
+head: none kept beside it (`.heads/`) and none given (`--head`): a journal cut short at its end cannot be told from one that ended there
 ```
 
 The edited line is found and named, and `leash audit` exits with status 1.

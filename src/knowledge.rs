@@ -21,6 +21,7 @@
 //! untrusted text.
 
 use crate::ast::{File, KnowFile, KnowledgeDecl};
+use crate::real::Real as _;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
@@ -132,7 +133,7 @@ pub fn load(
         true => Path::new("."),
         false => base,
     };
-    let canon_root = root.canonicalize().unwrap_or(root.to_path_buf());
+    let canon_root = root.real().unwrap_or(root.to_path_buf());
     let mut found: Vec<PathBuf> = vec![];
     for pattern in &k.from {
         if pattern.is_empty() || Path::new(pattern).is_absolute() {
@@ -175,7 +176,7 @@ pub fn load(
     let mut files = vec![];
     for p in found {
         let canon = p
-            .canonicalize()
+            .real()
             .map_err(|e| format!("{at}: {}: {e}", p.display()))?;
         let rel = canon.strip_prefix(&canon_root).map_err(|_| {
             format!(
@@ -190,6 +191,7 @@ pub fn load(
             .collect::<Vec<_>>()
             .join("/");
         let bytes = std::fs::read(&canon).map_err(|e| format!("{at}: {}: {e}", p.display()))?;
+        let bytes = crate::endings::plain_bytes(bytes);
         total += bytes.len();
         if total > MAX_BYTES {
             return Err(format!(

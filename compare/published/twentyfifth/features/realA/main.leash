@@ -1,0 +1,51 @@
+use roles { owner, clerk }
+
+api s {
+  url: "http://127.0.0.1:8911"
+  tool make(r: Text, w: Text) -> Text post "/do/{r}/{w}" "Does."
+  tool unmake(r: Text, w: Text) -> Text post "/un/{r}/{w}" "Undoes."
+  tool look(r: Text, w: Text) -> Text get "/look/{r}/{w}" "Looks."
+}
+
+workflow piece(r: Text, n: Text) -> Text {
+  on cancel { notify owner "cancelled {n}" }
+  call make(r: r, w: "{n}1") -> a: Text
+  undo { call unmake(r: r, w: "{n}1") }
+  call make(r: r, w: "{n}2") -> b: Text
+  undo { call unmake(r: r, w: "{n}2") }
+  return n
+}
+
+main(r: Text) -> Text {
+  parallel one {
+    run piece(r, "A") -> a
+    undo { call unmake(r: r, w: "A1")  call unmake(r: r, w: "A2") }
+  } and two {
+    run piece(r, "B") -> b
+    undo { call unmake(r: r, w: "B1")  call unmake(r: r, w: "B2") }
+  } and {
+    cs = for i in [1, 2, 3] {
+      call make(r: r, w: "C{i}") -> c: Text
+      undo { call unmake(r: r, w: "C{i}") }
+      yield c ?? "none"
+    }
+  } and {
+    call look(r: r, w: "t1") -> t1: Text
+    stop one, c
+    call make(r: r, w: "S1")
+  } and {
+    call look(r: r, w: "t2") -> t2: Text
+    stop two
+    call make(r: r, w: "S2")
+  }
+  call make(r: r, w: "end")
+  return "{a ?? "none"}|{b ?? "none"}|{cs.join(",")}"
+}
+
+test "stop at once" {
+  run main(r: "x") as owner
+  tool look returns "l"
+  tool make returns "ok"
+  tool unmake returns "ok"
+  expect done
+}

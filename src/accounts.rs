@@ -284,7 +284,7 @@ fn keep(runs: &Path, set: &str, whose: &str, about: &Value, held: &Held) -> Resu
     }
     let tmp = path.with_extension(format!("{}.tmp", crate::login::own_number()));
     crate::private::write(&tmp, v.to_string())
-        .and_then(|()| std::fs::rename(&tmp, &path))
+        .and_then(|()| crate::durable::rename(&tmp, &path))
         .map_err(said)
 }
 

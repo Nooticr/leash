@@ -19,10 +19,12 @@ tells the agent its checks up front and the measured values on a refusal.
 Six independent code reviews found defects that the tests had missed, among
 them a failure that told nobody and a reader that truncated a file it was only
 meant to read. Each fix landed with a test where one could be written. The
-suite is about 3,300 tests, which CI (`.github/workflows/ci.yml`)
-plays on Linux, macOS and Windows, after `cargo fmt --check` and `cargo
+suite is about 3,600 tests, which CI (`.github/workflows/ci.yml`) is written
+to play on Linux, macOS and Windows, after `cargo fmt --check` and `cargo
 clippy --all-targets -- -D warnings`; the same three commands are the bar
-for a change made by hand.
+for a change made by hand. No run of it on GitHub has passed yet (at present
+its jobs are not even started): the suite was played on Linux, and as a
+Windows build under Wine.
 
 ## What it does not do yet
 
@@ -34,16 +36,12 @@ for a change made by hand.
   application says who is acting. A door that is
   [`signed_in`](ch15-02-serving.md#callers-who-signed-in-signed_in) knows the person from a token that was signed for them,
   and its page signs them in. The page that shows every run (`--view yes`) still asks for the server's token.
-- **Money is limited by the policy only.** A workflow's own `budget` is still
-  in credits and time.
 - **A run that died holds its lock** until it is played again or a person lets
   go of it ([Locks](ch12-04-locks.md)). Between machines, a lock is held on NATS
   and nothing else, and while NATS does not answer nobody is let in.
 - **No realtime voice.** A recording is heard whole and an answer is spoken whole, one
   turn after another. For a call where people talk over each other, put a realtime
   service in front, and let it begin the workflows by HTTP.
-- **An open task needs every candidate to pass** before one is picked.
-- **In a test, a spawned or signalled workflow is recorded, not played.**
 - **A judge is as good as its model.** On this machine, models under 3B
   were not good judges (one said yes to every wrong result it was shown):
   `leash test --holes ask` measures the one a program has.
@@ -268,7 +266,8 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 - **A conversation that outgrows its model** loses answers of tools and nothing
   else: what the agent itself wrote stays, the texts it gave its tools
   included, so one that writes long files through them can still fill its
-  room. Nothing is summed up by a model. It was tried against stand-ins, with
+  room. A model sums up nothing unless the agent says so
+  (`long_conversation: digest over 60000 characters`). It was tried against stand-ins, with
   the refusals the providers document, and on one real model, Qwen2.5 3B with a
   `context` of 4096: three runs of ten to fourteen turns, each of which let go
   of old pages twice and ended with the right parcel. Without a check on it, the
@@ -351,8 +350,6 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   among the choices; the choices are the program's to make safe. A person
   asked to approve a call is shown what it holds, and a text can address
   that person as it can a model.
-- **Money** is limited per run by the policy; a workflow's own `budget` is still
-  in credits and time.
 - **The analyzer** finds what is unused by the names written in the
   program: two things of one name in two modules hide each other's
   silence. It does not say that a `_` arm would take a shape added later,
@@ -457,11 +454,11 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   graphics card, and
   its fallback, were
   played against a stand-in on a machine with no card: no server was
-  built for Metal, CUDA or Vulkan. For macOS and Windows the engine and
-  its tests compile, and nothing was run there:
-  `.github/workflows/ci.yml` plays the suite and the real servers on the
-  three systems when it is let to. On Windows a server the engine started
-  is not stopped by Ctrl-C, only by the end of the run. On a processor a
+  built for Metal, CUDA or Vulkan. The suite was played as a Windows
+  build under Wine, on Linux; on a real Windows and on a Mac nothing was run
+  (for a Mac, everything compiles): `.github/workflows/ci.yml` plays the suite
+  and the real servers on the three systems when it is let to. A server the engine started ends
+  with it, however that ends: on Windows all that a run started does. On a processor a
   large drawing model takes minutes a picture (six for `sd_1_5` on four
   processors): a drawing is waited for an hour, any other model ten
   minutes.
@@ -527,22 +524,22 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   is played again.
 - **The server's roles** are those the calling application announces; the
   server checks the token, not who is behind a role.
-- **A spawned or signalled run** tells its own people when it fails; the run
-  that began it is not told.
-- **An open task** fails if one candidate cannot meet the task's checks: all N
-  must get there for one to be picked.
+- **A spawned or signalled run** tells its own people when it fails. The run
+  that began it hears of it only where it waits for that
+  (`wait until !archive.status(id).alive timeout 1d`) or asks.
+- **An open task** (`explore: 3`) fails if one candidate cannot meet the task's
+  checks, unless it says how many are enough (`explore: 3 at least 1`).
 - **An empty text** is refused as a task's whole result, not inside a record
   or a list.
-- **A tool's contract**: its types and the server's own schema are not
-  compared when locking, only the names of the arguments. An `api` tool
+- **A tool's contract**: what the program says an MCP tool *answers* is not
+  compared with what its server lists, only what it takes, by name and by
+  type. An `api` tool
   written with no `input` takes nothing: an agent's call that gives it
   something is not made.
 - **The lock** covers what a server says of a tool, not what the tool does;
   and a server that cannot be reached stops a locked program from running.
 - **`approve`** covers the calls agents make, not the `check`s the engine makes
   in an `ensure`.
-- **In a test**, a workflow begun by a `spawn` or a signal is put on record and
-  not played.
 - **Where an agent goes** is followed by name, not by position: of a list
   of agents, any item may be any of them, and of a record, any field. A
   task that rests on `desk.worker` asks an `on fail` of every agent `desk`

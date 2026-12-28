@@ -1,0 +1,18 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+notes n { x: Int = 0 }
+lock nl guards n
+main() {
+  hold nl {
+    r = race { note n.x += 1 undo ask clerk -> y: Text { show: "y" } yield y } or { ask owner -> o: Text { show: "o" } yield o }
+    let v = n.x
+  }
+  return "{r} {v}"
+}
+test "t" { run main() as owner answer o with provide "k" expect result == "k 0" }

@@ -15,7 +15,7 @@
 //! itself, however far round.
 
 use super::*;
-use crate::ast::{leaves, After, Branch, Branches, More, StopAt, StopStep};
+use crate::ast::{leaves, stops_deep, After, Branch, Branches, Deep, More, StopAt, StopStep};
 
 /// The words a branch is not named by: each says something of the branch.
 const NOT_NAMES: [&str; 7] = ["after", "if", "and", "of", "once", "for", "while"];
@@ -80,6 +80,7 @@ impl Parser<'_> {
             sees: vec![],
             maybe: false,
             stopped: false,
+            afar: false,
         })
     }
 
@@ -180,12 +181,12 @@ impl Parser<'_> {
         let mut list: Vec<Branch> = vec![];
         loop {
             let mut one = self.branch_head(&list)?;
-            // Another may stop it: whether one does is seen once all of them
-            // are read (`end_some_day`).
-            let named = one.name.is_some() as usize;
-            self.racing += named;
-            one.steps = self.block(n)?;
-            self.racing -= named;
+            // Another may stop it, or a wait in it: whether one does is seen
+            // once all of them are read (`end_some_day`).
+            self.racing += 1;
+            let steps = self.block(n);
+            self.racing -= 1;
+            one.steps = steps?;
             if one.steps.is_empty() && (!list.is_empty() || self.is_kw("and")) {
                 return Err(format!(
                     "line {line}: a branch of this `parallel` has no step: leave it out"
@@ -218,12 +219,101 @@ impl Parser<'_> {
         for b in list.iter_mut().filter(|b| !b.during.is_empty()) {
             b.stopped = true;
         }
+        let mut lines: Vec<&mut Vec<Step>> = list.iter_mut().map(|b| &mut b.steps).collect();
+        let deep = self.reach(&mut lines, seq, false);
         Step::Branches(Branches {
             list: settled(list),
             line,
             seq,
             def: self.fingerprint(start),
+            lone: false,
+            deep,
         })
+    }
+
+    /// The `stop`s in each of these lines of work, which go on side by side,
+    /// that name a step, or a branch, inside another one. Whether there is
+    /// any. `items`: there is one, that every item of a loop plays.
+    pub(super) fn reach(&mut self, lines: &mut [&mut Vec<Step>], seq: usize, items: bool) -> bool {
+        let mut any = false;
+        for own in 0..lines.len() {
+            for name in unknown(lines[own]) {
+                let mut of = vec![];
+                for (within, steps) in lines.iter_mut().enumerate() {
+                    if items || within != own {
+                        self.reached(steps, &name, within, &mut of);
+                    }
+                }
+                if !of.is_empty() {
+                    any = true;
+                    aim_deep(lines[own], &name, &StopAt::Deep { seq, of });
+                }
+            }
+        }
+        any
+    }
+
+    /// The branches of that name among these steps, and the steps: each is
+    /// then a branch of its own, with nothing beside it, and with the `undo`
+    /// right after it: what was never done is not put right.
+    fn reached(&mut self, steps: &mut Vec<Step>, name: &str, within: usize, of: &mut Vec<Deep>) {
+        for i in 0..steps.len() {
+            let Some(s) = steps.get_mut(i) else { return };
+            if let Step::Branches(b) = s {
+                let its = |b: &Branch| b.name.as_deref() == Some(name);
+                if let Some(lane) = b.list.iter().position(its) {
+                    let one = &mut b.list[lane];
+                    one.afar |= !one.stopped;
+                    one.stopped = true;
+                    b.list = settled(std::mem::take(&mut b.list));
+                    of.push(Deep {
+                        within,
+                        seq: b.seq,
+                        lane,
+                    });
+                    continue;
+                }
+            }
+            if s.stops_as() == Some(name) {
+                let (seq, line) = (self.next_block(), s.line());
+                let undone = steps[i + 1..].iter();
+                let undone = undone.take_while(|s| matches!(s, Step::Undo(_))).count();
+                // What a loop took from a queue before its first item is its.
+                let from = i - usize::from(i > 0 && takes_for(&steps[i - 1], &steps[i]));
+                let its: Vec<Step> = steps.drain(from..=i + undone).collect();
+                let one = Branch {
+                    name: Some(name.to_string()),
+                    after: After::Start,
+                    during: vec![],
+                    cond: None,
+                    steps: its,
+                    line,
+                    def: 0,
+                    sees: vec![],
+                    maybe: false,
+                    stopped: true,
+                    afar: true,
+                };
+                let lone = Step::Branches(Branches {
+                    list: settled(vec![one]),
+                    line,
+                    seq,
+                    def: 0,
+                    lone: true,
+                    deep: false,
+                });
+                steps.insert(from, lone);
+                of.push(Deep {
+                    within,
+                    seq,
+                    lane: 0,
+                });
+            } else if !matches!(s, Step::Undo(_)) {
+                for b in s.blocks_mut() {
+                    self.reached(b, name, within, of);
+                }
+            }
+        }
     }
 
     /// `stop news, size`: branches of a `parallel` around the step. Which
@@ -255,7 +345,13 @@ impl Parser<'_> {
     /// Steps played side by side, one of which leaves the workflow: they are
     /// branches, for the others have to be told.
     pub(super) fn side_by_side(&mut self, list: Vec<Step>, line: usize, start: usize) -> Step {
-        if !leaves(&list) {
+        let reaches = list.iter().enumerate().any(|(own, s)| {
+            unknown(std::slice::from_ref(s)).iter().any(|name| {
+                let mut all = list.iter().enumerate();
+                all.any(|(i, other)| i != own && has(std::slice::from_ref(other), name))
+            })
+        });
+        if !leaves(&list) && !reaches {
             return Step::Parallel(list, line);
         }
         let list = list
@@ -274,6 +370,7 @@ impl Parser<'_> {
                 sees: vec![],
                 maybe: false,
                 stopped: false,
+                afar: false,
             })
             .collect();
         self.branched(list, line, start)
@@ -348,6 +445,7 @@ impl Parser<'_> {
             sees: vec![],
             maybe: false,
             stopped: false,
+            afar: false,
         };
         let list = vec![
             branch(vec![lp], After::Start, line_of),
@@ -415,8 +513,31 @@ impl Parser<'_> {
     }
 }
 
+/// Whether every wait in what goes on side by side ends some day.
+pub(super) fn end_some_day(whole: &Step) -> PResult<()> {
+    match whole {
+        Step::Branches(b) => stopped_some_day(b),
+        s => match s.waits_open() {
+            Some((line, with_end)) => Err(no_end(line, &with_end)),
+            None => Ok(()),
+        },
+    }
+}
+
+/// What is said of a wait with no end, where nothing ends it.
+fn no_end(line: usize, with_end: &str) -> String {
+    let what = match with_end {
+        w if w.starts_with("listen") => "a `listen`",
+        w if w.starts_with("wait until") => "a wait until something holds",
+        _ => "a wait for a signal",
+    };
+    format!(
+        "line {line}: {what} has an end, so that the run is never left waiting for ever: `{with_end}`. Another branch of the `parallel` may end it too, with a `stop` and the name of what it gives"
+    )
+}
+
 /// A branch whose wait has no end is stopped by one that comes to its own.
-pub(super) fn end_some_day(b: &Branches) -> PResult<()> {
+fn stopped_some_day(b: &Branches) -> PResult<()> {
     fn stops(steps: &[Step], seq: usize, out: &mut Vec<usize>) {
         for s in steps {
             if let Step::Stop(x) = s {
@@ -428,8 +549,12 @@ pub(super) fn end_some_day(b: &Branches) -> PResult<()> {
             s.blocks().into_iter().for_each(|b| stops(b, seq, out));
         }
     }
-    let open = |b: &Branch| b.steps.iter().find_map(Step::waits_open);
-    let mut ends: Vec<bool> = b.list.iter().map(|b| open(b).is_none()).collect();
+    let open = |b: &Branch, ended: &[(usize, usize)]| {
+        let mut all = b.steps.iter();
+        all.find_map(|s| s.waits_open_but(ended))
+    };
+    let mut deep: Vec<(usize, usize)> = vec![];
+    let mut ends: Vec<bool> = b.list.iter().map(|b| open(b, &deep).is_none()).collect();
     loop {
         let before = ends.clone();
         for (i, one) in b.list.iter().enumerate() {
@@ -437,7 +562,9 @@ pub(super) fn end_some_day(b: &Branches) -> PResult<()> {
                 let mut told = vec![];
                 stops(&one.steps, b.seq, &mut told);
                 told.into_iter().for_each(|lane| ends[lane] = true);
+                deep.extend(stops_deep(&one.steps));
             }
+            ends[i] |= open(one, &deep).is_none();
             ends[i] |= !one.during.is_empty() && one.during.iter().all(|j| ends[*j]);
         }
         if ends == before {
@@ -447,8 +574,11 @@ pub(super) fn end_some_day(b: &Branches) -> PResult<()> {
     let Some(i) = ends.iter().position(|e| !e) else {
         return Ok(());
     };
-    let (Some((line, with_end)), Some(name)) = (open(&b.list[i]), &b.list[i].name) else {
+    let Some((line, with_end)) = open(&b.list[i], &deep) else {
         return Ok(());
+    };
+    let Some(name) = &b.list[i].name else {
+        return Err(no_end(line, &with_end));
     };
     Err(match b.list[i].stopped {
         false => format!(
@@ -480,6 +610,56 @@ fn aim(steps: &mut [Step], names: &[Option<String>], at: (usize, usize), stopped
                 aim(b, names, at, stopped);
             }
         }
+    }
+}
+
+/// The names after the `stop`s of these steps that are of no branch of a
+/// block around them.
+fn unknown(steps: &[Step]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for s in steps {
+        if let Step::Stop(x) = s {
+            let these = x.names.iter().filter(|(_, to)| *to == StopAt::Unknown);
+            out.extend(these.map(|(n, _)| n.clone()));
+        } else if !matches!(s, Step::Undo(_)) {
+            out.extend(s.blocks().into_iter().flat_map(unknown));
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+fn aim_deep(steps: &mut [Step], name: &str, at: &StopAt) {
+    for s in steps {
+        if let Step::Stop(x) = s {
+            let its = x.names.iter_mut();
+            let its = its.filter(|(n, to)| n == name && *to == StopAt::Unknown);
+            its.for_each(|(_, to)| *to = at.clone());
+        } else if !matches!(s, Step::Undo(_)) {
+            for b in s.blocks_mut() {
+                aim_deep(b, name, at);
+            }
+        }
+    }
+}
+
+/// Whether a `stop` could name something among these steps so.
+pub(crate) fn has(steps: &[Step], name: &str) -> bool {
+    steps.iter().any(|s| match s {
+        Step::Undo(_) => false,
+        Step::Branches(b) if b.list.iter().any(|b| b.name.as_deref() == Some(name)) => true,
+        s => s.stops_as() == Some(name) || s.blocks().into_iter().any(|b| has(b, name)),
+    })
+}
+
+/// Whether the step before takes from a queue what this loop goes through.
+fn takes_for(before: &Step, step: &Step) -> bool {
+    match (before, step) {
+        (Step::Keep(k), Step::For(f)) => {
+            matches!((&k.op, &f.iter), (KeepOp::Take { bind, .. }, Expr::Var(v)) if v == bind)
+        }
+        _ => false,
     }
 }
 

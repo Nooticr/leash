@@ -164,8 +164,9 @@ $ leash run . handle --input '{"ticket":{"customer_id":"c-42","text":"Where is m
 #2    1             handle           workflow.started    
 #3    1.1           reply            memory.read         customer c-42: version 0
 #4    1.1           reply            task.started        attempt 1  agent care
-#5    1.1           reply            task.attempt_failed unavailable: agent `care`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
-#6    1.1           reply            ask.waiting         owner: Answer this ticket yourself  [retry | provide | abort]
+#5    1.1           reply            turn.asked          turn 0 of care (qwen2.5:0.5b)
+#6    1.1           reply            task.attempt_failed unavailable: agent `care`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
+#7    1.1           reply            ask.waiting         owner: Answer this ticket yourself  [retry | provide | abort]
 -- waiting for a human
    1.1  owner: Answer this ticket yourself  [retry | provide | abort]
 ```
@@ -181,18 +182,18 @@ $ leash run . handle --journal runs/t1.jsonl
 ```
 
 ```text
--- resuming: 7 event(s) already in the journal
-#8    1.1           reply            ensure.passed       r.text.words >= 3
-#9    1.1           reply            task.done           by owner  {"text":"Your parcel left on Monday and arrives tomorrow.","…
-#10   1.1           reply            memory.written      customer c-42: now version 1
-#11   1             handle           workflow.done       
-#12   1             handle           run.done            Your parcel left on Monday and arrives tomorrow.
+-- resuming: 8 event(s) already in the journal
+#9    1.1           reply            ensure.passed       r.text.words >= 3
+#10   1.1           reply            task.done           by owner  {"text":"Your parcel left on Monday and arrives tomorrow.","…
+#11   1.1           reply            memory.written      customer c-42: now version 1
+#12   1             handle           workflow.done       
+#13   1             handle           run.done            Your parcel left on Monday and arrives tomorrow.
 -- done
 "Your parcel left on Monday and arrives tomorrow."
 ```
 
-The order is the point: the `ensure` passed (line 8), the task was done
-(line 9), and only then was the memory written (line 10). `leash memory`
+The order is the point: the `ensure` passed (line 9), the task was done
+(line 10), and only then was the memory written (line 11). `leash memory`
 shows what is kept:
 
 ```bash
@@ -221,8 +222,9 @@ $ leash run . handle --input '{"ticket":{"customer_id":"c-42","text":"And my ref
 #2    1             handle           workflow.started    
 #3    1.1           reply            memory.read         customer c-42: version 1
 #4    1.1           reply            task.started        attempt 1  agent care
-#5    1.1           reply            task.attempt_failed unavailable: agent `care`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
-#6    1.1           reply            ask.waiting         owner: Answer this ticket yourself  [retry | provide | abort]
+#5    1.1           reply            turn.asked          turn 0 of care (qwen2.5:0.5b)
+#6    1.1           reply            task.attempt_failed unavailable: agent `care`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
+#7    1.1           reply            ask.waiting         owner: Answer this ticket yourself  [retry | provide | abort]
 -- waiting for a human
    1.1  owner: Answer this ticket yourself  [retry | provide | abort]
 ```
@@ -493,6 +495,48 @@ A session has the same three: `recall chat(id) -> turns`, `remember chat(id) { u
 
 Each is on the journal, so a run that was stopped and goes on reads there what it had read, and writes nothing twice. What
 came from outside is held as in a task: it is written only to fields marked `untrusted`, and names no subject.
+
+### A person corrects what is kept
+
+A person who corrects a record should not type it again. The question starts from what was
+recalled (`draft`), and what comes back is remembered:
+
+*Listing 12-5c: a new number for a customer (main.leash)*
+
+```leash
+use roles { clerk }
+
+type Customer { id: Text, name: Text, phone: Text?, tags: List<Text> }
+
+memory customers: Customer by id { keep 365d }
+
+workflow correct(id: Text) -> Text {
+  recall customers(id) -> before
+  if before == none { return "nobody is kept as {id}" }
+  ask clerk -> after: Customer {
+    label: "Is this still right?"
+    draft: before
+    ensure after.id == id else "the id stays {id}"
+  }
+  remember customers(id) { name: after.name  phone: after.phone  tags: after.tags }
+  return "{after.name}: {after.phone ?? "no number"}"
+}
+
+test "a new number, and the rest stays" {
+  given customers("c-1") = Customer { id: "c-1", name: "Ana", phone: "12 34", tags: ["vip"] }
+  run correct(id: "c-1") as clerk
+  answer after with provide { phone: "56 78" }
+  expect result == "Ana: 56 78"
+  expect customers.first.tags == ["vip"]
+}
+```
+
+The record stays free while the person thinks. If another run writes one of these fields meanwhile, the
+`remember` fails and says so: nothing is written over. That is so where two people corrected different fields, since all three are written here,
+and the second run fails with that person's answer on its record; `hold` a [lock](ch12-04-locks.md) around the three where nobody
+else should write it for that long. [More on `draft`](ch09-01-ask.md#an-answer-that-starts-from-what-is-there-draft).
+
+### A memory used as a value
 
 A memory is not a value, and the compiler says what to write when it is used as one:
 
@@ -905,8 +949,8 @@ $ leash test . --holes off
 ```
 
 ```text
-ok    a returning customer, mid-conversation  (12 events)
-ok    a reply that fails its checks leaves nothing behind  (13 events)
+ok    a returning customer, mid-conversation  (13 events)
+ok    a reply that fails its checks leaves nothing behind  (14 events)
 2 test(s), 0 failed
 ```
 

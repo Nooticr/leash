@@ -208,8 +208,20 @@ fn a_wait_is_spread_over_the_whole_of_it_or_from_the_one_before() {
         "{all:?}"
     );
     assert!(all.iter().any(|ms| *ms < 27_000) && all.iter().any(|ms| *ms > 29_000));
-    let all = waits("backoff 1s up to 4s jitter 1s to 5s", 2);
-    assert!(all.iter().all(|ms| (1_000..=4_000).contains(ms)), "{all:?}");
+    // Nor is any shorter than the first wait, however much may be added.
+    for (how, first, up) in [
+        ("backoff 1s up to 4s jitter 1s to 5s", 1_000, 4_000),
+        ("backoff 500ms up to 1s jitter 0s to 900ms", 500, 1_000),
+        ("backoff 2s up to 2s jitter 0s to 1s", 2_000, 2_000),
+    ] {
+        for n in [1, 2, 7] {
+            let all = waits(how, n);
+            let held = |ms: &u64| (first..=up).contains(ms);
+            assert!(all.iter().all(held), "{how}, {n}: {all:?}");
+            let (least, most) = (all.iter().min().unwrap(), all.iter().max().unwrap());
+            assert!(most - least >= (up - first) / 2, "{how}, {n}: {all:?}");
+        }
+    }
 }
 
 /// What the first `call` of `main` says of its failures.

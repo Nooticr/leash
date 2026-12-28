@@ -1,0 +1,81 @@
+use roles { owner, clerk }
+
+api s {
+  url: "http://127.0.0.1:8911"
+  tool make(r: Text, w: Text) -> Text once post "/do/{r}/{w}" "Does."
+  tool unmake(r: Text, w: Text) -> Text once post "/un/{r}/{w}" "Undoes."
+  tool look(r: Text, w: Text) -> Text get "/look/{r}/{w}" "Looks."
+}
+
+type Job { id: Text }
+type Sig { run: Text, n: Int }
+signal go: Sig
+notes n { x: Int = 0, y: Int = 0 }
+lock desk
+lock nl guards n
+queue jobs: Job by id
+
+main(r: Text) -> Text {
+  for i in ["1", "2", "3"] { add jobs Job { id: i } }
+  emit go(Sig { run: r, n: 1 })
+  emit go(Sig { run: r, n: 2 })
+  parallel a {
+    call look(r: r, w: "a") -> la: Text
+    stop b
+    call make(r: r, w: "Sa") -> sa: Text
+  } and b {
+    call look(r: r, w: "b") -> lb: Text
+    stop a
+    call make(r: r, w: "Sb") -> sb: Text
+  } and c {
+    hold desk within 1m {
+      hold nl { note n.x += 1 undo }
+      call make(r: r, w: "C1") -> c1: Text
+      undo { call unmake(r: r, w: "C1") }
+      call make(r: r, w: "C2") -> c2: Text
+      undo { call unmake(r: r, w: "C2") }
+    }
+    hold nl { note n.y += 1 undo }
+    call make(r: r, w: "C3") -> c3: Text
+    undo { call unmake(r: r, w: "C3") }
+  } and e {
+    hold desk within 1m {
+      call make(r: r, w: "E1") -> e1: Text
+      undo { call unmake(r: r, w: "E1") }
+    }
+    call make(r: r, w: "E2") -> e2: Text
+    undo { call unmake(r: r, w: "E2") }
+  } and q {
+    for j in jobs.ready limit 3 {
+      call make(r: r, w: "Q{j.id}")
+      close jobs j done
+    }
+    let qq = "q"
+  } and s {
+    wait for signal go where g.run == r timeout 1m -> g
+    wait 300ms
+    say "heard {g?.n ?? 0}"
+    let ss = "s{g?.n ?? 0}"
+  } and {
+    call look(r: r, w: "d") -> ld: Text
+    stop c, q
+  } and {
+    call look(r: r, w: "f") -> lf: Text
+    stop s, e
+  }
+  hold desk within 0s { say "free" }
+  let v = hold nl shared { yield "{n.x}{n.y}" }
+  rest = for j in jobs.ready limit 3 { close jobs j done  yield j.id }
+  wait for signal go where g2.run == r timeout 1s -> g2
+  wait for signal go where g3.run == r timeout 1s -> g3
+  call make(r: r, w: "end")
+  return "{la ?? "-"}|{lb ?? "-"}|{c3 ?? "-"}|{v}|{e2 ?? "-"}|{qq ?? "-"}|{rest.join(",")}|{ss ?? "-"}|{g2?.n ?? 0}{g3?.n ?? 0}"
+}
+
+test "t" {
+  run main(r: "x") as owner
+  tool look returns "L"
+  tool make returns "ok"
+  tool unmake returns "ok"
+  expect done
+}

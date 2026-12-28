@@ -1088,14 +1088,15 @@ impl Retries {
         };
         let own = |n: u32| u64::from(crate::journal::key_of(&[of, &n.to_string()]));
         if let Some((least, most)) = self.more {
-            let more = least + (most - least).saturating_mul(own(n) % 1001) / 1000;
             // `up to` is the longest of them, with what is added: the wait
-            // is cut for it, and what tells the runs apart stays.
-            let ms = match self.most {
-                Some(up) => ms.min(up.saturating_sub(most)),
-                None => ms,
-            };
-            return ms.saturating_add(more).min(self.most.unwrap_or(u64::MAX));
+            // is cut for it, and what tells the runs apart stays. It is not
+            // cut under the first: what is added has the room that is left.
+            let up = self.most.unwrap_or(u64::MAX);
+            let first = self.backoff.unwrap_or(0).min(up);
+            let ms = ms.min(up.saturating_sub(most).max(first));
+            let most = most.min(up - ms);
+            let least = least.min(most);
+            return ms + least + (most - least).saturating_mul(own(n) % 1001) / 1000;
         }
         match self.jitter {
             Jitter::Half => ms / 2 + ms / 2 * (own(n) % 1000) / 1000,

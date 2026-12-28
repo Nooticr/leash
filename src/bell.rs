@@ -35,7 +35,7 @@ struct Line {
     /// Whether runs of this server stand parked on a lock, and whether one
     /// has been let go of since they were looked at.
     parked: bool,
-    freed: bool,
+    freed: u64,
 }
 
 static LINE: Mutex<Option<Line>> = Mutex::new(None);
@@ -176,8 +176,8 @@ pub fn let_go(house: &str, on: &[Want], next: Option<&[&str]>) {
         }
     }
     if l.parked {
-        l.freed = true;
-        SERVER.notify_one();
+        l.freed += 1;
+        SERVER.notify_all();
     }
 }
 
@@ -187,8 +187,8 @@ pub fn written() {
     let mut l = line();
     let l = l.as_mut().expect("just made");
     if l.parked {
-        l.freed = true;
-        SERVER.notify_one();
+        l.freed += 1;
+        SERVER.notify_all();
     }
 }
 
@@ -198,13 +198,16 @@ pub fn parked(some: bool) {
 }
 
 /// Waits this long, or until a lock is let go of while runs stand parked on
-/// one: `true`.
-pub fn freed_within(long: Duration) -> bool {
+/// one: `true`. Each server of the process hears of every one: `heard` is how
+/// many it has heard of.
+pub fn freed_within(long: Duration, heard: &mut u64) -> bool {
     let l = line();
-    let still = |l: &mut Option<Line>| !l.as_ref().is_some_and(|l| l.freed);
+    let before = *heard;
+    let still = |l: &mut Option<Line>| l.as_ref().is_none_or(|l| l.freed == before);
     let waited = SERVER.wait_timeout_while(l, long, still);
-    let (mut l, _) = waited.unwrap_or_else(|e| e.into_inner());
-    std::mem::take(&mut l.as_mut().expect("just made").freed)
+    let (l, _) = waited.unwrap_or_else(|e| e.into_inner());
+    *heard = l.as_ref().map_or(before, |l| l.freed);
+    *heard != before
 }
 
 #[cfg(test)]

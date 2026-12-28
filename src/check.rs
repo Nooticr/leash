@@ -9,6 +9,14 @@ use crate::ast::*;
 use crate::parser::habits;
 use std::collections::{HashMap, HashSet};
 
+/// What one run has to do with another.
+#[derive(Clone, Copy)]
+enum Reach {
+    See,
+    Tell,
+    Stop,
+}
+
 #[derive(Clone)]
 struct Inherited<'a> {
     has_agent: bool,
@@ -194,7 +202,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 196] = [
+pub const EVENT_KINDS: [&str; 201] = [
     "account.asked",
     "tool.resent",
     "run.shown",
@@ -270,15 +278,18 @@ pub const EVENT_KINDS: [&str; 196] = [
     "lock.taken",
     "lock.timeout",
     "lock.released",
+    "lock.kept",
     "together.kept",
     "notes.read",
     "undo.ready",
     "undo.begun",
+    "undo.stands",
     "undo.done",
     "undo.failed",
     "queue.put",
     "queue.taken",
     "queue.aside",
+    "queue.released",
     "queue.looked",
     "queue.marked",
     "queue.handed",
@@ -334,6 +345,7 @@ pub const EVENT_KINDS: [&str; 196] = [
     "service.rests",
     "task.done",
     "task.failed",
+    "turn.asked",
     "agent.turn",
     "tool.called",
     "tool.returned",
@@ -370,6 +382,7 @@ pub const EVENT_KINDS: [&str; 196] = [
     "branch.begun",
     "branch.skipped",
     "branch.stopped",
+    "stop.said",
     "branch.settled",
     "branch.ended",
     "block.left",
@@ -1800,6 +1813,56 @@ impl<'a> Checker<'a> {
                 no(body.line, format!("`{n}` goes nowhere: neither the path nor the body names it. Name it there, or say where it goes, `{n}: {} as query {n:?}`", crate::expr::type_name(ty)));
             }
         }
+    }
+
+    /// `interface: oci`: where the service is, whose request it is, and what
+    /// its models take.
+    fn oracle(&mut self, a: &AgentDecl) {
+        use crate::live::oracle::{Form, COMPARTMENT};
+        let whose = |h: &crate::ast::Header| h.name.eq_ignore_ascii_case(COMPARTMENT);
+        let said = a.parameters.iter().find(|(k, _)| k == "apiFormat");
+        let form = Form::of(&a.model, said.map(|(_, v)| v));
+        let why = if a.url.is_none() && a.url_var.is_none() {
+            "it needs the `url` of the service in one's region: `url: \"https://inference.generativeai.us-chicago-1.oci.oraclecloud.com\"`".to_string()
+        } else if !a.headers.iter().any(whose) {
+            format!("each request says whose compartment it is of: `headers {{ {COMPARTMENT:?}: OCI_COMPARTMENT }}`")
+        } else if let Err(why) = form {
+            why
+        } else if form == Ok(Form::Cohere) && a.thinking.is_some() {
+            "a model of Cohere is told how to think in its newer form alone: `parameters: { apiFormat: \"COHEREV2\" }`".into()
+        } else if let Some(t) = (a.thinking.as_deref()).filter(|t| matches!(*t, "xhigh" | "max")) {
+            format!("`thinking` is off, low, medium or high there, not `{t}`")
+        } else {
+            return;
+        };
+        self.err(
+            a.line,
+            format!("agent `{}`: `interface: oci`: {why}", a.name),
+        );
+    }
+
+    /// `provider: remote  interface: oci`: an agent that Oracle's cloud runs
+    /// stands at an endpoint of its own, and is given words.
+    fn oracle_runs(&mut self, a: &AgentDecl) {
+        use crate::live::hosted::PLACE;
+        let place = "https://agent-runtime.generativeai.us-chicago-1.oci.oraclecloud.com/20240531/agentEndpoints/ocid1.genaiagentendpoint...";
+        let file = |p: &&crate::ast::Param| crate::sent::holds_a_file(&p.ty, self.f);
+        let why = if a.url.as_ref().is_some_and(|u| !u.contains(PLACE)) {
+            format!("its `url` is that of the agent's endpoint: \"{place}\"")
+        } else if let Some(p) = a.params.iter().find(file) {
+            format!(
+                "such an agent is given words, and `{}` holds a file",
+                p.name
+            )
+        } else if a.poll.is_some() {
+            "it answers in the request itself, and there is nothing to `poll`".into()
+        } else {
+            return;
+        };
+        self.err(
+            a.line,
+            format!("agent `{}`: `interface: oci`: {why}", a.name),
+        );
     }
 
     /// `as xml "order"` and `as "text/csv"`: why a body cannot be written so.
@@ -5583,7 +5646,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let named = a.named().filter_map(|(_, p)| p.who.as_ref());
-            for e in named.chain(&a.show).chain(a.press.exprs()) {
+            for e in named.chain(a.seen()).chain(a.press.exprs()) {
                 let mut read = vec![];
                 crate::expr::reads(e, &mut vec![], &mut read);
                 crate::expr::work_read(e, &mut read);
@@ -6211,7 +6274,7 @@ impl<'a> Checker<'a> {
                         ("system", a.system.is_some() || a.system_parts.is_some() || a.system_ref.is_some()),
                         ("thinking", a.thinking.is_some() || gives("thinking")),
                         ("tool_calls", a.tool_calls.is_some()),
-                        ("interface", a.interface.is_some()),
+                        ("interface", a.interface.is_some() && !a.hosted()),
                         ("tools", a.no_tools),
                         ("context", a.context.is_some()),
                         ("long_messages", a.long_messages.is_some()),
@@ -6224,7 +6287,7 @@ impl<'a> Checker<'a> {
                         self.err(
                             a.line,
                             format!(
-                                "agent `{}` is `remote`: `{setting}` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key` (or `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `timeout`, `poll`, `max_turns`, `price` and `on fail`",
+                                "agent `{}` is `remote`: `{setting}` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key` (or `oauth`, `basic`, `digest`, `aws`, `oci`), `interface: oci` (an agent that Oracle's cloud runs), `headers`, `timeout`, `poll`, `max_turns`, `price` and `on fail`",
                                 a.name
                             ),
                         );
@@ -6359,10 +6422,10 @@ impl<'a> Checker<'a> {
                 ),
             }
             match a.interface.as_deref() {
-                Some(i) if !matches!(i, "chat" | "responses") => self.err(
+                Some(i) if !matches!(i, "chat" | "responses" | "oci") => self.err(
                     a.line,
                     format!(
-                        "agent `{}`: `interface` is `chat` (OpenAI's chat completions, as unsaid) or `responses` (its Responses API), not `{i}`",
+                        "agent `{}`: `interface` is `chat` (OpenAI's chat completions, as unsaid), `responses` (its Responses API) or `oci` (Oracle's Generative AI service), not `{i}`",
                         a.name
                     ),
                 ),
@@ -6373,6 +6436,8 @@ impl<'a> Checker<'a> {
                         a.name, a.provider
                     ),
                 ),
+                Some("oci") if a.provider == "openai" => self.oracle(a),
+                Some("oci") => self.oracle_runs(a),
                 _ => {}
             }
             if let Some(t) = &a.thinking {
@@ -6519,6 +6584,21 @@ impl<'a> Checker<'a> {
                 self.err(t.line, format!("test \"{}\" expects nothing", t.name));
             }
         }
+        for t in &self.f.tests {
+            let mut above: Vec<&str> = vec![];
+            for run in t.plays() {
+                if run.which == WhichRun::Above && !above.contains(&run.workflow.as_str()) {
+                    self.err(
+                        run.line,
+                        format!(
+                            "test \"{}\": `run above {}`: there is no run of `{}` above it",
+                            t.name, run.workflow, run.workflow
+                        ),
+                    );
+                }
+                above.push(&run.workflow);
+            }
+        }
         for t in self.f.tests.iter().flat_map(|t| t.plays()) {
             let mut took: Vec<&str> = vec![];
             for s in &t.steps {
@@ -6550,7 +6630,7 @@ impl<'a> Checker<'a> {
                     format!("test \"{}\": no workflow `{}`", t.name, t.workflow),
                 ),
                 Some(w) => {
-                    if let Some(why) = w.not_startable() {
+                    if let Some(why) = w.not_startable().filter(|_| t.which == WhichRun::New) {
                         self.err(t.line, format!("test \"{}\": {why}", t.name));
                     }
                     if let Some(call) = &t.hook {
@@ -6724,6 +6804,11 @@ impl<'a> Checker<'a> {
                             near(q, self.f.queues.iter().map(|x| x.name.as_str()))
                         ),
                     ),
+                    TestStep::GivenDb(d) => {
+                        for m in crate::db::tried::given_wrong(self.f, d) {
+                            self.err(d.line, format!("test \"{}\": {m}", t.name));
+                        }
+                    }
                     TestStep::GivenHeld(on, time, line) => {
                         for m in crate::lock::given_wrong(self.f, on, time.as_deref()) {
                             self.err(*line, format!("test \"{}\": {m}", t.name));
@@ -6916,7 +7001,9 @@ impl<'a> Checker<'a> {
                                     let hint = near(workflow, self.f.workflows.iter().map(|w| w.name.as_str()));
                                     self.err(*line, format!("test \"{}\": `{workflow}` is no workflow{hint}", t.name));
                                 }
-                                self.names(which, &vec![HashSet::new()], &mut vec![], *line);
+                                if let Some(which) = which {
+                                    self.names(which, &vec![HashSet::new()], &mut vec![], *line);
+                                }
                             }
                             Expectation::Rule(name, _) => {
                                 if let Err(m) = crate::autonomy::rule(self.f, name) {
@@ -6984,7 +7071,14 @@ impl<'a> Checker<'a> {
                                     }
                                 }
                             }
-                            Expectation::Expr(x, _) | Expectation::Snapshot { of: x, .. } => {
+                            Expectation::Expr(x, _)
+                            | Expectation::Snapshot { of: x, .. }
+                            | Expectation::Rows { are: x, .. } => {
+                                if let Expectation::Rows { db, sql, .. } = e {
+                                    for m in crate::db::tried::looked_wrong(self.f, t, db, sql) {
+                                        self.err(*line, format!("test \"{}\": {m}", t.name));
+                                    }
+                                }
                                 // The run's result, and the team's figures
                                 // as the run left them.
                                 // The day and the moment the run began.
@@ -7166,6 +7260,7 @@ impl<'a> Checker<'a> {
                     TestStep::GivenQueue(_, e, line) | TestStep::Tenant(_, Some(e), line) => {
                         values.push((e, *line))
                     }
+                    TestStep::GivenDb(d) => values.push((&d.text, d.line)),
                     TestStep::Tool(n, says, when) => {
                         values.extend(says.iter().map(|s| (s.expr(), t.line)));
                         let Some(when) = when else { continue };
@@ -7515,6 +7610,7 @@ impl<'a> Checker<'a> {
                     }
                     Step::Seq(l) => within(l, name, kind),
                     Step::Parallel(l, _) => within(l, name, "branch"),
+                    Step::Branches(b) if b.lone => within(&b.list[0].steps, name, kind),
                     Step::Branches(b) => {
                         let mut all = b.list.iter();
                         all.find_map(|b| match &b.after {
@@ -7637,6 +7733,12 @@ impl<'a> Checker<'a> {
             );
         }
         if l.memory(self.f).is_some() {
+            return;
+        }
+        let run = |q: &&crate::ast::QueueRead| self.f.workflow(&q.queue).is_some();
+        if let Some(q) = l.looks.iter().find(run) {
+            let w = &q.queue;
+            self.err(l.line, format!("{said}: how a run of `{w}` stands begins no other run. One that is there waits for it (`wait until !{w}.status(id).alive timeout 1d`), and what `{w}` says as it ends begins one: `emit` a signal, and `on signal`"));
             return;
         }
         let mut reads = vec![];
@@ -8726,13 +8828,14 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `issuer: discover`: a server says who signs people in to it. There is
-    /// one server, at one address, and it speaks the protocol that has this.
+    /// `issuer: discover`: a server says who signs people in to it, as one of
+    /// MCP does and any other that has the document for it (RFC 9728). There
+    /// is one server, at one address.
     fn says_who(&mut self, e: &Endpoint, line: usize) {
         let name = &e.name;
         let here = e.command.is_some() || e.cli || e.builtin || e.hub;
-        if here || !e.apis.is_empty() || e.a2a.is_some() || e.db {
-            self.err(line, format!("`{name}`: `issuer: discover`: only the server of a `tools` block, which speaks MCP, says who signs people in to it: name the place here, `issuer: \"https://...\"`"));
+        if here || e.proto.is_some() || e.a2a.is_some() || e.db {
+            self.err(line, format!("`{name}`: `issuer: discover`: only the server of a `tools` block, which speaks MCP, or of an `api` over HTTP says who signs people in to it: name the place here, `issuer: \"https://...\"`"));
         } else if e.url.as_deref().is_some_and(|u| u.contains('{')) || !e.hosts.is_empty() {
             self.err(line, format!("`{name}`: `issuer: discover`: its address comes with each call, and a person signs in for one server: name the place here, `issuer: \"https://...\"`"));
         }
@@ -8828,7 +8931,7 @@ impl<'a> Checker<'a> {
         if let Some(what) = self.given_up {
             self.err(
                 u.line,
-                format!("`undo` inside {what}: steps it gives up on are not undone one by one. Put them in a workflow of their own, with the `undo`, and `run` it here: one that is given up on is undone"),
+                format!("`undo` inside {what}: it is played again at each look, and has no end at which it fails. Put the steps in a workflow of their own, with the `undo`, and `run` it here"),
             );
         }
         if self.undoing {
@@ -8888,21 +8991,66 @@ impl<'a> Checker<'a> {
     fn stops(&mut self, x: &StopStep) {
         for (name, to) in &x.names {
             let why = match to {
-                StopAt::Branch { .. } => continue,
-                StopAt::Own => "this step is in that branch itself, which ends with its last step: another branch may stop it",
-                StopAt::Unknown => "no `parallel` around this step has a branch of that name. It is given one where it begins: `parallel news { ... } and watch { ... stop news }`",
+                StopAt::Branch { .. } | StopAt::Deep { .. } => continue,
+                StopAt::Own => "this step is in that branch itself, which ends with its last step: another branch may stop it".to_string(),
+                StopAt::Unknown => self.not_reached(name, x.line),
             };
             self.err(x.line, format!("`stop {name}`: {why}"));
         }
     }
 
-    fn branches(&mut self, b: &'a Branches, scopes: &mut Scopes, inh: &Inherited<'a>) {
-        let leaves = b.list.iter().any(|b| crate::ast::leaves(&b.steps));
-        self.leave.push(Some("a branch of a `parallel`, whose others are played beside it: `stop news` ends the branch `news`, and the loop around them goes on or is left after the branches, by what they gave"));
-        let given_up = self.given_up;
-        if leaves {
-            self.given_up = Some("a `parallel` that one of its branches may leave with a `return`");
+    /// Why no `stop` on this line reaches what it names.
+    fn not_reached(&self, name: &str, line: usize) -> String {
+        let all = self.f.workflows.iter().filter(|w| w.line <= line);
+        let wf = all.max_by_key(|w| w.line);
+        let mut of: Vec<&str> = vec![];
+        fn names<'s>(steps: &'s [Step], of: &mut Vec<&'s str>) {
+            for s in steps {
+                if let Step::Branches(b) = s {
+                    of.extend(b.list.iter().filter_map(|b| b.name.as_deref()));
+                }
+                of.extend(s.stops_as());
+                s.blocks().into_iter().for_each(|b| names(b, of));
+            }
         }
+        if let Some(w) = wf {
+            names(&w.body.steps, &mut of);
+        }
+        // What a task gives has a name too, and is not what the task is called.
+        let task = wf.and_then(|w| {
+            let mut tasks = vec![];
+            fn within<'s>(steps: &'s [Step], out: &mut Vec<&'s Task>) {
+                for s in steps {
+                    if let Step::Task(t) = s {
+                        out.push(t);
+                    }
+                    s.blocks().into_iter().for_each(|b| within(b, out));
+                }
+            }
+            within(&w.body.steps, &mut tasks);
+            tasks.into_iter().find(|t| t.out_name == name)
+        });
+        if of.contains(&name) {
+            return "it does not go on beside this step: what comes before it in the same line of work has ended, and what comes after it is left out with an `if`. A `stop` ends what goes on in another branch of a `parallel` around it, in another way of a `race`, or in the other items of a `for ... parallel`".into();
+        }
+        if let Some(t) = task {
+            return format!("that is what the task `{}` gives, and a task is stopped by its own name: `stop {}`", t.name, t.name);
+        }
+        let hint = near(name, of.into_iter());
+        format!("nothing that goes on beside this step has that name: no branch of a `parallel` around it, and no step in another branch, in another way of a `race` or in the other items of a loop{hint}. A branch is given its name where it begins, `parallel news {{ ... }} and watch {{ ... stop news }}`; a task has its own, and another step that of what it gives: `call store(id: id) -> kept` is ended by `stop kept`")
+    }
+
+    fn branches(&mut self, b: &'a Branches, scopes: &mut Scopes, inh: &Inherited<'a>) {
+        if let ([one], false) = (b.list.as_slice(), b.lone) {
+            if !one.stopped {
+                let name = one.head(&b.list);
+                self.err(
+                    b.line,
+                    format!("this `parallel` has one branch, and nothing goes on beside it: `parallel {name} {{ ... }} and {{ ... }}`. Steps are given a name of their own like this only for a `stop {name}` in another line of work to end them, and there is none"),
+                );
+            }
+        }
+        self.leave.push(Some(if b.lone { "a step that a `stop` elsewhere may end: leave the loop after it, by what it gave" } else { "a branch of a `parallel`, whose others are played beside it: `stop news` ends the branch `news`, and the loop around them goes on or is left after the branches, by what they gave" }));
         let here = scopes.last().cloned().unwrap_or_default();
         let mut made: Vec<Vec<String>> = vec![];
         for one in &b.list {
@@ -8939,7 +9087,6 @@ impl<'a> Checker<'a> {
             own.sort();
             made.push(own);
         }
-        self.given_up = given_up;
         self.leave.pop();
         let mut all: Vec<String> = made.into_iter().flatten().collect();
         all.sort();
@@ -9258,6 +9405,10 @@ impl<'a> Checker<'a> {
                         self.names(&r.on, scopes, &mut vec![], r.line);
                         self.names(&r.says, scopes, &mut vec![], r.line);
                     }
+                    let cost = w.body.budget.as_ref().and_then(|b| b.worked_out());
+                    if let Some((e, c)) = cost {
+                        self.names(e, scopes, &mut vec![], c.line);
+                    }
                     self.workflow(w, scopes, inh.clone());
                     scopes.pop();
                     if let Some(n) = &w.out_name {
@@ -9407,7 +9558,11 @@ impl<'a> Checker<'a> {
                         self.names(e, scopes, &mut vec![], a.line);
                     }
                     self.ty(&a.out_type, a.line);
-                    for e in a.named().filter_map(|(_, p)| p.who.as_ref()).chain(&a.show) {
+                    for e in a
+                        .named()
+                        .filter_map(|(_, p)| p.who.as_ref())
+                        .chain(a.seen())
+                    {
                         self.names(e, scopes, &mut vec![], a.line);
                     }
                     if !a.ensures.is_empty() {
@@ -9544,6 +9699,14 @@ impl<'a> Checker<'a> {
                         }
                         continue;
                     }
+                    for l in w
+                        .looks
+                        .iter()
+                        .filter(|l| self.f.workflow(&l.queue).is_some())
+                    {
+                        let what = format!("status {}", l.queue);
+                        self.reaches((w.line, &what), Reach::See, &l.queue, inh);
+                    }
                     let mut inner = w.looks.iter().map(|l| l.bind.clone()).collect();
                     self.names(&w.cond, scopes, &mut inner, w.line);
                     let mut reads = vec![];
@@ -9560,7 +9723,7 @@ impl<'a> Checker<'a> {
                                 "`wait until {}`: a day or a moment is waited for by naming it, with no `timeout`: `wait until f.day`, `wait until f.day.add_days(-2)`",
                                 w.cond_src
                             ) } else { format!(
-                                "`wait until {}`: nothing it reads changes while the run waits. What does: the team's figures (`margin`), a note (`desk.free`), a queue (`fixes.status(id).state`), a record of a memory (`plans(id)?.state == \"ready\"`). What a branch beside it makes is told with a note (`note desk.sum += x`). `follow get_loan(id: id) -> loan: Loan every 10m for 2d until loan.margin < 85` looks again at what a service says, and `wait for signal ...` hears what is told",
+                                "`wait until {}`: nothing it reads changes while the run waits. What does: the team's figures (`margin`), a note (`desk.free`), a queue (`fixes.status(id).state`), a record of a memory (`plans(id)?.state == \"ready\"`), another run (`archive.status(id).alive`). What a branch beside it makes is told with a note (`note desk.sum += x`). `follow get_loan(id: id) -> loan: Loan every 10m for 2d until loan.margin < 85` looks again at what a service says, and `wait for signal ...` hears what is told",
                                 w.cond_src
                             ) },
                         );
@@ -9893,7 +10056,7 @@ impl<'a> Checker<'a> {
                             bind,
                         } => {
                             self.names(which, scopes, &mut vec![], k.line);
-                            self.reaches(k, workflow, inh);
+                            self.reaches((k.line, &k.label()), Reach::See, workflow, inh);
                             self.bind(scopes, bind, k.line);
                         }
                         KeepOp::Stop {
@@ -9918,7 +10081,11 @@ impl<'a> Checker<'a> {
                                 } => self.names(r, scopes, &mut vec![], k.line),
                                 _ => {}
                             }
-                            self.reaches(k, workflow, inh);
+                            let how = match &k.op {
+                                KeepOp::Tell { .. } => Reach::Tell,
+                                _ => Reach::Stop,
+                            };
+                            self.reaches((k.line, &k.label()), how, workflow, inh);
                             if let Some(b) = bind {
                                 self.bind(scopes, b, k.line);
                             }
@@ -9931,7 +10098,7 @@ impl<'a> Checker<'a> {
                             if let Some(r) = reason {
                                 self.names(r, scopes, &mut vec![], k.line);
                             }
-                            self.reaches(k, workflow, inh);
+                            self.reaches((k.line, &k.label()), Reach::Stop, workflow, inh);
                             if let Some(b) = bind {
                                 self.bind(scopes, b, k.line);
                             }
@@ -10121,12 +10288,6 @@ impl<'a> Checker<'a> {
                     self.leave.push(Some(
                         "a `race`: its ways are played side by side, in no order to stop in",
                     ));
-                    // The steps of a `try within 10m` that ran out of time
-                    // are put right with it.
-                    let given_up = self.given_up;
-                    if r.limit.is_none() {
-                        self.given_up = Some("a way of a `race`");
-                    }
                     for way in &r.ways {
                         // What a way makes is gone when another wins: it
                         // comes out through `yield`.
@@ -10134,7 +10295,6 @@ impl<'a> Checker<'a> {
                         self.steps(way, scopes, inh, true);
                         scopes.pop();
                     }
-                    self.given_up = given_up;
                     self.leave.pop();
                     if let Some(b) = &r.bind {
                         if let Some(k) = r.ways.iter().position(|w| !yields(w, true)) {
@@ -10273,22 +10433,15 @@ impl<'a> Checker<'a> {
                             .is_some()
                             .then_some("a `for ... parallel`: its items are played side by side, in no order to stop in"),
                     );
-                    let given_up = self.given_up;
-                    if f.first.is_some() && f.parallel.is_some() {
-                        self.given_up = Some("a `for ... parallel ... first`");
+                    if f.parallel.is_some() && !f.trip.is_empty() && crate::ast::leaves(&f.steps) {
+                        self.err(f.line, "a `return` in the items of this loop and its `trip` both say when it stops: keep one".into());
                     }
-                    if f.parallel.is_some() && crate::ast::leaves(&f.steps) {
-                        self.given_up = Some(
-                            "a `for ... parallel` that one of its items may leave with a `return`",
-                        );
-                        if !f.trip.is_empty() {
-                            self.err(f.line, "a `return` in the items of this loop and its `trip` both say when it stops: keep one".into());
-                        }
+                    if f.deep && !f.trip.is_empty() {
+                        self.err(f.line, "a loop with `trip` counts the items that fail, and a `stop` in one item ends steps of the others: keep one".into());
                     }
                     self.piece_by_piece(f, scopes, |own, scopes| {
                         own.steps(&f.steps, scopes, inh, true)
                     });
-                    self.given_up = given_up;
                     self.leave.pop();
                     self.loops.pop();
                     scopes.pop();
@@ -10768,9 +10921,13 @@ impl<'a> Checker<'a> {
         {
             let mut offered = t.tools_of(&remote.name);
             offered.retain(|n| Some(n) != t.questions.as_ref());
+            // One that Oracle's cloud runs may have functions that its
+            // caller plays: the tools of the task that have their names.
+            let (none, hosted) = (vec![], remote.hosted());
+            let its = |names| if hosted { &none } else { names };
             for (what, names) in [
-                ("tools", &offered),
-                ("requires", &t.requires),
+                ("tools", its(&offered)),
+                ("requires", its(&t.requires)),
                 ("answer", &t.answer_from),
             ] {
                 if !names.is_empty() {
@@ -11444,7 +11601,7 @@ impl<'a> Checker<'a> {
         ];
         if let Some((_, step)) = steps.iter().find(|(n, _)| *n == name) {
             let or = match name {
-                "now" => ", or `let ms = now(\"ms\")` for a number",
+                "now" => " (`now(\"ms\")` is to the millisecond)",
                 _ => "",
             };
             return Some(format!(
@@ -12345,30 +12502,34 @@ impl<'a> Checker<'a> {
     /// A step that asks how the run of a workflow stands, stops it or says
     /// something to it: there is such a workflow, whose runs are begun, and
     /// whoever may start this one may do that to it.
-    fn reaches(&mut self, k: &Keep, workflow: &str, inh: &Inherited<'a>) {
-        use crate::ast::KeepOp;
-        let what = k.label();
+    fn reaches(
+        &mut self,
+        (line, what): (usize, &str),
+        how: Reach,
+        workflow: &str,
+        inh: &Inherited<'a>,
+    ) {
         let Some(w) = self.f.workflow(workflow) else {
             let hint = near(workflow, self.f.workflows.iter().map(|w| w.name.as_str()));
-            let queue = match &k.op {
-                KeepOp::Stand { .. } => ", nor a queue",
+            let queue = match how {
+                Reach::See => ", nor a queue",
                 _ => "",
             };
             return self.err(
-                k.line,
+                line,
                 format!("`{what}`: `{workflow}` is no workflow{queue}{hint}"),
             );
         };
         if let Some(why) = w.not_startable() {
             return self.err(
-                k.line,
+                line,
                 format!("`{what}`: no run of `{workflow}` is begun on its own: {why}"),
             );
         }
         let Some(acc) = &w.body.access else { return };
-        let (who, verb): (Vec<&String>, &str) = match &k.op {
-            KeepOp::Stand { .. } if acc.watch.is_empty() => return,
-            KeepOp::Stand { .. } => (
+        let (who, verb): (Vec<&String>, &str) = match how {
+            Reach::See if acc.watch.is_empty() => return,
+            Reach::See => (
                 acc.watch
                     .iter()
                     .chain(&acc.run)
@@ -12376,8 +12537,8 @@ impl<'a> Checker<'a> {
                     .collect(),
                 "see how it stands",
             ),
-            KeepOp::Tell { .. } => (acc.who("tell"), "speak to its agents"),
-            _ => (acc.who("cancel"), "stop it"),
+            Reach::Tell => (acc.who("tell"), "speak to its agents"),
+            Reach::Stop => (acc.who("cancel"), "stop it"),
         };
         if who.is_empty() {
             return;
@@ -12393,7 +12554,7 @@ impl<'a> Checker<'a> {
             }
             let who = names;
             self.err(
-                k.line,
+                line,
                 format!(
                     "`{what}`: only {} may {verb}, but this workflow can be started by {}",
                     who.join(", "),
@@ -12472,6 +12633,10 @@ impl<'a> Checker<'a> {
                 let scopes = vec![known];
                 self.names(&r.on, &scopes, &mut vec![], r.line);
                 self.names(&r.says, &scopes, &mut vec![], r.line);
+            }
+            if let Some((e, c)) = w.body.budget.as_ref().and_then(|b| b.worked_out()) {
+                let known = w.params.iter().map(|p| p.name.clone()).collect();
+                self.names(e, &vec![known], &mut vec![], c.line);
             }
             if let Some(one) = &w.body.one_per {
                 if let Some(why) = w.not_startable() {

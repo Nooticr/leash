@@ -25,6 +25,7 @@
 
 use crate::ast::Endpoint;
 use crate::lexer::{lex, Tok};
+use crate::real::Real as _;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
@@ -239,8 +240,8 @@ fn held<T>(file: &Path, of: impl Fn(&str, &Locked) -> T) -> Option<T> {
         let h = h.borrow();
         let h = h.as_ref()?;
         let name = file.file_name()?.to_str()?;
-        let dir = h.dir.canonicalize().ok()?;
-        if file.parent()?.canonicalize().ok()? != dir {
+        let dir = h.dir.real().ok()?;
+        if file.parent()?.real().ok()? != dir {
             return None;
         }
         let one = h.lock.iter().find(|(a, _)| file_of(a) == name)?;
@@ -262,7 +263,9 @@ pub fn text(file: &Path) -> Result<String, String> {
         None => format!("{}: {e}", file.display()),
     };
     let Some((address, want)) = held(file, |a, l| (a.to_string(), l.sha256.clone())) else {
-        return std::fs::read_to_string(file).map_err(said);
+        return std::fs::read_to_string(file)
+            .map(crate::endings::plain)
+            .map_err(said);
     };
     let bytes = std::fs::read(file).map_err(said)?;
     let now = sha(&bytes);
@@ -510,14 +513,14 @@ impl<'k> Asks<'k> {
         };
         let (mut seen, mut unread) = (HashSet::new(), vec![]);
         for f in files {
-            let real = f.canonicalize().unwrap_or_else(|_| f.clone());
+            let real = f.real().unwrap_or_else(|_| f.clone());
             if !seen.insert(real.clone()) {
                 continue;
             }
             let Ok(src) = crate::read_source(f) else {
                 continue;
             };
-            let own = real.strip_prefix(root).unwrap_or(f).display().to_string();
+            let own = crate::real::shown(real.strip_prefix(root).unwrap_or(f));
             let read = match crate::parser::parse_whole(&src, 0, None) {
                 Ok(read) => read,
                 Err(errs) => {
@@ -717,8 +720,8 @@ pub fn fetch(
         let Ok(src) = crate::read_source(f) else {
             continue;
         };
-        let real = f.canonicalize().unwrap_or_else(|_| f.clone());
-        let own = real.strip_prefix(root).unwrap_or(f).display().to_string();
+        let real = f.real().unwrap_or_else(|_| f.clone());
+        let own = crate::real::shown(real.strip_prefix(root).unwrap_or(f));
         let folder = f.parent().unwrap_or(root);
         for (line, kind, path) in names(&src) {
             let by = format!("{own}:{line}");
@@ -872,7 +875,7 @@ pub fn fetch(
 
 /// The addresses that a schema of the program, or one beside it, names.
 fn beside(file: &Path, by: &str, seen: &mut HashSet<PathBuf>, todo: &mut VecDeque<Need>) {
-    let Ok(real) = file.canonicalize() else {
+    let Ok(real) = file.real() else {
         return;
     };
     if seen.len() > 500 || !seen.insert(real.clone()) {

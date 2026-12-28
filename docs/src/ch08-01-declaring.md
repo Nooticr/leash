@@ -937,7 +937,7 @@ test "each request goes to the host its call says" {
 ```
 
 ```text
-ok    each request goes to the host its call says  (22 events)
+ok    each request goes to the host its call says  (23 events)
 1 test(s), 0 failed
 ```
 
@@ -1148,7 +1148,8 @@ tools sheets             this machine, at Google    /home/ana/.config/gcloud/app
 tools store              this machine, at Microsoft what the machine itself is told there, once it is asked
 ```
 
-- `aws { profile: "desk" }` and `oci { profile: "DESK" }` go by one profile of the tools of Amazon or Oracle, by its name.
+- `aws { profile: "desk" }` and `oci { profile: "DESK" }` go by one profile of the tools of Amazon or Oracle, by its name. Oracle's are in `~/.oci/config`, or in the file that `OCI_CONFIG_FILE` names.
+- In Oracle's cloud, a function and a container are told who they are, and a machine shows its certificate. `oci { identity: machine }` finds all three.
 - `oauth { credentials: GOOGLE_ACCOUNT  scopes: ["…"] }` goes by the file that Google gives with an account. The variable holds the file, or the path of it.
 - An [agent](ch05-02-providers.md#a-model-behind-a-sign-in), a tool server and an [`events` block](ch15-02-serving.md#events-between-programs-cloudevents) say it in the same way.
 - An [`egress allow`](ch08-03-data.md#where-the-engine-may-go-egress) of your policy lists the address where a token is given too, such as `oauth2.googleapis.com`.
@@ -1675,8 +1676,8 @@ leash test .
 ```
 
 ```text
-ok    the agent refunds the order  (12 events)
-ok    a refund past the ceiling is not made  (27 events)
+ok    the agent refunds the order  (14 events)
+ok    a refund past the ceiling is not made  (41 events)
 2 test(s), 0 failed
 
 checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
@@ -2310,8 +2311,8 @@ Each program listed is a tool that takes `args: List<Text>` and answers what
 it printed. It is started directly, never through a shell, so an argument is
 an argument and not a command line. It runs in `root`, a folder inside the
 program's directory; a path outside it, a `..` or a link is refused, unless the set says `paths: any`. Only
-`PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the environment are passed, and those you name: `env: [GH_TOKEN]`, or by a name the program wants, `env: { TOKEN: SHOP_TOKEN, PLACE: "attic" }`.
-A program is listed by its name on the `PATH`. One with a hyphen is called with `_`
+`PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the environment are passed (on Windows, a few more that every program needs there), and those you name: `env: [GH_TOKEN]`, or by a name the program wants, `env: { TOKEN: SHOP_TOKEN, PLACE: "attic" }`.
+A program is listed by its name on the `PATH` (`npm`, on Windows too, where its file is `npm.cmd`). One with a hyphen is called with `_`
 (`allow: [redis-cli]`, then `call redis_cli(args: ["ping"])`), and `"clang++" as clang` gives one a name of yours.
 
 This keeps mistakes inside the directory. It is not a sandbox: a program

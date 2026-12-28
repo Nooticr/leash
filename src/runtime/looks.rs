@@ -12,6 +12,7 @@
 use super::*;
 use crate::inbox::Moment;
 use crate::journal::Walk;
+use std::collections::BTreeSet;
 use std::sync::Condvar;
 
 /// How long before one that waits is looked at again: for what is written
@@ -84,6 +85,8 @@ struct Table {
     /// and until when it is good.
     found: HashMap<usize, Found>,
     asked: Option<(Instant, Instant)>,
+    /// In a test, those that wait: they are not looked at again.
+    parked: Vec<Waits>,
     /// What had been kept in this process by then (`inbox::rang`).
     rang: u64,
 }
@@ -125,13 +128,27 @@ impl<'s> Looks<'s> {
     pub fn done(&self, waits: Option<Waits>) {
         let mut t = self.table();
         t.busy = t.busy.saturating_sub(1);
-        if let Some(mut w) = waits.filter(|_| self.on) {
-            w.again = true;
-            w.parked = Instant::now();
-            w.look = w.parked + Duration::from_millis(w.pause);
-            t.waiting.push(w);
+        match waits {
+            Some(mut w) if self.on => {
+                w.again = true;
+                w.parked = Instant::now();
+                w.look = w.parked + Duration::from_millis(w.pause);
+                t.waiting.push(w);
+            }
+            Some(w) => t.parked.push(w),
+            None => {}
         }
         self.bell.notify_all();
+    }
+
+    /// Those that wait when all is over, in their order: what each did.
+    pub fn left(&self) -> Vec<(usize, Walk)> {
+        let mut t = self.table();
+        let t = &mut *t;
+        let all = t.waiting.drain(..).chain(t.parked.drain(..));
+        let mut all: Vec<_> = all.map(|w| (w.lane, w.walk)).collect();
+        all.sort_unstable_by_key(|(l, _)| *l);
+        all
     }
 }
 
@@ -140,6 +157,7 @@ impl<'a> Runtime<'a, '_> {
     /// it does again at the same places.
     pub(super) fn walk(&mut self, looks: &Looks, it: &mut Waits) {
         if !looks.on {
+            self.journal = self.journal.walking(&it.walk);
             return;
         }
         if it.again {
@@ -238,6 +256,151 @@ impl<'a> Runtime<'a, '_> {
             drop(looks.bell.wait_timeout(t, nap));
         }
         None
+    }
+
+    /// The items of a loop that did something, in this process or an earlier.
+    pub(super) fn items_begun(&self, f: &For, addr: &str, idx: &str) -> Vec<usize> {
+        let steps = crate::race::Places::of([f.steps.as_slice()], addr, idx);
+        let of = |e: &Value| steps.lane(e["addr"].as_str()?);
+        let all = self.journal.with(|j| {
+            let its = j.beginning(steps.begin()).into_iter();
+            its.filter_map(|(_, e)| of(e)).collect::<BTreeSet<usize>>()
+        });
+        all.into_iter().collect()
+    }
+
+    /// The items a loop has not come to in this play of the run, and that an
+    /// earlier one had begun.
+    pub(super) fn not_reached(
+        &self,
+        f: &For,
+        rest: impl Iterator<Item = (usize, Value)>,
+        numbers: &Option<(Vec<usize>, usize)>,
+        (addr, _, idx): (&str, &str, &str),
+    ) -> Vec<(usize, Value, Walk)> {
+        if f.parallel.is_none() {
+            return vec![];
+        }
+        let begun = self.items_begun(f, addr, idx);
+        let rest = rest.map(|(i, it)| (numbers.as_ref().map_or(i, |(n, _)| n[i]), it));
+        rest.filter(|(i, _)| begun.contains(i))
+            .map(|(i, it)| (i, it, Walk::default()))
+            .collect()
+    }
+
+    /// One of them has failed the whole, and these wait: they are told to stop,
+    /// as those that were at work have been. Each is walked once more (`play`),
+    /// to where it waits: a workflow it is in plays its `undo` and its `on
+    /// cancel`, and in a test a call that is out has its answer.
+    ///
+    /// An `undo` may want a lock that another of them holds: it is played
+    /// once that one was wound up. Whether one is left that still waits for
+    /// a lock (it is held around all this, or by another run).
+    #[inline(never)]
+    #[must_use]
+    pub(super) fn wind_up<T: Clone>(
+        &mut self,
+        mut those: Vec<(usize, T, Walk)>,
+        mut play: impl FnMut(&mut Self, usize, T) -> bool,
+    ) -> bool {
+        if those.is_empty() {
+            return false;
+        }
+        let before = self.halt.clone();
+        // Unless the run itself is: they waited, and have not heard of it.
+        if self.halted().is_none() {
+            let over = crate::host::Stopper::new();
+            over.stop("parallel", crate::host::FELL);
+            self.halt = before.clone().or(over.halt());
+        }
+        let mut had = usize::MAX;
+        while !those.is_empty() && those.len() < had {
+            had = those.len();
+            those.retain(|(i, it, walk)| {
+                // What it did, it does again at the same places.
+                self.journal.walk_again(walk);
+                let whole = self.journal.clone();
+                self.journal = whole.walking(walk);
+                let waits = play(self, *i, it.clone());
+                self.journal = whole;
+                waits
+            });
+        }
+        self.halt = before;
+        !those.is_empty()
+    }
+
+    /// What the other branches of a block had heard, one of which has failed.
+    #[inline(never)]
+    pub(super) fn heard_by_branches(
+        &mut self,
+        list: &[Step],
+        failed: &[usize],
+        addr: &str,
+        idx: &str,
+    ) {
+        if self.inbox.is_none() || failed.is_empty() {
+            return;
+        }
+        let one = |s: &Step| crate::race::Places::under(std::slice::from_ref(s), addr, idx);
+        let each: Vec<_> = list.iter().map(one).collect();
+        let all = crate::race::Places::under(list, addr, idx);
+        let lane = |a: &str| each.iter().position(|p| p.has(a));
+        self.heard_by_others(&all, lane, |l| failed.contains(&l));
+    }
+
+    /// The same of the items of a loop.
+    #[inline(never)]
+    pub(super) fn heard_by_items(&mut self, f: &For, failed: usize, addr: &str, idx: &str) {
+        if self.inbox.is_none() || f.parallel.is_none() {
+            return;
+        }
+        let all = crate::race::Places::of([f.steps.as_slice()], addr, idx);
+        self.heard_by_others(&all, |a| all.lane(a), |l| l == failed);
+    }
+
+    /// The same for items of a loop.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn wind_up_items(
+        &mut self,
+        f: &'a For,
+        those: Vec<(usize, Value, Walk)>,
+        with: &[(String, Value)],
+        held: &[(String, String)],
+        sides: &Option<Arc<notes::Sides>>,
+        (addr, path, idx): (&str, &str, &str),
+    ) -> bool {
+        let depth = self.sides.len();
+        let waits = self.wind_up(those, |w, i, item| {
+            w.as_side(sides, i, depth);
+            w.begin_item(held, i);
+            let mut scope = HashMap::from([(f.var.clone(), item)]);
+            scope.extend(with.get(i).cloned());
+            w.item_again(f, scope, addr, path, &format!("{idx}[{i}]"))
+        });
+        self.sides.truncate(depth);
+        waits
+    }
+
+    /// An item is walked once more: what it gives is for nobody. Whether it
+    /// still waits.
+    pub(super) fn item_again(
+        &mut self,
+        f: &'a For,
+        scope: HashMap<String, Value>,
+        addr: &str,
+        path: &str,
+        idx: &str,
+    ) -> bool {
+        self.scopes.push(scope);
+        let around = self.item_at.replace(self.scopes.len() - 1);
+        self.yields.push(vec![]);
+        let r = self.item_steps(f, addr, path, idx);
+        self.yields.pop();
+        self.item_at = around;
+        self.scopes.pop();
+        matches!(r, Err(Stop::Waiting))
     }
 
     /// What there is for each of them, looked for once for all.

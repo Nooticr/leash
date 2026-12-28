@@ -1,6 +1,6 @@
 //! `leash serve` as production runs it: the real binary, stopped by signals,
 //! killed, restarted, crowded, fed what is not HTTP, watched by `/metrics`.
-#![cfg(unix)]
+//! On Windows, Ctrl-Break stands for the signals, and Python for the shell.
 
 mod support_port;
 
@@ -129,8 +129,39 @@ fn project(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("leash-prod-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("main.leash"), PROGRAM).unwrap();
+    std::fs::write(dir.join("main.leash"), program()).unwrap();
     dir
+}
+
+/// The program, whose scripts are Python's where there is no shell.
+fn program() -> String {
+    if cfg!(unix) {
+        return PROGRAM.to_string();
+    }
+    let tools = ("use tools { run_shell }", "tools box { allow: [python3] }");
+    let script =
+        regex::Regex::new(r#"run_shell\(script: "sleep ([^;]+); echo ([^"]+)"\)"#).unwrap();
+    let python = "python3(args: [\"-c\", \"import time; time.sleep(${1}); print('${2}')\"])";
+    let all = script.replace_all(PROGRAM, python);
+    assert!(!all.contains("call run_shell"));
+    all.replace(tools.0, tools.1)
+}
+
+/// What the program printed: Python ends its lines as the system does.
+fn slept(output: &Value) -> String {
+    output.as_str().unwrap_or("").replace("\r\n", "\n")
+}
+
+const TERM: i32 = 15;
+const INT: i32 = 2;
+const KILL: i32 = 9;
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn AllocConsole() -> i32;
+    fn GenerateConsoleCtrlEvent(event: u32, group: u32) -> i32;
+    fn TerminateProcess(process: *mut std::ffi::c_void, code: u32) -> i32;
 }
 
 fn free_port() -> u16 {
@@ -148,7 +179,19 @@ impl Served {
         format!("http://127.0.0.1:{}{path}", self.port)
     }
     fn signal(&self, sig: i32) {
-        unsafe { libc::kill(self.child.id() as i32, sig) };
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(self.child.id() as i32, sig)
+        };
+        #[cfg(windows)]
+        unsafe {
+            use std::os::windows::io::AsRawHandle;
+            let done = match sig {
+                KILL => TerminateProcess(self.child.as_raw_handle(), 1),
+                _ => GenerateConsoleCtrlEvent(1, self.child.id()),
+            };
+            assert!(done != 0, "{}", std::io::Error::last_os_error());
+        }
     }
     /// Waits for the process to end, and says how.
     fn ended_within(&mut self, secs: u64) -> Option<std::process::ExitStatus> {
@@ -190,6 +233,14 @@ fn serve(dir: &Path, runs: &Path, extra: &[&str], env: &[(&str, &str)]) -> Serve
         .stderr(out);
     for (k, v) in env {
         cmd.env(k, v);
+    }
+    // Ctrl-Break is sent to a group of processes, through the console that the
+    // sender shares with it.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        unsafe { AllocConsole() };
+        cmd.creation_flags(0x200);
     }
     let child = cmd.spawn().unwrap();
     let mut s = Served { child, port, log };
@@ -345,7 +396,7 @@ fn sigterm_lets_the_walk_end_refuses_new_work_and_the_run_goes_on_after_a_restar
     let mut a = serve(&dir, &runs, &[], &[]);
     let id = start(&a, "slow", json!({"secs": "2"}));
     std::thread::sleep(Duration::from_millis(400));
-    a.signal(libc::SIGTERM);
+    a.signal(TERM);
     std::thread::sleep(Duration::from_millis(300));
     // Draining: alive, not ready, reads answered, writes refused.
     let (code, v, _) = call("GET", &a.url("/ready"), &[], None);
@@ -386,7 +437,7 @@ fn sigterm_lets_the_walk_end_refuses_new_work_and_the_run_goes_on_after_a_restar
     );
     assert_eq!(code, 200, "{v}");
     let v = until_state(&b, &id, "done");
-    assert_eq!(v["output"], "slept\n");
+    assert_eq!(slept(&v["output"]), "slept\n");
     // The same answer again, as a client retrying would send it: recorded
     // already. Another answer to the same question is a conflict.
     let (code, v, _) = call(
@@ -412,7 +463,7 @@ fn killed_mid_call_the_run_is_resumed_at_the_next_start() {
     let mut a = serve(&dir, &runs, &[], &[]);
     let id = start(&a, "slow", json!({"secs": "2"}));
     std::thread::sleep(Duration::from_millis(400));
-    a.signal(libc::SIGKILL);
+    a.signal(KILL);
     a.ended_within(5).unwrap();
     let journal = runs.join(format!("{id}.jsonl"));
     assert!(kinds(&journal).contains(&"tool.called".to_string()));
@@ -444,7 +495,7 @@ fn a_run_still_queued_when_the_server_stops_is_begun_by_the_next_one() {
     let journal = runs.join(format!("{second}.jsonl"));
     assert_eq!(std::fs::metadata(&journal).unwrap().len(), 0);
     assert!(runs.join(format!("{second}.jsonl.launch")).exists());
-    a.signal(libc::SIGTERM);
+    a.signal(TERM);
     assert!(a.ended_within(15).is_some(), "{}", a.log());
     // The first walked to its question; the second never began, and is kept.
     assert_eq!(
@@ -542,7 +593,7 @@ fn a_start_sent_twice_under_one_key_begins_one_run_even_after_a_restart() {
         Some(json!({"inputs": {}})),
     );
     assert_eq!(code, 201, "{e1}");
-    a.signal(libc::SIGTERM);
+    a.signal(TERM);
     a.ended_within(10).unwrap();
     let b = serve(&dir, &runs, &[], &[]);
     let (code, v, _) = call(
@@ -957,7 +1008,10 @@ fn metrics_and_tokens_old_and_new() {
     for want in [
         "leash_http_requests_total{method=\"GET\",code=\"401\"}",
         "leash_runs_started_total 1",
-        "leash_tool_calls_total{tool=\"leash.run_shell\"} 1",
+        match cfg!(unix) {
+            true => "leash_tool_calls_total{tool=\"leash.run_shell\"} 1",
+            false => "leash_tool_calls_total{tool=\"box.python3\"} 1",
+        },
         "leash_runs{state=\"waiting\"} 1",
         "leash_run_walks_total{outcome=\"waiting\"} 1",
         "# TYPE leash_run_duration_seconds histogram",
@@ -999,7 +1053,7 @@ fn json_logs_are_one_object_a_line_with_the_request_ids() {
         None,
     );
     start(&s, "asks", json!({}));
-    s.signal(libc::SIGTERM);
+    s.signal(TERM);
     assert!(s.ended_within(10).unwrap().success());
     let log = s.log();
     let lines: Vec<Value> = log
@@ -1041,10 +1095,10 @@ fn a_second_signal_stops_at_once() {
     let mut s = serve(&dir, &runs, &["--drain-timeout", "60"], &[]);
     start(&s, "slow", json!({"secs": "20"}));
     std::thread::sleep(Duration::from_millis(400));
-    s.signal(libc::SIGTERM);
+    s.signal(TERM);
     std::thread::sleep(Duration::from_millis(300));
     assert!(s.child.try_wait().unwrap().is_none());
-    s.signal(libc::SIGINT);
+    s.signal(INT);
     let st = s.ended_within(5).expect("a second signal stops it");
     assert_eq!(st.code(), Some(130));
 }
@@ -1059,7 +1113,7 @@ fn no_step_is_begun_that_the_drain_would_cut() {
     let id = start(&s, "long", json!({}));
     let journal = runs.join(format!("{id}.jsonl"));
     std::thread::sleep(Duration::from_millis(400));
-    s.signal(libc::SIGTERM);
+    s.signal(TERM);
     assert!(s.ended_within(10).expect("stopped").success());
     assert!(!s.log().contains("left in their journals"), "{}", s.log());
     let of = |kind: &str| kinds(&journal).iter().filter(|k| *k == kind).count();
@@ -1084,7 +1138,7 @@ fn the_drain_time_is_a_limit() {
     let id = start(&s, "slow", json!({"secs": "20"}));
     std::thread::sleep(Duration::from_millis(400));
     let began = Instant::now();
-    s.signal(libc::SIGTERM);
+    s.signal(TERM);
     let st = s
         .ended_within(10)
         .expect("stopped at the end of the drain time");
@@ -1251,7 +1305,7 @@ fn kept_connections_leave_room_and_are_closed_when_the_server_stops() {
     assert!(c.closed());
     drop(b);
     // Told to stop, the server closes its idle connections at once and ends.
-    s.signal(libc::SIGTERM);
+    s.signal(TERM);
     let began = Instant::now();
     assert!(a.closed());
     assert!(began.elapsed() < Duration::from_secs(5));
@@ -1453,8 +1507,14 @@ fn the_runs_of_a_server_that_dies_are_taken_up_by_another() {
         for once in ["run.started", "wait.started", "wait.done", "run.done"] {
             assert_eq!(k.iter().filter(|k| *k == once).count(), 1, "{k:?}");
         }
-        let said = format!("run {id} was left under way");
-        assert_eq!(b.log().matches(&said).count(), 1, "{}", b.log());
+        // (Or as one not begun yet, if it began while the other looked.)
+        let said = [
+            format!("run {id} was left under way"),
+            format!("run {id} was accepted by a server that is gone"),
+        ];
+        let log = b.log();
+        let times: usize = said.iter().map(|s| log.matches(s).count()).sum();
+        assert_eq!(times, 1, "{log}");
     }
     // One that waits for a person is nobody's to take up.
     assert!(
@@ -1974,7 +2034,7 @@ workflow writes() -> Text {{
 }}
 "#
     );
-    std::fs::write(dir.join("main.leash"), format!("{PROGRAM}{more}")).unwrap();
+    std::fs::write(dir.join("main.leash"), format!("{}{more}", program())).unwrap();
     let runs = dir.join("runs");
     let one = ["--max-runs", "1"];
     let mut a = serve(&dir, &runs, &one, &[]);
@@ -2011,7 +2071,7 @@ workflow writes() -> Text {{
     assert_eq!((code, &body["again"]), (200, &json!(true)), "{body}");
     assert_eq!(say(json!({"body": "Never"})).0, 409);
     assert!(sent.lock().unwrap().is_empty(), "not made yet");
-    a.signal(libc::SIGKILL);
+    a.signal(KILL);
     a.ended_within(5).unwrap();
     let journal = runs.join(format!("{child}.jsonl"));
     assert!(!kinds(&journal).contains(&"tool.called".to_string()));

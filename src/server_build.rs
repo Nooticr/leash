@@ -122,9 +122,7 @@ pub fn dir() -> PathBuf {
     if let Some(d) = std::env::var_os("LEASH_SERVERS").filter(|v| !v.is_empty()) {
         return PathBuf::from(d);
     }
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
+    let home = crate::started::home()
         .filter(|h| h.is_absolute())
         .unwrap_or_else(|| std::env::temp_dir().join("leash"));
     home.join(".cache").join("leash").join("servers")
@@ -729,7 +727,7 @@ fn archive(url: &str, commit: &str, tree: &str, into: &Path, log: &Path) -> Resu
             }
         }
         let _ = std::fs::remove_dir_all(into);
-        std::fs::rename(top, into).map_err(|e| format!("{}: {e}", into.display()))?;
+        crate::durable::rename(top, into).map_err(|e| format!("{}: {e}", into.display()))?;
         let _ = std::fs::remove_dir_all(&part);
         Ok(())
     });
@@ -1049,7 +1047,7 @@ fn build(r: &Recipe, home: &Path) -> Result<PathBuf, String> {
         .join("bin")
         .join(format!("{name}.part-{}", std::process::id()));
     std::fs::copy(&made, &part).map_err(|e| format!("{}: {e}", part.display()))?;
-    std::fs::rename(&part, &place).map_err(|e| format!("{}: {e}", place.display()))?;
+    crate::durable::rename(&part, &place).map_err(|e| format!("{}: {e}", place.display()))?;
     // What it was built from and for, for whoever asks later.
     let _ = std::fs::write(
         home.join("bin").join(format!("{}.txt", r.program)),
@@ -1246,7 +1244,7 @@ mod tests {
         let want = "a96a04da020c5ca9bc881d9752d67d409436295a";
         let other = "b96a04da020c5ca9bc881d9752d67d409436295b";
         let wrong = dir.join("wrong.tar.gz");
-        std::fs::rename(archive_of(&dir, Some(other)), &wrong).unwrap();
+        crate::durable::rename(archive_of(&dir, Some(other)), &wrong).unwrap();
         let (url, current) = holds(&wrong);
         let into = dir.join("src");
         let why = archive(&url, want, "", &into, &log).unwrap_err();
@@ -1254,13 +1252,13 @@ mod tests {
         assert!(!into.exists());
         // One that says nothing is no better.
         let bare = dir.join("bare.tar.gz");
-        std::fs::rename(archive_of(&dir, None), &bare).unwrap();
+        crate::durable::rename(archive_of(&dir, None), &bare).unwrap();
         *current.lock().unwrap() = bare;
         let why = archive(&url, want, "", &into, &log).unwrap_err();
         assert!(why.contains("does not say"), "{why}");
         // Of the commit it names: laid out.
         let ok = dir.join("ok.tar.gz");
-        std::fs::rename(archive_of(&dir, Some(want)), &ok).unwrap();
+        crate::durable::rename(archive_of(&dir, Some(want)), &ok).unwrap();
         *current.lock().unwrap() = ok;
         archive(&url, want, "", &into, &log).unwrap();
         assert_eq!(std::fs::read_to_string(into.join("a.txt")).unwrap(), "hi");
@@ -1272,7 +1270,7 @@ mod tests {
         let dir = scratch("tree");
         let want = "a96a04da020c5ca9bc881d9752d67d409436295a";
         let ok = dir.join("ok.tar.gz");
-        std::fs::rename(archive_of(&dir, Some(want)), &ok).unwrap();
+        crate::durable::rename(archive_of(&dir, Some(want)), &ok).unwrap();
         let (url, _) = holds(&ok);
         let log = dir.join("log");
         let wrong = "0".repeat(64);

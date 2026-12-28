@@ -1,0 +1,19 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+workflow sub(n: Text) -> Text {
+  on cancel { notify owner "cancelled {n}" }
+  parallel a { call act(w: "{n}a") -> k: Text undo { call und(w: "{n}a") } ask clerk -> y: Text { show: "y{n}" } }
+  and b { ask clerk -> z: Text { show: "z{n}" } stop a  call act(w: "{n}b") -> kb: Text undo { call und(w: "{n}b") } ask clerk -> w: Text { show: "w{n}" } }
+  return "{y ?? "-"}{z}"
+}
+main() {
+  parallel one { run sub("p") -> p } and two { run sub("q") -> q } and { ask owner -> o: Text { show: "o" } stop one }
+  return "{p ?? "none"} {q}"
+}
+test "t" { run main() as owner tool act returns "ok" tool und returns "u" answer z when n == "p" with provide "Z" expect waiting answer o with provide "x" answer z when n == "q" with provide "Q" answer w when n == "q" with provide "W" expect result == "none -Q"
+ expect called und(w: "pa") 1 times expect called und(w: "pb") 1 times expect called und(w: "qa") 1 times expect called und(w: "qb") 0 times expect notified owner "cancelled p" 1 times expect !notified owner "cancelled q" }

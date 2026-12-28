@@ -1,0 +1,61 @@
+use roles { owner, doctor, clerk }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+tools lab {
+  url: "https://lab.example"
+  tool blood(claim: Text) -> Text once "Orders a blood test."
+  tool pay(claim: Text) -> Text once "Pays."
+  tool file(claim: Text, what: Text) -> Text once "Files."
+}
+
+signal withdrawn: Text
+
+main(claim: Text = "C-7", big: Bool = true) {
+  agent: writer
+  parallel {
+    say "A1 begun"
+    ask doctor -> exam: Text { label: "exam?" show: claim }
+    say "A2: {exam ?? "none"}"
+    call file(claim: claim, what: exam ?? "none") -> filed: Text
+  } and {
+    for part in ["door", "hood"] {
+      if big {
+        task look -> seen: Text { goal: "Look at {part}" ensure seen.words < 50 }
+        say "B: {part} {seen ?? "none"}"
+      }
+      call blood(claim: "{claim}-{part}") -> b: Text
+      say "blood {part} {b ?? "none"}"
+    }
+  } and {
+    parallel deep {
+      ask clerk -> inner: Text { label: "inner?" show: claim }
+    } and other {
+      ask clerk -> kept: Text { label: "kept?" show: claim }
+    }
+    say "C: {inner ?? "none"} {kept}"
+  } and {
+    wait for signal withdrawn where w == claim timeout 9d -> w
+    ask clerk -> sure: Text { label: "sure?" show: claim }
+    stop exam, look, b, deep
+    say "D: {sure}"
+  }
+  return "{filed}"
+}
+
+test "region over tasks of three kinds in three lines" {
+  run main() as owner
+  task look takes 1h returns "scratched"
+  tool file returns "filed"
+  signal withdrawn("C-7")
+  answer sure with provide "yes"
+  answer kept with provide "kept"
+  expect said "A2: none"
+  expect said "B: door none"
+  expect said "B: hood none"
+  expect said "blood door none"
+  expect !called blood
+  expect said "C: none kept"
+  expect called file(what: "none")
+  expect result == "filed"
+}

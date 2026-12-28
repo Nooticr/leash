@@ -25,6 +25,7 @@
 //! Landlock, and is refused without it.
 
 use crate::ast::{ApiTool, Sandbox, Type};
+use crate::real::Real as _;
 use crate::way_out::Way;
 use serde_json::Value;
 use std::io::Read;
@@ -234,8 +235,8 @@ pub(crate) fn folder_of(
         ));
     }
     let (dir_c, base_c) = (
-        dir.canonicalize().map_err(|e| e.to_string())?,
-        base.canonicalize().map_err(|e| e.to_string())?,
+        dir.real().map_err(|e| e.to_string())?,
+        base.real().map_err(|e| e.to_string())?,
     );
     if dir_c == base_c || !dir_c.starts_with(&base_c) {
         return Err(format!(
@@ -274,7 +275,7 @@ fn holds_kept(dir: &Path) -> Option<String> {
             }
             let lines = p.extension().is_some_and(|x| x == "jsonl");
             if crate::files::kept(rel) && (!lines || is_journal(&p)) {
-                return Some(rel.display().to_string());
+                return Some(crate::real::shown(rel));
             }
             if e.file_type().is_ok_and(|t| t.is_dir()) {
                 todo.push(p);
@@ -315,10 +316,10 @@ fn unmake_repositories(dir: &Path, had: bool) -> Vec<String> {
                 }
             } else if !(had && rel == Path::new(".git")) {
                 let _ = match folder {
-                    true => std::fs::remove_dir_all(&p),
+                    true => crate::durable::remove_dir_all(&p),
                     false => std::fs::remove_file(&p),
                 };
-                gone.push(rel.display().to_string());
+                gone.push(crate::real::shown(rel));
             }
         }
     }
@@ -467,7 +468,7 @@ fn run_by(
     let had = folder.is_some_and(|f| f.join(".git").is_dir());
     let out = run_in(lang, &own, folder, code, inputs, start);
     let out = out.map_err(|why| why + &start.way.map(Way::note).unwrap_or_default());
-    let _ = std::fs::remove_dir_all(&own);
+    let _ = crate::durable::remove_dir_all(&own);
     let gone = folder.map_or(vec![], |f| unmake_repositories(f, had));
     if gone.is_empty() {
         return out;
@@ -568,7 +569,7 @@ fn clear_away() {
                         .is_ok_and(|t| t.elapsed().is_ok_and(|d| d > 6 * MOST_TIME))
             };
             if ours && e.metadata().is_ok_and(old) {
-                let _ = std::fs::remove_dir_all(e.path());
+                let _ = crate::durable::remove_dir_all(&e.path());
             }
         }
     });
@@ -876,16 +877,11 @@ fn tail_of(s: &str, most: usize) -> String {
 /// Where a program is, looked for in the system's folders first, then on
 /// the engine's own path.
 pub fn which(name: &str) -> Option<PathBuf> {
-    for d in ["/usr/local/bin", "/usr/bin", "/bin", "/opt/homebrew/bin"] {
-        let p = Path::new(d).join(name);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|d| d.join(name))
+    ["/usr/local/bin", "/usr/bin", "/bin", "/opt/homebrew/bin"]
+        .iter()
+        .map(|d| Path::new(d).join(name))
         .find(|p| p.is_file())
+        .or_else(|| crate::started::on_path(name))
 }
 
 /// What must stay open until the code has started.
@@ -1020,6 +1016,11 @@ struct Still {
     flags: libc::c_ulong,
 }
 
+/// `libc` has this one for glibc and not for musl, which the released archives
+/// are built with. It is the kernel's own number, the same on both.
+#[cfg(target_os = "linux")]
+const ST_RELATIME: libc::c_ulong = 0x1000;
+
 #[cfg(target_os = "linux")]
 impl Still {
     fn of(dir: &Path) -> Result<Still, String> {
@@ -1040,7 +1041,7 @@ impl Still {
             (libc::ST_NOEXEC, libc::MS_NOEXEC),
             (libc::ST_NOATIME, libc::MS_NOATIME),
             (libc::ST_NODIRATIME, libc::MS_NODIRATIME),
-            (libc::ST_RELATIME, libc::MS_RELATIME),
+            (ST_RELATIME, libc::MS_RELATIME),
         ] {
             if fs.f_flag & has != 0 {
                 flags |= keeps;
@@ -1180,6 +1181,7 @@ fn kill_group(child: &mut std::process::Child) {
 /// them, so nothing is allocated between fork and exec.
 #[cfg(target_os = "linux")]
 mod landlock {
+    use crate::real::Real as _;
     use std::os::fd::{FromRawFd, OwnedFd};
     use std::path::{Path, PathBuf};
 
@@ -1373,7 +1375,7 @@ mod landlock {
         // The program that runs the code, where it lives: node is often
         // in a folder of its own (`~/.nvm/versions/node/v22/bin/node`).
         if let Some(home) = program
-            .canonicalize()
+            .real()
             .ok()
             .and_then(|p| p.parent().and_then(Path::parent).map(Path::to_path_buf))
         {

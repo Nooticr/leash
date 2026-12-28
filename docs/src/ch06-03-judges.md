@@ -218,24 +218,31 @@ the three judges say no.
 #1    1             main             run.started         main by owner  plan c93e0254cead…
 #2    1             main             workflow.started    
 #3    1.1           refund           task.started        attempt 1  agent writer
-#4    1.1           refund           agent.turn          turn 0 -> submit
-#5    1.1           refund           ensure.passed       reply.words <= 60
-#6    1.1           refund           agent.turn          judge by expert: the reply offers the refund and says whe…  (true)
-#7    1.1           refund           agent.turn          judge by critic: the reply offers the refund and says whe…  (false)
-#8    1.1           refund           agent.turn          judge by checker: the reply offers the refund and says whe…  (false)
-#9    1.1           refund           judge.voted         1 of 3 (quorum 2): refused
-#10   1.1           refund           ensure.failed       judge by [expert, critic, checker] quorum 2 "the reply offers the refund and says when it arrives"  (critic: it never says when the refund arrives; checker: no date for the refund)
-#11   1.1           refund           task.attempt_failed output: ensure failed: judge by [expert, critic, checker] quorum 2 "the reply offers the refund and says when it arrives" (critic: it never says when the refund arrives; checker: no date for the refund): say what happens, and when
-#12   1.1           refund           task.started        attempt 2  agent writer
-#13   1.1           refund           agent.turn          turn 0 -> submit
-#14   1.1           refund           ensure.passed       reply.words <= 60
-#15   1.1           refund           agent.turn          judge by expert: the reply offers the refund and says whe…  (true)
-#16   1.1           refund           agent.turn          judge by critic: the reply offers the refund and says whe…  (true)
-#17   1.1           refund           judge.voted         2 of 3 (quorum 2): passed
-#18   1.1           refund           ensure.passed       judge by [expert, critic, checker] quorum 2 "the reply offers the refund and says when it arrives"
-#19   1.1           refund           task.done           by writer  We refund you today; it arrives in three days.
-#20   1             main             workflow.done       
-#21   1             main             run.done            We refund you today; it arrives in three days.
+#4    1.1           refund           turn.asked          turn 0 of writer
+#5    1.1           refund           agent.turn          turn 0 -> submit
+#6    1.1           refund           ensure.passed       reply.words <= 60
+#7    1.1           refund           turn.asked          expert: its verdict
+#8    1.1           refund           turn.asked          critic: its verdict
+#9    1.1           refund           turn.asked          checker: its verdict
+#10   1.1           refund           agent.turn          judge by expert: the reply offers the refund and says whe…  (true)
+#11   1.1           refund           agent.turn          judge by critic: the reply offers the refund and says whe…  (false)
+#12   1.1           refund           agent.turn          judge by checker: the reply offers the refund and says whe…  (false)
+#13   1.1           refund           judge.voted         1 of 3 (quorum 2): refused
+#14   1.1           refund           ensure.failed       judge by [expert, critic, checker] quorum 2 "the reply offers the refund and says when it arrives"  (critic: it never says when the refund arrives; checker: no date for the refund)
+#15   1.1           refund           task.attempt_failed output: ensure failed: judge by [expert, critic, checker] quorum 2 "the reply offers the refund and says when it arrives" (critic: it never says when the refund arrives; checker: no date for the refund): say what happens, and when
+#16   1.1           refund           task.started        attempt 2  agent writer
+#17   1.1           refund           turn.asked          turn 0 of writer
+#18   1.1           refund           agent.turn          turn 0 -> submit
+#19   1.1           refund           ensure.passed       reply.words <= 60
+#20   1.1           refund           turn.asked          expert: its verdict
+#21   1.1           refund           turn.asked          critic: its verdict
+#22   1.1           refund           agent.turn          judge by expert: the reply offers the refund and says whe…  (true)
+#23   1.1           refund           agent.turn          judge by critic: the reply offers the refund and says whe…  (true)
+#24   1.1           refund           judge.voted         2 of 3 (quorum 2): passed
+#25   1.1           refund           ensure.passed       judge by [expert, critic, checker] quorum 2 "the reply offers the refund and says when it arrives"
+#26   1.1           refund           task.done           by writer  We refund you today; it arrives in three days.
+#27   1             main             workflow.done       
+#28   1             main             run.done            We refund you today; it arrives in three days.
 ```
 
 On the second attempt `checker` is never asked: two yes were in. A
@@ -628,7 +635,7 @@ leash test desk
 ```
 
 ```text
-ok    a rubric names the criteria that failed  (22 events)
+ok    a rubric names the criteria that failed  (30 events)
 1 test(s), 0 failed
 
 held by a `judge` or a `check` alone (a model or a tool is asked, and is not played here; nothing computed stands in the way):

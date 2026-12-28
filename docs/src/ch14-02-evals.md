@@ -225,7 +225,7 @@ leash status .leash/evals/each-message-is-sorted-right/case1-run1.jsonl .
 ```
 
 ```text
-plan 89c88a33d402   run: done   7 event(s)
+plan 89c88a33d402   run: done   8 event(s)
 version: the newest
 cost: 1 model turn(s), 100 tokens in, 10 out, 0 tool call(s), 0 attempt(s) refused, 0.1s busy
       0.000150 USD

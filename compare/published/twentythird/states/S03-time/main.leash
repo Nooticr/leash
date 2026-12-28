@@ -1,0 +1,53 @@
+// S3: timestamps as strings of RFC 3339 with a capital T and Z or an offset: what a Choice compares and a Wait waits for.
+use roles { owner }
+type In { expirydate: Text, limit: Text }
+// the page's "further restrictions": a capital T, a capital Z or a numeric offset
+fn stamp(t: Text) -> Bool { t.is_moment && t.matches(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$") }
+main(it: In) -> Text {
+  access { run: [owner] }
+  ensure stamp(it.expirydate) && stamp(it.limit) else "both are moments of RFC 3339"
+  let kind = if it.expirydate.is_before(it.limit) { "less" }                 // TimestampLessThan
+    else if it.expirydate.time_until(it.limit) == 0s { "equal" }             // TimestampEquals
+    else { "greater" }
+  wait until it.expirydate                                                    // Wait … TimestampPath
+  let at = now()
+  return "{kind}, went on at {at}"
+}
+test "the page's timestamp, and what is not one" {
+  run main(it: { expirydate: "2016-03-14T01:59:00Z", limit: "2016-03-14T01:59:00Z" }) as owner
+  clock "2016-03-14T01:00:00Z"
+  later 59m
+  expect result == "equal, went on at 2016-03-14T01:59:00Z"
+  expect stamp("2016-03-14T01:59:00Z")
+  expect stamp("2016-03-14T01:59:00.123456789Z")
+  expect stamp("2016-03-14T01:59:00-05:30")
+  expect !stamp("2016-03-14t01:59:00Z")
+  expect !stamp("2016-03-14T01:59:00z")
+  expect !stamp("2016-03-14 01:59:00Z")
+  expect !stamp("2016-03-14T01:59:00")
+  expect !stamp("2016-03-14T01:59Z")
+  expect !stamp("2016-03-14")
+  expect !stamp("2016-02-30T01:59:00Z")
+  expect !stamp("2016-03-14T24:00:00Z")
+  expect !stamp("2016-03-14T01:59:00+25:00")
+  expect !stamp(" 2016-03-14T01:59:00Z")
+  expect !stamp("2016-03-14T01:59:00.Z")
+  expect !stamp("2016-03-14T01:59:00+0530")
+}
+test "one moment in two zones is equal; to the nanosecond it is not" {
+  run main(it: { expirydate: "2016-03-14T07:29:00+05:30", limit: "2016-03-14T01:59:00Z" }) as owner
+  clock "2016-03-14T01:58:00Z"
+  later 1m
+  expect result == "equal, went on at 2016-03-14T01:59:00Z"
+  expect "2016-03-14T01:59:00.100Z".is_before("2016-03-14T01:59:00.200Z")
+  expect "2016-03-14T01:59:00.0001Z".is_before("2016-03-14T01:59:00.0002Z")
+}
+test "gone by: no wait" {
+  run main(it: { expirydate: "2016-03-14T01:59:00+01:00", limit: "2016-03-14T01:59:00Z" }) as owner
+  clock "2016-03-14T01:58:00Z"
+  expect result == "less, went on at 2016-03-14T01:58:00Z"
+}
+test "what is no timestamp" {
+  run main(it: { expirydate: "2016-03-14t01:59:00Z", limit: "2016-03-14T01:59:00Z" }) as owner
+  expect failed "both are moments"
+}

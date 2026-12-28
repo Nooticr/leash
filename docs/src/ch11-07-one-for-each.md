@@ -245,6 +245,7 @@ ok    and one that does not end is stopped  (14 events)
 - To put a new run in the place of one that lives, cancel it and spawn: `cancel account(user) "newer" -> _`, then `spawn
   account(user) -> id`. The new one waits until the old one has wound up, a minute at most.
 - `report.status(id)` with the id that `spawn` gave is that very run, also once another has taken its place.
+- To go on the moment it ends, rather than after ten minutes: [`wait until !report.status(id).alive timeout 10m -> over`](ch11-02-waiting.md#waiting-for-another-run).
 
 Where it is not one run but all of them, `cancel every` needs no id:
 
@@ -276,6 +277,10 @@ test "each claim that goes on is stopped" {
 
 It stops each run of that workflow that has not ended, as `cancel` does, and gives how many there were. Those are the runs of this
 program, and of this tenant. From outside, `leash cancel . --workflow claim --as owner` does the same.
+
+A run is told to stop, and is over a moment later, once it has let go of what it held. Until then its `status` says what it said before.
+
+Where the other workflow is `one per` nothing, a test does not know the id that `spawn` gave: `expect cancelled report "too long"` is any run of it.
 
 The tests say how the other run goes, and play nothing of it: `given report("r1") done after 15m returns
 "..."` runs for a quarter of an hour of the test's time, then has given that. Each `spawn report` takes the next

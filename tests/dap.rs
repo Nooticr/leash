@@ -52,7 +52,7 @@ fn scratch(name: &str, src: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("main.leash"), src).unwrap();
-    std::fs::canonicalize(&dir).unwrap()
+    leash::real::path(&dir).unwrap()
 }
 
 struct Dap {

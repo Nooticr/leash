@@ -246,7 +246,7 @@ leash test reply
 ```
 
 ```text
-ok    the reply gives the amount with shipping  (14 events)
+ok    the reply gives the amount with shipping  (16 events)
 1 test(s), 0 failed
 ```
 

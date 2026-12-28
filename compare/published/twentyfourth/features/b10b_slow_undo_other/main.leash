@@ -1,0 +1,26 @@
+use roles { owner }
+tools t {
+  url: "https://t.example"
+  tool free(id: Text) -> Text acts "Frees."
+}
+workflow booked(id: Text) -> Text {
+  say "booked"
+  undo { call free(id: id) }
+  wait 5d
+  return "x"
+}
+workflow bad(id: Text) -> Text {
+  say "booked"
+  undo { call free(id: id) }
+  fail "bad"
+}
+main(how: Text) {
+  if how == "race" { race { run booked(id: "a") -> i } or { wait 1s } }
+  if how == "fail" { run bad(id: "a") -> i2 { on fail { skip } } }
+  if how == "within" { z = try within 2s { run booked(id: "a") -> i3  yield i3 } on fail { skip } }
+  return "ok"
+}
+test "race" { run main(how: "race") as owner  tool free takes 1h returns "F"  later 2h  expect result == "ok" }
+test "fail" { run main(how: "fail") as owner  tool free takes 1h returns "F"  later 2h  expect result == "ok" }
+test "within" { run main(how: "within") as owner  tool free takes 1h returns "F"  later 2h  expect result == "ok" }
+test "cancel" { run booked(id: "a") as owner  tool free takes 1h returns "F"  later 10s  cancel as owner   later 2h expect called free 1 times expect cancelled }

@@ -106,7 +106,7 @@ What to notice:
 | `await` | wait for a workflow begun with `start` | [start and await](#start-and-await) |
 | `before` | a hook played before each task or the workflow | [before and after](#before-and-after) |
 | `break` | leave the loop around: no later item is begun | [break and continue](#break-and-continue) |
-| `budget` | credits and time for one workflow | [Workflow settings](#workflow-settings) |
+| `budget` | credits, time and money for one workflow | [Workflow settings](#workflow-settings) |
 | `by` | the agent of one task; the key of a queue or a watch | [Task settings](#task-settings) |
 | `call` | the engine calls a tool itself; a hook calls a handler | [call](#call), [Hook actions](#hook-actions) |
 | `check` | inside `ensure`: the engine calls a tool to check | [ensure](#ensure) |
@@ -1705,7 +1705,7 @@ main(name: Text = "Ana") {
 | `system:` | `"text {input}"`, or an imported text | the system prompt; may read the agent's inputs |
 | `thinking:` | `off`, `low`, `medium`, `high`, `xhigh`, `max` | how much the model thinks; unset keeps its default |
 | `tool_calls:` | `native`, `json` | `json` for servers with no tool calls of their own |
-| `interface:` | `chat`, `responses` | which of OpenAI's interfaces a `provider: openai` agent is asked over ([OpenAI's Responses API](ch05-02-providers.md#openais-responses-api)); `chat` where nothing is said |
+| `interface:` | `chat`, `responses`, `oci` | how a `provider: openai` agent is asked: over one of OpenAI's interfaces ([OpenAI's Responses API](ch05-02-providers.md#openais-responses-api)), or in the form of [Oracle's service](ch05-02-providers.md#models-that-oracles-cloud-keeps); `chat` where nothing is said. Of a `remote` agent, `oci`: one that [Oracle's cloud runs](ch05-02-providers.md#an-agent-built-in-oracles-cloud) |
 | `tools:` | `[refund, notion.*]`, or `none` | the tools it brings to every task it does, offered to it and to no other agent of that task ([What an agent brings](ch08-05-together.md#what-an-agent-brings-tools-and-knows)). `none`: a model that cannot call tools, which is asked for its result directly |
 | `knows:` | `[tariffs top 3]` | the [knowledge](#knowledge) it looks things up in before it begins any task it does |
 | `skills:` | `[name, ...]`, or `none` | the skills the agent may load (see [skill](#skill)); in an agent written `from` another, they add to the base's |
@@ -1731,7 +1731,7 @@ main(name: Text = "Ana") {
 | `key:` | a VARIABLE | the name of the variable that holds the key |
 | `headers { … }` | `"X-Team": "growth"`, or a VARIABLE | said in every request to the model or to the `remote` agent, beside the key; those of the agent it starts `from` too |
 | `timeout:` | a duration, 1s to 24h | how long one whole answer of the model may take; past it, the turn is given up, a `transient` failure. For a `remote` agent, how long its run is waited for (10m if unset): past it, the run is told to stop, a `transient` failure too. Not on one that `does:` |
-| `quiet:` | a duration, 1s to 24h | how long the model may say nothing at all; past it, the turn is given up, a `transient` failure ([a step that has stopped](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)). Not on a `remote` agent, nor one that `does:` |
+| `quiet:` | a duration, 1s to 24h | how long the model may say nothing at all; past it, the turn is given up, a `transient` failure ([a step that has stopped](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)). Of a `remote` agent it is each request to it: how its work stands is asked three times before that is a failure. Not on one that `does:` |
 | `poll:` | a duration, 100ms to 1h | how long a `remote` agent that is no Leash program is left alone between two looks at its task (unset: a quarter of a second at first, 5s in the end). Less than its `timeout` |
 | `does:` | `speech_to_text`, `text_to_speech`, `text_to_image` | a model that hears, speaks or draws |
 | `serve:` | `"cmd … {model} … {port}"` | the command that serves a `local` model |
@@ -2165,6 +2165,7 @@ main(note: Text = "Welcome aboard.", who: Agent = junior) {
 ```leash,fragment
 agent <name>[(<input>: <type>)] {
   provider: remote
+  [interface: oci]
   url:      <VARIABLE> | "<address>"
   key:      <VARIABLE>
   headers   { "<header name>": "<text>" | <VARIABLE> ... }
@@ -2184,6 +2185,8 @@ the inputs as data. What comes back is held to the task's type and `ensure`s her
 address that does not answer, or a result refused here is a failed attempt.
 `model`, `system`, `thinking`, `max_tokens`, `tool_calls`, `interface`, and a task's
 `tools:`, `requires:` and `answer:` are refused for a remote agent.
+With `interface: oci` it is an agent that [Oracle's cloud runs](ch05-02-providers.md#an-agent-built-in-oracles-cloud), at the address of its endpoint: each task
+is a session there, and `tools:` are the functions of its caller's that it may call.
 `questions: <workflow>[(<input>: <value>, …)]` in the task names the workflow
 that answers what the agent asks: the question goes in its first `Text` that is
 not given, the words it may be answered with in `choices: List<Text>` if it has
@@ -2586,7 +2589,9 @@ api <name> {
              [scopes: ["<scope>", ...]] [audience: "<service>" | ["<service>", ...]] [resource: "<address>"]
              [renew: "<address>" | <VARIABLE>] [body: json] [issued_by: ["<address>", ...]] }
    | oauth { account: per person  issuer: "<address>" | issuer: discover | token: "<sign-in address>" authorize: "<address>" [revoke: "<address>"] [renew: "<address>"]
-             client: <VARIABLE> | register [register: "<address>"]  [secret: <VARIABLE>] [scopes: ["<scope>", ...]] [pkce: required] }]
+             client: <VARIABLE> | register [register: "<address>"]  [secret: <VARIABLE> [secret_in: header | form | signature] | signs: <VARIABLE> [kid: "<name>"] | assertion: <VARIABLE>]
+             [scopes: ["<scope>", ...]] [audience: "<service>" | ["<service>", ...]] [resource: "<address>"] [body: json] [issued_by: ["<address>", ...]]
+             [redirect: "/<path>"] [pkce: required] }]
   [x402 { wallet: <VARIABLE> network: "<network>" asset: "<token>" currency: <CODE> }]
   [header: "<header name>" | query: "<name>" | cookie: "<name>"]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
@@ -3489,7 +3494,7 @@ call <program>(args: [<text>, ...]  [, stdin: <text>]  [, env: <Map<Text, Text>>
 answers what it printed. `redis-cli` is called as `redis_cli`; `"clang++" as clang` gives a program a name of yours. It is started directly, never through a shell, in
 `root` (a folder inside the program's directory). Paths outside it, `..` and
 links are refused (`v1..v2`, two names, is not a path). Only `PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the
-environment are passed, and the variables `env` names. `paths: any` lets arguments name places outside `root`. A program that ends with an
+environment are passed (on Windows, those that every program needs there too: `SYSTEMROOT`, `TEMP`, `APPDATA`…), and the variables `env` names. `paths: any` lets arguments name places outside `root`. A program that ends with an
 error fails the call; one that ends with 1 and prints nothing does too, but for those that look for something (`grep`, `rg`, `diff`…), for which
 that is the answer "none". Read as a `ProcessReply { code: Int, output: Text, errors: Text }`, a type every program has, however it ended is an answer. `stdin` and
 `env` are given by the program, in a `call` or in a task's `tools: [jq(stdin: doc)]`, and never by an agent.
@@ -3676,7 +3681,7 @@ agents: [<agent>, ...]
 system: "<system text>"
 conversation: <session>[(<key>)][.vouch("<why>")]
 autonomy: <auto | notify | ask>
-budget { credits: <number>  time: <duration> }
+budget { credits: <number>  time: <duration>  cost: <amount> }
 access { run: [<role>, ...]  watch: [<role>, ...]  decide: [<role>, ...] }
 person: <role>(<person>, ...)
 schedule ...
@@ -3696,7 +3701,7 @@ usually come first.
 | `system:` | added to the system prompt of every task inside |
 | `conversation: talk`, `talk(ticket)` | all its steps are of one conversation of this [session](#session), the run's own or the one with this key: each task is told what was said before it, and what it was asked and answered is added. `conversation: none` on a task or an `ask` keeps it out. `conversation` is the key ([One conversation for a whole workflow](ch12-01-memory.md#one-conversation-for-a-whole-workflow)) |
 | `autonomy:` | see [autonomy](#autonomy) |
-| `budget { credits: N  time: D }` | model turns (credits) and time spent in turns and calls, for this workflow; not time spent waiting (see [try](#try) `within`) |
+| `budget { credits: N  time: D  cost: 0.50 USD }` | model turns (credits), time spent in turns and calls, and what the models cost, for this workflow and those it runs; not time spent waiting (see [try](#try) `within`). `cost` may be a `Money` worked out from the inputs; every agent asked needs a `price` in its currency |
 | `access { … }` | see [access](#access) |
 | `person: clerk(handler)` | every question to a `clerk` in it, and in the workflows it plays with `run`, is for this person, unless the question names somebody ([Who the people are](ch11-08-people.md#who-the-people-are)) |
 | `schedule`, `expose`, `route`, `notes`, `on signal`, `on ready`, `on change`, `when` | see their own entries |
@@ -4155,7 +4160,7 @@ main(report: Text = "Sales 120, costs 80, staff 4.") {
 ```leash,fragment
 task <name> -> <result>: <type> {
   goal:    "..."
-  explore: <2 to 8>
+  explore: <2 to 8> [at least <1 or more>]
   pick:    "<what makes one better>"
   ensure ...
 }
@@ -4167,6 +4172,9 @@ candidates and hands in the number of the one to keep. Every candidate is
 held to the task's `ensure`s. The candidates are also a list,
 `<result>_candidates`. It costs N tasks and a turn. `explore` needs `pick`,
 takes 2 to 8, and cannot go with `requires`.
+
+Every candidate has to pass, or the task fails. With `at least M`, M are enough: the pick is among those that passed (none is asked where one is left), and
+`<result>_dropped` holds the number and the reason of each that did not. Fewer than M fail the task: its `on fail` notifies once, and may `skip`.
 
 **Example.**
 
@@ -4579,7 +4587,8 @@ and goes on; `<id>` is the child's run id, a `Text`. The id is the same each
 time that step is played, so a run played again begins no second child. The
 child is given what this run was given with `use context`. A
 workflow that spawns itself, directly or not, says how many may begin one another, `depth: 6`;
-one that goes on in a fresh run ends with [begin again](#begin-again).
+one that goes on in a fresh run ends with [begin again](#begin-again). To wait for its end,
+`wait until !archive.status(child).alive timeout 1d` ([wait until](#wait-until--timeout)).
 
 **Example.**
 
@@ -4792,6 +4801,7 @@ test "one that runs is stopped" {
 ask <role>[(<person>, ... | not <person>, not starter, ...)][, <role>[(...)]] ... -> <name>: <type> {
   label: "<the question, fixed text>"
   [show: <value>]
+  [draft: <what the answer starts as>]
   [ensure <condition> [else "<what it must be>"]] ...
   [teaches: <task>]
   [priority <urgent | high | normal | low>]  [due [by] <date> | due in <duration>]
@@ -4811,7 +4821,9 @@ person provides a value of that type; one that cannot be an answer (a word not a
 choices, a text for a number) is refused to them, and the question stays open. An answer
 its `ensure` does not hold for is asked for again, with the words after `else`. A `T?` may be
 declined, and is then `none`. `label` is fixed text; values go in
-`show`. After `timeout`, what follows `then` happens once and the question
+`show`. `draft: before` is what the answer starts as: the person says what is another
+(`provide {"phone": "2"}`), what they leave out stays as it is there, and `provide` alone takes all of it
+([more](ch09-01-ask.md#an-answer-that-starts-from-what-is-there-draft)). After `timeout`, what follows `then` happens once and the question
 stays open, or the run stops with `abort`. For a `T?`, `then skip` goes on with `none`, and nobody can answer it any more. `leash answer` and the server's
 `POST /runs/{id}/answers` answer it. Unanswered after so long, `else manager after 4h` puts it to
 that role too. `teaches: describe` keeps what the person
@@ -4824,7 +4836,7 @@ the task `describe`, which must `learn` from a [lessons](#lessons) store.
 - `ask clerk(case.handler), manager` puts it to several roles from the start, and the first answer is the answer. With [`people`](ch11-08-people.md#who-the-people-are), one that nobody of
   them can answer, and that goes to no other role in time, is refused by the compiler or fails the step.
 - `work(<name>)` reads the answer: `.who`, `.role`, `.at`, `.reason`, `.asked`.
-- An open question is taken in hand (`claim`, `begin`), passed on (`pass`), given back (`release`), written about (`note`), half answered (`draft`)
+- An open question is taken in hand (`claim`, `begin`), passed on (`pass`), given back (`release`), written about (`note`), half answered (`draft`; it stands over the question's own `draft:`)
   and shared with somebody who helps (`share`), by `leash answer`, `POST /runs/{id}/answers` and, in a test, `answer <name> with claim as <role>
   who <person>`. While one person has it, no other answers it, but those it is shared with. `leash worklist` and `GET /worklist` list what waits for a
   person, by `priority` and `due`; `leash next` and `POST /worklist/next` hand out the first.
@@ -5278,10 +5290,15 @@ there once the block ends, by its name.
 - `stop price, witness`, inside a branch, however deep: the branches of those names in a `parallel` around it go no further. What they
   would have made is `none`, and the rest goes on. Each is wound up as a cancelled run is: its workflows play their `undo` and
   `on cancel`, its locks are let go of, its questions are withdrawn. One that had ended stands as it is.
-- `and watch while price, witness { … }`: this branch is stopped once those have all ended, unless it stopped one of them itself.
+- `stop exam`, with the name of what a step gives, ends that step inside another branch, and `stop b` a branch of a `parallel` in there. The step gives
+  `none`, what follows it is played, and it is not begun again until the `parallel` around the `stop` has ended. A task has its own name there.
+- In a way of a `race` it ends a step in another way so, and in a loop with `parallel` the step of that name in all the other items, those that begin later too.
+  Not inside a workflow that is `run`. Refused in a loop with `trip`.
+- `parallel pause { wait 3d }`, a single branch with a name, gives a stretch of steps a name for a `stop` elsewhere; it is refused where none names it.
+- `and watch while price, witness { … }`: this branch is stopped once those, written above it, have all ended, unless it stopped one of them itself.
 - A wait in a branch that another one stops, or that goes on `while` others do, needs no `timeout`.
-- Journal: `branch.begun`, `branch.skipped`, `branch.stopped`, `branch.settled`, `branch.ended`, `block.left`.
-- When a branch fails, the workflow fails, and the others are stopped: a wait, a question or a model's answer ends there, a call under way is let finish, and no later step of theirs begins.
+- Journal: `branch.begun`, `branch.skipped`, `stop.said`, `branch.stopped`, `branch.settled`, `branch.ended`, `block.left`.
+- When a branch fails, the workflow fails, and the others are stopped: a wait, a question or a model's answer ends there, a call under way is let finish, a workflow that waits plays its `undo` and `on cancel`, and no later step of theirs begins.
 - Two steps, or two branches, may not give the same name.
 
 **Example.**
@@ -5487,7 +5504,7 @@ wait until <condition> timeout <duration> [-> <name>]
 
 **Meaning.** The run is parked until the condition holds, or until the timeout (1 second to 10
 years; it may be worked out). The condition reads something that other runs may change: a note, a record of a [memory](#memory) (`claims(id)?.state == "paid"`), a figure of
-the team, `<queue>.status(<key>)` or `<queue>.figures()`, and whatever else the run has. `<name>` is `true`, or
+the team, `<queue>.status(<key>)` or `<queue>.figures()`, how another run stands (`!<workflow>.status(<id>).alive`: it is over, however it ended), and whatever else the run has. `<name>` is `true`, or
 `false` when the time ran out; with no name, the step fails then. In a way of a `race`, or a branch that another one stops, `timeout` may be left out.
 What a run does once it holds, another run may do as well: take a [lock](#lock) and look again.
 
@@ -6387,7 +6404,7 @@ A taken item reads `f.priority`, `f.due`, `f.expires`, `f.assignee`, `f.stage`, 
 `f.evidence`, `f.reopened` and `f.overdue`; `q.status(key)` adds
 `responsible`, `handed_by`, `accepted`, `accept_by`, `done_by`, `escalated`
 and `refused`. Each is a line of the journal (`queue.marked`,
-`queue.handed`, `queue.refused`, `queue.counted`), read back when the run is
+`queue.handed`, `queue.refused`, `queue.counted`; `queue.released` where work that is given up gives back what it had taken), read back when the run is
 played again. `leash carried <program> --figures` and `GET /carried/figures`
 give the figures per queue and per owner, and how long approvals waited.
 
@@ -6486,14 +6503,15 @@ if the call may have been done. Nothing is played where it stands; the values it
 read are kept. If the workflow then fails, or its run is stopped (`leash cancel`), the
 `undo`s it reached are played, the last first, each once, before `on error` and `on
 cancel`; a run that died is taken up again there. One that fails is told to those who
-decide, and the others are still played. A step that waits for a person, a signal or days
-is refused in it, and so is an `undo` in a way of a `race` or in a loop with `first`.
+decide, and the others are still played. Those of work that is given up while the workflow goes on (a way that lost its `race`, an item a `first`
+no longer needs, a branch that a `stop` or a `while` ended) are played before the steps after the block begin. A step that waits for a person, a signal or days
+is refused in it, and an `undo` is refused in a `follow` or a `watch`.
 
 Alone, it is of the step right above it, and the engine puts back what that step changed: what `+=` added to a note is
 taken out again, what `=` wrote over stands there again, each field a `remember` changed is as it was, and an item that was
 added is out of its queue. What somebody changed since stays as it is, and is said in the reason the workflow failed for.
 Under any other step it is refused.
-Journal: `undo.ready`, `undo.begun`, `undo.done`, `undo.failed`.
+Journal: `undo.ready`, `undo.begun`, `undo.done`, `undo.failed`, `undo.stands` (of one that is not to be played: its way won).
 
 **Example.**
 
@@ -6923,7 +6941,7 @@ on event <event name> { <actions> }
 **Meaning.** Listens to what happens inside the workflow, by the journal's
 event names: `task.done`, `task.attempt_failed`, `task.failed`,
 `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`, `judge.sampled`, `candidate.dropped`, `candidate.picked`, `output.rejected`, `output.fixed`, `output.taken`,
-`tool.called`, `tools.together`, `tool.denied`, `context.trimmed`, `context.summed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `fail.given`
+`turn.asked` (a model is asked), `agent.turn` (it has answered), `tool.called`, `tools.together`, `tool.denied`, `context.trimmed`, `context.summed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `fail.given`
 `queue.aside` (an item failed for the last time), `item.failed`, `tries.spent` (a `try` gave up) and others. It does not see the run begin or end (use `before workflow`,
 `on finalize`, `on error`, `on cancel`). An event that does not exist is
 refused.
@@ -8011,7 +8029,7 @@ workflow digest(topic: Text = "the week") -> Text {
 
 ```leash,fragment
 program <name>.<name> {
-  leash: "2.8"
+  leash: "2.9"
   version: "1.4.0"  title: "<text>"  summary: "<text>"
   tags: ["<word>", ...] | { <key>: <text, number, true or false>, ... }
   metadata: { <name>: <text, number, true, false, none, [...] or { ... }>, ... }
@@ -9056,6 +9074,7 @@ never asked for.
 | `given <workflow>(<which>) running \| waiting [shows v]` | another run there is: by what it is `one per` of, or by its id, which a `spawn` is then given |
 | `given <workflow>(<which>) done [after <duration>] returns v`, `failed "<why>"`, `cancelled "<why>"` | one that is over, or will be after so long |
 | `given queue q has [<item>, ...]` | items in a queue before the run: the type's fields, and `state`, `priority`, `due`, `assignee`, `stage`, `next`, `evidence`, `reopened`, `handoff` |
+| `given db <name> holds <text> [on <VARIABLE>]` | the test has a database of its own, which the text's statements fill: tools of that `db` with no `tool` line play their own query on it. SQLite, or on the Postgres or MySQL for tests that the variable leads to ([Databases](ch08-08-databases.md#its-queries-tried-in-a-test)) |
 | `task t returns v` | what the agent hands in for task `t` |
 | `task t returns v then returns w` | by attempt: the first, the next, the last for every attempt after. The test fails if one of them was never asked for |
 | `task t calls tool(a: v) returns v` | the agent calls a tool, then hands in; `calls a(…) calls b(…)` are two calls of one turn: those that only read go out together, as in a run |
@@ -9064,6 +9083,7 @@ never asked for.
 | `task t … then says "<words>" then …` | the words of a speaker who was given the floor |
 | `task t fails "<words>" then returns v` | its model does not answer, with these words (`529 overloaded`): the kind of the failure is read from them; then it does |
 | `task t takes <duration> returns v` | the answer comes after so long, when a `later` brings it on; without it, at once |
+| `task t costs <amount> returns v` | what the turn of its model costs (`0.10 USD`), for a `budget { cost: … }` or a `limit money`; without it, nothing. Its agent has a `price` in that currency |
 | `task t when <condition> returns v` | answers only when the condition holds (the loop's item, `round` …) |
 | `tool x [when <condition>] returns v` | what a tool answers (the condition reads its arguments) |
 | `tool x returns v then returns w` | in turn, for each set of arguments: the first call, the next, the last for every call after; `fails "<words>"` in the place of a `returns`: that call fails |
@@ -9085,6 +9105,8 @@ never asked for.
 | `away <name> [until "<date>" \| for <duration>] [cover <name>] [fresh] [as <role> who <name>]`, `back <name>` | somebody is not there, from this line on; and is there again ([Somebody is away](ch11-08-people.md#somebody-is-away)) |
 | `answer q when <condition> with …` | answers each question `q` the condition holds for (the loop's item, `round` …, and the inputs of the call it is about: `when order == 2`); a line without a `when` leaves those to it |
 | `run ...` (a second one) | a second run, on what the first left (notes, memories, sessions, queues, locks); the lines under it are about it ([Several runs in one test](ch14-01-tests.md#several-runs-in-one-test)) |
+| `run begun <workflow>[(<input>: v, ...)]` | the run that a `spawn`, a signal, a `when` or a `begin again` above began, played with what it was given; the first not played yet that has these inputs ([A whole process](ch14-01-tests.md#a-whole-process-the-runs-that-a-run-begins)) |
+| `run above <workflow>[(<input>: v, ...)]` | goes on with the run above that was left waiting: the lines below are about it again |
 | `events b sends`, `fails "<words>" then sends` | what becomes of each signal that a step waits to see sent by that block (`emit x(v) sent within 10s`), in turn; the last stands from then on. Unsaid, each is sent |
 | `later <duration>` | time goes by, stopping at each moment something waits for on the way (200 at most): a timeout or a wait comes; after the run, the board looks at its handoffs again |
 | `run wf from webhook "<path>" ["<event>"] <body \| "<file>">` | the run that this call of another service begins, as the role that listens ([webhook](#webhook)); `expect refused` when it begins nothing |
@@ -9104,12 +9126,14 @@ never asked for.
 | `expect begun <workflow>[(<input>: <value>, ...)]` | a `spawn`, a signal or a `begin again` began that workflow, with these inputs |
 | `expect told <task> "text"`, `expect !told <task> "text"` | the agent of that task was sent this text in its first message (what it is shown of `lessons`, a rubric's criteria), or when a result it handed in was not taken, or was not |
 | `expect cancelled <workflow>(<which>) ["<why>"]`, `expect told <workflow>(<which>) "<text>"` | the run stopped that other one, or said this to its agents; `!` and `<N> times` as for a call |
+| `expect cancelled <workflow> ["<why>"]` | the run stopped a run of it, whichever: for one whose id a `spawn` gave |
 | `expect asked <agent> [in <task>] [<N> times]`, `expect !asked <agent>` | an attempt of a task, of that one when it is named, was that agent's, or it was asked as a judge; so many times, or not at all |
 | `expect loaded <skill> [<N> times]`, `expect !loaded <skill>` | the run loaded that skill (`load_skill`), so many times, or not at all |
 | `expect read <skill> "<path>" [<N> times]`, `expect !read …` | the run read that file of the skill (`read_skill_file`), or did not |
 | `expect emitted <signal>[(<field>: <value>, ...)]`, `expect emitted <signal>("<text>")` | the run said that signal, with this in it, whoever listens (in a workspace, another member) |
 | `expect notified <role> ["<words>"]` | a `notify` went to that role, with these words in it |
 | `expect event \| begun \| emitted \| notified ... <N> times`, `expect !event ...` | so many of them, or none |
+| `expect db <name> "<select ...>" == [<row>, ...]` | the rows that query gives in the test's own database, all of them, in its order; `[]` for none |
 | `expect snapshot ["<name>"] [of <expr>]` | the value (`result` when no `of`) is the one kept in `snapshots/<test>[-<name>].snap`; a new or changed one fails until `leash test --snapshots accept` keeps it ([Snapshots](ch14-01-tests.md#snapshots-expect-snapshot)) |
 
 **Example.**
@@ -10003,8 +10027,8 @@ no program, `leash run` uses the current directory.
 | `leash adopt <program> <RUN.jsonl> [--workflow NAME] [--as NAME]` | keeps a workflow an agent wrote in that run as `workflows/NAME.leash`, for a person to read; never writes over a file |
 | `leash history <RUN.jsonl>` | the points of a run one can go back to |
 | `leash fork <program> <RUN.jsonl> --to NEW.jsonl [--failed \| --before STEP \| --at EVENT] [--set STEP=JSON ...] [--as ROLE] [--instead yes [--reason WHY]]` | a new run from a point of an old one, with an input, a step's result or a `let` changed; `--failed`: from what failed in it, all that ended kept; `--instead yes`: in the place of the old run, which ends and puts right what it did after that point |
-| `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME] [--trace-words yes] [--trace-events yes]` | the run as OpenTelemetry spans; `--trace-words yes`: with what the models and the tools were given and said, and what each step gave; `--trace-events yes`: with each beginning, event and end as a log record |
-| `leash serve <program> --trace URL [--trace-words yes] [--trace-events yes] [--service NAME]` | what the runs do, sent to an OTLP collector while they do it; `--trace-events yes`: [what begins and happens as it does](ch15-02-serving.md#what-begins-and-happens-as-it-does) |
+| `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME] [--trace-words yes] [--trace-events yes\|pieces]` | the run as OpenTelemetry spans; `--trace-words yes`: with what the models and the tools were given and said, and what each step gave; `--trace-events yes`: with each beginning, event and end as a log record; `--trace-events pieces`: and the pieces of the models' answers, where they were kept |
+| `leash serve <program> --trace URL [--trace-words yes] [--trace-events yes\|pieces] [--service NAME]` | what the runs do, sent to an OTLP collector while they do it; `--trace-events yes`: [what begins and happens as it does](ch15-02-serving.md#what-begins-and-happens-as-it-does), and with `pieces` each piece of a model's answer |
 | `leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]` | carries a waiting run to the program as it is now |
 | `leash versions [prune] <program> [--runs DIR]` | the versions runs are on; prune those no run needs |
 | `leash versions plan <program> [--runs DIR] [--json yes] [--check yes]` | before deploying: which waiting runs would move and why others would not; `--check yes` exits 1 if any would stay on an earlier version |
@@ -10045,7 +10069,7 @@ Flags of `leash run`:
 | `--view tree\|lines` | the plan as a live tree, or one line an event |
 | `--unchecked fail` | end in failure (4) when the run took a text no check read |
 | `--background yes` | start the run and return at once |
-| `--trace URL` | send the run's trace to an OTLP collector when it ends; said several times, to each; the variable `LEASH_TRACE` says it for every `run` and `serve`, and `--trace no` sends none; `--trace-events yes` beside it tells what begins and happens as it does |
+| `--trace URL` | send the run's trace to an OTLP collector when it ends; said several times, to each; the variable `LEASH_TRACE` says it for every `run` and `serve`, and `--trace no` sends none; `--trace-events yes` beside it tells what begins and happens as it does, `--trace-events pieces` the pieces of the models' answers too |
 | `--env-file FILE` | where keys come from, before the environment and `.env` |
 
 Exit codes: `0` done, `2` waiting for a person, `3` cancelled, `1` failed or

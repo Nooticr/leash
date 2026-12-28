@@ -161,7 +161,7 @@ the provider's or the model's own default stands.
 | `context:` | a number | The tokens the model holds, what it reads and writes together. A task that cannot fit is not sent, and the attempt fails at once; a long conversation [makes room](#a-conversation-that-grows-long). |
 | `tools: none` | | A model that cannot call tools. It is asked for its result directly. |
 | `tool_calls:` | `native`, `json` | `json` for a server with no tool calls of its own: the engine describes the tools in words and reads one JSON object a turn. |
-| `interface:` | `chat`, `responses` | Which of OpenAI's two interfaces an `openai` agent is asked over ([OpenAI's Responses API](ch05-02-providers.md#openais-responses-api)). |
+| `interface:` | `chat`, `responses`, `oci` | How an `openai` agent is asked: over one of OpenAI's two interfaces ([OpenAI's Responses API](ch05-02-providers.md#openais-responses-api)), or in the form of [Oracle's service](ch05-02-providers.md#models-that-oracles-cloud-keeps). |
 | `skills:` | `[name, ...]`, or `none` | The [skills](#skills) the agent may load. |
 | `can:` | `["French", "contracts"]` | What it is good for, in your own words: for the program, to [choose among several](ch12-05-who.md#whoever-can-can), and for a model that chooses. The agent itself is not told. |
 
@@ -330,7 +330,7 @@ test "a long page is read as its summary" {
 
 ```bash
 $ leash test . --holes off
-ok    a long page is read as its summary  (23 events)
+ok    a long page is read as its summary  (27 events)
 1 test(s), 0 failed
 ```
 
@@ -345,7 +345,8 @@ Page 1: tea is drunk.
 `long_conversation` does the same with what was said and answered so far. When a
 turn would read more than 60000 characters, all but the last 3 turns go to
 `digest`, together with the summary from before, if there is one. `over 20 turns`
-counts turns.
+counts turns. Until the next time it is too long, the turns after the summary stay
+whole: at least 3, and more as the conversation goes on.
 
 - `digest` is **a workflow like any other**. Its first `Text` input takes what is
   long. An input named `goal` takes the goal of the task, so that it knows what

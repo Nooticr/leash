@@ -208,7 +208,7 @@ ok: 1 workflow(s), 1 agent(s), 2 test(s) in 1 file(s)
     deny cards, ssns to model *
     deny emails, phones, cards, ibans, ssns to tool *
     allow emails to tool crm.*
-ok    the model reads a placeholder and the file gets the address  (18 events)
+ok    the model reads a placeholder and the file gets the address  (20 events)
 ok    a card number in the issue is never sent to a model  (12 events)
 2 test(s), 0 failed
 ```
@@ -423,7 +423,9 @@ test "an address of the machine's own network is refused" {
 
 The second test has the agent pass the cloud metadata address. The call is
 refused (`tool.denied`, reason `egress`), and the task fails at once, as at
-a shut gate, with no retry. `leash doctor` lists each host the program
+a shut gate, with no retry. (Where the agent itself says where a call goes, as
+the `to` of `post "{to}"`, it is told of the refusal and may try another
+address.) `leash doctor` lists each host the program
 names and what the policy says of it:
 
 ```bash

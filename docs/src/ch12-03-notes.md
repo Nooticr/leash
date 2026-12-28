@@ -431,7 +431,7 @@ test "not before it has been quiet for ten minutes" {
 ```
 
 ```text
-ok    saved three times, summed up once, as it was last  (27 events)
+ok    saved three times, summed up once, as it was last  (28 events)
 ok    not before it has been quiet for ten minutes  (16 events)
 2 test(s), 0 failed
 ```
@@ -530,7 +530,7 @@ test "asked to watch a deploy, it looks again a quarter of an hour later" {
 ```
 
 ```text
-ok    asked to watch a deploy, it looks again a quarter of an hour later  (38 events)
+ok    asked to watch a deploy, it looks again a quarter of an hour later  (42 events)
 1 test(s), 0 failed
 ```
 
@@ -625,6 +625,27 @@ question keeps what it took. A run that died without ending holds its items
 until it is resumed, or until a person says `leash carried <program> fixes
 release ID`.
 
+**Work that is given up while the run goes on** gives back what it had taken there and then, and not as the run
+ends. So a `try` that begins again finds the items it had not dealt with:
+
+```leash,fragment
+done = try {
+  for f in fixes.ready { call repair(store: f.store)  close fixes f done }
+  yield "all repaired"
+} on fail transient { retry 2 backoff 1m }
+```
+
+Those the first try closed are done, and stay so. The others are ready for the second, under the same reason, each with its attempts one more.
+What becomes of the items depends on how the work ended:
+
+| The work that had them | Its items |
+|---|---|
+| is tried again | ready, as the next try begins |
+| failed, and the run goes on: a `try` or a `run` with `skip`, an item of an `isolated` loop, a workflow an agent called | the one it had begun waits, [as after a run that failed](#work-a-run-fails-on), and the failure counts. Those behind it are ready |
+| lost its `race`, came too late for a `first`, or was stopped by a `stop` | ready |
+
+The journal says so in one line, `queue.released`. Where the loop over the queue is itself `isolated`, an item that fails is kept until the run ends, and waits from then.
+
 No step reads a queue except by taking what is ready, by looking one item up
 by its key ([below](#where-an-item-stands-status)) or by reading its [work
 figures](#work-figures-figures), so no run decides on a list another run is
@@ -680,8 +701,8 @@ workflow deliver() -> Int {
   ...
 ```
 
-Only a run that failed with the item in hand counts, or an `isolated` loop
-that went on without it. The items behind it in the same loop are let go,
+Only a run that failed with the item in hand counts, or steps that failed in
+[a run that went on without them](#taken-not-shared). The items behind it in the same loop are let go,
 ready. What the program puts back itself, with `defer` or `add`, is no
 failure, however often it does.
 

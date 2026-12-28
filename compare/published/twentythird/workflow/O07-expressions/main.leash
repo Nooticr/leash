@@ -1,0 +1,41 @@
+// O7: expressions, in jq (the page's default) and in Leash itself, where the page has them: a condition, an input filtered,
+// an output remade, the elements of a loop, its `while`, a retry's condition, an address, what is matched in an event.
+use roles { owner }
+signal paid: Json
+api shop {
+  url: "https://shop.example"
+  tool price(sku: Text) -> Json reads get "/skus/{sku}" "Its price."
+}
+main(order: Json) -> Json {
+  access { run: [owner] }
+  let lines = order.jq_all(r""".lines[] | select(.qty > 0) | {sku, qty}""")                       // input.from
+  let rush = order.jq(r""".tags | any(. == "rush")""")?.bool ?? false                             // if
+  costs = for l in lines {                                                                           // for.in, while
+    if (previous(so_far) ?? 0.0) >= 100.0 { break }
+    call price(sku: l.jq(r".sku | ascii_downcase")?.text ?? "") -> p: Json {
+      on fail transient when order.jq(r"""any(.tags[]; . == "rush")""")?.bool ?? false { retry 2 backoff 1s }          // retry.when
+    }
+    let cost = p.jq(r".cents * $qty / 100", qty: l.at("qty")?.int ?? 0)?.number ?? 0.0
+    let so_far = (previous(so_far) ?? 0.0) + cost
+    yield cost
+  }
+  wait for signal paid where p.jq(r".for.id == $id", id: order.at("id"))?.bool ?? false timeout 1d -> p            // correlation
+  let at = now()
+  return order.jq(r"""{id, sum: $sum, rush: $rush, by: ($p.by // "nobody"), at: $at[0:4]}""", sum: costs.sum, rush: rush, p: p ?? {}, at: at) ?? {}
+}
+test "filtered, computed, matched, remade" {
+  clock "2026-05-01T09:00:00Z"
+  run main(order: { id: 7, tags: ["gift", "rush"], lines: [{ sku: "TEA", qty: 2, note: "x" }, { sku: "CUP", qty: 0 }, { sku: "POT", qty: 2 }, { sku: "MUG", qty: 5 }] }) as owner
+  tool price when sku == "tea" returns { cents: 4999 }
+  tool price when sku == "pot" returns { cents: 1 }
+  signal paid({ for: { id: 8 }, by: "eve" })
+  signal paid({ for: { id: 7 }, by: "ana" })
+  expect called price(sku: "tea")
+  expect called price(sku: "pot")
+  expect !called price(sku: "mug")
+  expect result == { id: 7, sum: 100, rush: true, by: "ana", at: "2026" }
+}
+test "an expression that fails, fails the step and says why" {
+  run main(order: { id: 7, tags: "rush", lines: [] }) as owner
+  expect failed "jq"
+}

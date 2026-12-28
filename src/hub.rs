@@ -20,11 +20,16 @@ pub fn cache() -> PathBuf {
     }
     // Without a home, the system's temporary folder: never a folder named
     // after wherever the program happens to be started.
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
+    let home = crate::started::home()
         .filter(|h| h.is_absolute())
         .unwrap_or_else(|| std::env::temp_dir().join("leash"));
     home.join(".cache").join("leash").join("models")
+}
+
+/// Whether a name that came from elsewhere stays in the folder it is put in,
+/// on every system: Windows parts a path at `\` too, and `C:x` is of a drive.
+fn is_a_path(said: &str) -> bool {
+    !said.contains(['\\', ':']) && !said.split('/').any(|p| matches!(p, "" | "." | ".."))
 }
 
 /// A file `leash clean` removes, or would.
@@ -391,7 +396,7 @@ impl Lock {
                     "`{key}` lacks its file, revision, sha256 or size"
                 )));
             };
-            if file.split('/').any(|p| p == ".." || p.is_empty()) || file.starts_with('/') {
+            if !is_a_path(file) {
                 return Err(bad(format!("`{key}`: `{file}` is not a file name")));
             }
             lock.0.insert(
@@ -530,7 +535,7 @@ pub fn download(repo: &str, pattern: &str) -> Result<String, String> {
 /// one, so that the file is the one that was locked, fetched at the commit
 /// that was locked, and checked against the checksum that was locked.
 pub fn download_in(repo: &str, pattern: &str, root: Option<&Path>) -> Result<String, String> {
-    if repo.split('/').any(|p| p == ".." || p.is_empty()) || repo.starts_with('/') {
+    if !is_a_path(repo) {
         return Err(format!("`{repo}` is not a repository's name"));
     }
     let lock = match root {
@@ -566,7 +571,7 @@ pub fn download_in(repo: &str, pattern: &str, root: Option<&Path>) -> Result<Str
         }
     };
     let file = &pick.file;
-    if file.split('/').any(|p| p == ".." || p.is_empty()) {
+    if !is_a_path(file) {
         return Err(format!("`{file}` is not a file name"));
     }
     let path = cache().join(repo).join(file);
@@ -835,7 +840,7 @@ fn fetch(repo: &str, pick: &Pick, path: &Path) -> Result<String, String> {
     }
     // Only a whole file takes the name: a download cut halfway is fetched
     // again, not mistaken for the model.
-    std::fs::rename(&part, path).map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::durable::rename(&part, path).map_err(|e| format!("{}: {e}", path.display()))?;
     if pick.sha256.is_some() {
         note(path, &sum);
     }

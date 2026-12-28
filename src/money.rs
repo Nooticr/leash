@@ -90,6 +90,10 @@ impl Money {
     /// The amount of a value, or why it is none.
     pub fn read(v: &Value) -> Result<Money, String> {
         let form = || {
+            // One written as a program writes it says what is wrong with it.
+            if let Some(Err(why)) = v.as_str().filter(|t| t.contains(' ')).map(Money::parse) {
+                return why;
+            }
             format!(
                 "expected an amount of money, as {{\"money\": \"18.50\", \"currency\": \"EUR\"}}, got {}",
                 shown(v)

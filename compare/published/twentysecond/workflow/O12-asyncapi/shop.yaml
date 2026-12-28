@@ -1,0 +1,31 @@
+asyncapi: 3.0.0
+info: { title: Shop, version: "1" }
+servers:
+  mqtt: { host: "127.0.0.1:{port}", protocol: mqtt, variables: { port: { default: "1", enum: ["1", "21883"] } } }
+  mqtt5: { host: "127.0.0.1:21883", protocol: mqtt5 }
+  nats: { host: "127.0.0.1:24222", protocol: nats }
+  amqp: { host: "127.0.0.1:25672", protocol: amqp, security: [{ type: userPassword }] }
+  amqp1: { host: "127.0.0.1:25680", protocol: amqp1, security: [{ type: userPassword }] }
+  stomp: { host: "127.0.0.1:25682", protocol: stomp, security: [{ type: userPassword }] }
+  kafka: { host: "127.0.0.1:29092", protocol: kafka }
+  redis: { host: "127.0.0.1:26379", protocol: redis }
+  pulsar: { host: "127.0.0.1:26650", protocol: pulsar }
+  solace: { host: "127.0.0.1:1", protocol: solace }
+  ibmmq: { host: "127.0.0.1:1", protocol: ibmmq }
+  jms: { host: "127.0.0.1:1", protocol: jms }
+  sqs: { host: "127.0.0.1:24566", pathname: "/000000000000", protocol: sqs }
+  sns: { host: "127.0.0.1:24566", pathname: "/000000000000", protocol: sns }
+  googlepubsub: { host: "127.0.0.1:28085", pathname: "/r22-project", protocol: googlepubsub }
+  ws: { host: "127.0.0.1:30408", pathname: "/v1", protocol: ws }
+  mercure: { host: "localhost:30412", pathname: "/.well-known/mercure", protocol: mercure }
+  anypointmq: { host: "127.0.0.1:30409", pathname: "/ORG/ENV", protocol: anypointmq }
+channels:
+  orders:
+    address: "r22-orders"
+    messages:
+      placed:
+        headers: { type: object, properties: { x-shop: { type: string } } }
+        payload: { type: object, required: [id, total], properties: { id: { type: string }, total: { type: integer } } }
+operations:
+  placeOrder: { action: send, channel: { $ref: "#/channels/orders" } }
+  onOrder: { action: receive, channel: { $ref: "#/channels/orders" } }

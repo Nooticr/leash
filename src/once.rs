@@ -92,7 +92,8 @@ pub fn peek(board: &dyn Board, tool: &str, value: &str) -> Result<Option<Value>,
 }
 
 /// Claims the thing for this run, or finds it done or under way: one
-/// transaction on the board.
+/// transaction on the board. `void` is the version of a record that says
+/// done and is not to be believed: the database it is of has no word of it.
 #[allow(clippy::too_many_arguments)]
 pub fn take(
     board: &dyn Board,
@@ -103,6 +104,7 @@ pub fn take(
     key: &str,
     args: &Value,
     with: Option<&str>,
+    void: Option<u64>,
 ) -> Result<Taken, String> {
     let at = now();
     let out = board.keep_at(&|_| this(tool, value), &mut |doc| {
@@ -124,11 +126,14 @@ pub fn take(
             return Ok(json!({"go": key, "version": 1}));
         };
         match r["state"].as_str() {
-            Some("done") => Ok(json!({"found": r.clone()})),
+            Some("done") if void.is_none() || r["version"].as_u64() != void => {
+                Ok(json!({"found": r.clone()}))
+            }
             Some("sent") if r["run"] != run => Ok(json!({"busy": r.clone()})),
             // This run's own, cut before its answer came: the same call again.
             Some("sent") => Ok(json!({"go": r["key"], "version": r["version"]})),
-            // Failed: it may have done its work. Sent again under its key.
+            // Failed: it may have done its work. Sent again under its key, as
+            // is what another database than this one was given.
             _ => {
                 let version = r["version"].as_u64().unwrap_or(0) + 1;
                 r["state"] = json!("sent");

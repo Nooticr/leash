@@ -1,0 +1,44 @@
+// Control 38, figure 56: after A, B and/or C by conditions; from p4 (behind C) a feedback path F back to p1 (before B) while cond3 holds.
+// E goes on once each branch that is active has come, and no other can come any more.
+use roles { owner, clerk }
+type Case { cond1: Bool, cond2: Bool }
+workflow merge(it: Case) -> Text {
+  access { run: [owner] }
+  parallel b if it.cond1 { ask clerk -> b0: Text { label: "B" } }
+  and c if it.cond2 {
+    trail = for turn in range(1, 20) {
+      ask clerk -> c1: Text { label: "C" show: "{turn}" }
+      ask clerk -> cond3: Bool { label: "again?" }
+      yield c1
+      if !cond3 { break }
+      ask clerk -> f: Text { label: "F" }
+      ask clerk -> b1: Text { label: "B again" }                             // p1 is reached a second time: B stands here again
+      yield "{f}{b1}"
+    }
+    let cs = trail.join("")
+  }
+  and e after b, c { let saw = "{b0 ?? "-"}|{cs ?? "-"}"  ask clerk -> done: Text { label: "E" show: "{b0 ?? "-"}|{cs ?? "-"}" } }
+  and beside { ask owner -> other: Text { label: "something else" } }
+  return "{saw}|{done}|{other}"
+}
+test "only B: E does not wait for C" {
+  run merge(it: { cond1: true, cond2: false }) as owner
+  answer b0 with provide "b"
+  answer done with provide "e"
+  expect waiting
+  answer other with provide "o"
+  expect result == "b|-|e|o"
+}
+test "both, twice round: E is asked only once nothing can come" {
+  run merge(it: { cond1: true, cond2: true }) as owner
+  answer c1 with provide "c"
+  answer cond3 with provide true
+  answer b0 with provide "b"
+  answer f with provide "f"
+  answer b1 with provide "b"
+  answer c1 with provide "c"
+  answer cond3 with provide false
+  answer done with provide "e"
+  answer other with provide "o"
+  expect result == "b|cfbc|e|o"
+}

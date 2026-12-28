@@ -10,6 +10,7 @@
 use crate::ast::{Ensure, File, Step, TestStep, Type};
 use crate::expr;
 use crate::journal::Journal;
+use crate::real::Real as _;
 use crate::testing::step_name;
 use crate::Program;
 use serde_json::{json, Map, Value};
@@ -1021,6 +1022,17 @@ fn runs_met(file: &File, events: &[Value], w: &mut Writer) -> Vec<String> {
     let mut met: Vec<(String, Value, Vec<&Value>)> = vec![];
     for e in events {
         let d = &e["data"];
+        // A wait that read how they stood (`wait until !kept.status(id).alive`).
+        if matches!(text(&e["kind"]), "until.held" | "until.timeout") {
+            for r in d["runs"].as_array().into_iter().flatten() {
+                let (workflow, which) = (text(&r["workflow"]), &r["which"]);
+                match (met.iter_mut()).find(|(m, x, _)| m == workflow && x == which) {
+                    Some((_, _, all)) => all.push(e),
+                    None => met.push((workflow.to_string(), which.clone(), vec![e])),
+                }
+            }
+            continue;
+        }
         let workflow = text(&d["workflow"]);
         let which = match text(&e["kind"]) {
             "run.looked" | "run.stopped" | "run.spoken" => d["which"].clone(),
@@ -1068,8 +1080,15 @@ fn runs_met(file: &File, events: &[Value], w: &mut Writer) -> Vec<String> {
         };
         let looks: Vec<(u64, &Value)> = all
             .iter()
-            .filter(|e| e["kind"] == "run.looked")
-            .map(|e| (e["ts"].as_u64().unwrap_or(0), &e["data"]["status"]))
+            .filter_map(|e| {
+                let d = &e["data"];
+                let its = |r: &&Value| r["workflow"] == workflow.as_str() && r["which"] == which;
+                let stood = match text(&e["kind"]) {
+                    "run.looked" => &d["status"],
+                    _ => d["runs"].as_array()?.iter().find(its)?,
+                };
+                Some((e["ts"].as_u64().unwrap_or(0), stood))
+            })
             .collect();
         let over = |s: &Value| matches!(text(&s["state"]), "done" | "failed" | "cancelled");
         let last_alive = looks.iter().rev().find(|(_, s)| s["alive"] == true);
@@ -1101,6 +1120,10 @@ fn runs_met(file: &File, events: &[Value], w: &mut Writer) -> Vec<String> {
         }
         let said = match (end, last_alive) {
             (Some((at, s)), before) => {
+                // A wait says that it is over; what it gave is read after.
+                let whole =
+                    |s: &&&Value| over(s) && !(s["result"].is_null() && s["error"].is_null());
+                let s = looks.iter().map(|(_, s)| s).find(whole).unwrap_or(s);
                 let mut line = text(&s["state"]).to_string();
                 if let Some((t, _)) = before.filter(|(t, _)| t < at) {
                     let half = (t + at) / 2;
@@ -2380,7 +2403,7 @@ fn ordered(events: &[Value]) -> bool {
         let some = e["data"]["after"].as_array().map(Vec::len);
         match text(&e["kind"]) {
             "branch.begun" => some.map(|n| n as u64 + 1) < e["data"]["of"].as_u64(),
-            kind => ["loop.grew", "loop.closed", "branch.stopped"].contains(&kind),
+            kind => ["loop.grew", "loop.closed", "branch.stopped", "stop.said"].contains(&kind),
         }
     })
 }
@@ -2489,7 +2512,7 @@ pub fn written(
     let target = match into {
         None => program.files.first().cloned().unwrap_or_default(),
         Some(want) => {
-            let there = |p: &Path| p.canonicalize().ok();
+            let there = |p: &Path| p.real().ok();
             let asked = [program.root.join(want), Path::new(want).to_path_buf()];
             program
                 .files

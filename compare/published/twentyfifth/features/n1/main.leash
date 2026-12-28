@@ -1,0 +1,20 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+main() {
+  r = for a in ["A","B"] parallel 2 {
+    q = for b in [1,2] parallel 2 {
+      ask clerk -> p: Text { show: "{a}{b}" }
+      if (p ?? "") == "stop" { stop p }
+      yield p ?? "none"
+    }
+    yield q.join(",")
+  }
+  return r.join("|")
+}
+test "inner only?" { run main() as owner answer p when a == "A" && b == 1 with provide "stop" answer p when a == "B" with provide "k" expect result == "stop,none|k,k" }

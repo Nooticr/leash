@@ -2,7 +2,9 @@
 //! all that came back: `call sh(...) -> r: ProcessReply`.
 
 use leash::Program;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Command, Stdio};
 
 fn program(src: &str) -> Program {
@@ -27,6 +29,7 @@ fn refused(src: &str, why: &str) {
     assert!(errs.contains(why), "{errs}");
 }
 
+#[cfg(unix)]
 fn folder(name: &str, src: &str) -> PathBuf {
     let d = std::env::temp_dir()
         .join(format!("leash-reply-{}", std::process::id()))
@@ -38,6 +41,7 @@ fn folder(name: &str, src: &str) -> PathBuf {
 }
 
 /// What the run gave, or its error output.
+#[cfg(unix)]
 fn run(dir: &Path) -> Result<String, String> {
     let mut c = Command::new(env!("CARGO_BIN_EXE_leash"));
     c.args(["run", ".", "--as", "owner"]).current_dir(dir);

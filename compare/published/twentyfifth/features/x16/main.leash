@@ -1,0 +1,15 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+handlers app { url: "https://my-app.example/hooks" use: [released] }
+workflow sub() -> Text { on cancel { call released  notify owner "c" } on finalize { log fin } on error { notify owner "err" } parallel { ask clerk -> y: Text { show: "y" } } and { run deep() -> d } return y }
+workflow deep() -> Text { on cancel { notify owner "deep c" } on finalize { notify owner "deep f" } wait 3d return "d" }
+main() {
+  r = race { run sub() -> s yield s } or { ask owner -> o: Text { show: "o" } yield o }
+  return r
+}
+test "t" { run main() as owner answer o with provide "k" expect result == "k" expect called released 1 times expect notified owner "c" expect notified owner "deep c" 1 times expect notified owner "deep f" 1 times expect !notified owner "err" }

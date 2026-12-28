@@ -225,15 +225,14 @@ fn it_is_said_where_it_means_something() {
     let agent = |more: &str| {
         format!("use roles {{ owner }}\nagent a {{ {more} }}\nmain() -> Text {{ agent: a  task speak -> said: Text {{ goal: \"Say it.\"  ensure said.words >= 1 }}  return said }}\n")
     };
-    refused(
-        &agent("provider: remote  url: \"https://x.example/a\"  key: K  quiet: 10s"),
-        "a `remote` agent's run is waited for as long as its `timeout` says",
-    );
-    refused(
-        &agent("provider: remote  url: \"https://x.example/a\"  key: K")
-            .replace("goal:", "quiet: 10s  goal:"),
-        "a `remote` agent's run is waited for as long as its `timeout` says",
-    );
+    // Somebody else's agent too: how its work stands is asked for again.
+    let remote = agent("provider: remote  url: \"https://x.example/a\"  key: K");
+    for src in [
+        remote.replace("key: K", "key: K  quiet: 10s"),
+        remote.replace("goal:", "quiet: 10s  goal:"),
+    ] {
+        Program::parse(&src).unwrap_or_else(|e| panic!("refused:\n{}\n{src}", e.join("\n")));
+    }
     refused(
         &agent("provider: anthropic  model: \"claude-sonnet-5-6\"  quiet: 200"),
         "`quiet` is how long nothing at all may come",

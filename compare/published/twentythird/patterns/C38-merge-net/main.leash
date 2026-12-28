@@ -1,0 +1,35 @@
+// The same as a net, for paths that cross the branches in any way: a token is an item, a step of the net sends the next ones as signals.
+use roles { owner, clerk }
+type Token { net: Text, at: Text, n: Int }
+signal token: Token
+workflow net(id: Text, start: List<Token>) -> Text {
+  access { run: [owner] }
+  walked = for t in start and each signal token where t.net == id parallel 10 {
+    match t.at {
+      "p1" => { ask clerk -> b: Text { label: "B" show: "{t.n}" }  yield b }
+      "p2" => {
+        ask clerk -> c: Text { label: "C" show: "{t.n}" }
+        yield c
+        ask clerk -> cond3: Bool { label: "to p1 too?" show: "{t.n}" }
+        if cond3 { emit token(Token { net: id, at: "p1", n: t.n + 1 }) }
+        ask clerk -> cond4: Bool { label: "to p2 again?" show: "{t.n}" }
+        if cond4 { emit token(Token { net: id, at: "p2", n: t.n + 1 }) }
+      }
+      _ => { fail "no place {t.at}" }
+    }
+  }
+  ask clerk -> done: Text { label: "E" show: walked.join("") }
+  return "{walked.join("")}|{done}"
+}
+test "tokens that cross" {
+  run net(id: "n", start: [Token { net: "n", at: "p2", n: 1 }]) as owner
+  answer c when t.n == 1 with provide "c"
+  answer cond3 when t.n == 1 with provide true
+  answer cond4 when t.n == 1 with provide true
+  answer b when t.n == 2 with provide "b"
+  answer c when t.n == 2 with provide "c"
+  answer cond3 when t.n == 2 with provide false
+  answer cond4 when t.n == 2 with provide false
+  answer done with provide "e"
+  expect result == "cbc|e"
+}

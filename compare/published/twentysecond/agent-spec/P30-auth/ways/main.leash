@@ -1,0 +1,20 @@
+// P30: how the client says who it is where the code is exchanged.
+use roles { member }
+api posted { url: "http://127.0.0.1:30406/short/api"  oauth { account: per person  issuer: "http://127.0.0.1:30406/short"  client: APP_ID  secret: APP_SECRET secret_in: form }  tool p1() -> Json reads get "/p1" "x" }
+api signed { url: "http://127.0.0.1:30406/full/api"  oauth { account: per person  issuer: "http://127.0.0.1:30406/full"  client: APP_ID  signs: APP_KEY  kid: "k1" }  tool p2() -> Json reads get "/p2" "x" }
+api document { url: "http://127.0.0.1:30406/full/api"  oauth { account: per person  issuer: "http://127.0.0.1:30406/full"  client: CLIENT_URL }  tool p3() -> Json reads get "/p3" "x" }
+api unproved { url: "http://127.0.0.1:30406/silent/api"  oauth { account: per person  issuer: "http://127.0.0.1:30406/silent"  client: APP_ID  pkce: required }  tool x1() -> Json reads get "/x" "x" }
+api plain_ { url: "http://127.0.0.1:30406/plain/api"  oauth { account: per person  issuer: "http://127.0.0.1:30406/plain"  client: APP_ID }  tool x2() -> Json reads get "/x" "x" }
+workflow all_ways(user: Text = "u-1") -> List<Json> {
+  access { run: [member] }
+  expose "/ways" as member { key: DESK_KEY }
+  connect posted for user "x" timeout 1d   call p1() -> a: Json
+  wait 5s
+  call p1() -> a2: Json
+  connect signed for user "x" timeout 1d   call p2() -> b: Json
+  connect document for user "x" timeout 1d  call p3() -> c: Json
+  return [a, a2, b, c]
+}
+workflow unproved_(user: Text = "u-1") -> Json { access { run: [member] } expose "/unproved" as member { key: DESK_KEY }  connect unproved for user "x" timeout 1d  call x1() -> a: Json  return a }
+workflow only_plain(user: Text = "u-1") -> Json { access { run: [member] } expose "/plain" as member { key: DESK_KEY }  connect plain_ for user "x" timeout 1d  call x2() -> a: Json  return a }
+main() -> Text { access { run: [member] } return "" }

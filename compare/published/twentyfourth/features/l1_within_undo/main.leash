@@ -1,0 +1,37 @@
+use roles { owner }
+tools t {
+  url: "https://t.example"
+  tool book(id: Text) -> Text acts "Books."
+  tool free(id: Text) -> Text acts "Frees."
+}
+workflow job(id: Text) -> Text {
+  on cancel { notify owner "because {failure_reason}" }
+  call book(id: id) -> r: Text
+  undo { call free(id: id) -> f: Text  say "freed {f} {stopped} {failure_reason}" }
+  wait 5d
+  return "x"
+}
+main() {
+  z = try within 2s { run job(id: "a") -> i  yield i } on fail { skip }
+  return "ok"
+}
+test "the undo's call takes a second" {
+  run main() as owner
+  tool book returns "B"
+  tool free takes 1s returns "F"
+  later 10s
+  expect said "freed F"
+  expect !notified owner "could not all be put right"
+  expect !notified owner "the race is over"
+  expect result == "ok"
+}
+test "the undo's call takes no time" {
+  run main() as owner
+  tool book returns "B"
+  tool free returns "F"
+  later 10s
+  expect said "freed F"
+  expect !notified owner "could not all be put right"
+  expect !notified owner "the race is over"
+  expect result == "ok"
+}

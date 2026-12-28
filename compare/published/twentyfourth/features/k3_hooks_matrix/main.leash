@@ -1,0 +1,98 @@
+use roles { owner, clerk }
+tools t {
+  url: "https://t.example"
+  tool book(id: Text) -> Text acts "Books."
+  tool bad(id: Text) -> Text acts "Bad."
+  tool free(id: Text) -> Text acts "Frees."
+}
+lock desk guards log
+notes log { n: Int = 0 }
+workflow job(id: Text) -> Text {
+  on cancel { notify owner "cancel {id}" }
+  on error { notify owner "error {id}" }
+  on finalize { notify owner "final {id}" }
+  call book(id: id) -> r: Text
+  undo { call free(id: id) }
+  hold desk {
+    note log.n += 1
+    undo
+  }
+  wait 5d
+  return "x"
+}
+workflow early() -> Text { parallel { run job(id: "a") -> i } and { wait 1s  return "early" } }
+main(how: Text) {
+  if how == "par fail" { z0 = try { parallel { run job(id: "a") -> i0 } and { wait 1s  fail "no" } yield "x" } on fail { skip } }
+  if how == "par call fail" { z1 = try { parallel { run job(id: "a") -> i1 } and { wait 1s  call bad(id: "b") -> bb1: Text } yield "x" } on fail { skip } }
+  if how == "for fail" { z2 = try { for k in ["a", "b"] parallel 2 { if k == "a" { run job(id: "a") -> i2 } else { wait 1s  fail "no" } } yield "x" } on fail { skip } }
+  if how == "trip" { z3 = try { for k in ["a", "b"] parallel 2 isolated as _l3 trip 1 { if k == "a" { run job(id: "a") -> i3 } else { wait 1s  fail "no" } } yield "x" } on fail { skip } }
+  if how == "race way fails" { z4 = try { race { run job(id: "a") -> i4 } or { wait 1s  fail "no" } yield "x" } on fail { skip } }
+  if how == "race lost" { race isolated as _q5 { run job(id: "a") -> i5 } or { wait 1s } }
+  if how == "first" { y6 = for k in ["a", "b"] parallel 2 first 1 { if k == "a" { run job(id: "a") -> i6  yield i6 } else { wait 1s  yield "b" } } }
+  if how == "stop" { parallel p7 { run job(id: "a") -> i7 } and { wait 1s  stop p7 } }
+  if how == "while" { parallel w8 { wait 1s } and v8 while w8 { run job(id: "a") -> i8 } }
+  if how == "within" { z9 = try within 2s { run job(id: "a") -> i9  yield "x" } on fail { skip } }
+  if how == "run within" { run job(id: "a") -> i10 { within: 2s  on fail { skip } } }
+  if how == "once fails" { z11 = try { for k in ["a", "b"] parallel 2 { if k == "a" { run job(id: "a") -> i11  yield i11 } else { wait 1s  yield "b" } } once 1 { fail "no" } yield "x" } on fail { skip } }
+  if how == "nested trip" { z12 = try { parallel { for k in ["a", "b"] parallel 2 isolated as _l12 trip 1 { if k == "a" { run job(id: "a") -> i12 } else { wait 1s  fail "no" } } } and { wait 4d } yield "x" } on fail { skip } }
+  if how == "return" { run early() -> e13 }
+  say "after"
+  wait 1s
+  return "ok"
+}
+test "par fail" { run main(how: "par fail") as owner tool book returns "B" tool free returns "F" 
+  expect called book 1 times expect called free 1 times expect log.n == 0
+  expect notified owner "cancel a" 1 times expect notified owner "final a" 1 times expect !notified owner "error a"
+  expect said "after" expect result == "ok" }
+test "par call fail" { run main(how: "par call fail") as owner tool book returns "B" tool free returns "F" tool bad fails "400 no" 
+  expect called book 1 times expect called free 1 times expect log.n == 0
+  expect notified owner "cancel a" 1 times expect notified owner "final a" 1 times expect !notified owner "error a"
+  expect said "after" expect result == "ok" }
+test "for fail" { run main(how: "for fail") as owner tool book returns "B" tool free returns "F" 
+  expect called book 1 times expect called free 1 times expect log.n == 0
+  expect notified owner "cancel a" 1 times expect notified owner "final a" 1 times expect !notified owner "error a"
+  expect said "after" expect result == "ok" }
+test "trip" { run main(how: "trip") as owner tool book returns "B" tool free returns "F" 
+  expect called book 1 times expect called free 1 times expect log.n == 0
+  expect notified owner "cancel a" 1 times expect notified owner "final a" 1 times expect !notified owner "error a"
+  expect said "after" expect result == "ok" }
+test "race way fails" { run main(how: "race way fails") as owner tool book returns "B" tool free returns "F" 
+  expect called book 1 times expect called free 1 times expect log.n == 0
+  expect notified owner "cancel a" 1 times expect notified owner "final a" 1 times expect !notified owner "error a"
+  expect said "after" expect result == "ok" }
+test "race lost" { run main(how: "race lost") as owner tool book returns "B" tool free returns "F" 
+  expect called book 1 times expect called free 1 times expect log.n == 0
+  expect notified owner "cancel a" 1 times expect notified owner "final a" 1 times expect !notified owner "error a"
+  expect said "after" expect result == "ok" }
+test "first" { run main(how: "first") as owner tool book returns "B" tool free returns "F" 
+  expect called book 1 times expect called free 1 times expect log.n == 0
+  expect notified owner "cancel a" 1 times expect notified owner "final a" 1 times expect !notified owner "error a"
+  expect said "after" expect result == "ok" }
+test "stop" { run main(how: "stop") as owner tool book returns "B" tool free returns "F" 
+  expect called book 1 times expect called free 1 times expect log.n == 0
+  expect notified owner "cancel a" 1 times expect notified owner "final a" 1 times expect !notified owner "error a"
+  expect said "after" expect result == "ok" }
+test "while" { run main(how: "while") as owner tool book returns "B" tool free returns "F" 
+  expect called book 1 times expect called free 1 times expect log.n == 0
+  expect notified owner "cancel a" 1 times expect notified owner "final a" 1 times expect !notified owner "error a"
+  expect said "after" expect result == "ok" }
+test "within" { run main(how: "within") as owner tool book returns "B" tool free returns "F" 
+  expect called book 1 times expect called free 1 times expect log.n == 0
+  expect notified owner "cancel a" 1 times expect notified owner "final a" 1 times expect !notified owner "error a"
+  expect said "after" expect result == "ok" }
+test "run within" { run main(how: "run within") as owner tool book returns "B" tool free returns "F" 
+  expect called book 1 times expect called free 1 times expect log.n == 0
+  expect notified owner "cancel a" 1 times expect notified owner "final a" 1 times expect !notified owner "error a"
+  expect said "after" expect result == "ok" }
+test "once fails" { run main(how: "once fails") as owner tool book returns "B" tool free returns "F" 
+  expect called book 1 times expect called free 1 times expect log.n == 0
+  expect notified owner "cancel a" 1 times expect notified owner "final a" 1 times expect !notified owner "error a"
+  expect said "after" expect result == "ok" }
+test "nested trip" { run main(how: "nested trip") as owner tool book returns "B" tool free returns "F" 
+  expect called book 1 times expect called free 1 times expect log.n == 0
+  expect notified owner "cancel a" 1 times expect notified owner "final a" 1 times expect !notified owner "error a"
+  expect said "after" expect result == "ok" }
+test "return" { run main(how: "return") as owner tool book returns "B" tool free returns "F" 
+  expect called book 1 times expect called free 1 times expect log.n == 0
+  expect notified owner "cancel a" 1 times expect notified owner "final a" 1 times expect !notified owner "error a"
+  expect said "after" expect result == "ok" }

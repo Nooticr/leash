@@ -13,6 +13,7 @@ use crate::ast::{Step, Type};
 use crate::expr::type_name;
 use crate::lexer::Tok;
 use crate::parser::{Seen, Stretch};
+use crate::real::Real as _;
 use crate::types::Told;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -662,10 +663,10 @@ impl Names {
     }
 
     fn index(&self, file: &Path) -> Option<usize> {
-        let want = file.canonicalize().unwrap_or(file.to_path_buf());
+        let want = file.real().unwrap_or(file.to_path_buf());
         self.report.files.iter().position(|f| {
             let p = Path::new(f);
-            p.canonicalize().unwrap_or(p.to_path_buf()) == want
+            p.real().unwrap_or(p.to_path_buf()) == want
         })
     }
 

@@ -96,7 +96,7 @@ leash test .
 ```
 
 ```text
-ok    a refund is approved, then the customer is answered  (22 events)
+ok    a refund is approved, then the customer is answered  (24 events)
 1 test(s), 0 failed
 
 checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
@@ -106,7 +106,7 @@ checks that would let a wrong result through (wrong results made from what the t
 ```
 
 The first line is the verdict: the test passed, and the run it played wrote
-22 events to its journal. The block after the count is about the program,
+24 events to its journal. The block after the count is about the program,
 not the test; it is explained in [What the checks would let
 through](#what-the-checks-would-let-through) below, and we will fix what it
 found.
@@ -456,11 +456,11 @@ leash test .
 ```
 
 ```text
-ok    a refund is approved, then the customer is answered  (29 events)
-ok    a question needs no one's yes  (17 events)
-ok    a refund the owner turns down fails the run  (14 events)
-ok    two days without an answer: the owner is reminded  (12 events)
-ok    the customer gives up before the owner answers  (12 events)
+ok    a refund is approved, then the customer is answered  (32 events)
+ok    a question needs no one's yes  (19 events)
+ok    a refund the owner turns down fails the run  (15 events)
+ok    two days without an answer: the owner is reminded  (13 events)
+ok    the customer gives up before the owner answers  (13 events)
 5 test(s), 0 failed
 ```
 
@@ -468,7 +468,7 @@ The block about checks is gone: with the new `ensure`, every wrong result
 `leash test` tried is refused. In the first test, `"A-17"` is handed in,
 refused by `reply.words >= 8`, and the second attempt passes; `expect event
 ensure.failed in answer` holds because the refusal is in the journal. The
-run has 29 events now, against 22 before: the refused attempt is on record.
+run has 32 events now, against 24 before: the refused attempt is on record.
 
 `returns … then returns …` counts attempts of one execution of the task.
 Inside a `for` loop, each item begins the count again, so a line that is
@@ -542,7 +542,7 @@ test "one that is in time writes the letter" {
 
 ```text
 ok    a writer that is too slow is not waited for  (12 events)
-ok    one that is in time writes the letter  (16 events)
+ok    one that is in time writes the letter  (17 events)
 2 test(s), 0 failed
 ```
 
@@ -626,13 +626,13 @@ An outcome is one kind of expectation. The others read what the run left:
 | `expect handled == 1` | a note, a figure or a queue the run wrote is so |
 | `expect called refund(cents: 4500)` | the call went out, to a tool or to a handler (a function of the application), with these inputs |
 | `expect called refund then notify_owner` | both did, the second after the first |
-| `expect called refund 2 times`, `expect !called refund` | so many did, or none. A call made again because it failed is one, and one whose answer is still to come (`takes 10s`) has been made |
+| `expect called refund 2 times`, `expect !called refund` | so many did, or none. A call that was sent again because it had failed counts once, and one whose answer is still to come (`takes 10s`) has been made |
 | `expect said "sent to Ana"`, `expect !said "sorry"` | a `say` had these words, or none did |
 | `expect failed "too many"` | the run failed, for a reason that has these words |
 | `expect refused "not 9"` | it was not begun, for a reason that has these words: those of a [`require`](ch04-01-declaring.md#what-the-inputs-must-meet-require), for one |
 | `expect event ensure.failed in answer` | the journal has that event, in that step if `in` is given |
 | `expect told answer "A-17"`, `expect !told answer "4111"` | the agent of task `answer` was sent that text in its first message, or was not |
-| `expect begun celebrate` | a `spawn` or a signal began that workflow (put on record, not played); `expect begun celebrate(who: "Ana")`, with this |
+| `expect begun celebrate` | a `spawn` or a signal began that workflow (put on record; [`run begun celebrate`](#a-whole-process-the-runs-that-a-run-begins) plays it); `expect begun celebrate(who: "Ana")`, with this |
 | `expect emitted order_paid` | the run said that signal; `expect emitted order_paid(id: "A-17")`, with this in it (`expect emitted closed("till 3")`, for one that is a text) |
 | `expect notified owner "not charged"` | a `notify` to that role had these words (any, without them) |
 | `expect emitted order_paid 2 times`, `expect !event run.failed` | so many of them, or none: of an `event`, of what was `begun`, `emitted` or `notified` |
@@ -696,7 +696,7 @@ test "each message is sorted on its own" {
 ```
 
 ```text
-ok    each message is sorted on its own  (11 events)
+ok    each message is sorted on its own  (13 events)
 1 test(s), 0 failed
 ```
 
@@ -756,7 +756,7 @@ test "the judge turns down a curt reply" {
 ```
 
 ```text
-ok    the judge turns down a curt reply  (27 events)
+ok    the judge turns down a curt reply  (32 events)
 1 test(s), 0 failed
 ```
 
@@ -792,13 +792,16 @@ test "a note that is too long goes up to the owner" {
   `random(1, 6)` (`given n = 4`, a number it could draw), for `random(team)`, `in_turn(team)`, `least_busy(team)` and `hold desk(one of team) -> who` (`given who = "ana"`, one of the list), for `run_id()`, `run_version()` and `env("NAME")`, and for what `unseal`, `signed`, `seal` and `sign` give (`given ours = false`). An id, a number or a run's id that
   no step made fails the test: it speaks of another way through the program than the one that was played.
 - What a run does side by side (the items of a `for … parallel`, the branches of a `parallel`) a test plays one after the other, in the
-  order written, so that it comes out the same each time.
+  order written, so that it comes out the same each time. [`--orders`](#in-every-order---orders) plays it in other orders too.
 - `given account("A") held` says that another run holds a [lock](ch12-04-locks.md#testing)
   as the run begins (`held shared`, `held for 5m`);
 - `given refund("A-17") = "refunded"` says that a tool done `once by` an
   input was done for that value before the run, with that answer: the run
   is given it and sends nothing (`expect event once.found`;
   [Done once](ch08-01-declaring.md#done-once-across-attempts-and-across-runs)).
+- `given db books holds tables` gives the test a database of its own, on which the
+  program's own queries are played; `expect db books "select ..." == [...]` looks into it once the run is over
+  ([Its queries, tried in a test](ch08-08-databases.md#its-queries-tried-in-a-test)).
 - `signal s(value)` delivers a signal while the run waits for it
   ([Waiting](ch11-02-waiting.md)). Several are sent one at a time, in the order written,
   each once the run waits again. What the run emits itself, it hears without a line.
@@ -856,7 +859,7 @@ test "the second message is read after the first" {
 ```
 
 ```text
-ok    the second message is read after the first  (22 events)
+ok    the second message is read after the first  (24 events)
 1 test(s), 0 failed
 ```
 
@@ -935,8 +938,8 @@ test "a client whose account is not there gives up" {
 ```
 
 ```text
-ok    each client is answered by its own account  (33 events)
-ok    a client whose account is not there gives up  (6 events)
+ok    each client is answered by its own account  (22 events)
+ok    a client whose account is not there gives up  (8 events)
 2 test(s), 0 failed
 ```
 
@@ -949,12 +952,95 @@ ok    a client whose account is not there gives up  (6 events)
   `account` before it failed: ...)`. Where the last run went well and an earlier one failed, the test fails too, unless a
   line says that something did (`expect event workflow.failed`), or handed it that very failure (`tool perform fails "422 card refused"`).
 
+### A whole process: the runs that a run begins
+
+A `spawn`, a signal, a `when`, an `on change` and a `begin again` begin a run of their own. A test
+puts it on record, for `expect begun`, and goes no further, unless it says so: `run begun pack(...)`
+plays it, and `run above order` goes back to the run that waited for it.
+
+*Listing 14-5c: from the cart to the parcel (main.leash)*
+
+```leash
+use roles { clerk, packer }
+
+type Parcel { order: Text, code: Text }
+signal shipped: Parcel
+
+agent planner { provider: anthropic, model: "claude-haiku-5-5" }
+
+workflow order(id: Text, items: Text) -> Text {
+  spawn pack(id: id, items: items)
+  wait for signal shipped where parcel.order == id timeout 2d -> parcel
+  if parcel == none { return "{id} is late" }
+  return "{id} left: {parcel.code}"
+}
+
+workflow pack(id: Text, items: Text) -> Text {
+  on fail { notify packer "not packed"  abort }
+  task plan -> box: Text {
+    by:   planner
+    goal: "Which of our boxes, S, M or L, holds {items}?"
+    ensure ["S", "M", "L"].contains(box)
+  }
+  ask packer -> code: Text { label: "Packed? Its code"  show: box  timeout 1d then abort }
+  emit shipped(Parcel { order: id, code: code })
+  return code
+}
+
+test "from the cart to the parcel" {
+  run order(id: "A-17", items: "two mugs") as clerk
+  expect waiting
+
+  run begun pack(id: "A-17")
+  task plan returns "S"
+  answer code with provide "DHL-1"
+  expect result == "DHL-1"
+
+  run above order
+  expect result == "A-17 left: DHL-1"
+}
+
+test "nobody packs it" {
+  run order(id: "A-17", items: "two mugs") as clerk
+  run begun pack
+  task plan returns "S"
+  later 1d
+  expect failed "no answer"
+
+  run above order
+  later 1d
+  expect result == "A-17 is late"
+}
+```
+
+```text
+ok    from the cart to the parcel  (17 events)
+ok    nobody packs it  (20 events)
+2 test(s), 0 failed
+```
+
+- **`run begun <workflow>`** plays the first run of it that was begun above and that the test has not played
+  yet. It is the very run that was asked for: with the inputs it was given, as its role, in its place of a
+  `one per`, told of every signal said since it was begun, by whichever run. So it takes no `as`.
+- **`run above <workflow>`** goes on with a run that a line above began and that was left waiting. The
+  `answer`s, the `later`s and the `expect`s below it are about that run again. Its own `task` and `tool` lines may stand
+  there too. One that had ended before the last `run` line is refused: what became of it is said where it was played.
+- **A run that was cancelled** before the test plays it does nothing: `run begun pack` and then `expect cancelled`.
+- **A wait of an hour or less goes on at once**, so what a run began cannot be played during it. For that, say how the other goes: `given pack(...) done after 5m`.
+- **Say which, where there are several**, by what they were given: `run begun one(n: 2)`, `run above order(id: "A-17")`. As many inputs
+  as it takes. `run above` with two that fit is refused; `run begun` takes the one begun first.
+- A run that begins another may itself be one that was begun: a test follows a process as far as it goes.
+- [`--crash`](#killed-at-every-line---crash) ends such a test at each line of each of its runs.
+
+A `task` line for a step of a run that was only begun is told so: ``task `plan` never ran: a run of `pack` was begun, and is
+a run of its own: `run begun pack` plays it``.
+
 ### Going back in a run
 
 `leash fork` [goes back in a run](ch15-01-runs.md#going-back-history-fork-and-trace) and plays it on from there. A
 test does the same with a `fork` line, in the run above it:
 
-*Listing 14-5c: the same draft, with another plan (main.leash)*
+*Listing 14-5d: the same draft, with another plan (main.leash)*
 
 ```leash
 use roles { owner }
@@ -982,7 +1068,7 @@ test "another plan gives another text" {
 ```
 
 ```text
-ok    another plan gives another text  (26 events)
+ok    another plan gives another text  (31 events)
 1 test(s), 0 failed
 ```
 
@@ -993,7 +1079,7 @@ path in quotes. Leave `before` out and the run goes on from what was changed.
 `fork failed` is `leash fork --failed`: [the run above goes on from what
 failed](ch15-01-runs.md#going-on-from-what-failed---failed), and what ended is kept.
 
-*Listing 14-5d: one text of two is refused (main.leash)*
+*Listing 14-5e: one text of two is refused (main.leash)*
 
 ```leash
 use roles { owner }
@@ -1032,7 +1118,7 @@ test "one text is refused twice: the others are not written again" {
 ```
 
 ```text
-ok    one text is refused twice: the others are not written again  (37 events)
+ok    one text is refused twice: the others are not written again  (41 events)
 1 test(s), 0 failed
 ```
 
@@ -1147,7 +1233,7 @@ and branch no test reached is said at its file and line:
 
 ```text
 $ leash test examples/welcome --coverage yes
-ok    a note that is too long is refused, then accepted  (20 events)
+ok    a note that is too long is refused, then accepted  (22 events)
 1 test(s), 0 failed
 
 coverage of the plan (steps played and branches taken by at least one test):
@@ -1193,11 +1279,11 @@ the run gave is written beside, in a `.snap.new` file, to be read.
 
 ```text
 $ leash test examples/triage --holes off
-ok    a question is answered  (10 events)
+ok    a question is answered  (11 events)
 FAIL  a small refund goes out by itself
         examples/triage/main.leash:112: new snapshot, not yet accepted: snapshots/a-small-refund-goes-out-by-itself.snap.new written (`leash test --snapshots accept` keeps it)
-ok    a large refund waits for the owner  (14 events)
-ok    a shape the desk does not have is refused, and asked for again  (15 events)
+ok    a large refund waits for the owner  (15 events)
+ok    a shape the desk does not have is refused, and asked for again  (17 events)
 snapshots: 1 checked, 1 new
 4 test(s), 1 failed
 ```
@@ -1208,10 +1294,10 @@ accepted from a test that fails on another line.
 
 ```text
 $ leash test examples/triage --snapshots accept --holes off
-ok    a question is answered  (10 events)
-ok    a small refund goes out by itself  (12 events)
-ok    a large refund waits for the owner  (14 events)
-ok    a shape the desk does not have is refused, and asked for again  (15 events)
+ok    a question is answered  (11 events)
+ok    a small refund goes out by itself  (13 events)
+ok    a large refund waits for the owner  (15 events)
+ok    a shape the desk does not have is refused, and asked for again  (17 events)
 snapshots: 1 checked, 1 accepted
 4 test(s), 0 failed
 ```
@@ -1308,6 +1394,158 @@ What to know before relying on it:
   own: they are named in a note, and answered by hand (`answer queued`).
 - If the program has changed since the run, the test plays it as it is now,
   and says so.
+
+## Killed at every line: `--crash`
+
+A machine restarts, a deployment replaces the server, the memory runs out: the process ends in the middle of a run, and the next one goes on from
+the record. Whether your program comes out the same is a question a test can answer.
+
+*Listing 14-7c: a charge, and what it leaves behind (shop/main.leash)*
+
+```leash
+use roles { owner }
+
+api shop {
+  url: "https://shop.example"
+  tool stock(id: Text) -> Int reads get "/stock/{id}" "How many are left."
+  tool charge(id: Text) -> Text acts post "/charge" "Charges it."
+}
+
+notes till { sold: Int = 0 }
+
+workflow buy(id: Text) -> Text {
+  access { run: [owner] }
+  call stock(id: id) -> left: Int
+  if left == 0 { return "none left" }
+  call charge(id: id) -> receipt: Text
+  note till.sold += 1
+  notify owner "{id} is sold"
+  return "{receipt}, {till.sold} sold"
+}
+
+test "one mug is sold once" {
+  tool stock returns 3
+  tool charge returns "charged"
+  run buy(id: "mug") as owner
+  expect result == "charged, 1 sold"
+  expect called charge 1 times
+  expect notified owner "mug is sold" 1 times
+}
+```
+
+```text
+$ leash test shop --crash
+ok    one mug is sold once  (26 crashes)
+sent again, under the same key, after a crash before the answer: shop.charge
+1 test(s), 0 failed
+```
+
+The test is played once as it is. Then it is played again for each line its run writes on record, twice: with the process killed just before the line, when
+what it tells of is done and nothing says so, and just after. Each time a new process takes the run up from what is there, and all the `expect`s are
+looked at. The mug is sold once, the note goes up by one and the owner is told once, wherever the end came.
+
+- **What is sent a second time is answered as the first was.** A service that refuses the second request is not something a test can say here.
+- **`sent again`** names the tools that act and were asked a second time: the request had left, and the process ended before the answer came. Nobody can know
+  whether it was done. Leash sends it again under the same `Idempotency-Key`, so a service that reads the key does the work once.
+  Go through the list, and ask of each service whether it does. For one that does not, there is what to do in [Done once, across attempts and across runs](ch08-01-declaring.md#done-once-across-attempts-and-across-runs).
+- **A test that a crash breaks** fails, with the place and what no longer holds. Of another program:
+
+  ```text
+  FAIL  paid, and never found paid  (3 of 16 crashes)
+          killed before line 5, tool.returned in settle/r:
+            main.leash:12: `once.found` happened once
+  ```
+
+  This one said `expect !event once.found`: it counted on a process that never ends. If your test counts on no such thing, the fault is Leash's: tell us.
+- **A long test** is killed at 200 of its lines at the most: the first of each kind in each place, then some from the first to the last. The line says so.
+- `--filter` chooses among the tests, and a workspace is played member by member. `--holes`, `--coverage` and `--snapshots` are for a run of their own.
+
+## In every order: `--orders`
+
+Two agents work side by side, and either may be faster today. A test plays them one after the other, in the order written, so it cannot see what goes
+wrong when one comes in between two steps of the other. Here is a hotel with one room left:
+
+*Listing 14-7d: two guests, one room (hotel/main.leash)*
+
+```leash
+use roles { owner }
+
+notes hotel { rooms: Int = 1 }
+
+lock desk guards hotel
+
+workflow book(who: Text) -> Text {
+  free = hold desk { yield hotel.rooms }
+  if free == 0 { return "no room for {who}" }
+  hold desk { note hotel.rooms -= 1 }
+  return "{who} has a room"
+}
+
+main() -> List<Text> {
+  all = for who in ["ana", "bo"] parallel 2 {
+    run book(who) -> r
+    yield r
+  }
+  return all
+}
+
+test "one room, two guests" {
+  run main() as owner
+  expect result.filter(r => r.contains("has a room")).len == 1
+  expect hotel.rooms == 0
+}
+```
+
+There is a lock, and `leash test` says `ok`. `leash run` gives the room to both of them. `--orders` says why:
+
+```text
+$ leash test hotel --orders
+FAIL  one room, two guests  (3 of 11 orders)
+        after `lock.taken in main/book[0]/desk` came `notes.read in main/book[1]` (and 2 more the same):
+          hotel/main.leash:24: expected result.filter(r => r.contains("has a room")).len == 1, it is false
+          hotel/main.leash:25: expected hotel.rooms == 0: hotel.rooms is -1
+1 test(s), 1 failed
+```
+
+Ana, item `[0]`, has looked at how many rooms are free. Before she takes one, Bo comes in and looks too, and sees the same room. The lock is let go
+between looking and taking, so it does not help. It has to be held for both:
+
+```leash,fragment
+workflow book(who: Text) -> Text {
+  hold desk {
+    if hotel.rooms == 0 { return "no room for {who}" }
+    note hotel.rooms -= 1
+  }
+  return "{who} has a room"
+}
+```
+
+```text
+$ leash test hotel --orders
+ok    one room, two guests  (29 orders)
+1 test(s), 0 failed
+```
+
+The test is played as it is first. Then it is played again and again, and each time one of those side by side is interrupted at another line of the
+record, and the other goes on from there. If all of that holds, it is played twenty times more with several switches: the last one first, each a line in
+turn, and eighteen drawn orders, the same every time you play the test.
+
+What to know:
+
+- **`ok` means that none of these orders breaks the test.** What goes wrong with one switch is found. What takes several of them, at the right places, may
+  not be.
+- **"Played as written"** stands beside a test where who comes first decides something: the ways of a `race`, a loop with `first`, a
+  `parallel` with a `stop`, a `once` or a `return` in it. Those are played in the order written and in no other.
+- **Say what must hold, not who was first.** `expect result.at(2) == "no room for bo"` holds in the order written and in no other. Say how many have a room.
+  If it must be Ana who has it, let the program see to that, one after the other.
+- **An answer nobody asks for** in one of the orders is no mistake there. The first item that fails stops the others, and some of them had not begun.
+- **A long test** is played in 200 of the orders with one switch at the most, from its first line to its last. The line says so:
+  `(221 orders, 200 of the 288 with one switch)`.
+- **What it does not turn around:** the ways of a `race`, the items of a loop that takes the `first n`, the tool calls of one turn of a model, and two runs
+  beside each other. Nor the branches of a `parallel` where who is first decides something: one of them has a `stop`, a `once` or a `return`, or begins `after 2 of`
+  the others. They are played as `leash test` plays them.
+- `--filter` chooses among the tests, and a workspace is played member by member. `--crash`, `--holes`, `--coverage` and `--snapshots` are for a run of
+  their own.
 
 ## Tests in a build
 

@@ -117,7 +117,7 @@ first refusal ends the attempt:
    choice type's, a field missing from a record: refused.
 2. **The engine's own refusals.** A text with nothing in it (unless the task
    says `empty: ok`, or the result is a `Text?`: it is `none` then); a text that is the task's goal said back, one of its
-   checks said back, its system text, or a placeholder such as `<note>`.
+   checks said back, its system text, the name of the result itself (`note`), or a placeholder such as `<note>`.
    These are never results, in any program.
 3. **The fixes**, in order.
 4. **The `ensure` lines**, in the order written: those the engine computes,
@@ -157,23 +157,26 @@ With the agent switched to `provider: http` and a script that plays it:
 #1    1             main             run.started         main  plan da4511ece039…
 #2    1             main             workflow.started    
 #3    1.1           reply            task.started        attempt 1  agent desk
-#4    1.1           reply            agent.turn          turn 0 -> submit
-#5    1.1           reply            ensure.failed       reply.words >= 8
-#6    1.1           reply            ensure.passed       reply.words <= 60
-#7    1.1           reply            task.attempt_failed output: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
-#8    1.1           reply            task.started        attempt 2  agent desk
-#9    1.1           reply            agent.turn          turn 0 -> submit
-#10   1.1           reply            ensure.failed       reply.words >= 8
-#11   1.1           reply            ensure.passed       reply.words <= 60
-#12   1.1           reply            task.attempt_failed output: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
-#13   1.1           reply            task.started        attempt 3  agent desk
-#14   1.1           reply            agent.turn          turn 0 -> submit
-#15   1.1           reply            ensure.failed       reply.words >= 8
-#16   1.1           reply            ensure.passed       reply.words <= 60
-#17   1.1           reply            task.attempt_failed output: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
-#18   1.1           reply            task.failed         output: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
-#19   1             main             workflow.failed     main/reply: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
-#20   1             main             run.failed          main/reply: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
+#4    1.1           reply            turn.asked          turn 0 of desk
+#5    1.1           reply            agent.turn          turn 0 -> submit
+#6    1.1           reply            ensure.failed       reply.words >= 8
+#7    1.1           reply            ensure.passed       reply.words <= 60
+#8    1.1           reply            task.attempt_failed output: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
+#9    1.1           reply            task.started        attempt 2  agent desk
+#10   1.1           reply            turn.asked          turn 0 of desk
+#11   1.1           reply            agent.turn          turn 0 -> submit
+#12   1.1           reply            ensure.failed       reply.words >= 8
+#13   1.1           reply            ensure.passed       reply.words <= 60
+#14   1.1           reply            task.attempt_failed output: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
+#15   1.1           reply            task.started        attempt 3  agent desk
+#16   1.1           reply            turn.asked          turn 0 of desk
+#17   1.1           reply            agent.turn          turn 0 -> submit
+#18   1.1           reply            ensure.failed       reply.words >= 8
+#19   1.1           reply            ensure.passed       reply.words <= 60
+#20   1.1           reply            task.attempt_failed output: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
+#21   1.1           reply            task.failed         output: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
+#22   1             main             workflow.failed     main/reply: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
+#23   1             main             run.failed          main/reply: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
 -- failed: main/reply: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
    at main.leash:4, in main/reply
 ```
@@ -372,7 +375,7 @@ leash test desk
 ```
 
 ```text
-ok    a made-up quote is refused, the second answer passes  (23 events)
+ok    a made-up quote is refused, the second answer passes  (25 events)
 1 test(s), 0 failed
 
 held by a `judge` or a `check` alone (a model or a tool is asked, and is not played here; nothing computed stands in the way):

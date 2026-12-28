@@ -289,9 +289,11 @@ fn runs_at_once_each_count() {
 fn a_run_is_taken_up_at_once_from_a_process_that_was_killed() {
     let dir = folder("left", COUNTED);
     std::fs::create_dir_all(dir.join("r")).unwrap();
-    let mut gone = Command::new("true").spawn().unwrap();
-    let host = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
-    let left = format!("{}\n{}\n", gone.id(), host.trim());
+    let mut gone = Command::new(env!("CARGO_BIN_EXE_leash"))
+        .arg("--version")
+        .spawn()
+        .unwrap();
+    let left = format!("{}\n{}\n", gone.id(), leash::alive::machine());
     gone.wait().unwrap();
     for ext in ["playing", "answering"] {
         std::fs::write(dir.join(format!("r/k.jsonl.{ext}")), &left).unwrap();

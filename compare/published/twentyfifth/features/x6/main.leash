@@ -1,0 +1,14 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+workflow w(how: Text) -> Text {
+  r = for n in [1,2,3] parallel 3 { call act(w: "i{n}") undo { call und(w: "i{n}") } if n == 1 { yield n } else { ask clerk -> y: Text { show: "y{n}" } yield n } } once 1 { call act(w: "once") undo { call und(w: "once") } if how == "ret" { return "R" } if how == "fail" { fail "F" } }
+  return "end"
+}
+main(how: Text) { run w(how) -> x { on fail { notify owner "x" skip } } return x ?? "none" }
+test "ret" { run main(how: "ret") as owner tool act returns "ok" tool und returns "u" expect result == "R" expect called und(w: "i2") 1 times expect called und(w: "i3") 1 times expect called und(w: "once") 0 times }
+test "fail" { run main(how: "fail") as owner tool act returns "ok" tool und returns "u" expect result == "none" expect called und(w: "i1") 1 times expect called und(w: "i2") 1 times expect called und(w: "i3") 1 times expect called und(w: "once") 1 times }

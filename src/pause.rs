@@ -91,7 +91,7 @@ fn shown(l: &Value) -> Value {
 /// The folders whose pauses hold for the runs of this one: itself, the
 /// program's when it is a tenant's, and the workspace's.
 fn above(dir: &Path) -> Vec<PathBuf> {
-    let dir = match std::fs::canonicalize(dir) {
+    let dir = match crate::real::path(dir) {
         Ok(d) => d,
         Err(_) => dir.to_path_buf(),
     };

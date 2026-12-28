@@ -304,9 +304,9 @@ leash test .
 ```
 
 ```text
-ok    two people, neither the starter, in office hours  (22 events)
-ok    on a Sunday the gate is shut  (12 events)
-ok    more than 500.00 in one run is refused  (12 events)
+ok    two people, neither the starter, in office hours  (24 events)
+ok    on a Sunday the gate is shut  (13 events)
+ok    more than 500.00 in one run is refused  (13 events)
 3 test(s), 0 failed
 
 checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
@@ -601,8 +601,8 @@ leash test .
 ```
 
 ```text
-ok    under the week's quota the mail goes  (11 events)
-ok    past it, the gate is shut  (10 events)
+ok    under the week's quota the mail goes  (13 events)
+ok    past it, the gate is shut  (11 events)
 2 test(s), 0 failed
 
 checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
@@ -651,6 +651,7 @@ A limit caps what a run, or every run together, may do:
 | `limit turns 60 per 1m else wait` | per window; the one too many waits for the next window |
 | `limit turns 300`, `limit tokens input 200000` | model turns, tokens per run |
 | `limit money "2.00" USD`, `limit money "20.00" USD per day` | money per run, per day for all runs; every agent needs a `price` |
+| `budget { cost: 0.50 USD }`, in a workflow | [money for that workflow](#a-workflows-own-limit-in-money), each time it is run |
 
 A limit reached is refused like a shut gate: `gate.blocked`, and the task
 fails without a retry. Where that tool has already answered this attempt, the agent is told instead, once, that
@@ -667,6 +668,78 @@ second, in the order they came. The
 full list, with the windows and keys, is in the Reference under
 [policy](appendix-01-reference.md#policy) and
 [Limits over time and by key](appendix-01-reference.md#limits-over-time-and-by-key).
+
+### A workflow's own limit in money
+
+`limit money` holds for a whole run. A `budget` with a `cost` holds for one workflow, each time it is run, and may be worked out from its
+inputs: a report ordered for a dollar spends no more than a dollar on models. Listing 9-13b looks at several firms, each with a share of
+its own, and all of them with what the caller says.
+
+*Listing 9-13b: so much for each firm, and so much in all (main.leash)*
+
+```leash
+use roles { owner }
+
+agent reader { provider: anthropic  model: "claude-haiku-5-5"  price { input: "0.10" output: "0.50" currency: USD } }
+
+type Report { firm: Text, about: Text }
+
+workflow main(firms: List<Text>, most: Money = 1.00 USD) -> Text {
+  budget { cost: most }
+
+  reports = for firm in firms isolated as lost {
+    run look(firm) -> r
+    yield r
+  }
+  return "{reports.len} report(s), {lost.len} left out"
+}
+
+workflow look(firm: Text) -> Report {
+  agent: reader
+  budget { cost: 0.05 USD }
+  on fail { retry 1  notify owner "No report on {firm}"  abort }
+
+  task summary -> about: Text { goal: "What {firm} makes, in three sentences."  ensure about.words >= 3 }
+  task check -> better: Text { goal: "Say it more plainly: {about}"  ensure better.words >= 3 }
+  return Report { firm: firm, about: better }
+}
+
+test "a firm that costs too much is left out" {
+  run main(firms: ["Nord", "Sud"]) as owner
+  task summary when firm == "Nord" costs 0.06 USD returns "Cups and bowls."
+  task summary costs 0.01 USD returns "Plates and jugs."
+  task check costs 0.01 USD returns "Plates, and jugs."
+  expect result == "1 report(s), 1 left out"
+}
+
+test "the whole of it is spent" {
+  run main(firms: ["Nord", "Sud", "Est"], most: 0.03 USD) as owner
+  task summary costs 0.01 USD returns "Cups and bowls."
+  task check costs 0.01 USD returns "Cups, and bowls."
+  expect failed "the workflow's budget of 0.03 USD is spent"
+}
+```
+
+```text
+ok    a firm that costs too much is left out  (28 events)
+ok    the whole of it is spent  (28 events)
+2 test(s), 0 failed
+```
+
+What a turn of a model costs is known once it is over, so the budget is looked at before each turn. The first task on `Nord` costs 0.06 USD, which
+is more than its share: it is not cut, and the second is not begun. `look` fails there, its loop is `isolated as lost`, and the other firm
+goes on. What `look` spends is spent of the budget of `main` too, and once that one is reached the run ends: no item sets it aside.
+
+- An amount written out may be finer than a cent: `cost: 0.005 USD`. One that is worked out is a [`Money`](std/money.md): `cost: most`, `cost:
+  order.price * 0.02`.
+- A judge's turns count, and so do those of the workflows it runs. One that it `spawn`s is a run of its own, with its own budget.
+- Every agent it may ask needs a `price`, in the budget's currency: `leash check` refuses the program otherwise, since what is not counted cannot be
+  limited.
+- Side by side, several turns may be under way when the limit is reached, and a run goes past it by what they cost.
+- A turn whose answer never came is not counted: the process was killed while it waited, or another way of a `race` was first. The provider may charge for it.
+
+In a test no model is asked and nothing is paid. `task summary costs 0.02 USD returns …` says what its turn costs, so that a test can reach
+the limit, a policy's `limit money` too.
 
 ## The strictest wins
 

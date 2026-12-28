@@ -47,6 +47,136 @@ fn refused(at: &Path, main: &str, words: &[&str]) {
     }
 }
 
+/// `expect "Yes"` compares nothing: it never held, and the program was let through.
+#[test]
+fn what_a_test_expects_is_true_or_false() {
+    let main = |expects: &str| {
+        format!(
+            "use roles {{ owner }}\n\nmain(sure: Bool = true) -> Text {{\n  return if sure {{ \"Yes\" }} else {{ \"No\" }}\n}}\n\ntest \"a yes\" {{\n  run main() as owner\n  expect {expects}\n}}\n"
+        )
+    };
+    for (i, (expects, words)) in [
+        (
+            r#""Yes""#,
+            r#"`expect "Yes"` is a Text: it must be true or false (`expect result == "Yes"`)"#,
+        ),
+        (
+            "result",
+            "`expect result` is a Text: it must be true or false (`expect result == ...`)",
+        ),
+        ("result.len", "`expect result.len` is an Int"),
+        ("3", "(`expect result == 3`)"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let d = tree(&format!("expects-{i}"), &[("main.leash", &main(expects))]);
+        refused(&d, "main.leash", &[words]);
+    }
+    for (i, expects) in [
+        r#"result == "Yes""#,
+        r#""Yes, Sir".contains(result)"#,
+        r#"!result.contains("No")"#,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let d = tree(&format!("holds-{i}"), &[("main.leash", &main(expects))]);
+        passes(&d, "main.leash", 1);
+    }
+}
+
+/// A call that a test has an agent make without what the tool needs is
+/// refused, and the test went on without a word.
+#[test]
+fn a_call_of_a_test_that_lacks_an_input_is_said() {
+    let main = |calls: &str| {
+        format!(
+            r#"
+use roles {{ owner }}
+
+api shop {{
+  url: "https://shop.example"
+  tool stock(item: Text, near: Text?, most: Int = 3) -> Int reads get "/stock/{{item}}" "How many are left."
+  tool move(item: Text, to: Text) -> Int acts post "/move" "Moves an item."
+}}
+
+agent clerk {{ provider: anthropic  model: "claude-haiku-5-5"  on fail {{ notify owner "No clerk"  abort }} }}
+
+main(item: Text) -> Text {{
+  task look -> said: Text {{
+    by: clerk
+    goal: "How many of {{item}} are left?"
+    tools: [stock, move(to: "north")]
+    ensure said.words < 20
+  }}
+  return said
+}}
+
+test "three are left" {{
+  run main(item: "lamp") as owner
+  tool stock returns 3
+  tool move returns 1
+  task look {calls} then returns "Three."
+  expect result == "Three."
+}}
+"#
+        )
+    };
+    let says = |name: &str, calls: &str| {
+        let d = tree(name, &[("main.leash", &main(calls))]);
+        leash(&d, &["analyze", "main.leash"]).1
+    };
+    let lacks = says("lacks", r#"calls stock() then calls move(item: "lamp")"#);
+    assert!(
+        lacks.contains("warning[incomplete-call]")
+            && lacks.contains("`look` calls `stock` without `item`: the call is refused"),
+        "{lacks}"
+    );
+    // What the program gives itself, what has a default and what may be none
+    // are not missed.
+    let whole = says(
+        "whole",
+        r#"calls stock(item: "lamp") then calls move(item: "lamp")"#,
+    );
+    assert!(!whole.contains("incomplete-call"), "{whole}");
+}
+
+/// The question of a remote agent comes with the words it is answered with,
+/// or with none: a test need not say so.
+#[test]
+fn a_question_in_a_test_reaches_the_workflow_that_answers() {
+    let d = tree(
+        "asked",
+        &[(
+            "main.leash",
+            r#"
+use roles { buyer }
+
+agent desk { provider: remote  url: "https://desk.example"  on fail { notify buyer "No price"  abort } }
+
+workflow reply(question: Text, choices: List<Text>) -> Text {
+  ask buyer -> said: Text { label: "The desk asks" show: [question, choices.join(", ")] }
+  return said
+}
+
+main() -> Text {
+  task quote -> price: Text { by: desk  goal: "The price of a coat"  questions: reply  ensure price.words < 9 }
+  return price
+}
+
+test "a person says" {
+  task quote calls reply(question: "Where to?") then returns "90 euros"
+  answer said with provide "12 Quay Street"
+  run main() as buyer
+  expect result == "90 euros"
+}
+"#,
+        )],
+    );
+    passes(&d, "main.leash", 1);
+}
+
 const PETS: &str = r#"
 use roles { owner }
 

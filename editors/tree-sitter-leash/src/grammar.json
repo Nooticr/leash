@@ -2908,6 +2908,10 @@
               {
                 "type": "SYMBOL",
                 "name": "_complex_type"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "_named_so"
               }
             ]
           }
@@ -3148,6 +3152,10 @@
                   {
                     "type": "SYMBOL",
                     "name": "link"
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "_named_so"
                   }
                 ]
               },
@@ -3171,6 +3179,24 @@
           "value": "]"
         }
       ]
+    },
+    "_named_so": {
+      "type": "ALIAS",
+      "content": {
+        "type": "CHOICE",
+        "members": [
+          {
+            "type": "STRING",
+            "value": "public"
+          },
+          {
+            "type": "STRING",
+            "value": "private"
+          }
+        ]
+      },
+      "named": true,
+      "value": "identifier"
     },
     "link": {
       "type": "SEQ",
@@ -4551,6 +4577,10 @@
     [
       "visibility",
       "_clause_item"
+    ],
+    [
+      "visibility",
+      "_named_so"
     ],
     [
       "tool_declaration",

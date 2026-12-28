@@ -1,0 +1,18 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+// a step stopped by name that has begun again: stop in a repeat's parallel, round after round
+main() {
+  n = repeat up to 3 until n2 >= 3 {
+    let n2 = round
+    parallel { ask clerk -> y: Text { show: "y{round}" } call act(w: "r{n2} {y ?? "none"}") } and { ask owner -> o: Text { show: "o{n2}" } if o == "stop" { stop y } }
+    yield n2
+  }
+  return "{n}"
+}
+test "t" { run main() as owner tool act returns "ok" answer o when n2 == 1 with provide "stop" answer o when n2 == 2 with provide "go" answer y when n2 == 2 with provide "Y" answer o when n2 == 3 with provide "stop" expect result == "3" expect called act(w: "r1 none") 1 times expect called act(w: "r2 Y") 1 times expect called act(w: "r3 none") 1 times }

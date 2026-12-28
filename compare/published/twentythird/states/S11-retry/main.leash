@@ -1,0 +1,83 @@
+// S11: the page's own cases. A Retrier is a section of `on fail`; its Catch is what stands after it.
+use roles { owner }
+api lambda {
+  url: SVC  tries: 1  timeout: 3s
+  tool x(n: Int) -> Text once post "/x" "The task of the page."
+    fails "ErrorA" as transient  fails "ErrorB" as transient  fails "ErrorC" as quota
+}
+// "2 retry attempts after waits of 3 and 6 seconds", on a timeout only
+workflow timeout_only(n: Int) -> Text {
+  access { run: [owner] }
+  call x(n: n) -> r: Text { on fail transient { retry 2 backoff 3s by 2 } }
+  return r
+}
+// "a maximum limit of 4 seconds"
+workflow capped(n: Int) -> Text {
+  access { run: [owner] }
+  call x(n: n) -> r: Text { on fail transient { retry 2 backoff 3s by 2 up to 4s } }
+  return r
+}
+// jitter
+workflow spread(n: Int) -> Text {
+  access { run: [owner] }
+  call x(n: n) -> r: Text { on fail transient { retry 2 backoff 2s by 2 jitter full } }
+  return r
+}
+// "any error except for States.Timeout, using the default retry parameters" (1 s, 3 tries, times 2)
+workflow all_but(n: Int) -> Text {
+  access { run: [owner] }
+  r = try { call x(n: n) -> v: Text  yield v }
+    on fail when failure_code == "timed_out" { abort }
+    on fail { retry 3 backoff 1s by 2 abort }
+  return r
+}
+// the complex one: ErrorA, ErrorB share a count; ErrorC has its own; the fourth goes to Z
+workflow complex(n: Int) -> Text {
+  access { run: [owner] }
+  r = try {
+    call x(n: n) -> v: Text {
+      on fail transient { retry 2 backoff 1s by 2 }
+      on fail quota     { retry 3 backoff 5s by 2 }
+    }
+    yield v
+  } on fail { notify owner "caught {failure_code}" skip }
+  return r ?? "Z: {work(r).failure?.code ?? "?"}"
+}
+test "two tries after 3 and 6 s" {
+  run timeout_only(n: 1) as owner
+  tool x fails "503" then fails "503" then returns "ok"
+  expect result == "ok"
+  expect called x 1 times
+  expect event wait.started 2 times
+}
+test "no other error is tried again" {
+  run timeout_only(n: 1) as owner
+  tool x fails "400 bad"
+  expect failed
+  expect called x 1 times
+}
+// the service says how long itself
+workflow asked(n: Int) -> Text {
+  access { run: [owner] }
+  call x(n: n) -> r: Text { on fail quota { retry 3 wait } }
+  return r
+}
+test "ErrorA, ErrorB, ErrorC, ErrorB: Z" {
+  run complex(n: 1) as owner
+  tool x fails "503 {\"code\": \"ErrorA\"}" then fails "400 {\"code\": \"ErrorB\"}" then fails "400 {\"code\": \"ErrorC\"}" then fails "400 {\"code\": \"ErrorB\"}"
+  expect event wait.started 3 times
+  expect result == "Z: ErrorB"
+}
+test "all but a timeout, one count for all" {
+  run all_but(n: 1) as owner
+  tool x fails "503" then fails "400" then fails "401" then fails "409"
+  expect failed
+  expect event wait.started 3 times
+  expect event wait.started 3 times
+}
+test "a timeout is never tried again" {
+  run all_but(n: 1) as owner
+  tool x fails "timed out"
+  expect failed
+  expect !event wait.started
+}

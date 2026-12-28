@@ -15,6 +15,9 @@ pub struct Stopped {
     pub reason: String,
     /// It ends because another goes on in its place (`leash fork --instead`).
     pub next: Option<Next>,
+    /// The step of a run that stopped it, as `RUN STEP` (`cancel order(id)`):
+    /// a process that died before it had that on record finds it here.
+    pub from: Option<String>,
 }
 
 /// The run that goes on in the place of one, from a point of it.
@@ -70,6 +73,9 @@ impl Stopped {
     /// What the journal says of it.
     pub(crate) fn data(&self) -> serde_json::Value {
         let mut d = serde_json::json!({"by": self.by, "reason": self.reason});
+        if let Some(from) = &self.from {
+            d["from"] = from.as_str().into();
+        }
         if let Some(n) = &self.next {
             d["goes_on"] = n.run.as_str().into();
             d["kept"] = n.at.into();
@@ -86,6 +92,7 @@ impl Stopped {
             by: text("by"),
             reason: text("reason"),
             next: Next::read(v),
+            from: v["from"].as_str().map(String::from),
         }
     }
 
@@ -193,6 +200,7 @@ impl Stopper {
                 by: by.to_string(),
                 reason: reason.to_string(),
                 next: None,
+                from: None,
             });
         }
     }
@@ -202,13 +210,24 @@ impl Stopper {
     }
 }
 
+/// Why the others are told to stop when one of those side by side fails.
+pub(crate) const FELL: &str = "one beside it failed";
+/// Why the other ways of a `race` are, when one has come in.
+pub(crate) const RACE_OVER: &str = "the race is over";
+
 /// How the ways of a `race` are told that it is over.
 #[derive(Clone, Default)]
 pub(crate) struct Finish(Stopper, Arc<AtomicBool>);
 
 impl Finish {
-    pub fn over(&self) {
-        self.0.stop("race", "the race is over");
+    /// `why`: what ended it.
+    pub fn over(&self, why: &str) {
+        self.0.stop("race", why);
+        self.1.store(true, Ordering::SeqCst);
+    }
+    /// The same, where one of those side by side has failed the whole.
+    pub fn fell(&self) {
+        self.0.stop("parallel", FELL);
         self.1.store(true, Ordering::SeqCst);
     }
     /// The same, said to one branch of a `parallel` (`stop news`).
@@ -436,6 +455,9 @@ pub struct Turn {
     /// the provider counts them; not in `input_tokens`.
     pub cache_read: u64,
     pub cache_write: u64,
+    /// What the turn cost, where the host says so itself, in millionths of a
+    /// currency: a test's `costs 0.10 USD`. The tokens say nothing then.
+    pub paid: Option<(i64, String)>,
 }
 
 /// What a handler receives when a hook says `call name`.
@@ -524,6 +546,12 @@ pub trait Host: Send {
     /// begins: the program's name for each tool, and the server's.
     fn every_tool(&mut self, set: &str) -> Result<Vec<crate::whole::Named>, String> {
         Err(format!("nothing answers for `{set}` here"))
+    }
+    /// Whether the database of a tool that writes `once` has the word that
+    /// the call of this key was done. None: it is no such tool, or there is
+    /// nobody to ask.
+    fn in_database(&mut self, _full: &str, _key: &str) -> Option<bool> {
+        None
     }
     /// The tools of such a set, for the run that is about to be played.
     fn knows(&mut self, _set: &str, _names: &[crate::whole::Named]) {}
@@ -635,14 +663,14 @@ pub trait Host: Send {
     fn stream_to(&mut self, _sink: Sink) {}
     /// How a tool is described to a model. `full` is `set.tool`.
     fn tool_spec(&mut self, full: &str) -> ToolSpec;
-    /// Why a tool whose words are its server's cannot be offered now: the
-    /// server lists no such tool, or did not say which it has.
     /// Whether the server of this tool gave its list, and the tool is not on
     /// it. The list is asked for if it was not.
     fn lacks(&mut self, _full: &str) -> bool {
         false
     }
 
+    /// Why a tool whose words are its server's cannot be offered now: the
+    /// server lists no such tool, or did not say which it has.
     fn not_listed(&mut self, _full: &str) -> Option<String> {
         None
     }

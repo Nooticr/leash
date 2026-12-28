@@ -119,7 +119,7 @@ Beside the journal, the engine keeps two more things:
   it can finish on it whatever happens to the program
   ([Versions and migration](ch15-03-versions.md)).
 - **`run.jsonl.playing`**: while a process plays the run, a mark with its
-  process number and machine. A second process that tries to play the same
+  process number, its machine and when it began. A second process that tries to play the same
   run is refused and told who holds it; a mark whose process is gone is
   taken over. A server keeps its mark fresh, so another server on the same folder
   takes over the runs of one whose machine is gone
@@ -168,6 +168,16 @@ calls, refused attempts, busy time and, where agents have a `price`, the
 money), each step, and the questions open. In a terminal it draws the same
 tree as `leash run`; `--watch yes` keeps it up to date until the run ends,
 which is how you follow a run that another process plays.
+
+A step that waits for a model or a tool says so, and for how long:
+
+```text
+1              ● main  running
+1.1              ● answer  running  (asked claude-haiku-5-5 12s ago)
+```
+
+The record has the same from the moment the model is asked, as a line `turn.asked`, so a call that hangs is told from a run that
+does nothing. To end one by itself, give the task a [time limit](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped).
 
 ## What runs cost: `leash costs`
 
@@ -321,7 +331,8 @@ not is played. In detail:
   `_meta.leash`, so it can charge the call to the run that made it.
 
 A `budget` holds across pauses and crashes, since what a run spent is
-counted from its journal.
+counted from its journal. What is not on it is not counted: a turn that was under way when the
+process ended, and one that a `race` no longer waited for. The provider may charge for these, so set a cap there too.
 
 ## Stopping a run: `leash cancel`
 
@@ -359,7 +370,9 @@ the same disk. What it does:
 - **Nothing new begins**: no task, no model turn, no tool call, no question,
   no `emit`, no `spawn`. A model that is writing is cut off: nobody will
   read it. A tool that was called is let finish, because a call that left cannot
-  be unmade.
+  be unmade. If the process died with the call out, and is told to stop before it goes on, a tool marked `once` is asked again under its key, to know what
+  it did. Of any other nobody knows, and those who decide are told.
+  (`leash cancel` plays such a run itself, to its end: a `leash run` beside it is told that another process is playing it.)
 - **Every workflow under way plays its `on cancel`**, then its `on
   finalize`, innermost first. The refund's `on cancel` told the owner; the
   journal ends with `workflow.cancelled`, `notify.sent` and `run.cancelled`.
@@ -811,7 +824,8 @@ and `leash serve --trace URL` [while its runs go on](ch15-02-serving.md#traces).
 With `LEASH_TRACE=http://collector:4318` in the environment, both do so without being told; `--trace no` leaves
 one run out.
 What a model was sent and answered stays in the journal, unless you add
-`--trace-words yes`. `--trace-events yes` also tells [what begins and happens as it does](ch15-02-serving.md#what-begins-and-happens-as-it-does).
+`--trace-words yes`. `--trace-events yes` also tells [what begins and happens as it does](ch15-02-serving.md#what-begins-and-happens-as-it-does),
+and `--trace-events pieces` each piece of a model's answer with it.
 
 ## Exit codes
 

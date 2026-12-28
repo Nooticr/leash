@@ -1,0 +1,50 @@
+// P8: the page's RetryPolicy, for a model and for an API.
+use roles { owner }
+
+// max_attempts 3, initial 1s, factor 3, longest 4s, jitter full for 5xx and equal for 4xx (the page's default),
+// any 5xx but 501, 429 with the code TooManyRequests, 409 whatever its code. Nothing else is retried.
+failures patient {
+  on fail transient when failure_status.starts_with("5") { retry 3 backoff 200ms by 3 up to 1s jitter full }
+  on fail when failure_status == "429" && failure_code == "TooManyRequests" { retry 3 backoff 200ms by 3 up to 1s jitter }
+  on fail when failure_status == "409" { retry 3 backoff 200ms by 3 up to 1s jitter }
+  on fail { retry 0  notify owner "{failure} {failure_status} {failure_code}"  abort }
+}
+
+agent clerk(at: Text) { provider: openai  url: at  model: "m"  timeout: 2s  tries: 1  on fail as patient }
+
+api shop { url: SHOP_URL  tries: 1  tool stock() -> Json get "/stock" "What is left." }
+
+main(at: Text) -> Text {
+  access { run: [owner] }
+  task ask_it -> line: Text { by: clerk(at)  goal: "Say a line. SAY<<A line of words.>>"  ensure line.words >= 2 }
+  return line
+}
+workflow by_api() -> Json {
+  access { run: [owner] }
+  call stock() -> got: Json { on fail as patient }
+  return got
+}
+
+test "three retries and no more, at 5xx" {
+  run main(at: "x") as owner
+  task ask_it fails "HTTP 503: down" then fails "HTTP 502: down" then fails "HTTP 500: down" then returns "It is back."
+  expect result == "It is back."
+}
+test "the fourth failure is the end" {
+  run main(at: "x") as owner
+  task ask_it fails "HTTP 503: down"
+  expect failed
+  expect event task.started 4 times
+}
+test "501 is not retried" {
+  run main(at: "x") as owner
+  task ask_it fails "HTTP 501: not here"
+  expect failed
+  expect event task.started 1 times
+}
+test "401 is not retried" {
+  run main(at: "x") as owner
+  task ask_it fails "HTTP 401: who"
+  expect failed
+  expect event task.started 1 times
+}

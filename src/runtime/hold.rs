@@ -85,7 +85,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 (_, Some(e)) if e["data"]["failed"].is_string() => {
                     self.read_under(&a, n);
                     let its = crate::race::Places::under(&h.steps, addr, idx);
-                    self.notes_left(|at| its.has(at));
+                    self.notes_left(its.begin(), |at| its.has(at));
                     let why = e["data"]["failed"].as_str().unwrap_or("");
                     return Err(Stop::Failed(why.to_string()));
                 }
@@ -168,33 +168,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                    "round": n, "def": h.def});
                     self.emit(&a, &p, "lock.released", n, d);
                 } else if !matches!(out, Err(Stop::Waiting)) {
-                    let mut next = None;
-                    let gone = match &at {
-                        // What was done under it is done: the run goes on,
-                        // and whoever plays it says so later (`unsaid`).
-                        Some(m) => Ok(m.let_go(&id, || self.clock()).err()),
-                        None => self.lock_op(None, Lop::Go { id: id.clone() }).map(|got| {
-                            next = Some(got["next"].clone());
-                            None
-                        }),
-                    };
-                    if gone.is_ok() {
-                        let next = next.as_ref().and_then(Value::as_array);
-                        let next: Option<Vec<&str>> =
-                            next.map(|n| n.iter().filter_map(Value::as_str).collect());
-                        crate::bell::let_go(&self.house(at.as_ref()), &on, next.as_deref());
+                    // On record first: what was to be done under them is done,
+                    // and is not looked at again under notes that others may
+                    // have written since. A process that dies before the locks
+                    // are let go of does so when it comes back (`done_with`).
+                    let mut d = json!({"locks": slots(&on), "ended": out.is_ok(),
+                                       "round": n, "def": h.def});
+                    if at.is_some() {
+                        d["hold"] = json!(id);
                     }
-                    match gone {
-                        Ok(unsaid) => {
-                            let mut d = json!({"locks": slots(&on), "ended": out.is_ok(),
-                                               "round": n, "def": h.def});
-                            if let Some(why) = unsaid {
-                                (d["unsaid"], d["hold"]) = (json!(why), json!(id));
-                            }
-                            if let Err(Stop::Failed(why)) = &out {
-                                d["failed"] = json!(why);
-                            }
-                            self.emit(&a, &p, "lock.released", n, d);
+                    if let Err(Stop::Failed(why)) = &out {
+                        d["failed"] = json!(why);
+                    }
+                    self.emit(&a, &p, "lock.released", n, d);
+                    match self.lets_go_of(at.as_ref(), &id, &on) {
+                        Ok(()) => {}
+                        // The run goes on, and whoever plays it says so later.
+                        Err(why) if at.is_some() => {
+                            let d = json!({"locks": slots(&on), "hold": id, "unsaid": why,
+                                           "round": n, "def": h.def});
+                            self.emit(&a, &p, "lock.kept", n, d);
                         }
                         Err(m) if out.is_ok() => {
                             self.active.with(|l| l.remove(&id));
@@ -222,6 +215,64 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         self.active.with(|l| l.remove(&id));
         out
+    }
+
+    /// The step of this name has them no more, and whoever waits for one is
+    /// woken.
+    fn lets_go_of(&self, at: Option<&Meet>, id: &str, on: &[Want]) -> Result<(), String> {
+        let next = match at {
+            Some(m) => m.let_go(id, || self.clock()).map(|_| Value::Null)?,
+            None => self.lock_op(None, Lop::Go { id: id.into() })?["next"].take(),
+        };
+        let next = next.as_array();
+        let next: Option<Vec<&str>> = next.map(|n| n.iter().filter_map(Value::as_str).collect());
+        crate::bell::let_go(&self.house(at), on, next.as_deref());
+        Ok(())
+    }
+
+    /// A run that is taken up again lets go of what its record says it was done
+    /// with: the process ended after that line, and before the locks were.
+    pub(super) fn done_with(&self) {
+        if self.file.locks.is_empty() {
+            return;
+        }
+        // How the record leaves each step that had locks of its own.
+        let mut last: HashMap<String, bool> = HashMap::new();
+        let mut shared = false;
+        self.journal.with(|j| {
+            for e in &j.events {
+                let done = match e["kind"].as_str() {
+                    Some("lock.taken") => false,
+                    // (One handed to the run that goes on is that run's.)
+                    Some("lock.released") => e["data"]["goes_on"].is_null(),
+                    _ => continue,
+                };
+                shared |= e["data"]["hold"].is_string();
+                last.insert(e["addr"].as_str().unwrap_or("").to_string(), done);
+            }
+        });
+        if !last.values().any(|done| *done) {
+            return;
+        }
+        for at in [None, self.meet.as_ref().filter(|_| shared)] {
+            if at.is_none() && self.board.is_none() {
+                continue;
+            }
+            let run = self.holder(at);
+            let held = self.lock_op(at, Lop::Held { of: run.clone() });
+            // One that cannot be asked is asked by whoever looks after them.
+            let held = held.unwrap_or_default();
+            for h in held.as_array().into_iter().flatten() {
+                let id = h["id"].as_str().unwrap_or("");
+                let step = id.strip_prefix(&run).and_then(|r| r.strip_prefix(':'));
+                if h["run"] == run.as_str() && step.is_some_and(|a| last.get(a) == Some(&true)) {
+                    let _ = self.lets_go_of(at, id, &[]);
+                }
+            }
+            if self.meet.is_none() {
+                break;
+            }
+        }
     }
 
     /// What its locks belong to, for those of this process that wait for them.
@@ -352,10 +403,98 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some((who, one)) = who {
             self.bind(&who, one);
         }
-        let out = self.steps(&h.steps, addr, path, idx);
+        let of = undo::Over {
+            addr,
+            path,
+            idx,
+            seq: key_of(&["hold", &h.num.to_string()]),
+            what: None,
+            why: None,
+        };
+        let out = self.held_undone(h, of);
         if h.els.is_some() {
             self.scopes.pop();
         }
+        out
+    }
+
+    /// Something is put back after the `hold` it was changed in: under the
+    /// same locks, which are asked for again (a wait like any other).
+    pub(super) fn under_again(
+        &mut self,
+        under: &[String],
+        (num, line, def): (usize, usize, u32),
+        (a, p): (&str, &str),
+        put: impl FnOnce(&mut Self) -> R<()>,
+    ) -> R<()> {
+        let decl = |slot: &str| {
+            let of = slot.split('(').next().unwrap_or("").to_string();
+            self.file.locks.iter().find(|l| l.named() == of)
+        };
+        let on: Vec<Want> = (under.iter())
+            .map(|slot| Want {
+                slot: slot.clone(),
+                among: vec![],
+                shared: false,
+                most: decl(slot).and_then(|l| l.most),
+                workspace: decl(slot).is_some_and(|l| l.of.is_some()),
+            })
+            .collect();
+        let mut n = 0;
+        while let Some(e) = self.journal.recorded(a, "lock.released", n) {
+            if e["data"]["ended"] == true {
+                return put(self);
+            }
+            n += 1;
+        }
+        let as_said = (under.iter())
+            .map(|slot| crate::ast::HoldOn {
+                lock: slot.clone(),
+                args: vec![],
+                one: None,
+                shared: false,
+            })
+            .collect();
+        let h = Hold {
+            bind: None,
+            whole: false,
+            on: as_said,
+            within: None,
+            who: None,
+            steps: vec![],
+            els: None,
+            line,
+            else_line: 0,
+            num,
+            def,
+        };
+        let at = self.meet.clone().filter(|_| crate::meet::asked(&on));
+        let id = format!("{}:{a}", self.holder(at.as_ref()));
+        self.active.with(|l| l.insert(id.clone()));
+        let out = match self.have(&h, &id, &on, &[], a, p, n, at.as_ref()) {
+            Ok(Had::Yes(n)) => {
+                self.read_under(a, n);
+                let out = put(self);
+                let mut d = json!({"locks": slots(&on), "ended": true, "round": n, "def": def});
+                if at.is_some() {
+                    d["hold"] = json!(id);
+                }
+                self.emit(a, p, "lock.released", n, d);
+                if let Err(why) = self.lets_go_of(at.as_ref(), &id, &on) {
+                    let d = json!({"locks": slots(&on), "hold": id, "unsaid": why,
+                                   "round": n, "def": def});
+                    self.emit(a, p, "lock.kept", n, d);
+                }
+                out
+            }
+            Ok(Had::No) => Ok(()),
+            Err(Stop::Waiting) => Err(Stop::Waiting),
+            Err(stop) => {
+                let _ = self.lock_op(at.as_ref(), Lop::Go { id: id.clone() });
+                Err(stop)
+            }
+        };
+        self.active.with(|l| l.remove(&id));
         out
     }
 
@@ -481,7 +620,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     #[allow(clippy::too_many_arguments)]
     fn have(
         &mut self,
-        h: &'a Hold,
+        h: &Hold,
         id: &str,
         on: &[Want],
         among: &[(String, Value)],
@@ -501,6 +640,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             d
         };
+        // An `undo` played after a stop: what it is of is over, and it is
+        // looked at again all the same.
+        let undoing = self.at_once;
         let (patience, within) = self.patience(h)?;
         let fail = |m: String| Stop::Failed(format!("`hold {}`: {m}", h.names()));
         let mut taken = self.journal.recorded(a, "lock.taken", n).is_some();
@@ -558,16 +700,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 return Ok(Had::Yes(n));
             }
             if patience > 0 && self.journal.recorded(a, "lock.waiting", n).is_none() {
-                self.emit(
-                    a,
-                    p,
-                    "lock.waiting",
-                    n,
-                    said(
-                        json!({"locks": slots(on), "by": got["by"], "within": within,
-                                "until": now + patience, "round": n, "def": h.def}),
-                    ),
-                );
+                let mut d = json!({"locks": slots(on), "by": got["by"], "within": within,
+                                "until": now + patience, "round": n, "def": h.def});
+                if undoing {
+                    d["undoing"] = json!(true);
+                }
+                self.emit(a, p, "lock.waiting", n, said(d));
             }
             let until = self
                 .journal
@@ -603,6 +741,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
             self.stop_here()?;
+            // In `--orders`, whoever holds it goes on first; where nobody can,
+            // each of them waits for another.
+            if let Some(o) = &self.orders {
+                if o.stuck() {
+                    continue;
+                }
+                match self.lock_op(at, take(Some(now + crate::lock::PARKED))) {
+                    Err(m) if at.is_none() => return Err(fail(m)),
+                    _ => return Err(Stop::Waiting),
+                }
+            }
             match self.no_sleep {
                 true => std::thread::sleep(Duration::from_millis(1)),
                 // Woken when a run of this process lets go of one: what it
@@ -653,7 +802,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let others = by.iter().any(|h| h["run"] != me);
         let time = !self.no_sleep && others;
         let long = began.elapsed().as_millis() as u64 >= self.stay_ms;
-        !(played || time) && sure || long || self.wanted.is_some_and(|w| w())
+        let place = || long || self.wanted.is_some_and(|w| w());
+        !(played || time) && sure || !self.at_once && place()
     }
 
     /// `let id = uuid()`, `let at = now()`, `let n = events()`: made once; a run played again

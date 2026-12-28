@@ -338,7 +338,7 @@ fn keep(name: &str, refresh: &str, folder: &Path) -> Result<(), String> {
     all.insert(name.to_string(), entry);
     let tmp = folder.join(format!("{KEPT_FILE}.tmp"));
     crate::private::write(&tmp, Value::Object(all).to_string())
-        .and_then(|_| std::fs::rename(&tmp, folder.join(KEPT_FILE)))
+        .and_then(|_| crate::durable::rename(&tmp, folder.join(KEPT_FILE)))
         .map_err(|e| format!("{}: {e}", folder.join(KEPT_FILE).display()))
 }
 

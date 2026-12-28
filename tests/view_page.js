@@ -57,6 +57,15 @@ workflow care(customer: Text) -> Text {
   return letter
 }
 
+type Home { street: Text  city: Text  country: Text? }
+type Letter { to: Text  body: Text  copies: Int  note: Text?  home: Home }
+
+workflow post(to: Text) -> Text {
+  access { run: [owner, clerk]  watch: [owner, clerk]  decide: [owner, clerk] }
+  ask clerk -> sent: Letter { draft: Letter { to: to, body: "Thank you.", copies: 1, note: "by hand", home: Home { street: "Main 1", city: "Rome", country: "Italy" } }  label: "Send this?" }
+  return "{sent.to}: {sent.body} x{sent.copies}, {sent.note ?? "no note"}, {sent.home.city}, {sent.home.country ?? "no country"}"
+}
+
 workflow rounds(orders: List<Text>) -> Text {
   access { run: [owner, clerk]  watch: [owner]  decide: [owner] }
   let found = for o in orders {
@@ -237,6 +246,31 @@ async function main() {
     await page.getByRole("heading", { name: "Result" }).waitFor();
     assert.equal(await page.locator(".result").innerText(), "3");
     told.length = 0;
+
+    // An answer that starts as what there is. Whoever may not give it reads
+    // it; whoever may has it in the box, with what was written of it so far.
+    const letter = await run("post", { to: "Bo" });
+    for (let i = 0; ; i++) {
+      const r = await fetch(`${base}/runs/${letter}/answers`, { method: "POST", body: JSON.stringify({ ask: "1.1", answer: "draft", value: { body: "Many thanks.", home: { city: "Pisa" } }, as: "clerk", who: "Maya Ortiz" }) });
+      if (r.ok) break;
+      assert(i < 100, await r.text());
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+    await page.getByRole("link", { name: "All runs" }).click();
+    await page.getByRole("button", { name: "Waiting" }).click();
+    await page.getByRole("link", { name: "post" }).click();
+    await page.getByRole("heading", { name: "Send this?" }).waitFor();
+    await page.getByText("It starts as:").waitFor();
+    assert.match(await page.locator(".ask").innerText(), /Thank you\./);
+    await page.getByRole("button", { name: "Act as clerk" }).click();
+    const whole = page.getByRole("textbox", { name: "Send this?" });
+    assert.deepEqual(JSON.parse(await whole.inputValue()), { to: "Bo", body: "Many thanks.", copies: 1, note: "by hand", home: { street: "Main 1", city: "Pisa", country: "Italy" } });
+    await shot(page, "starts-as");
+    await whole.fill('{ "to": "Bo", "body": "Many thanks.", "copies": 2, "home": { "street": "Main 1", "city": "Pisa" } }');
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByRole("heading", { name: "Result" }).waitFor();
+    assert.equal(await page.locator(".result").innerText(), "Bo: Many thanks. x2, no note, Pisa, no country");
+    await page.getByLabel("Acting as").selectOption("owner");
 
     // One of a type's texts is a button each; a number is held to be one.
     await run("rounds", { orders: ["A-17", "B-02"] });

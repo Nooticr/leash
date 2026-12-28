@@ -63,6 +63,7 @@ const IDLE: &[&str] = &[
     "branch.stopped",
     "branch.settled",
     "branch.ended",
+    "stop.said",
     "item.ended",
     "item.skipped",
     "race.won",
@@ -74,6 +75,56 @@ const IDLE: &[&str] = &[
     "lock.taken",
     "lock.timeout",
     "lock.released",
+    "lock.kept",
+];
+
+/// And what does nothing either, though it is no waiting: what is read or
+/// made, and a workflow that begins, or that is wound up.
+const QUIET: &[&str] = &[
+    "workflow.started",
+    "workflow.done",
+    "workflow.cancelled",
+    "undo.ready",
+    "undo.begun",
+    "undo.stands",
+    "queue.released",
+    "undo.done",
+    "undo.failed",
+    "listen.begun",
+    "listen.round",
+    "listen.over",
+    "ask.timeout",
+    "ask.escalated",
+    "ask.moved",
+    "ask.reached",
+    "ask.claimed",
+    "ask.begun",
+    "ask.passed",
+    "ask.released",
+    "ask.noted",
+    "ask.drafted",
+    "ask.shared",
+    "ask.suspended",
+    "ask.resumed",
+    "ask.rejected",
+    "memory.read",
+    "memory.recalled",
+    "clock.read",
+    "now.read",
+    "uuid.made",
+    "events.counted",
+    "random.drawn",
+    "turn.given",
+    "least.given",
+    "worked.counted",
+    "figures.read",
+    "notes.read",
+    "run.described",
+    "version.read",
+    "env.read",
+    "present.read",
+    "step.marked",
+    "mark.checked",
 ];
 
 /// One of those that race: a way of a `race`, an item of a loop, or a branch
@@ -113,6 +164,8 @@ pub(super) struct Contest<'c, 'a> {
     pub def: u32,
     /// Its branches may `stop` one another.
     pub stops: Option<Arc<stops::Stops>>,
+    /// `try within 10m`: the last way is the time that the first has.
+    pub timed: bool,
 }
 
 impl<'a> Contest<'_, 'a> {
@@ -142,13 +195,36 @@ impl<'a> Contest<'_, 'a> {
     /// come in wins, or a branch goes on with the first few.
     fn order_counts(&self) -> bool {
         self.first_counts()
+            || self.stops.is_some()
             || match &self.of {
                 Of::Ways => true,
                 Of::Items(f, _) => f.counted,
-                Of::Branches(_, counts) => {
-                    self.stops.is_some() || counts.iter().any(Option::is_some)
-                }
+                Of::Branches(_, counts) => counts.iter().any(Option::is_some),
             }
+    }
+
+    pub(super) fn lane_steps(&self, lane: usize) -> &'a [Step] {
+        self.all()[lane].steps
+    }
+
+    /// One of them, as something that is over and to be put right.
+    fn over<'s>(&self, at: &'s Place, lane: usize, idx: &'s str) -> undo::Over<'s> {
+        let what = match &self.of {
+            Of::Branches(list, _) => match &list[lane].name {
+                Some(name) => format!("a branch, `{name}`,"),
+                None => "a branch".into(),
+            },
+            Of::Items(..) => format!("item {} of a loop", lane + 1),
+            Of::Ways => "a way of a `race`".into(),
+        };
+        undo::Over {
+            addr: at.addr,
+            path: at.path,
+            idx,
+            seq: self.seq as u32,
+            what: Some(what),
+            why: None,
+        }
     }
 
     /// Whether this branch was told to stop.
@@ -195,6 +271,8 @@ pub(super) struct Board {
     /// How many items a loop has been given more, and when it was last asked.
     pub grown: u32,
     pub asked: Option<Instant>,
+    /// Which of them it has said that it waits for.
+    pub awaits: Option<u32>,
     /// `once early.sum >= 100 as early`: of how many items it was asked, and
     /// whether it held of as many.
     pub such: (usize, bool),
@@ -211,8 +289,10 @@ pub(super) struct Board {
     /// Those being played now.
     pub under_way: HashSet<usize>,
     /// Those that were stopped with a call out that does something (in a
-    /// test): it is let finish.
+    /// test), which is let finish, or with an `undo` that waits for a lock.
     pub out: HashSet<usize>,
+    /// When the last of those that were wound up was, by its own clock.
+    wound: u64,
     /// Who left the workflow with a `return`, and with what.
     left: Option<(usize, Value)>,
     /// At their end, and by a signal: when it came. See `in_turn`.
@@ -278,6 +358,8 @@ struct News {
     answers: usize,
     /// Its moments that are past.
     due: usize,
+    /// How often a `stop` meant what is inside a branch: perhaps in this one.
+    said: usize,
     /// It may also go on for something the journal does not say yet: a
     /// signal, a lock let go of, a page that changed.
     open: bool,
@@ -299,7 +381,7 @@ pub(super) struct Place<'c> {
     pub addr: &'c str,
     pub path: &'c str,
     pub idx: &'c str,
-    steps: Places,
+    pub(super) steps: Places,
 }
 
 impl Place<'_> {
@@ -320,6 +402,12 @@ impl Place<'_> {
     /// Whether an address is one of `lane`'s.
     pub(super) fn of(&self, lane: usize, addr: &str) -> bool {
         self.lane(addr) == Some(lane)
+    }
+
+    /// What the addresses of a lane begin with.
+    fn begin(&self, lane: usize) -> impl Iterator<Item = String> + '_ {
+        let its = self.steps.begin().map(move |p| format!("{p}{lane}]"));
+        its.chain([format!("{}{}[{lane}]", self.addr, self.idx)])
     }
 
     /// The lane an address is of: a step of it, or a block (an `if`, a
@@ -359,6 +447,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // One within another has no more than is left of it.
             self.until = Some(until.map_or(own, |around| around.min(own)));
         }
+        let stops = (r.deep).then(|| {
+            let at = format!("{addr}{idx}");
+            Arc::new(stops::Stops::around(r.seq, (addr, path), at, false))
+        });
+        self.stops.extend(stops.clone());
         let came = self.contest(
             &Contest {
                 lanes: Mutex::new(lanes),
@@ -369,12 +462,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 racing: true,
                 seq: r.seq,
                 def: r.def,
-                stops: None,
+                stops,
+                timed: r.limit.is_some(),
             },
             addr,
             path,
             idx,
         );
+        if r.deep {
+            self.stops.pop();
+        }
         self.apart = around;
         self.until = until;
         let came = came?;
@@ -543,6 +640,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if f.isolated.is_some() {
             self.apart = Some(self.hooks.len());
         }
+        let stops = (f.deep).then(|| {
+            let at = format!("{addr}{idx}");
+            Arc::new(stops::Stops::around(f.seq, (addr, path), at, true))
+        });
+        self.stops.extend(stops.clone());
         let contest = Contest {
             lanes: Mutex::new(lanes),
             need: need.unwrap_or(usize::MAX),
@@ -552,9 +654,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             racing: true,
             seq: f.seq,
             def: f.def,
-            stops: None,
+            stops,
+            timed: false,
         };
         let came = self.contest(&contest, addr, path, idx);
+        if f.deep {
+            self.stops.pop();
+        }
         self.apart = around;
         let mut came = came?;
         let count = contest.count();
@@ -603,6 +709,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .journal
             .recorded(&own, "race.settled", c.seq as u32)
             .is_some();
+        if let Some(e) = &failed {
+            self.begun_then(e);
+        }
         if let Some(end) = won.as_ref().or(failed.as_ref()) {
             let kept: Vec<usize> = end["data"]["left"]["but"]
                 .as_array()
@@ -616,7 +725,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let mut begun: Vec<usize> = self.begun_lanes(&at).into_iter().collect();
                 begun.sort_unstable();
                 begun.retain(|l| !kept.contains(l));
-                let over = told_to_stop();
+                let over = self.told_to_stop(c, &at);
                 for lane in &begun {
                     let _ = self.lane_alone(c, &at, *lane, Some(&over));
                 }
@@ -664,7 +773,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // Branches have clocks of their own in a test, and what follows them
         // begins when the last of them has ended.
         let clocks = board.ended.values().map(|e| e.clock);
-        self.skew_ms = clocks.fold(self.skew_ms, u64::max);
+        self.skew_ms = clocks.chain([board.wound]).fold(self.skew_ms, u64::max);
         let left = board.left.map(|(_, v)| v);
         let mut made: Vec<(usize, HashMap<String, Value>)> = board
             .ended
@@ -708,7 +817,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Err(Stop::Failed(why))
             }
             Some(End::Waiting) => Err(Stop::Waiting),
-            Some(End::Cancelled) => Err(Stop::Cancelled),
+            Some(End::Cancelled) => match self.wind_out(c, &at, &others) {
+                true => Err(Stop::Cancelled),
+                false => Err(Stop::Waiting),
+            },
             Some(End::Short) | None => {
                 let mut all: Vec<(usize, Vec<Value>)> = board.yields.into_iter().collect();
                 all.sort_by_key(|(l, _)| *l);
@@ -732,12 +844,64 @@ impl<'a, 'h> Runtime<'a, 'h> {
         won.flatten().or_else(left)
     }
 
-    fn wound_up(&mut self, c: &Contest, at: &Place, others: &[usize]) -> R<()> {
+    /// An `undo` of one of them may want a lock that another of them held: it
+    /// is played now that all were wound up. Whether none is left.
+    fn wind_out(&mut self, c: &Contest<'_, 'a>, at: &Place, others: &[usize]) -> bool {
+        let mut left = others.to_vec();
+        let mut had = usize::MAX;
+        loop {
+            left.retain(|l| self.undo_waits(|a| at.of(*l, a)));
+            if left.is_empty() || left.len() == had {
+                return left.is_empty();
+            }
+            had = left.len();
+            let over = self.told_to_stop(c, at);
+            for lane in &left {
+                self.journal.with(|j| j.rewind_where(|a| at.of(*lane, a)));
+                let _ = self.lane_alone(c, at, *lane, Some(&over));
+            }
+        }
+    }
+
+    fn told_to_stop(&self, c: &Contest, at: &Place) -> crate::host::Finish {
+        let s = crate::host::Finish::default();
+        s.over(&self.why_over(c, at));
+        s
+    }
+
+    /// What those that are given up on are told (`failure_reason`): what the
+    /// record says has ended it.
+    fn why_over(&self, c: &Contest, at: &Place) -> String {
+        use crate::host::{FELL, RACE_OVER};
+        let own = at.own();
+        if let Some(e) = self.decided(c, &own) {
+            let why = match e["kind"].as_str() {
+                Some("loop.enough") => "enough of them have come in",
+                Some("block.left") => "the workflow has returned",
+                _ => RACE_OVER,
+            };
+            return why.into();
+        }
+        let Some(e) = self.journal.recorded(&own, "race.failed", c.seq as u32) else {
+            return RACE_OVER.into();
+        };
+        let time_is_over = c.timed && e["data"]["lane"].as_u64() == Some(c.count() as u64 - 1);
+        match e["data"]["reason"].as_str() {
+            Some(why) if time_is_over => why.into(),
+            _ => FELL.into(),
+        }
+    }
+
+    fn wound_up(&mut self, c: &Contest<'_, 'a>, at: &Place, others: &[usize]) -> R<()> {
+        if !self.wind_out(c, at, others) {
+            return Err(Stop::Waiting);
+        }
         // In a test, one of them has a call out that does something: it is
         // let finish, and what follows the race begins then, as it would.
         if self.still_out(|a| others.iter().any(|l| at.of(*l, a))) {
             return Err(Stop::Waiting);
         }
+        self.others_back(c, at, others)?;
         let mut d = json!({"seq": c.seq, "def": c.def});
         let back = self.unused_signals(c, at);
         if !back.is_empty() {
@@ -745,6 +909,39 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         self.emit(&at.own(), at.path, "race.settled", c.seq as u32, d);
         Ok(())
+    }
+
+    /// What those had done that are given up on, the workflow going on without
+    /// them, is put right. (Where one that failed ended it, the workflow, the
+    /// item or the `try` around it does so, for all of them.)
+    fn others_back(&mut self, c: &Contest<'_, 'a>, at: &Place, others: &[usize]) -> R<()> {
+        let own = at.own();
+        let Some(end) = self.decided(c, &own) else {
+            return Ok(());
+        };
+        let aside = |lane: usize| list(&end["data"]["aside"]).any(|a| a[0] == lane);
+        let mut all = others.to_vec();
+        all.sort_unstable();
+        let mut r = Ok(());
+        for lane in all {
+            let steps = c.lane_steps(lane);
+            let idx = format!("{}[{lane}]", at.idx);
+            let place = format!("{own}[{lane}]");
+            let stands = (self.journal).recorded(&place, "undo.stands", c.seq as u32);
+            if aside(lane) || c.told(lane) || stands.is_some() {
+                continue;
+            }
+            let mut of = c.over(at, lane, &idx);
+            of.why = Some(self.why_over(c, at));
+            // One that wants a lock keeps none of the others from it.
+            if let Err(Stop::Waiting) = self.wind_back(steps, &of, Err::<(), _>(Stop::Cancelled)) {
+                r = Err(Stop::Waiting);
+                continue;
+            }
+            let why = of.why.clone().unwrap_or_default();
+            self.hands_back(steps, &of, hands::Given::Up(&why))?;
+        }
+        r
     }
 
     /// The signals the others had heard and done nothing with, by id: the
@@ -773,35 +970,98 @@ impl<'a, 'h> Runtime<'a, 'h> {
         at: &Place,
         lanes: impl IntoIterator<Item = usize>,
     ) -> Vec<String> {
+        let lanes: HashSet<usize> = lanes.into_iter().collect();
         self.journal.with(|j| {
-            let mut back: Vec<String> = vec![];
-            let all = at.written(j);
-            for lane in lanes {
-                let mut heard: Vec<String> = vec![];
-                for (_, e) in &all {
-                    if !at.of(lane, e["addr"].as_str().unwrap_or("")) {
+            let all = at.written(j).into_iter().map(|(_, e)| e);
+            self.unused(j, all, |a| at.lane(a).filter(|l| lanes.contains(l)))
+        })
+    }
+
+    /// The same of the branches, or the items, of a block that ends because
+    /// one of them has failed: of all the others.
+    pub(super) fn heard_by_others(
+        &mut self,
+        places: &Places,
+        lane: impl Fn(&str) -> Option<usize>,
+        failed: impl Fn(usize) -> bool,
+    ) {
+        let back = self.journal.with(|j| {
+            let all = j.beginning(places.begin()).into_iter().map(|(_, e)| e);
+            self.unused(j, all, |a| lane(a).filter(|l| !failed(*l)))
+        });
+        self.heard_beside(back);
+    }
+
+    /// Of the signals that these lines tell of, those that nothing was done
+    /// with: all that came after, in the same line of steps, was to wait, to
+    /// read and to decide. What was done beside it was done without it.
+    fn unused<'e>(
+        &self,
+        j: &crate::journal::Journal,
+        all: impl Iterator<Item = &'e Value>,
+        lane: impl Fn(&str) -> Option<usize>,
+    ) -> Vec<String> {
+        let mut by: std::collections::BTreeMap<usize, Vec<&Value>> = Default::default();
+        for e in all {
+            if let Some(l) = lane(e["addr"].as_str().unwrap_or("")) {
+                by.entry(l).or_default().push(e);
+            }
+        }
+        let first = |own: &str, seq: usize| {
+            let e = j.recorded(own, "loop.expanded", seq as u32)?;
+            e["data"]["count"].as_u64().map(|n| n as usize)
+        };
+        let mut back: Vec<String> = vec![];
+        for its in by.into_values() {
+            let kind = |e: &Value| e["kind"].as_str().unwrap_or("").to_string();
+            if !its.iter().any(|e| e["kind"] == "signal.received") {
+                continue;
+            }
+            // What a workflow does once it is told to stop, and every
+            // `undo`, is no use of what it had heard.
+            let mut over: Vec<&str> = vec![];
+            let mut does: Vec<(usize, &Value)> = vec![];
+            for (i, e) in its.iter().enumerate() {
+                let (k, a) = (kind(e), e["addr"].as_str().unwrap_or(""));
+                if k == "workflow.cancelled" {
+                    over.push(a);
+                }
+                let under = |f: &&str| {
+                    let rest = a.strip_prefix(*f);
+                    rest.is_some_and(|r| r.is_empty() || r.starts_with(['.', '[']))
+                };
+                let quiet = IDLE.contains(&k.as_str())
+                    || QUIET.contains(&k.as_str())
+                    || e["path"].as_str().unwrap_or("").contains("/undo")
+                    || over.iter().any(under);
+                if !quiet {
+                    does.push((i, e));
+                }
+            }
+            for (i, e) in its.iter().enumerate() {
+                if e["kind"] == "signal.received" {
+                    let from = does.partition_point(|(k, _)| *k <= i);
+                    let mut then = does[from..].iter();
+                    if then.any(|(_, d)| !crate::beside::apart(self.file, e, d, &first)) {
                         continue;
                     }
-                    match e["kind"].as_str().unwrap_or("") {
-                        "signal.received" => {
-                            heard.extend(e["data"]["id"].as_str().map(String::from));
-                            let with = list(&e["data"]["with"]).filter_map(Value::as_str);
-                            heard.extend(with.map(String::from));
-                        }
-                        // Given back by a race inside this way already.
-                        "race.settled" => {
-                            let gone = list(&e["data"]["back"]);
-                            let gone: Vec<&str> = gone.filter_map(Value::as_str).collect();
-                            heard.retain(|id| !gone.contains(&id.as_str()));
-                        }
-                        k if IDLE.contains(&k) => {}
-                        _ => heard.clear(),
-                    }
+                    let with = list(&e["data"]["with"]).filter_map(Value::as_str);
+                    back.extend(
+                        e["data"]["id"]
+                            .as_str()
+                            .into_iter()
+                            .chain(with)
+                            .map(String::from),
+                    );
+                } else if crate::inbox::GIVE_BACK.contains(&kind(e).as_str()) {
+                    // Given back already, by a block inside.
+                    let gone = list(&e["data"]["back"]);
+                    let gone: Vec<&str> = gone.filter_map(Value::as_str).collect();
+                    back.retain(|id| !gone.contains(&id.as_str()));
                 }
-                back.extend(heard);
             }
-            back
-        })
+        }
+        back
     }
 
     /// The lanes that did something, in this process or an earlier one.
@@ -891,6 +1151,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .filter(|e| e["kind"] == "ask.answered" && its(e))
                     .count(),
                 due: due + asks.iter().filter(late).count(),
+                said: j.of_kind("stop.said").count(),
                 open: !asks
                     .iter()
                     .any(|e| j.started(e["addr"].as_str().unwrap_or("")) > 0),
@@ -912,22 +1173,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(o) = over {
             w.halt = w.halt.clone().or(o.halt());
         }
-        let (r, out, made) = w.lane(c, at, lane);
+        let (r, out, made, _) = w.lane(c, at, lane);
         let words = std::mem::take(&mut w.words);
+        let clock = w.skew_ms;
         drop(w);
         self.host = host;
+        if over.is_some() {
+            self.skew_ms = self.skew_ms.max(clock);
+        }
         self.words.extend(words);
         r.map(|flow| (flow, out, made))
     }
 
     /// The steps of a lane, in a worker that is nothing but its own: how they
-    /// ended, what they yielded, and what they made.
+    /// ended, what they yielded, what they made, and whether it was played as
+    /// a branch that was stopped (what it had done is put right then).
     fn lane(
         &mut self,
         c: &Contest<'_, 'a>,
         at: &Place,
         lane: usize,
-    ) -> (R<Flow>, Vec<Value>, HashMap<String, Value>) {
+    ) -> (R<Flow>, Vec<Value>, HashMap<String, Value>, bool) {
         self.racing |= c.racing;
         let (steps, scope, starts) = {
             let all = c.all();
@@ -940,12 +1206,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         self.scopes.push(scope);
         self.yields.push(vec![]);
-        if let Of::Branches(list, counts) = c.of {
+        // One step that a `stop` elsewhere names stands in a block of its own:
+        // who counts its items is outside of that.
+        if let (Of::Branches(list, counts), true) = (&c.of, c.count() > 1) {
             let next = list.get(lane + 1);
             let next = next.filter(|b| matches!(b.after, After::Items { .. }));
             self.counter = next.map(|b| (b, counts[lane + 1].unwrap_or(usize::MAX)));
         }
         let idx = format!("{}[{lane}]", at.idx);
+        let mut back = false;
         let r = match c.of {
             Of::Items(f, held) => {
                 self.item_at = Some(self.scopes.len() - 1);
@@ -960,19 +1229,38 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     ahead.extend(lane.checked_sub(1));
                 }
                 if !ahead.is_empty() {
-                    self.notes_left(|a| ahead.iter().any(|j| at.of(*j, a)));
+                    let its: Vec<String> = ahead.iter().flat_map(|j| at.begin(*j)).collect();
+                    let its = its.iter().map(String::as_str);
+                    self.notes_left(its, |a| ahead.iter().any(|j| at.of(*j, a)));
                 }
-                self.steps(steps, at.addr, at.path, &idx)
+                self.closed_by(c, at, lane, &idx);
+                let r = self.steps(steps, at.addr, at.path, &idx);
+                back = c.told(lane);
+                match back {
+                    true => self.branch_back(steps, &c.over(at, lane, &idx), r),
+                    false => r,
+                }
             }
+            Of::Ways if c.isolated => self.set_apart(steps, &c.over(at, lane, &idx)),
             Of::Ways => self.steps(steps, at.addr, at.path, &idx),
         };
         let mut made = self.scopes.pop().unwrap_or_default();
         made.retain(|name, _| !given.contains(name) && !crate::accounts::is_key(name));
-        (r, self.yields.pop().unwrap_or_default(), made)
+        (r, self.yields.pop().unwrap_or_default(), made, back)
     }
 
     /// The contest itself: nothing is decided yet.
     fn played_out(&mut self, c: &Contest<'_, 'a>, at: &Place) -> Board {
+        // Which of two came first is asked only where it matters.
+        let ordered = c.order_counts() || c.steps().iter().any(|s| crate::ast::leaves(s));
+        if let (Some(o), false, false) = (self.orders.clone(), ordered, c.racing) {
+            if matches!(c.of, Of::Branches(..)) && c.count() > 1 {
+                return self.turned_round(c, at, &o);
+            }
+        }
+        if let (Some(o), true) = (&self.orders, c.count() > 1 && !c.timed) {
+            o.as_written();
+        }
         let host = std::mem::replace(&mut self.host, nobody());
         // Side by side for real where the host can be in several places at
         // once. In a test one after the other, in the order written: the
@@ -995,8 +1283,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
         }
-        // Which of two came first is asked only where it matters.
-        let ordered = c.order_counts() || c.steps().iter().any(|s| crate::ast::leaves(s));
         let mut due = match ordered {
             true => self.due(at),
             false => HashMap::new(),
@@ -1046,17 +1332,58 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if forks.is_empty() {
             drop(forks);
             let seed = self.worker(nobody());
-            seed.compete(host, c, at, &board, &bell, &over, false);
+            seed.compete(host, c, at, &board, &bell, &over, false, None);
         } else {
             let seeds: Vec<Runtime> = forks.iter().map(|_| self.worker(nobody())).collect();
             std::thread::scope(|sc| {
                 for (seed, fork) in seeds.into_iter().zip(forks.iter_mut()) {
                     let (board, bell, over) = (&board, &bell, &over);
-                    sc.spawn(move || seed.compete(&mut **fork, c, at, board, bell, over, true));
+                    sc.spawn(move || {
+                        seed.compete(&mut **fork, c, at, board, bell, over, true, None)
+                    });
                 }
             });
             drop(forks);
         }
+        self.host = host;
+        board.into_inner().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// In `--orders`, branches of which it does not matter who is first: side
+    /// by side, and one of them at work at a time (`src/orders.rs`).
+    fn turned_round(
+        &mut self,
+        c: &Contest<'_, 'a>,
+        at: &Place,
+        o: &crate::orders::Orders,
+    ) -> Board {
+        let host = std::mem::replace(&mut self.host, nobody());
+        let mut b = Board {
+            begun: self.begun_lanes(at),
+            ..Board::default()
+        };
+        let waits = |l: &usize| matches!(&c.of, Of::Branches(list, _) if list[*l].waits());
+        b.held = (0..c.count()).filter(waits).collect();
+        b.ready = (0..c.count()).filter(|l| !waits(l)).collect();
+        self.let_begin(host, c, at, &mut b);
+        let mut forks: Vec<_> = (0..c.count()).map_while(|_| host.fork()).collect();
+        let held = |l: usize| b.held.contains(&l) && b.end.is_none();
+        let g = o.open_but(forks.len(), self.skew_ms, false, held);
+        let (board, bell) = (Mutex::new(b), Condvar::new());
+        let over = crate::host::Finish::default();
+        let seeds: Vec<Runtime> = forks.iter().map(|_| self.worker(nobody())).collect();
+        std::thread::scope(|sc| {
+            for (i, (seed, fork)) in seeds.into_iter().zip(forks.iter_mut()).enumerate() {
+                let (board, bell, over) = (&board, &bell, &over);
+                sc.spawn(move || {
+                    let _word = o.enter(g, i);
+                    let turn = Some((o, g, i));
+                    seed.compete(&mut **fork, c, at, board, bell, over, false, turn);
+                });
+            }
+        });
+        o.close();
+        drop(forks);
         self.host = host;
         board.into_inner().unwrap_or_else(|e| e.into_inner())
     }
@@ -1227,7 +1554,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// One worker: takes a lane that may be played, plays it as far as it
     /// goes, and takes the next, until it is decided and wound up. `self` is
     /// how the run stood when the contest began: each look at a lane starts
-    /// from there.
+    /// from there. `turn`: it is there for one branch, and has the word.
     #[allow(clippy::too_many_arguments)]
     fn compete(
         self,
@@ -1238,10 +1565,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         bell: &Condvar,
         over: &crate::host::Finish,
         beside: bool,
+        turn: Option<(&crate::orders::Orders, crate::orders::Group, usize)>,
     ) {
         // A worker that panics is heard once the others have let go.
         let _unwinding = Panicked(board, bell);
         loop {
+            // What is written with the board in hand is one gesture.
+            let whole = crate::orders::meanwhile(turn.map(|t| t.0));
             let mut b = board.lock().unwrap_or_else(|e| e.into_inner());
             let (lane, pause) = loop {
                 if b.end.is_none() {
@@ -1250,10 +1580,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.let_begin(host, c, at, &mut b);
                     self.take_in(host, c, at, &mut b);
                     if b.end.is_some() {
-                        over.over();
+                        over.over(&self.why_over(c, at));
                     }
                     if b.end.is_some() || b.ready.len() > had {
                         bell.notify_all();
+                    }
+                }
+                if let Some((o, g, own)) = turn {
+                    let waits = |l: &usize| b.held.contains(l) && b.end.is_none();
+                    let starts: Vec<u64> = c.all().iter().map(|l| l.starts).collect();
+                    for (l, starts) in starts.into_iter().enumerate().filter(|(l, _)| !waits(l)) {
+                        o.begins(g, l, starts);
+                    }
+                    // Its own, once. The others have theirs yet to play, or
+                    // are at it: the last sees to what comes of them all.
+                    let mine = b.ready.iter().position(|l| *l == own);
+                    match mine.filter(|_| b.end.is_none()) {
+                        Some(i) => {
+                            b.ready.remove(i);
+                            break (own, 0);
+                        }
+                        None if b.end.is_none() && !(b.ready.is_empty() && b.running == 0) => {
+                            return;
+                        }
+                        None => {}
                     }
                 }
                 let now = Instant::now();
@@ -1291,6 +1641,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     } else {
                         End::Waiting
                     });
+                    // Those that will not begin have their turn, to leave.
+                    if let Some((o, g, _)) = turn {
+                        (0..c.count()).for_each(|l| o.begins(g, l, 0));
+                    }
                     bell.notify_all();
                     return;
                 }
@@ -1301,7 +1655,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 if self.halted().is_some() {
                     b.end = Some(End::Cancelled);
-                    over.over();
+                    over.over(&self.why_over(c, at));
                     bell.notify_all();
                     continue;
                 }
@@ -1348,6 +1702,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             b.seen.insert(lane);
             b.news.insert(lane, news);
             drop(b);
+            drop(whole);
 
             // It is walked from its beginning, meeting what it did.
             if again {
@@ -1358,7 +1713,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if let Some(of) = &c.stops {
                 w.halt = w.halt.clone().or(of.halt(lane));
             }
-            let (r, out, made) = w.lane(c, at, lane);
+            let (r, out, made, back) = w.lane(c, at, lane);
             let words = std::mem::take(&mut w.words);
             let spent = c.isolated && matches!(r, Err(Stop::Failed(_))) && w.spent_out();
             // A lane that stands at a moment is looked at when it comes.
@@ -1367,6 +1722,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 _ => None,
             };
 
+            let _whole = crate::orders::meanwhile(turn.map(|t| t.0));
             let mut b = board.lock().unwrap_or_else(|e| e.into_inner());
             let decides = c.order_counts() || matches!(r, Ok(Flow::Return(_)));
             if r.is_ok() && decides && b.end.is_none() && c.count() > 1 && beside {
@@ -1383,12 +1739,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // is let finish, as a real one would be.
                 let waits = waits || of.told(lane) && w.still_out(|a| at.of(lane, a));
                 if waits && of.told(lane) {
-                    let soon = Instant::now() + Duration::from_millis(LOOK_MS.0);
                     if !told {
                         b.waiting.push((lane, Instant::now(), LOOK_MS.0));
                     } else if w.still_out(|a| at.of(lane, a)) {
                         b.out.insert(lane);
-                        b.waiting.push((lane, soon, LOOK_MS.0));
+                        let next = (pause * 2).clamp(LOOK_MS.0, LOOK_MS.1);
+                        let soon = Instant::now() + Duration::from_millis(next);
+                        b.waiting.push((lane, soon, next));
                     } else {
                         w.settle(c, at, &mut b, lane, w.skew_ms);
                     }
@@ -1396,8 +1753,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     continue;
                 }
                 let whole = matches!(r, Ok(Flow::Next));
-                if !waits && !(whole && w.ends(c, at, lane) || !whole && !of.told(lane)) {
-                    w.settle(c, at, &mut b, lane, w.skew_ms);
+                if !waits && !(whole && w.ends(c, lane) || !whole && !of.told(lane)) {
+                    // Told as it came to its end: once more, to be undone.
+                    if !back && undo::any(c.lane_steps(lane)) {
+                        b.waiting.push((lane, Instant::now(), LOOK_MS.0));
+                    } else {
+                        w.settle(c, at, &mut b, lane, w.skew_ms);
+                    }
                     bell.notify_all();
                     continue;
                 }
@@ -1414,7 +1776,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             .push((lane, Instant::now() + Duration::from_millis(soon), next));
                     }
                 }
-                _ if b.end.is_some() => {}
+                // It was wound up, and what its `undo` waited for took a time.
+                _ if b.end.is_some() => b.wound = b.wound.max(w.skew_ms),
                 // It leaves the workflow: the others are told to stop, and
                 // what had ended stands.
                 Ok(Flow::Return(v)) if !c.ways() => {
@@ -1433,7 +1796,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     b.left = Some((lane, v));
                     b.won = kept;
                     b.end = Some(End::Left);
-                    over.over();
+                    over.over(&w.why_over(c, at));
                 }
                 Ok(_) if matches!(c.of, Of::Branches(..)) => {
                     let clock = w.skew_ms;
@@ -1464,6 +1827,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     b.yields.insert(lane, out);
                     if counts {
                         b.won.push(lane);
+                    } else if undo::any(c.lane_steps(lane)) || !w.file.queues.is_empty() {
+                        // It handed in nothing, and came to its end: what it
+                        // did stands, whoever comes in first.
+                        let of = format!("{}[{lane}]", at.own());
+                        w.emit(
+                            &of,
+                            at.path,
+                            "undo.stands",
+                            c.seq as u32,
+                            json!({"item": lane}),
+                        );
                     }
                     if b.won.len() >= c.need {
                         let mut won = b.won.clone();
@@ -1478,7 +1852,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                         w.emit(&at.own(), at.path, kind, c.seq as u32, d);
                         b.end = Some(End::Enough);
-                        over.over();
+                        over.over(&w.why_over(c, at));
                     }
                 }
                 Err(Stop::Failed(why)) if c.isolated && !spent => {
@@ -1488,22 +1862,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         "left": {"at": at.steps.shown(), "only": [lane]}});
                     let said = if c.items() { "item" } else { "way" };
                     d[said] = json!(lane);
+                    w.gives_back(&why, &mut d);
                     let key = key_of(&[&c.seq.to_string(), &lane.to_string()]);
                     w.emit(&at.own(), at.path, &format!("{said}.failed"), key, d);
                     b.aside.push((lane, why, failure));
                 }
                 Err(Stop::Failed(why)) => {
-                    let d = json!({"seq": c.seq, "def": c.def, "of": c.count(), "lane": lane,
+                    let mut d = json!({"seq": c.seq, "def": c.def, "of": c.count(), "lane": lane,
                         "reason": why, "failure": w.failed_with(&why),
                         "left": {"at": at.steps.shown(), "but": []}});
+                    w.had_begun(&at.steps, &mut d);
                     w.emit(&at.own(), at.path, "race.failed", c.seq as u32, d);
                     b.end = Some(End::Failed(why));
                     b.began = w.began.take();
-                    over.over();
+                    over.over(&w.why_over(c, at));
                 }
                 Err(Stop::Cancelled) => {
                     b.end = Some(End::Cancelled);
-                    over.over();
+                    over.over(&w.why_over(c, at));
                 }
             }
             bell.notify_all();
@@ -1511,7 +1887,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 }
 
-fn list(v: &Value) -> impl Iterator<Item = &Value> {
+pub(super) fn list(v: &Value) -> impl Iterator<Item = &Value> {
     v.as_array().into_iter().flatten()
 }
 
@@ -1528,12 +1904,6 @@ fn aside_then(event: &Value) -> Vec<(usize, String, Value)> {
         Some((a[0].as_u64()? as usize, why, failure))
     })
     .collect()
-}
-
-fn told_to_stop() -> crate::host::Finish {
-    let s = crate::host::Finish::default();
-    s.over();
-    s
 }
 
 /// A host that is nobody, to stand where a worker's own will be put.

@@ -236,10 +236,10 @@ fn a_command_that_goes_on_too_long_is_stopped() {
     let dir = folder("sleep");
     let src = r#"
 use roles { owner }
-tools machine { allow: [sleep] }
+tools machine { allow: [python3] }
 main() -> Text {
   x = try within 1s {
-    call sleep(args: ["20"]) -> done: Text
+    call python3(args: ["-c", "import time; time.sleep(20)"]) -> done: Text
     yield "slept"
   } on fail { skip }
   return x ?? work(x).failed ?? "-"

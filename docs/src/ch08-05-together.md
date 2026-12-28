@@ -119,8 +119,8 @@ $ leash test .
 ```
 
 ```text
-ok    a refund is for billing  (18 events)
-ok    a question the front desk can answer stays there  (9 events)
+ok    a refund is for billing  (22 events)
+ok    a question the front desk can answer stays there  (10 events)
 2 test(s), 0 failed
 ```
 
@@ -430,11 +430,11 @@ workflow meeting(place: Text) -> Text {
 test "the mayor asks both, and closes" {
   run meeting(place: "the mill") as owner
   answer talk with ecology "Which bank has more life in it?" as mayor
-  task talk says "The west one: the reeds."
   answer talk with resident as mayor
   answer talk with provide "Then move the east one." as resident
   answer talk with finish "The east one it is." as mayor
-  task talk returns "Agreed: the east bank is moved, and the reeds stay."
+  task talk says "The west one: the reeds."
+    then returns "Agreed: the east bank is moved, and the reeds stay."
   expect result == "Agreed: the east bank is moved, and the reeds stay."
 }
 ```

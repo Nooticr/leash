@@ -1,0 +1,24 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+notes n { x: Int = 0 }
+main() {
+  parallel {
+    ask owner -> ok: Approval { label: "ok?" show: "s" }
+    parallel wr { note n.x += 1 undo say "wrote" ask clerk -> k: Text { show: "k" } }
+    say "after {n.x}"
+    ap = if ok == none { yield "noap" } else { yield "ap" }
+  } and { 
+    ask clerk -> c1: Text { show: "c1" }
+    t = try { hold desk { if c1 == "y" { match c1 { "y" => { stop ok }  _ => { } } } } yield 1 } on fail { notify owner "e" skip }
+    ask clerk -> c2: Text { show: "c2" }
+    if c2 == "y" { stop wr }
+  }
+  return "{ap} {n.x}"
+}
+test "t" { run main() as owner answer c1 with provide "y" answer c2 with provide "y" expect result == "noap 0" expect said "wrote" expect said "after 0" }

@@ -10,6 +10,7 @@
 //! under `out/` beside the program (or `LEASH_OUT`), looks at its first
 //! bytes to see that it is what it should be, and hands in its path.
 
+use crate::real::Real as _;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -116,7 +117,7 @@ pub fn place(root: Option<&Path>, key: &str, task: &str) -> Result<PathBuf, Stri
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // Written out in full: a path that means the same wherever the engine
     // is started from next.
-    let dir = dir.canonicalize().unwrap_or(dir);
+    let dir = dir.real().unwrap_or(dir);
     Ok(dir.join(format!("{}-{}", safe(task), safe(rest))))
 }
 

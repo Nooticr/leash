@@ -128,7 +128,8 @@ not checked until these are fixed: where each agent's failure goes, where text f
 
 When a branch fails, the workflow has failed, so the others are stopped: a wait or a
 question ends there, a model that is writing is cut off, a call under way is let finish, and nothing
-after it is begun, nor paid for. A branch that must not take the
+after it is begun, nor paid for. A workflow that waits in one of them is cancelled: it plays its
+[`undo`](ch10-03-undo.md) and its `on cancel`. A branch that must not take the
 others with it is a loop's item, with `isolated`
 ([Control flow](ch03-05-control-flow.md)), or a `call` that ends with
 [`skip`](ch10-01-on-fail.md#a-call-that-fails).
@@ -231,6 +232,8 @@ test "Ana is slow, and nobody waits for her to order" {
 is `none` in it, and stays `none` in it whenever it ends. After the block all three are there. To
 stop the third instead of finishing it, use a `race`, or `first 2` below.
 
+If too few are left for it, because an `if` left some of them out, `deal` is left out too: `number` is then none.
+
 Which two it was is written on the journal as `deal` begins. A run picked up after a crash
 goes on with the same two, even if all three have ended by then.
 
@@ -313,17 +316,172 @@ stopped is wound up as a run that is [cancelled](ch15-01-runs.md#stopping-a-run-
   branch that comes `after` it is played all the same. Where the one it waited for had not begun yet, it begins when that one would have: once what that one
   waited for is over. `after 2 of` does not count a stopped branch.
 
-A loop is stopped with all its items in the same way: `parallel asked { for … parallel 10 { … } }` and `stop asked`.
+A loop is stopped with all its items in the same way: `parallel asked { for … parallel 10 { … } } and { … stop asked }`.
 The step may stand anywhere inside another branch, in an `if`, a loop or a `parallel` of its own. A branch that had ended
 by then stands as it is, with what it made.
 
-**`and watch while price, witness`** is a branch that goes on for as long as those others do. Once they
+Two branches may each stop the other: `parallel ana { … stop bo … } and bo { … stop ana … }`. The first to say it goes on,
+and the other does nothing more, also where both come to their `stop` at the same moment.
+
+**`and watch while price, witness`** is a branch that goes on for as long as those others do, which are written above it. Once they
 have all ended it is stopped, and nobody waits for a customer who has no reason to call. It needs no `timeout`
 for the same reason: something else ends it. If it has stopped one of them itself, it is let
 come to its own end, so it may still say so, or put something right, in the steps after its `stop`.
 
-What ends when is on the journal: `branch.ended`, `branch.stopped`, and `branch.settled` once a stopped branch is wound up. To end the
+What ends when is on the journal: `stop.said`, `branch.ended`, `branch.stopped`, and `branch.settled` once a stopped branch is wound up. To end the
 whole block with the first that is done, use `race`; to end the whole workflow, `return`.
+
+### Stopping a step in the middle of another branch
+
+Sometimes only a piece of another branch has nothing left to do. `stop` takes the name of what a step
+gives, wherever the step stands in there: in the middle of a sequence, in an `if`, in a loop. Here a claim
+that is taken back needs no exam, no blood test and nobody to look at the car, and the file is closed as always:
+
+*Listing 11-33d: a step out of the middle (file/main.leash)*
+
+```leash
+use roles { owner, doctor, clerk }
+
+type Claim { id: Text }
+signal taken_back: Claim
+
+tools lab {
+  url: "https://lab.example"
+  tool order_blood(claim: Text) -> Text once "Orders a blood test."
+  tool file(claim: Text, exam: Text) -> Text once "Files what the doctor found."
+}
+
+main(claim: Text = "C-7") {
+  parallel {
+    ask doctor -> exam: Text { show: "The exam of {claim}" }
+    call order_blood(claim: claim) -> blood: Text
+    call file(claim: claim, exam: exam ?? "not examined") -> filed: Text
+  } and {
+    for part in ["door", "hood"] {
+      ask clerk -> looked: Text { show: "Look at the {part}" }
+      say "{part}: {looked ?? "not looked at"}"
+    }
+  } and {
+    wait for signal taken_back where t.id == claim timeout 2d -> t
+    if t != none { stop exam, blood, looked }
+  }
+  return "{filed}, {blood ?? "no blood test"}"
+}
+
+test "taken back while the doctor is waited for" {
+  run main() as owner
+  tool file returns "filed"
+  signal taken_back(Claim { id: "C-7" })
+  expect called file(exam: "not examined")
+  expect called order_blood 0 times
+  expect result == "filed, no blood test"
+}
+
+test "nobody takes it back" {
+  run main() as owner
+  tool order_blood returns "ordered"
+  tool file returns "filed"
+  answer exam with provide "a sprain"
+  answer looked with provide "scratched"
+  answer looked with provide "bent"
+  later 2d
+  expect result == "filed, ordered"
+}
+```
+
+A stopped step gives `none`, and the steps after it in its branch go on. That is why the compiler has you say
+what they do without it: `exam ?? "not examined"`. In the first test the doctor's question is withdrawn, the blood test, which had not
+begun, never is, and the file says so.
+
+- **It stays stopped** until the `parallel` (or the loop, or the `race`) has ended. `looked` is not asked for the door, nor for the hood.
+- A step that had ended stands, with what it gave.
+- An `undo` right after a step goes with the step: it is played where the step was done, and not where it never began.
+  One written *ahead* of a call belongs to what is around them, so it is not played when the call alone is stopped, and what the call booked stands.
+  Give the two a name and stop that: `parallel booking { undo { … } call … }`, `stop booking`. `leash analyze` shows you where (`late-undo`).
+- A task is stopped by its own name, `stop write`, and not by the name of what it gives. What its agent had done with its tools by then stands, for the task was
+  not done: an `undo` ahead of it, the two in a branch with a name, takes that back.
+- A block that has a name is stopped whole, with what it had begun inside: a loop with what its `once` begins, a `try`, a `race`, and an `if` too, `e = if big { … yield … } else { … }`.
+- A branch of a `parallel` inside another branch is stopped by its name in the same way.
+- A name is looked for among the branches around the `stop` first, and then inside the others.
+- A workflow that is stopped in the middle of its last step has not ended: its `undo`s and its `on cancel` are played.
+
+**Several steps, or one with no name**, are given one with a `parallel` of a single branch:
+
+```leash,fragment
+parallel {
+  parallel pause { wait 3d }
+  call remind(id: id)
+  parallel visit {
+    call book_expert(id: id) -> booked: Text
+    undo { call send_home(visit: booked) }
+    ask clerk -> seen: Text { label: "What did the expert see?" }
+  }
+} and {
+  ask owner -> hurry: Bool { label: "Go there today? A no calls the visit off" }
+  if hurry { stop pause } else { stop visit }
+}
+```
+
+`stop pause` ends the wait, and the customer is reminded at once. `stop visit` ends the visit wherever it stands, and sends the expert home if one was
+booked. A `parallel` of one branch is for this only, and is refused where no `stop` names it.
+
+**In a loop with `parallel`**, `stop price` ends the step `price` of all the *other* items. Here every dealer is asked for a door, and the first
+price that will do lets the others off. Each of them still gets a word:
+
+*Listing 11-33e: one offer that will do (offers/main.leash)*
+
+```leash
+use roles { owner, dealer }
+
+tools post {
+  url: "https://post.example"
+  tool thank(who: Text, words: Text) -> Text once "Writes to a dealer."
+}
+
+main(dealers: List<Text> = ["north", "south", "east"], enough: Int = 40000) -> Text {
+  offers = for who in dealers parallel 10 {
+    ask dealer -> price: Int { show: "The door of claim C-7, {who}: your price, in cents" }
+    if price != none && price < enough { stop price }
+    let words = if price == none { "The door is found, thank you." } else { "Your price: {price} cents." }
+    call thank(who: who, words: words)
+    yield if price == none { "{who}: let off" } else { "{who}: {price}" }
+  }
+  return offers.join(", ")
+}
+
+test "the second price will do" {
+  run main() as owner
+  tool thank returns "sent"
+  answer price with provide 52000
+  answer price with provide 38000
+  expect result == "north: 52000, south: 38000, east: let off"
+  expect called thank(who: "east", words: "The door is found, thank you.")
+}
+
+test "none will" {
+  run main() as owner
+  tool thank returns "sent"
+  answer price with provide 52000
+  answer price with provide 47000
+  answer price with provide 61000
+  expect result == "north: 52000, south: 47000, east: 61000"
+}
+```
+
+```text
+ok    the second price will do  (29 events)
+ok    none will  (29 events)
+2 test(s), 0 failed
+```
+
+The question to the east is withdrawn, its `price` is `none`, and it goes on to its thanks. An item that begins later never puts the question.
+Use `first 1` instead where nothing is left to do for the others: that stops them whole. An item is not told apart by its number,
+and a loop that counts failures, with `trip`, has no such `stop`.
+
+**In a `race`** a step in another way is ended in the same way, and that way goes on without it. It may still come in first.
+
+A `stop` does not reach everything. Not a step inside a workflow that is `run`: stop the `run` itself. And what comes later in its own line of work is
+left out with an `if`.
 
 ### As many as an input says
 
@@ -500,7 +658,7 @@ test "both are too slow" {
 ```
 
 ```text
-ok    the second model is faster  (19 events)
+ok    the second model is faster  (20 events)
 ok    both are too slow  (16 events)
 2 test(s), 0 failed
 ```
@@ -519,15 +677,17 @@ end (`race.settled`):
 |---|---|
 | a model writing its answer | the run stops listening and closes the connection. The provider may still charge for what was written |
 | a call that only reads (a `get`, or a tool marked `reads`) | its answer is not waited for |
-| a call that acts, already sent | it is waited for, and its answer is written on the journal: what was done outside is known |
+| a call that acts, or that has an `undo`, already sent | it is waited for, and its answer is written on the journal: what was done outside is known |
 | a question to a person | it is withdrawn, and a late answer is refused |
 | a wait, or a wait for a signal | it ends |
+| a signal it had taken, and done nothing with yet | it is the run's again: [the next wait finds it](#a-signal-that-was-heard-for-nothing) |
+| [items of a queue](ch12-03-notes.md#taken-not-shared) it had taken, and not dealt with | they are ready again |
 | a [lock](ch12-04-locks.md) | the way ends what it was doing under it and lets go |
 | a workflow begun with `run` | its `on cancel` is played: this is where what was half done is put right |
 
-A race does not undo what a way has done. If two ways both charge a card, both
-may have charged it by the time one of them comes in: put the act that must
-happen once after the race.
+A race does not undo what a way has done, unless the way says how: an [`undo`](ch10-03-undo.md#undoing-what-came-too-late) next to the
+step. If two ways both charge a card, both may have charged it by the time one of them comes in: give each
+charge its `undo`, or, better, put the act that must happen once after the race.
 
 ### What the one that was stopped had written
 
@@ -570,7 +730,7 @@ test "told to the end" {
 
 ```text
 ok    stopped in the middle  (12 events)
-ok    told to the end  (15 events)
+ok    told to the end  (16 events)
 2 test(s), 0 failed
 ```
 
@@ -623,8 +783,8 @@ test "one is not" {
 ```
 
 ```text
-ok    two are enough  (17 events)
-ok    one is not  (20 events)
+ok    two are enough  (19 events)
+ok    one is not  (23 events)
 2 test(s), 0 failed
 ```
 
@@ -820,6 +980,27 @@ hands it that result, and the other goes on.
 In a loop of items side by side, the first item to `return` ends the workflow. To leave the
 loop only, and go on after it, an item yields and the loop is told `first 1`.
 
+## A signal that was heard for nothing
+
+A way of a race takes the signal `claim_changed`, asks a clerk what to make of it, and loses. Nobody has done anything
+with that signal, so it is not lost: it is the run's again, and the next `wait for signal claim_changed` has it at once. So it is wherever
+work is given up: by a `stop`, by the end of a `try within`, by a `return`, or because one beside it failed.
+
+It counts as used once a step after the wait has done something: called a tool (one that only reads, too), begun a task, written a note, said
+or sent something. These are no use of it:
+
+- a question put to a person, answered or not, and what the program works out by itself;
+- what another branch did beside it;
+- what an `on cancel` or an `undo` did as the work was given up.
+
+Work that failed *by itself*, or came to its end, has had its turn with the signals it took. So a `try` that begins again does not hear the
+same signal twice (what it had taken [from a queue](ch12-03-notes.md#taken-not-shared) it does find again). Take it before:
+
+```leash,fragment
+wait for signal claim_changed timeout 9d -> changed
+done = try { … changed … yield … } on fail { retry 2  skip }
+```
+
 ## Summary
 
 `parallel` begins several steps at once and waits for all of them; with
@@ -829,7 +1010,7 @@ on with the first way to end, and stops the others cleanly: questions are
 withdrawn, locks let go of, `on cancel` played, and a tool call already made
 is waited for. `first N` stops a loop once enough items have yielded; `once N` goes on
 beside it. `return` stops everything the workflow has under way, and ends it. A signal
-that a way took before it lost is given back, for the next wait. All of
+that was taken by work that is given up, and not used, is there for the next wait. All of
 it is on the journal, so a run that dies in the middle of a race picks up the
 same race, and one that was won stays won.
 

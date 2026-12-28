@@ -7,6 +7,7 @@
 
 use crate::ast::{self, Ensure, Expr, Part, Step};
 use crate::lexer::{join_paths, lex, Tok, Token};
+use crate::real::Real as _;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -83,6 +84,18 @@ pub const CODES: &[(&str, &str)] = &[
     ),
     ("undescribed", "an endpoint that does not say what it does"),
     ("untested", "a workflow no test plays"),
+    (
+        "late-undo",
+        "a call that a time limit may give up before its `undo` is written down",
+    ),
+    (
+        "run-undo",
+        "a workflow with an `undo` of its own, played where it may come too late, and none after its `run`",
+    ),
+    (
+        "incomplete-call",
+        "a call in a test that lacks what its tool needs: it is refused, and not made",
+    ),
 ];
 
 pub struct Report {
@@ -508,7 +521,7 @@ pub fn refusal(path: &str, compiler: &[String]) -> Report {
         report.diagnostics.retain(|d| d.code != "internal");
     }
     let same = |a: &str, b: &str| {
-        let canon = |p: &str| std::path::Path::new(p).canonicalize().ok();
+        let canon = |p: &str| std::path::Path::new(p).real().ok();
         a == b || (canon(a).is_some() && canon(a) == canon(b))
     };
     for e in compiler {
@@ -1401,6 +1414,58 @@ fn lints(f: &ast::File, report: &mut Report) {
             }
         }
     }
+    // What a test has an agent call, without an input that the tool needs. The
+    // call is refused, as in a run, and the agent of a test goes on with what
+    // it was to say next: the test passes, and the tool was never there.
+    for t in &f.tests {
+        for (n, tool, args) in t.steps.iter().flat_map(|s| match s {
+            ast::TestStep::Task(n, attempts, _) => (attempts.iter().flat_map(|a| &a.calls))
+                .map(|(tool, args)| (n, tool, args))
+                .collect::<Vec<_>>(),
+            _ => vec![],
+        }) {
+            let Some(task) = (crate::memory::tasks(f).into_iter()).find(|t| t.name == *n) else {
+                continue;
+            };
+            let needs: Vec<&String> = match (f.offered_workflow(tool), f.contract(tool)) {
+                (Some(w), _) => (w.params.iter())
+                    .filter(|p| p.default.is_none() && !matches!(p.ty, ast::Type::Optional(_)))
+                    .map(|p| &p.name)
+                    .collect(),
+                (_, Some(c)) => (c.inputs.iter())
+                    .filter(|(_, ty)| !matches!(ty, ast::Type::Optional(_)))
+                    .filter(|(i, _)| !c.optional.contains(i) && !c.own.contains(i))
+                    .map(|(i, _)| i)
+                    .collect(),
+                _ => continue,
+            };
+            // Given by the program, or with the question of a remote agent.
+            let given = |i: &String| {
+                (task.fixed.iter().filter(|x| x.tool == *tool))
+                    .any(|x| x.args.iter().any(|(k, _)| k == i))
+                    || crate::questions::asked(f, task)
+                        .and_then(Result::ok)
+                        .is_some_and(|a| a.tool == *tool && a.choices.as_ref() == Some(i))
+            };
+            let lacks: Vec<String> = (needs.into_iter())
+                .filter(|i| !args.iter().any(|(k, _)| k == *i) && !given(i))
+                .map(|i| format!("`{i}`"))
+                .collect();
+            if !lacks.is_empty() {
+                out.push((
+                    t.line,
+                    None,
+                    Severity::Warning,
+                    "incomplete-call",
+                    format!(
+                        "test \"{}\": `{n}` calls `{tool}` without {}: the call is refused, and the test goes on as if it had been made",
+                        t.name,
+                        lacks.join(" and ")
+                    ),
+                ));
+            }
+        }
+    }
     let mut declared: Vec<(usize, &str, String)> = vec![];
     for d in &f.fns {
         match &d.method {
@@ -1843,6 +1908,167 @@ fn lints(f: &ast::File, report: &mut Report) {
                 ));
             }
         }
+    }
+
+    // A call with a time limit, on it or around it, is given up when that is
+    // over, done or not: an `undo` below it is not reached then.
+    fn cut<'a>(steps: &'a [Step], limit: Option<&'a str>, out: &mut Vec<(usize, &'a str, String)>) {
+        for (i, s) in steps.iter().enumerate() {
+            if let (Step::Call(c), Some(Step::Undo(u))) = (s, steps.get(i + 1)) {
+                // (One written ahead of it is played whatever became of it.)
+                let ahead = i > 0 && matches!(steps[i - 1], Step::Undo(_));
+                let own = c.within.as_ref().or(c.quiet.as_ref());
+                let limit = match (own, limit) {
+                    (Some(own), _) => Some(format!("after {}", own.time)),
+                    (None, Some(of)) => Some(format!("when the `try within {of}` is over")),
+                    (None, None) => None,
+                };
+                if let (Some(limit), false, false) = (limit, ahead, u.steps.is_empty()) {
+                    out.push((c.line, last(&c.tool), limit));
+                }
+            }
+            match s {
+                Step::Workflow(w) => cut(&w.body.steps, None, out),
+                // What is undone later has no such limit.
+                Step::Undo(_) => {}
+                Step::Race(r) if r.limit.is_some() => {
+                    for b in &r.ways {
+                        cut(b, r.limit.as_deref(), out);
+                    }
+                }
+                s => s.blocks().into_iter().for_each(|b| cut(b, limit, out)),
+            }
+        }
+    }
+    let mut late = vec![];
+    for w in &f.workflows {
+        cut(&w.body.steps, None, &mut late);
+    }
+    for (line, tool, limit) in late {
+        out.push((
+            line,
+            None,
+            Severity::Hint,
+            "late-undo",
+            format!("`{tool}` is given up {limit}, and may have been done all the same: the `undo` below it is not reached then. Written ahead of the call, with a key the program chose (`uuid()`), it is played whatever became of it"),
+        ));
+    }
+
+    // A call that another branch stops by its name, its `undo` ahead of it:
+    // that belongs to the block around the two, and is not played.
+    fn alone<'a>(steps: &'a [Step], out: &mut Vec<(usize, &'a str, &'a str)>) {
+        // What an `undo` can stand behind: a value made is nothing to undo.
+        let does = |s: &&Step| !matches!(s, Step::Let(..) | Step::Made(_) | Step::Say(_));
+        for (i, s) in steps.iter().enumerate() {
+            s.blocks().into_iter().for_each(|b| alone(b, out));
+            let Step::Branches(b) = s else { continue };
+            let [Step::Call(c)] = b.list[0].steps.as_slice() else {
+                continue;
+            };
+            let mut above = steps[..i].iter().rev().filter(does);
+            let ahead = matches!(above.next(), Some(Step::Undo(_)));
+            // (Right after another step, it is that one's.)
+            if b.lone && ahead && above.next().is_none() {
+                out.push((c.line, last(&c.tool), &c.out_name));
+            }
+        }
+    }
+    let mut left = vec![];
+    for w in &f.workflows {
+        alone(&w.body.steps, &mut left);
+    }
+    for (line, tool, name) in left {
+        out.push((
+            line,
+            None,
+            Severity::Hint,
+            "late-undo",
+            format!("`stop {name}` ends this call alone, and the `undo` ahead of it belongs to what is around them: it is not played then, and what `{tool}` did stands. Give the two a name, and stop that: `parallel booking {{ undo {{ ... }} call {tool}(...) ... }}`"),
+        ));
+    }
+
+    // A workflow that came to its end has nothing left to undo, though the
+    // race it is in is lost a moment later: an `undo` after the `run` is
+    // played in both cases.
+    fn undoes(f: &ast::File, name: &str, seen: &mut Vec<String>) -> bool {
+        if seen.iter().any(|s| s == name) {
+            return false;
+        }
+        seen.push(name.to_string());
+        fn within(f: &ast::File, steps: &[Step], seen: &mut Vec<String>) -> bool {
+            steps.iter().any(|s| match s {
+                Step::Undo(_) => true,
+                Step::Run(r) => !r.background && undoes(f, &r.target, seen),
+                s => s.blocks().into_iter().any(|b| within(f, b, seen)),
+            })
+        }
+        let wf = f.workflows.iter().find(|w| w.name == name);
+        wf.is_some_and(|w| within(f, &w.body.steps, seen))
+    }
+    fn given_up<'a>(
+        f: &ast::File,
+        steps: &'a [Step],
+        late: Option<&'static str>,
+        out: &mut Vec<(usize, &'a str, &'static str, usize)>,
+    ) {
+        for s in steps {
+            match s {
+                Step::Run(r) => {
+                    if let (Some(late), false, false) = (late, r.undone, r.background) {
+                        if undoes(f, &r.target, &mut vec![]) {
+                            out.push((r.line, &r.target, late, r.num));
+                        }
+                    }
+                }
+                Step::Workflow(w) => given_up(f, &w.body.steps, None, out),
+                Step::Undo(_) => {}
+                Step::Race(r) if r.limit.is_none() => {
+                    for way in &r.ways {
+                        given_up(
+                            f,
+                            way,
+                            Some("another way of the `race` comes in first"),
+                            out,
+                        );
+                    }
+                }
+                Step::For(l) if l.first.is_some() => {
+                    given_up(f, &l.steps, Some("the loop has enough"), out);
+                }
+                Step::Branches(b) => {
+                    for one in &b.list {
+                        if !one.stopped {
+                            given_up(f, &one.steps, late, out);
+                            continue;
+                        }
+                        // The end of a branch is that of its last step.
+                        let ends = ast::ends_with(&one.steps);
+                        let mut its = vec![];
+                        given_up(f, &one.steps, Some("the branch is stopped"), &mut its);
+                        out.extend(its.into_iter().filter(|(.., num)| !ends.contains(num)));
+                    }
+                }
+                s => s
+                    .blocks()
+                    .into_iter()
+                    .for_each(|b| given_up(f, b, late, out)),
+            }
+        }
+    }
+    let mut late = vec![];
+    for w in &f.workflows {
+        given_up(f, &w.body.steps, None, &mut late);
+    }
+    late.sort();
+    late.dedup();
+    for (line, name, when, _) in late {
+        out.push((
+            line,
+            None,
+            Severity::Hint,
+            "run-undo",
+            format!("where `{name}` has come to its end before {when}, what it did stands: its own `undo` is for what it had not finished. An `undo` right after this `run` is played in both cases, and its own is not played as well"),
+        ));
     }
 
     // A loop with no `up to` that calls a model, a tool or a person is held

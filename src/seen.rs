@@ -26,6 +26,7 @@
 
 use crate::ast::{AgentDecl, File as Program};
 use crate::host::Attachment;
+use crate::real::Real as _;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -313,7 +314,7 @@ pub fn out_dir(root: Option<&Path>) -> PathBuf {
 pub fn keep(root: Option<&Path>, label: &str, bytes: &[u8], mime: &str) -> Result<String, String> {
     let dir = out_dir(root);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let dir = dir.canonicalize().unwrap_or(dir);
+    let dir = dir.real().unwrap_or(dir);
     let (_, sniffed) = what("", bytes);
     let end = match ending_of(&sniffed) {
         "bin" | "txt" => match ending_of(mime) {
@@ -611,7 +612,7 @@ impl<'h> Showing<'h> {
             return Ok(());
         };
         if !self.within.is_empty() {
-            let real = path.canonicalize().unwrap_or(path.clone());
+            let real = path.real().unwrap_or(path.clone());
             if !self.within.iter().any(|w| real.starts_with(w)) {
                 return Ok(());
             }

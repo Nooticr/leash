@@ -1,0 +1,24 @@
+use roles { owner }
+
+main(cut: Bool = false) -> Text {
+  parallel {
+    r = for n in [1, 2, 3] parallel 3 {
+      wait n * 500ms
+      yield n
+    } once 2 as early {
+      say "two are in: {early}"
+    }
+    say "loop: {r?.len ?? 0}"
+  } and {
+    wait 5s
+    if cut { stop r }
+  }
+  return "ok"
+}
+
+test "the block after `once 2` is played" {
+  run main() as owner
+  expect result == "ok"
+  expect said "loop: 3"
+  expect said "two are in"
+}

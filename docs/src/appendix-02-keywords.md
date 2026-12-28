@@ -161,7 +161,7 @@ anywhere else: a value may be called `note` or `limit`.
 | Word | Where, and what it does | Chapter |
 |---|---|---|
 | `agents` | a workflow's setting: several agents for one workflow | [Declaring a workflow](ch04-01-declaring.md) |
-| `budget` | credits and time for one workflow | [Declaring a workflow](ch04-01-declaring.md) |
+| `budget` | credits, time and money for one workflow | [Declaring a workflow](ch04-01-declaring.md) |
 | `undo` | how a step is taken back when the workflow fails or is stopped; alone, the engine puts back the `note`, `remember` or `add` above it | [Putting right what was done](ch10-03-undo.md) |
 | `system` | an agent's or a task's own instructions | [Declaring an agent](ch05-01-declaring.md) |
 | `from` | an agent that starts from another | [Variants, fallbacks and agent values](ch05-03-variants.md) |
@@ -173,7 +173,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `reads` | what a task is given to read; a tool that only reads; in a `tools` set, the tools that only read | [Tasks](ch06-01-tasks.md), [Untrusted text and acting tools](ch08-02-untrusted.md) |
 | `answer` | a task setting (`answer: [calc]`); in a test, a person's answer | [Tasks](ch06-01-tasks.md), [Tests](ch14-01-tests.md) |
 | `best` | `best of N`: candidates, and another agent picks one | [Best of N, lessons and learning](ch06-04-learning.md) |
-| `explore`, `pick` | a task that explores, and the step that picks | [Best of N, lessons and learning](ch06-04-learning.md) |
+| `explore`, `at least`, `pick` | a task that explores (`explore: 3 at least 1`: how many have to pass), and the step that picks | [Best of N, lessons and learning](ch06-04-learning.md) |
 | `learns`, `lessons`, `teaches` | what was refused before, kept and shown to a task | [Best of N, lessons and learning](ch06-04-learning.md) |
 | `sample` | a judge that looks at a share of the results | [Judges](ch06-03-judges.md) |
 | `with` | what a judge is shown besides the text | [Judges](ch06-03-judges.md) |
@@ -283,6 +283,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `first N` | on a `for`: enough items are enough, and the rest are stopped | [Side by side](ch11-05-side-by-side.md) |
 | `holds` | above the steps of a workflow: a `hold` around all of them | [Locks and unique ids](ch12-04-locks.md#a-workflow-that-takes-its-own-lock) |
 | `begin at once` | in a question, or after the `for` of a queue: whoever has it has begun it | [Work given to people](ch11-08-people.md#one-piece-after-another) |
+| `draft` | in an `ask`: what the answer starts as, for a person to correct; in a test, half an answer somebody wrote | [An answer that starts from what is there](ch09-01-ask.md#an-answer-that-starts-from-what-is-there-draft) |
 | `fresh` | in a test, after `pass`, `release` or `begin`: with nothing of what was drafted | [Work given to people](ch11-08-people.md#in-whose-hands-it-is) |
 | `hold`, `shared`, `within` | plays its block while the run holds a lock, alone or with others who only read; how long it waits | [Locks and unique ids](ch12-04-locks.md) |
 | `one of` | in a `hold`: the lock of any one of a list, and `-> who` it was | [Who does the work](ch12-05-who.md) |
@@ -315,7 +316,9 @@ anywhere else: a value may be called `note` or `limit`.
 | `hands over to`, `says` | an agent gives a scripted task to another; a speaker's words | [Agents that work together](ch08-05-together.md) |
 | `given` | a context value, metric or note as the run begins | [Tests](ch14-01-tests.md) |
 | `given queue … has` | items in a queue before a test's run | [Notes and carried work](ch12-03-notes.md) |
+| `given db … holds`, `expect db` | a database of the test's own, for the program's queries to be tried on | [Databases](ch08-08-databases.md#its-queries-tried-in-a-test) |
 | `given … held`, `held shared`, `held for` | another run holds a lock as the test begins | [Locks and unique ids](ch12-04-locks.md#testing) |
+| `costs` | in a test: what the turn of a task's model costs, `task draft costs 0.10 USD returns …` | [Limits](ch09-02-approvals.md#a-workflows-own-limit-in-money) |
 | `takes`, `so_far` | `task draft takes 5m so_far "Dear" returns …`: how long an answer is in coming, and what is written meanwhile | [Side by side](ch11-05-side-by-side.md) |
 | `when` | a line that answers only where its condition holds | [Tests](ch14-01-tests.md#a-task-in-a-loop-when) |
 | `events … fails`, `sends` | whether an `events` block hands over what a step waits to see sent | [Until it has gone](ch15-02-serving.md#until-it-has-gone-sent-within) |

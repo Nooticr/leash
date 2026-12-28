@@ -18,6 +18,8 @@ use crate::ast::{
     self, Borrowed, Expr, File, FnDecl, ImplDecl, LockDecl, RubricDecl, RuleDecl, SignalDecl, Step,
     TraitDecl, Type, TypeDecl, WorkspaceDecl,
 };
+use crate::real::shown;
+use crate::real::Real as _;
 use crate::{Program, FILE_SPAN};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -73,19 +75,19 @@ pub struct Layout {
 
 impl Layout {
     pub fn at(&self, line: usize) -> String {
-        format!("{}:{line}", self.file.display())
+        format!("{}:{line}", shown(&self.file))
     }
 }
 
 /// Reads the workspace file. A file that cannot be read at all is an error;
 /// what is wrong with the members it lists is in `problems`.
 pub fn read_layout(file: &Path) -> Result<Layout, Vec<String>> {
-    let text = crate::read_source(file).map_err(|e| vec![format!("{}: {e}", file.display())])?;
+    let text = crate::read_source(file).map_err(|e| vec![format!("{}: {e}", shown(file))])?;
     let decl = crate::parser::parse_workspace(&text).map_err(|e| {
         vec![
             match e.strip_prefix("line ").and_then(|r| r.split_once(':')) {
-                Some((n, rest)) => format!("{}:{n}:{rest}", file.display()),
-                None => format!("{}: {e}", file.display()),
+                Some((n, rest)) => format!("{}:{n}:{rest}", shown(file)),
+                None => format!("{}: {e}", shown(file)),
             },
         ]
     })?;
@@ -140,7 +142,7 @@ pub fn read_layout(file: &Path) -> Result<Layout, Vec<String>> {
         if !member_dir.join("main.leash").is_file() {
             layout.problems.push(format!(
                 "{at}: member `{name}`: there is no program at \"{written}\" (no {}/main.leash)",
-                member_dir.display()
+                shown(&member_dir)
             ));
         }
         layout.members.push(MemberRef {
@@ -165,7 +167,7 @@ fn around(root: &Path) -> Result<Option<(Layout, String)>, String> {
             let me = layout
                 .members
                 .iter()
-                .find(|m| m.dir.canonicalize().ok().as_deref() == Some(root))
+                .find(|m| m.dir.real().ok().as_deref() == Some(root))
                 .map(|m| m.name.clone());
             if let Some(me) = me {
                 return Ok(Some((layout, me)));
@@ -179,9 +181,7 @@ fn around(root: &Path) -> Result<Option<(Layout, String)>, String> {
 /// The workspace a program folder is a member of, and the name it goes by
 /// there: what a member served alone needs to know to talk to the others.
 pub fn membership(path: &str) -> Result<Option<(String, String)>, String> {
-    let root = Path::new(path)
-        .canonicalize()
-        .map_err(|e| format!("{path}: {e}"))?;
+    let root = Path::new(path).real().map_err(|e| format!("{path}: {e}"))?;
     Ok(around(&root)?.map(|(layout, me)| (layout.decl.name, me)))
 }
 
@@ -396,7 +396,7 @@ impl Drop for Sitting {
 }
 
 fn canonical(dir: &Path) -> PathBuf {
-    dir.canonicalize().unwrap_or(dir.to_path_buf())
+    dir.real().unwrap_or(dir.to_path_buf())
 }
 
 struct Reader<'a> {
@@ -697,11 +697,12 @@ impl<'a> Reader<'a> {
             return String::new();
         };
         let path = canonical(Path::new(file));
-        let shown = root
-            .as_deref()
-            .and_then(|r| path.strip_prefix(r).ok())
-            .unwrap_or(&path);
-        format!("{}:{}", shown.display(), line % crate::FILE_SPAN)
+        let from = root.as_deref().and_then(|r| path.strip_prefix(r).ok());
+        format!(
+            "{}:{}",
+            shown(from.unwrap_or(&path)),
+            line % crate::FILE_SPAN
+        )
     }
 
     /// The member that declares the type an `impl` of `member` is for, as
@@ -1918,7 +1919,7 @@ pub(crate) fn vendored(program: &Program) -> Result<Vec<(String, Vec<u8>)>, Stri
     }
     let root = program
         .root
-        .canonicalize()
+        .real()
         .map_err(|e| format!("{}: {e}", program.root.display()))?;
     let at = locate_members(&root)?.ok_or("the program is not in a workspace any more")?;
     let _sitting = Sitting::new();
@@ -1954,7 +1955,7 @@ pub(crate) fn vendored(program: &Program) -> Result<Vec<(String, Vec<u8>)>, Stri
             .collect();
         todo.extend(uses);
         let dir = at.dirs[&m]
-            .canonicalize()
+            .real()
             .map_err(|e| format!("{}: {e}", at.dirs[&m].display()))?;
         let merged =
             crate::merge_with(&dir.to_string_lossy(), false, false).map_err(|e| e.join("; "))?;
@@ -2417,7 +2418,7 @@ impl Workspace {
                         None => String::new(),
                     },
                     h.signal,
-                    self.layout.file.display(),
+                    shown(&self.layout.file),
                     h.signal
                 ));
             }

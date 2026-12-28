@@ -158,7 +158,7 @@ fn folder(f: &str) -> &str {
 /// Whether `inner` is that folder or something in it.
 fn within(outer: &str, inner: &str) -> bool {
     let (o, i) = (folder(outer), folder(inner));
-    let up = i.split('/').any(|p| p == "..") || i.starts_with('/');
+    let up = i.split(['/', '\\']).any(|p| p == "..") || i.starts_with('/');
     o == i || (!up && (o == "." || i.strip_prefix(o).is_some_and(|r| r.starts_with('/'))))
 }
 

@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 2.9.0 (2026-12-28)
+
+Work that is ended early and put right, worklists for people, money with its currency, links to many other
+systems, and fixes for security holes in 2.8.0. Read the next section before you upgrade.
 
 ### Upgrading from 2.8.0
 
@@ -20,6 +23,8 @@
 | The reason of a failed untrusted service reaches agents that can act, as clean text | do not hand a `lost` reason to one |
 | A service that says in its answer the key it was sent (`"you sent Bearer …"`) gives that key to the program and the model: only the run's record has `[secret:NAME]` in its place | do not give an agent a tool of such a service |
 | An `anthropic` agent with a `temperature`, a `top_p` or, in its `parameters`, a `top_k` fails on every call: Anthropic's API refuses the request (HTTP 400), whatever the model | take the setting out |
+| On Windows, an agent that may write files can write the program itself, its `.env` or a run's record, by another of the names Windows gives a file (`main.leash::$DATA`, `MAIN~1.LEA`); and the ids of a server's runs come from the clock | give no agent `write_file`, `edit_file`, `append_file`, `move_file` or `delete_file` there |
+| On Windows, two processes can play one run, and `leash cancel` does not reach the one that does: every other process is taken for dead | play the runs of a folder with one process there |
 | `leash trace`, and `--trace`, send the reasons of failures (a service's own words among them) and the text of a question about a call, with its inputs, to the collector | send traces only where you would send the runs' records |
 
 **What was begun goes on.** Runs that 2.8.0 left waiting for a person, a signal or a lock, its notes, its lines for a lock and its journals are read
@@ -43,11 +48,17 @@ What stopped the others, and what else a program may meet:
   A test's clock stands still but for its waits and what it says (`later`, `clock`), where a test of one run went by the machine's: what it finds of a limit over time, or of `now()`, was a matter of milliseconds.
 - *In an `eval`.* A score that calls a function the program does not have, or gives neither a yes or no nor a number, is refused at `leash check`; it was a miss on every case.
 - *In an address.* A password or a key written into a `url:` (`https://ana:word@…`, `?api_key=…`) is refused: keep the address in a variable, or name the key beside it.
+- *In an `on fail` for several kinds.* `on fail transient, quota { retry 2 }` tries twice more in all, where it was twice for each kind. So does a section with a `when`. Write a section for each kind where each should have
+  its own.
+- *In a date.* `.formatted("D MMMM HH:mm")` of a day fails, where it gave `5 March HH:mm`. The hour of a moment is its `.time_in(zone)`.
 - *In a `parallel`.* Two of its steps that write one note are refused at `leash check`, and a test fails where two of its branches do, as every real run did: use `+=`, a `hold`, or write it after the block.
+- *In a file whose lines end with `\r\n`* (as Git for Windows hands them out). A program with a text over several lines, a skill or a file of knowledge has a new plan, the one it has on Linux. Runs under way finish on the version they began on.
 - *In a text.* `{{name}}` is refused: a value stands in a text between single braces, `{name}`. For a brace of the text itself, write `\{`.
 - *In the tools of an MCP server.* A tool the program names in `use` that the server does not list fails its task, and `leash tools lock` refuses an input whose type is not the server's.
 - *In a loop.* More than `parallel 1000` is refused. `trip 40%` is read as the fifth item ends whether it failed or passed: a loop three of whose first five items failed goes no further, where it went on if the fifth had passed.
 - *In a trace.* A failure is told by its kind, its status and its code, and a question about a call by the tool's name. `--trace-words yes` adds the words.
+- *In what reads a run's record.* A line `turn.asked` stands before each `agent.turn`, so the lines of a run have other numbers, and a test's count of events is higher.
+  Records of 2.8.0 have none and are read as they are.
 - *In what a budget counts.* `budget { time: … }` counts the time of the program's own `call`s too, beside that of the agents' turns and tools. A workflow whose calls are long may come to its end sooner.
 - *On a machine with a proxy.* `NO_PROXY` holds for every request the engine makes, those to models included, and a proxy variable that is set and empty names none.
 - *In a client.* A caller sends a file and never names one. A wrong answer to a question is a `400`, where it was recorded and the question asked again. A tenant nobody
@@ -57,12 +68,94 @@ What stopped the others, and what else a program may meet:
 
 ### What is new
 
+**A model is seen to be asked, and its answer as it comes.** A run's record told of a model's turn once it had answered. So a call that hung looked like a run that did nothing, a refused
+one was in no trace, and a trace told `chat` begun and ended in one moment. Now a line `turn.asked` is written as a model is asked, for a task, a judge, a choice between candidates and a file it hears:
+
+- `leash status` says what a running step waits for (`running  (asked claude-haiku-5-5 12s ago)`), its JSON as `busy`, and the page of a run counts the seconds.
+- A trace's `chat` begins when the model is asked. One that was refused, or that the run was killed in, has its span too, with the failure or `leash.open`.
+- A program hears it, `on event turn.asked { … }`, and a test counts it, `expect event turn.asked 3 times`.
+- `--trace-events pieces` tells a trace of each piece of an answer as the model writes it: its number, its kind and its length, and its words only with
+  `--trace-words yes` and in a program that masks no personal data.
+
+**`stop` ends a step inside another branch.** ([Stopping a step in the middle](docs/src/ch11-05-side-by-side.md#stopping-a-step-in-the-middle-of-another-branch).) It ended branches of a `parallel` around it and nothing smaller, so a step in the middle of a sequence
+had to be moved to a branch of its own. `stop exam, blood` now names what a step gives, wherever it stands in another branch, or a branch of a `parallel` in there. The step gives `none`, what follows it goes on, and it is
+not begun again until the `parallel` has ended. A wait that another branch ends so needs no `timeout`.
+`parallel pause { wait 3d }`, one branch with a name, gives any stretch of steps a name that a `stop` can use. A block with a name is ended whole: a loop, a `try`, an `if`.
+It reaches a step in another way of a `race` too, and in the other items of a loop with `parallel`: `if price < enough { stop price }` lets every other dealer off, and each item goes on.
+
+**`let x = try { … }`** is read as `x = try { … }` is, like `let x = race { … }` before it.
+
+**Fixed: what waited beside a failure was dropped, not wound up.** 2.8.0 does this too. One branch of a `parallel`, or one item of a loop with `parallel N`, failed while another waited in a workflow of its own, for a person or a signal. That workflow then
+ended with no word: its `on cancel` was not played, nor the `undo` that this version adds. What it had booked stayed booked. It is cancelled now, for the reason "one beside it failed". So is one beside a loop that reads an answer as it comes.
+- A run that was killed after a call had been sent, and then stopped or cancelled, did not know what that call had done, and did not put it right. It is asked for again under its key, or read from the record, and its `undo` is played.
+- That holds for a tool marked `once`. A call of any other is not sent twice: those who decide are told that it may have been done, and `leash test --crash` names the call and the two ways to be sure.
+
+**Work that is given up is put right, and what it only heard is not lost.** ([Undoing what came too late](docs/src/ch10-03-undo.md#undoing-what-came-too-late).) Two outside readers looked at how work ends early, and found eleven faults; a program of theirs showed a twelfth. None is in 2.8.0, which has no
+`race`, no `stop` and no `undo`.
+- *`undo` may stand in a way of a `race`, in a loop with `first`, and beside a `return`.* It was refused there. What a way that lost had booked is let go of before the steps after the race begin. An `undo` straight in a branch that a `stop` or a `while` ended was not played: it is.
+- *An `undo` is let take its time.* One that needed a pause, another try or a lock was given up at once when its workflow had been stopped, or when the time of a `try within` was over. In a test it made the test hang.
+- *An `undo` under a lock.* What failed inside a `hold` is undone before the lock is let go of. An `undo` alone that is played later takes the lock again. It wrote a guarded note with no lock.
+- *Two `try`s, or two `isolated` loops, in one workflow* each play the `undo`s of their own. The second to fail played none. That was so on `main` since `undo` was added there.
+- *A run killed while it undoes* reads its notes as they were left. It read some as they had been before.
+- *A signal that was heard for nothing.* ([When it counts as used](docs/src/ch11-05-side-by-side.md#a-signal-that-was-heard-for-nothing).) It came back when a way of a race had taken it in its own steps. Now it does wherever the wait stood
+  (in a workflow that was `run`, a loop, a `try`), and however the work was given up: by a `stop`, a time that was over, a `return`, or one beside it that failed.
+- *A call that is out* when its way has lost is waited for if an `undo` stands next to it, whatever the tool says of itself. A tool that said neither `acts` nor `once` was taken for one that only reads: it was let go of, and what it had booked stayed booked.
+- *Two branches that stop each other at the same moment.* Both could be stopped, and one of them still sent its order: 40 of 400 trial runs. The first to say it goes on now, and the other does nothing more: no fault in 600.
+- *A loop that a `stop` names, with a `once` after it.* The `once` was left out without a word, and what it is given had lost its `untrusted` mark. It is played, the mark stays, and `stop r` ends the loop and what its `once` had begun.
+- *A loop over a queue that a `stop` names* kept what it had taken until the run ended. It goes back to the queue at once.
+- *An `undo` that takes a lock, inside a `hold`,* is held to the order of locks like the steps around it. Two runs could wait for each other for ever.
+- *A call that a `stop` names, its `undo` written ahead of it.* `leash analyze` says that this `undo` is not played then, and what to write in its place.
+- *`on error`* of a workflow that was stopped was played each time the run was taken up again. It is not played: that workflow did not fail.
+- *A loop with `and each signal`* wrote that it waits again every half second for as long as it did, and `leash status` went on showing the wait once the loop had lost its race.
+- *`leash analyze`* gives a hint, `late-undo`, where a time limit can cut off a call before its `undo` is reached.
+- *A workflow that was stopped in the middle of its last step* ended as if nothing had been said, and what it had booked stayed booked, though nobody was given it. In a trial against a slow
+  stand-in service, 10 races of 90 left one. Its `undo` and `on cancel` are played. A hint, `run-undo`, shows where one that ended just before is not covered.
+
+**Fixed: a `try` that goes through a queue found it empty the second time.** Its first try still held the items, so the second did nothing and the workflow ended as if all were done. Work that is given up
+gives back what it had taken, and the run goes on: a `try` or a `run` that is tried again or skipped, an item of an `isolated` loop, a way that lost its `race`, a branch that was stopped, a workflow an
+agent called. ([What becomes of the items](docs/src/ch12-03-notes.md#taken-not-shared).) They were held until the run ended. In 2.8.0, which has no `try`, that is so of a loop over a queue inside an item of an `isolated`
+loop, and of a workflow an agent called that failed.
+
+**Fixed: going back to an item of a loop in a named branch did the others again.** `leash fork … --before "paid[0][1]"` repeated the calls of the items beside it, where the loop stands in a `parallel` with named
+branches. They are kept, as in any other loop. 2.8.0 keeps none of what stood beside the step, in any loop.
+
+**Fixed: a run that was to be judged could pass unjudged.** With `judge by expert "…" sample every 10`, a run killed after it was chosen and before the judge had answered counted as judged, and was
+taken up as one of the nine that are not. It is judged now. ([Sampling](docs/src/ch06-03-judges.md#sampling).)
+
 **A tool that some tenants do not have.** `optional: all`, or `optional: [open_issue]`, in a set of an MCP server's tools: one the
 server does not list is left out of what the agent is offered, where the task would fail. For a server that lists a service's tools
 only to the tenants who connected it.
 
+**Leash on Windows.** The whole suite had only been compiled for Windows; it was played as a Windows build, under Wine on Linux, and what it found is mended. It has not been played on a real Windows, nor on a Mac.
+- *Two processes, one run.* A process asks the system itself whether another that plays a run is still there, and knows it by when it began. On Windows every other process was taken for dead: two could play one run, and `leash cancel` said that it had
+  stopped a run which went on. On a machine whose process numbers come round again, a run is no longer held by a stranger that has the number.
+- *Programs.* `npx`, `npm` and others that are scripts there (`npx.cmd`) are found and started, for `command:` and for `allow:`. A program is given the variables that hardly any Windows program runs without (`SYSTEMROOT`, `TEMP`, `APPDATA`…; none holds a key).
+  It is stopped with everything it started, and so is all of it when Leash ends, however that ends.
+- *Files.* An agent that may write files cannot write the program, its keys or a run's record by another of the names that Windows gives a file (`main.leash::$DATA`, `MAIN~1.LEA`). An argument such as `D:notes.txt` is outside the folder. Nor does a model
+  file with a `\` in its name leave the folder of models.
+- *Secrets.* The secret that the ids of a server's runs are made from comes from the system's own source of chance. Where there was no `/dev/urandom`, it came from the clock.
+- *What was not kept.* Which model a tenant chose, and the plan of the shifts, could not be written. A file that another program has open for a moment is replaced a moment later.
+- *One program, one plan.* Git for Windows hands out files whose lines end with `\r\n`. A program with a text over several lines, a skill or a file of knowledge had another plan there than on Linux, and its agents read a `\r` at the end of
+  each line. A line break in a text of the program is `\n` now, on every system; `"\r\n"` is written where it is meant, and what a run reads from a file is given as it stands. `leash fmt` leaves a file the line ends it has. `leash fetch` asks git for
+  the files as they were committed, since their hash is locked.
+- *Names of files.* A file is named with `/` wherever it is said from where one stands (`examples/welcome/main.leash:14`), in reports for other tools too, and a program is given such names. A copy of a package that git marked as read only is
+  removed, where half of it stayed.
+- *Paths.* `C:\work\main.leash`, where `\\?\C:\work\main.leash` was shown, which editors and `leash mcp` could not use. `"C:\Users\ana"` in a program is answered with the two ways to write it. `~` is the user's folder.
+- *Stopping.* Ctrl-C and Ctrl-Break let `leash serve` finish what is under way, a second one stops it at once, and closing its window or shutting the machine down gives it what time the system leaves. They ended it on the spot. `--log json` works there.
+  A run begun in the background goes on when its terminal is closed.
+- *Ports.* A `port:` of a local model that another program holds is said before the server is started. On Windows two programs may hold one port, and Leash asked a stranger's.
+- *On a Mac.* Leash knows what the machine is called, so that two that share a folder of runs do not take each other's.
+
+**A caller turned away can read why.** One whose request was refused before it was read to its end (a head over 16 KiB, a body too large, a server with no connection left) often saw its connection cut and not the `431`, `413` or `503` that
+said why. The server now waits up to two seconds for it to have read the answer.
+
+**`leash fmt --check main.leash`** works, beside `leash fmt main.leash --check yes`.
+
+**`return [..]` in an `fn`** is answered with what to write (an `fn` gives the value it ends with), as `return x` was.
+
 **An answer no run can take up is refused.** `POST /runs/{id}/answers` said `recorded` for a run whose version was not kept, or no longer
-reads with this engine, and nothing ever came of the answer: it is a `410` now, with the reason, and nothing is written.
+reads with this engine, and nothing ever came of the answer: it is a `410` now, with the reason, and nothing is written. The caller of an exposed workflow is refused in the same way
+(on its route, its page, over MCP and A2A), and is not told the reason, which may quote the program.
 
 **A server with runs on an earlier version always comes up.** A kept version that this engine refuses was read again for each run on
 it, before the port was opened: with a large program and a few dozen waiting runs, nothing answered for as long as anyone waited. It is
@@ -108,6 +201,8 @@ what it does about it (a choice type, `.vouch("…")`, an approval).
 - A service that says in its answer what it was sent gave the program its own key back, and with it the model and the terminal (in 2.8.0 too). What opened a tool's
   own service is cut out of its answer now, `[secret:SHOP_KEY]`, before the program has it: its `key:`, its password, the tokens of its sign-in, a header that holds a key and
   a secret given to the run.
+- A key was looked for as it is, and not as an address, JSON or a page writes it (in 2.8.0 too): one with a `+`, a `/` or a `"` in it, that a service said back as `%2B`, `\/` or `&quot;`, stood
+  readable in the run's record and in what the model was shown. It is found however it is written.
 - A trace carried the words of a failure and of a question about a call without being asked for them (in 2.8.0 too): the name and the address of a customer could stand in either. Without `--trace-words yes` they
   are a kind, a status, a code and a tool's name; with it, what the policy masks for an agent is masked in the whole of the trace.
 - `egress allow ["https://api.crm.example/orders/"]` holds an address that comes with a call to a part of a service: its scheme, host, port and the beginning of its path, as a server reads it.
@@ -2286,6 +2381,95 @@ another than `/connected`. Each service may have one of its own; an answer that 
 a header made of them. `method "{verb}"` is the method that the call says, one of those the type of `verb` lists. Until now a body had the inputs as its fields or was one input whole, so a GraphQL service needed a workflow in between. Each input has to go somewhere, or `leash check` says so, and
 `leash analyze` warns of words put into XML or JSON as they are. `leash fmt` sets these lines, and those after them, under their tool.
 ([A body and headers written out](docs/src/ch08-01-declaring.md#a-body-and-headers-written-out).)
+
+**Models and agents in Oracle's cloud: `interface: oci`.** On an `openai` agent it asks a model that Oracle's Generative AI service keeps (Llama, Cohere, Gemini, GPT, or one on a cluster of your own) in that service's own form, with tools, pictures,
+shapes and answers read as they come. On a `remote` agent it hands the task to an agent that you built there: each task is a session, which a later one can go on in; the functions it wants its caller to call are the task's `tools:`; and a yes that
+it wants is answered by `questions:`. Each request is signed (`oci { … }`). Both were held to Oracle's own library for Python, and neither was tried on the real service.
+([Models that Oracle's cloud keeps](docs/src/ch05-02-providers.md#models-that-oracles-cloud-keeps), [An agent built in Oracle's cloud](docs/src/ch05-02-providers.md#an-agent-built-in-oracles-cloud).)
+
+**What the twenty-second round's reader found.**
+- *A write that was not made.* A tool of a `db` that is `once by` an input was taken as done where the program had since been pointed at another database, or at the same one made anew. The run said it was written, and no row was there. The database's own word counts now. (Tools that write to a database are new since 2.8.0.)
+- *A place in an AsyncAPI document* was written for the first server of the document, and not for the one the block names.
+- *Requests and answers over a broker.* A correlation id and the place of an answer go in the message's own fields over MQTT 5 and AMQP, and are read from there. Before, other programs did not find them.
+- *Traces* say how a model was asked to write (`gen_ai.request.temperature`, `leash.request.thinking`…), and what a memory or a session was given and forgot.
+- *`issuer: discover`* is for an `api` too, where the service has the document that says who signs people in.
+- *Messages.* An agent whose `url:` is an input is no longer asked for `OPENAI_API_KEY`.
+
+**A test can try the program's own SQL.** `given db shop holds schema` gives a test a database of its own, and the tools of that `db` play their queries on it, `once` too.
+Before, a test could only say what a tool answered, so a query was first tried by a real run.
+- `expect db shop "select state from orders" == [{ state: "paid" }]` looks into it once the run is over.
+- It is SQLite and needs nothing installed. `on TEST_DB` plays the test on a Postgres or MySQL server for tests, in a schema or a database that is dropped afterwards.
+- No test is played on the database the program itself uses: `leash check` refuses its variable there.
+
+**Tests that could not say anything.** The tests of the book's own listings are played now, and not only checked: of 500, four could never pass.
+- `leash check` refuses an `expect` that is no condition: `expect "Yes"` never held, whatever the run gave. It says what was meant: `expect result == "Yes"`.
+- `leash analyze` warns of a call in a test that lacks an input of its tool (`incomplete-call`). Such a call is refused, and the test went on as if it had been made.
+- In a test, the question of a remote agent comes with its `choices`, as in a run. The workflow that answers was not reached without them.
+
+**A test with a crash at every line: `leash test --crash`.** Each test is played again with its process killed at each line of its record, just before the line and just after it, and its run taken up again. What the
+test expects must hold all the same, and the crash that breaks it is named with its line. It also names the tools that act and are sent a second time under the same key, since nobody can know whether the first request was
+done. ([Killed at every line](docs/src/ch14-01-tests.md#killed-at-every-line---crash).) Played over 723 programs, those of this repository and of its book, it found the faults below, all mended: each program passes now, whatever the line.
+- *Left held.* A run killed between its last line and what it had still to let go of kept its lock, or its item of a queue, for ever. It lets go before its last line now, or as it is taken up. What a run of an earlier version left held so is let go of as the server starts.
+- *Done twice.* A `call` whose answer was on record could be sent again. `work(t).calls` could list a call twice.
+- *Never done.* Killed right after a line, a run went on without what follows it: the hooks of the last line of a branch, what a queued approval does once it is decided, the workflows that `when` and `on change` begin, the line that says a service is left alone.
+- *Forgotten.* A run taken up did not know what its agent's workflows had written to a shared note, nor that it had itself stopped another run, or written a memory, a moment before. A call refused outright lost its kind, so `on fail auth` was passed
+  over. "Yes, and from now on" did not hold for the call it was weighed for. A service that was down could be counted once too often.
+- *With no crash too.* A note that an `undo` put back in a `try` that failed was read as it had been before the `undo`, once the run had waited. In a test, `expect begun` counted a workflow twice that
+  an agent began and that waited.
+- `lock.kept` is a line of its own now: a lock of a workspace that could not be let go of, since nobody answered. It was the `unsaid` of `lock.released`.
+
+**A `remote` agent may have a `quiet`: `agent desk { provider: remote  url: DESK_URL  timeout: 1h  quiet: 20s }`.** One request that hung used up the whole hour. Each has that long to be
+answered now; how the work stands is asked three times before the agent is said to have gone quiet, and the work is not given anew for one question that got lost. That holds for another Leash program too.
+
+**What an outside reader of this version found, mended.** In a form on a page, an empty list or text could not be sent where one was filled in. A run cancelled before a test came to play it was played. `leash test --orders` left branches with
+names in the order written. `tool x fails "503" then …`, `.formatted` of a moment, `"18.505 USD"` read as money and `oauth { token: SHOP_TOKEN }` were answered in words that sent the reader the wrong way. ([The report](compare/published/README.md).)
+
+**A test in every order: `leash test --orders`.** `leash test` plays what is side by side one after the other, so it cannot see what goes wrong when one branch comes in between two steps of another. With `--orders` each
+test is played again with one switch from one to another at each line, then with several, and what it expects must hold in all of those orders. The switch that breaks it is named: ``after `lock.taken in main/book[0]/desk`
+came `notes.read in main/book[1]` ``. ([In every order](docs/src/ch14-01-tests.md#in-every-order---orders).)
+- It finds, for one, a lock that is let go of between looking and writing: `leash test` says `ok` to such a program, and a run sells the last room twice.
+- `ok` says that none of the orders played breaks the test. What takes several switches at the right places may be missed. The ways of a `race`, `first n` loops, the calls of one turn and runs beside each other are not turned around,
+  nor are the branches of a `parallel` where who is first decides something (a `stop`, a `once`, a `return`, `after 2 of`).
+- Played over the 222 programs of this repository (3,321 orders of the 87 tests that have anything side by side) and over the book's listings, it found no fault of the engine, and one test of the book that said who came
+  first where nothing decides it. That test is mended.
+
+**A workflow's own limit in money: `budget { cost: 0.50 USD }`.** A `budget` counted model turns and time; money was limited for a whole run only, by the
+policy. `cost: 0.50 USD`, `cost: 0.005 USD` or `cost: order.margin` is the most one workflow may spend on models each time it is run, its judges and the
+workflows it runs included. It is looked at before each turn: one begun is not cut, the next is not taken, and the task fails, of kind `limit_reached`,
+with *budget exceeded: the workflow's budget of 0.50 USD is spent*. In an `isolated` loop, an item that spends its share is set aside and the others go on.
+Every agent it may ask needs a `price` in that currency, which `leash check` looks at. `leash run` shows what is spent beside the limit.
+In a test, `task draft costs 0.10 USD returns …` says what a turn costs: a `limit money` of the policy can be tried there too. The reason of a task that reached a
+budget of `credits` or `time` now says which: *budget exceeded: the workflow's time is spent*.
+
+**A person corrects a value instead of typing it again: `ask clerk -> after: Customer { draft: before }`.** A question could `show` an agent's letter or a customer's record, and whoever wanted
+one word of it changed wrote the whole of it anew, in a page's empty boxes or as JSON. `draft` is what the answer starts as: the boxes of both pages are filled in, `--value '{"phone": "2"}'` or the same over HTTP says what is another, what is
+left out stays (in a record inside it too), and Enter alone (or `provide` with no value) takes it as it is. A misspelled field is refused, and asked again, the question starts from what the person had written.
+An untrusted draft gives an untrusted answer. ([An answer that starts from what is there](docs/src/ch09-01-ask.md#an-answer-that-starts-from-what-is-there-draft);
+[correcting what is remembered](docs/src/ch12-01-memory.md#a-person-corrects-what-is-kept).)
+- The operators' page fills its box with what somebody wrote so far of an answer (`leash answer RUN ID draft …`), which only `leash worklist` showed.
+
+**A run waits for another to end, and hears how it went: `wait until !archive.status(id).alive timeout 1d -> over`.** A run that `spawn` begins goes on by itself, and tells its own people
+when it fails; the one that began it could look (`archive.status(id)`), and not wait. The condition of a `wait until` now reads another run, by its id or by what its workflow is `one per`: any field of it, `alive`,
+`state`, `asks` or `shown`. Then `let a = archive.status(id)` has its result, or why it failed. Under `leash serve` whoever waits goes on as the other ends, in that server or in another
+program over the same folder; with no server, the `leash run` that plays the other one goes on with it. In a test, `run begun` plays the other run, or `given archive("r-1") failed after 2h "disk full"` speaks of it.
+The `access` of the other workflow holds, and a `when` on a run is refused. `leash test --from` makes a test of such a run. The end of the wait is on record with how each run it read stood.
+
+**An open task goes on with the candidates that passed: `explore: 3 at least 1`.** `explore: 3` has a task written three times and the best one picked, and failed if one of the three
+could not meet the task's checks. With `at least 1`, that one is left out and nobody is told of it; the pick is among those that passed (`line_candidates`), and none is asked
+where one is left. Too few fail the task once, with what each was refused for: its `on fail` notifies, and may now `skip`. `line_dropped` holds the number and the reason of
+each that did not pass. ([When not every candidate passes](docs/src/ch06-01-tasks.md#when-not-every-candidate-passes).) `explore: 3` alone means what it did.
+
+**A test follows a whole process: `run begun` and `run above`.** A run that another begins (`spawn`, a signal, `when`, `on change`, `begin again`) was put on record in a test and never played: what the two did together was tried by nobody
+before a real run. `run begun pack(id: "A-17")` plays it, with what it was given, as whom it was begun, told of all that was said since; `run above order` then goes back to the run that waited for it.
+`expect cancelled pack "no need"` holds if any run of `pack` was stopped, whose id only `spawn` knows.
+([A whole process](docs/src/ch14-01-tests.md#a-whole-process-the-runs-that-a-run-begins).)
+- A `task` or an `answer` line for a step of a run that was only begun says so, and which line plays it.
+- *Found by it.* In a test of several runs, one that waited (`wait 1h`) while a later one was played woke too late, by as long as had gone by between the two: begun at 9:00, it went on at 10:15 where the next was begun at 9:15.
+
+**Smaller faults, mended.**
+- A retry with `jitter A to B` close to its `up to` could wait less than its first wait: `backoff 500ms up to 1s jitter 0s to 900ms` could wait a tenth of a second. It waits between half a second and one now.
+- `url: "sqlite::memory:"` was taken for the name of a file. `leash check` refuses it, and says that such a database is empty at each query.
+- `leash status` says which agent each `trial` gave the run, as text and in its JSON (`trials`).
 
 **What the twenty-first round's readers found.**
 - *Keys.* A key or a password that opens two services is cut out of what each of them says back, not the first one's only. So is a header of any name whose variable is called `*KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD`.

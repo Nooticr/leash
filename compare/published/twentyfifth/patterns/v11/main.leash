@@ -1,0 +1,22 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+main() {
+  parallel {
+    r = for n in [1,2,3] parallel 3 {
+      ask clerk -> a: Text { show: "x{n}" }
+      if a != none { stop a, other, tell }
+      parallel tell { call act(w: "tell {n}") }
+      yield "{a ?? "none"}"
+    }
+  } and { ask clerk -> other: Text { show: "o" } call act(w: "other {other ?? "none"}") }
+  return r.join(",")
+}
+test "t" { run main() as owner tool act returns "x"
+ answer a when n == 2 with provide "p"
+ expect result == "none,p,none" expect called act(w: "tell 2") expect called act 2 times expect called act(w: "other none") }

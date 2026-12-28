@@ -1,0 +1,13 @@
+use roles { owner }
+workflow job() -> Text {
+  on error { notify owner "job failed: {failure_reason}" }
+  wait 5d
+  return "x"
+}
+main() {
+  z = try { parallel { run job() -> i } and { wait 1s  fail "no" }  yield "x" } on fail { skip }
+  ask owner -> next: Text { label: "Go on?" show: "x" }
+  return "ok"
+}
+test "job was stopped, it did not fail" { run main() as owner answer next with provide "yes" expect !notified owner "job failed" expect result == "ok" }
+test "the same, answered a day later" { run main() as owner later 1d answer next with provide "yes" expect !notified owner "job failed" expect result == "ok" }

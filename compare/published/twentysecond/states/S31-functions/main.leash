@@ -1,0 +1,39 @@
+// S31: the page's functions. The digests were worked out with Python's hashlib, not with Leash.
+use roles { owner }
+
+workflow encode(input: Text) -> Text { access { run: [owner] }  return input.to_base64 }
+workflow decode(base64: Text) -> Text { access { run: [owner] }  return base64.from_base64 ?? "not base64 of a text" }
+
+/// Any data, a text as it is, all else as its JSON on one line; the way is chosen by a value.
+type Algorithm = "MD5" | "SHA-1" | "SHA-256" | "SHA-384" | "SHA-512"
+workflow hash(data: Json, algorithm: Algorithm) -> Text {
+  access { run: [owner] }
+  let t = data.to_text
+  return match algorithm { "MD5" => t.md5, "SHA-1" => t.sha1, "SHA-256" => t.sha256, "SHA-384" => t.sha384, "SHA-512" => t.sha512 }
+}
+workflow merge(json1: Json, json2: Json, deep: Bool) -> Json {
+  access { run: [owner] }
+  return (if deep { json1.jq(r". * $other", other: json2) } else { json1.jq(r". + $other", other: json2) }) ?? {}
+}
+workflow draw(start: Int, end: Int) -> Int { access { run: [owner] }  let n = random(start, end)  return n }
+workflow draw_seeded(start: Int, end: Int, seed: Int) -> Int { access { run: [owner] }  let n = random(start, end, seed: seed)  return n }
+workflow plus(value1: Int, step: Int) -> Int { access { run: [owner] }  return value1 + step }
+workflow split(inputString: Text, splitter: Text) -> List<Text> { access { run: [owner] }  return inputString.split(splitter) }
+workflow id() -> Text { access { run: [owner] }  let u = uuid(4)  return u }
+main() -> Text { access { run: [owner] } return "" }
+
+test "base64" { run encode(input: "Data to encode") as owner  expect result == "RGF0YSB0byBlbmNvZGU=" }
+test "base64, letters of other languages" { run encode(input: "Zoë — 東") as owner  expect result == "Wm/DqyDigJQg5p2x" }
+test "and back" { run decode(base64: "RGF0YSB0byBlbmNvZGU=") as owner  expect result == "Data to encode" }
+test "what is no base64" { run decode(base64: "@@@") as owner  expect result == "not base64 of a text" }
+test "MD5" { run hash(data: "input data", algorithm: "MD5") as owner  expect result == "812f45842bc6d66ee14572ce20db8e86" }
+test "SHA-1" { run hash(data: "input data", algorithm: "SHA-1") as owner  expect result == "aaff4a450a104cd177d28d18d74485e8cae074b7" }
+test "SHA-256" { run hash(data: "input data", algorithm: "SHA-256") as owner  expect result == "b4a697a057313163aee33cd8d40c66e9f0f177e00cac2de32475ffff6169c3e3" }
+test "SHA-384" { run hash(data: "input data", algorithm: "SHA-384") as owner  expect result == "d28a7d5cf25a74f11a50a18452b75e04bb3d70c9dd0510d6123aa008c756511b87525bdc835ebb27e1fb9e9374a15562" }
+test "SHA-512" { run hash(data: "input data", algorithm: "SHA-512") as owner  expect result == "6ce4adb348546d4f449c4d25aad9a7c9cb711d9e91982d3f0b29ca2f3f47d4ce2deba23bf2954f0f1d593fc50283731a533d30d425402d4f91316d871303aac4" }
+test "of an object" { run hash(data: { b: 1, a: [2, "x"] }, algorithm: "SHA-256") as owner  expect result == "b0ea54eef9ff78061578fcdb7a928184588cc781656313aca579c01e7fa3165c" }
+test "of a number" { run hash(data: 42, algorithm: "SHA-256") as owner  expect result == "73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049" }
+test "shallow, the page's own" { run merge(json1: { a: { a1: 1, a2: 2 }, b: 2 }, json2: { a: { a3: 1, a4: 2 }, c: 3 }, deep: false) as owner  expect result == { a: { a3: 1, a4: 2 }, b: 2, c: 3 } }
+test "deep, as deep as it goes" { run merge(json1: { a: { a1: 1, x: { p: 1, q: 1 } }, b: 2 }, json2: { a: { a3: 1, x: { q: 2 } }, b: { c: 3 } }, deep: true) as owner  expect result == { a: { a1: 1, x: { p: 1, q: 2 }, a3: 1 }, b: { c: 3 } } }
+test "a sum" { run plus(value1: 111, step: -1) as owner  expect result == 110 }
+test "split" { run split(inputString: "1,2,3,4,5", splitter: ",") as owner  expect result == ["1", "2", "3", "4", "5"] }

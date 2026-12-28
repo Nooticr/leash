@@ -21,10 +21,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if !crate::deep::wants_room(wf, path) {
             return self.workflow_lent(wf, addr, path);
         }
+        // It goes on for this thread: under the limits that end its waits.
+        let (limits, turn) = (crate::quiet::carried(), crate::orders::carried());
         std::thread::scope(|sc| {
             std::thread::Builder::new()
                 .stack_size(crate::deep::ROOM)
-                .spawn_scoped(sc, || self.workflow_lent(wf, addr, path))
+                .spawn_scoped(sc, || {
+                    limits.here();
+                    turn();
+                    self.workflow_lent(wf, addr, path)
+                })
                 .map(|played| match played.join() {
                     Ok(v) => v,
                     Err(p) => std::panic::resume_unwind(p),

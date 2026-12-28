@@ -1,0 +1,59 @@
+// P27: the page's `user_profiles`, in PostgreSQL over TLS and in a store of its own for tests.
+use roles { owner }
+
+type Preferences { theme: Text, language: Text }
+type UserProfile { user_id: Text, name: Text, email: Text, preferences: Preferences }
+
+db profiles {
+  url:    PROFILES_DB
+  kind:   postgres
+  tenant: none
+  timeout: 5s
+  tool find(user_id: Text) -> UserProfile?
+    sql "select user_id, name, email, preferences from user_profiles where user_id = {user_id}"
+    "One profile"
+  tool speaking(language: Text) -> List<UserProfile>
+    sql "select user_id, name, email, preferences from user_profiles where preferences->>'language' = {language} order by user_id limit 100"
+    "Profiles of one language"
+  tool store(user_id: Text, name: Text, email: Text, preferences: Json) -> Int once by user_id
+    sql "insert into user_profiles (user_id, name, email, preferences) values ({user_id}, {name}, {email}, {preferences})"
+    "Adds a profile"
+  tool rename(user_id: Text, name: Text) -> Int acts
+    sql "update user_profiles set name = {name} where user_id = {user_id}"
+    "Another name"
+  tool forget(user_id: Text) -> Int acts
+    sql "delete from user_profiles where user_id = {user_id}"
+    "Removes a profile"
+}
+
+fn tables() -> Text {
+  "create table user_profiles (user_id text primary key, name text not null, email text not null, preferences jsonb not null);"
+}
+
+main(user_id: Text = "u1", name: Text = "Ana x' or '1'='1") -> Text {
+  access { run: [owner] }
+  call store(user_id: user_id, name: name, email: "ana@example.com", preferences: { theme: "dark", language: "fr" }) -> n: Int
+  call rename(user_id: user_id, name: "{name}!") -> m: Int
+  call find(user_id: user_id) -> p: UserProfile?
+  call speaking(language: "fr") -> all: List<UserProfile>
+  return "{n} {m} {p?.name ?? "nobody"} {p?.preferences?.theme ?? ""} {all.len}"
+}
+
+workflow drop_one(user_id: Text) -> Int {
+  access { run: [owner] }
+  call forget(user_id: user_id) -> n: Int
+  return n
+}
+
+test "a profile is stored, renamed, found and searched" {
+  given db profiles holds tables() on TEST_DB
+  run main() as owner
+  expect result == "1 1 Ana x' or '1'='1! dark 1"
+  expect db profiles "select user_id, name from user_profiles" == [{ user_id: "u1", name: "Ana x' or '1'='1!" }]
+}
+test "a row that does not fit the schema is refused by the store" {
+  given db profiles holds "create table user_profiles (user_id text primary key, name text not null check (length(name) < 5), email text, preferences jsonb);" on TEST_DB
+  run main() as owner
+  expect failed "check"
+  expect db profiles "select * from user_profiles" == []
+}

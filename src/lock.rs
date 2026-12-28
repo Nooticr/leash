@@ -166,6 +166,9 @@ pub fn run(m: &mut Map<String, Value>, op: &Lop, now: u64) -> Value {
 /// in line, or comes to stand at its end, and is told who is in its way. That
 /// is what nearly every asking is, where many wait.
 pub fn glance(kept: &Value, op: &Lop, now: u64) -> Option<crate::board::Glance> {
+    if let (Lop::Held { of }, Some(m)) = (op, kept.as_object()) {
+        return Some((held_by(m, of), None));
+    }
     let Lop::Take {
         id,
         run,
@@ -786,6 +789,31 @@ pub fn who(by: &Value) -> String {
     said.join(", ")
 }
 
+/// Whether nothing has come yet of this wait for a lock.
+fn is_open(w: &Value, events: &[Value]) -> bool {
+    !events.iter().any(|e| {
+        matches!(e["kind"].as_str(), Some("lock.taken" | "lock.timeout"))
+            && e["addr"] == w["addr"]
+            && e["data"]["round"] == w["data"]["round"]
+    })
+}
+
+/// Whether it is an `undo` that waits, of what was stopped: that is over, and
+/// the `undo` is played all the same.
+fn is_undoing(w: &Value) -> bool {
+    w["data"]["undoing"] == true
+}
+
+/// Such waits that are open, at one of these places.
+pub(crate) fn undoing<'e>(
+    events: &'e [Value],
+    of: impl Fn(&str) -> bool + 'e,
+) -> impl Iterator<Item = &'e Value> {
+    let waits = (events.iter()).filter(|e| e["kind"] == "lock.waiting" && is_undoing(e));
+    let its = waits.filter(move |e| of(e["addr"].as_str().unwrap_or("")));
+    its.filter(|w| is_open(w, events))
+}
+
 /// The waits for a lock a run has not ended, each as `{addr, step, locks,
 /// by, until, hold}`: what `status` shows. A run that has ended waits for nothing.
 pub fn open_waits(events: &[Value]) -> Vec<Value> {
@@ -805,14 +833,8 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
     let behind = crate::race::Behind::of(events);
     events
         .iter()
-        .filter(|e| e["kind"] == "lock.waiting" && !behind.holds(e))
-        .filter(|w| {
-            !events.iter().any(|e| {
-                matches!(e["kind"].as_str(), Some("lock.taken" | "lock.timeout"))
-                    && e["addr"] == w["addr"]
-                    && e["data"]["round"] == w["data"]["round"]
-            })
-        })
+        .filter(|e| e["kind"] == "lock.waiting" && (!behind.holds(e) || is_undoing(e)))
+        .filter(|w| is_open(w, events))
         .map(|w| {
             // Under which name it waits on the board: the run and the step,
             // and, for a lock of the workspace, which member's run.
@@ -889,6 +911,7 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
         sums: crate::condense::Sums::new(f),
         takes: HashMap::new(),
         base: 0,
+        undoing: 0,
         out,
     };
     for wf in &f.workflows {
@@ -967,7 +990,9 @@ struct Takes {
 
 /// A lock held around a step.
 #[derive(Clone, Copy)]
-struct Around {
+struct Around<'a> {
+    /// As the `hold` says it.
+    on: &'a HoldOn,
     lock: usize,
     shared: bool,
     one: bool,
@@ -983,6 +1008,8 @@ struct Walk<'a> {
     /// How many of the locks held around are held by whoever runs the
     /// workflow walked.
     base: usize,
+    /// How many of them are held around the `undo` whose steps are walked.
+    undoing: usize,
     out: Vec<(usize, String)>,
 }
 
@@ -1052,7 +1079,7 @@ impl<'a> Walk<'a> {
         }
     }
 
-    fn steps(&mut self, steps: &'a [Step], around: &mut Vec<Around>) {
+    fn steps(&mut self, steps: &'a [Step], around: &mut Vec<Around<'a>>) {
         for s in steps {
             match s {
                 Step::Hold(h) => {
@@ -1072,10 +1099,12 @@ impl<'a> Walk<'a> {
                     self.steps(&w.body.steps, around);
                     self.base = base;
                 }
-                // Played once the workflow is over: what it held is let go of.
+                // Played once the workflow is over, what it held let go of;
+                // but where it is stopped or fails inside a `hold`, before.
                 Step::Undo(u) => {
-                    let mut left = around[..self.base].to_vec();
-                    self.steps(&u.steps, &mut left);
+                    let undoing = std::mem::replace(&mut self.undoing, around.len());
+                    self.steps(&u.steps, &mut around.clone());
+                    self.undoing = undoing;
                     continue;
                 }
                 _ if !around.is_empty() => {
@@ -1128,12 +1157,20 @@ impl<'a> Walk<'a> {
     /// after all of them. `by`: the workflow that takes it, when it is not
     /// the step written here.
     fn ordered(&mut self, lock: usize, around: &[Around], line: usize, by: Option<&str>) {
-        let Some(over) = around.iter().map(|a| a.lock).find(|a| *a >= lock) else {
+        let Some(at) = around.iter().position(|a| a.lock >= lock) else {
             return;
         };
+        let over = around[at].lock;
+        let undoing = at < self.undoing;
         let (name, held) = (&self.decl(lock).name, &self.decl(over).name);
         let (of, other) = (&self.decl(lock).of, &self.decl(over).of);
         let taken = match by {
+            Some(w) if undoing => {
+                format!("`{name}` is taken by `{w}`, which an `undo` plays where the work stops in here,")
+            }
+            None if undoing => {
+                format!("`{name}` is taken by an `undo`, played where the work stops in here,")
+            }
             Some(w) => format!("`{name}` is taken by `{w}`, played here,"),
             None => format!("`{name}` is taken"),
         };
@@ -1156,8 +1193,9 @@ impl<'a> Walk<'a> {
         ));
     }
 
-    fn hold(&mut self, h: &'a Hold, around: &mut Vec<Around>) {
+    fn hold(&mut self, h: &'a Hold, around: &mut Vec<Around<'a>>) {
         let mut here: Vec<usize> = vec![];
+        let mut each: Vec<usize> = vec![];
         for o in &h.on {
             let name = &o.lock;
             if let Some(m) = named_wrong(self.f, o) {
@@ -1179,6 +1217,15 @@ impl<'a> Walk<'a> {
                 ));
             }
             here.push(at);
+            // An `undo` that takes what is held around it goes straight on.
+            let args = format!("{:?}", o.args);
+            let same = |a: &Around| {
+                a.lock == at && (o.shared || !a.shared) && format!("{:?}", a.on.args) == args
+            };
+            let of = &around[..self.undoing.min(around.len())];
+            if !of.iter().any(same) {
+                each.push(at);
+            }
         }
         // Held in two places: no one transaction takes them both.
         let whose = |ws: bool| here.iter().find(|a| self.decl(**a).of.is_some() == ws);
@@ -1189,13 +1236,13 @@ impl<'a> Walk<'a> {
                 format!("`hold {}`: `{w}` is a lock of the workspace and `{o}` this program's own, which are not taken at once. Hold the workspace's around the other: `hold {w} {{ hold {o} {{ ... }} }}`", h.names()),
             ));
         }
-        let mut each = here.clone();
         each.dedup();
         for l in each {
             self.ordered(l, around, h.line, None);
         }
         around.extend(h.on.iter().filter_map(|o| {
             Some(Around {
+                on: o,
                 lock: self.place(&o.lock)?,
                 shared: o.shared,
                 one: o.one.is_some(),
@@ -1208,7 +1255,8 @@ impl<'a> Walk<'a> {
 /// Whether the steps of its blocks are played beside one another.
 fn apart(s: &Step) -> bool {
     match s {
-        Step::Parallel(..) | Step::Branches(_) | Step::Race(_) => true,
+        Step::Branches(b) => !b.lone,
+        Step::Parallel(..) | Step::Race(_) => true,
         Step::For(l) => l.parallel.is_some(),
         _ => false,
     }

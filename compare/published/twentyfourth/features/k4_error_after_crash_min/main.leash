@@ -1,0 +1,20 @@
+use roles { owner }
+signal alarm: Text
+workflow siren(what: Text) -> Text { on signal alarm as owner  return what }
+workflow job() -> Text {
+  on error { emit alarm("job failed: {failure_reason}") }
+  wait 5d
+  return "x"
+}
+workflow both(bad: Bool = true) -> Text {
+  parallel { run job() -> i } and { wait 1s  if bad { fail "no" } }
+  return i
+}
+main(how: Text = "try") {
+  if how == "try" { z = try { parallel { run job() -> i } and { wait 1s  fail "no" }  yield "x" } on fail { skip } }
+  if how == "run" { run both() -> b { on fail { skip } } }
+  wait 3s
+  return "ok"
+}
+test "in a try" { run main() as owner expect !emitted alarm expect !begun siren expect result == "ok" }
+test "in a run that is skipped" { run main(how: "run") as owner expect !emitted alarm expect !begun siren expect result == "ok" }

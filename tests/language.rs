@@ -2140,10 +2140,9 @@ fn keys_come_from_a_dot_env_beside_the_program_and_the_machine_wins() {
     std::env::set_var("LEASH_T_ONE", "from machine");
     std::env::remove_var("LEASH_T_TWO");
     std::env::remove_var("LEASH_T_THREE");
-    assert_eq!(
-        leash::load_dotenv(&dir).unwrap(),
-        Some(format!("{dir}/.env"))
-    );
+    let env = std::path::Path::new(&dir).join(".env");
+    let env = env.to_str().unwrap().to_string();
+    assert_eq!(leash::load_dotenv(&dir).unwrap(), Some(env.clone()));
     assert_eq!(
         std::env::var("LEASH_T_ONE").unwrap(),
         "from machine",
@@ -2154,7 +2153,7 @@ fn keys_come_from_a_dot_env_beside_the_program_and_the_machine_wins() {
     let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     assert!(p.missing_keys().is_none());
     let needs = p.needs();
-    assert!(needs[0].from.is_none() && needs[1].from.as_deref() == Some(&format!("{dir}/.env")));
+    assert!(needs[0].from.is_none() && needs[1].from.as_deref() == Some(&env));
     // A file named on the command line wins over everything.
     std::fs::write(format!("{dir}/explicit.env"), "LEASH_T_ONE=explicit\n").unwrap();
     leash::load_env(&format!("{dir}/explicit.env"), true).unwrap();
@@ -6478,20 +6477,23 @@ fn one_process_plays_a_run_at_a_time() {
     let p = two_tasks();
     let j = scratch("held.jsonl");
     let mark = format!("{j}.playing");
-    let here = std::fs::read_to_string("/etc/hostname")
-        .map(|h| h.trim().to_string())
-        .unwrap_or_default();
-    // Process 1 is always there: the run is taken.
-    std::fs::write(&mark, format!("1\n{here}\n")).unwrap();
+    let here = leash::alive::machine();
+    // Another process, which goes on until its input ends: the run is taken.
+    let mut other = std::process::Command::new(if cfg!(windows) { "cmd" } else { "cat" })
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let first = other.id();
+    std::fs::write(&mark, format!("{first}\n{here}\n")).unwrap();
     let mut host = Fixed(json!("v"), 0);
     let taken = Engine::new(&p, &mut host)
         .journal(&j)
         .run(None, &json!({}), &json!({}), "owner");
     assert!(
-        taken
-            .as_ref()
-            .err()
-            .is_some_and(|m| m.contains("is being played by another process (process 1")),
+        taken.as_ref().err().is_some_and(|m| m.contains(&format!(
+            "is being played by another process (process {first}"
+        ))),
         "{:?}",
         taken.err()
     );
@@ -6511,8 +6513,10 @@ fn one_process_plays_a_run_at_a_time() {
         !std::path::Path::new(&mark).exists(),
         "the mark goes when the engine stops"
     );
+    let _ = other.kill();
+    let _ = other.wait();
     // Reading and answering take no mark.
-    std::fs::write(&mark, format!("1\n{here}\n")).unwrap();
+    std::fs::write(&mark, format!("{first}\n{here}\n")).unwrap();
     assert!(leash::status(&j).is_ok());
     std::fs::remove_file(&mark).unwrap();
 }
@@ -10832,14 +10836,33 @@ workflow main() -> Text {
         )
         .unwrap()
     };
+    #[cfg(unix)]
     assert!(write("away/x", true).is_err());
+    // On Windows, one file has several names.
+    #[cfg(windows)]
+    {
+        let program = root.join("main.leash");
+        std::fs::write(&program, "kept").unwrap();
+        for other in ["main.leash::$DATA", "notes/a.md:more", "D:x"] {
+            assert!(write(other, true).is_err(), "{other}");
+        }
+        let _ = write("MAIN~1.LEA", true);
+        assert_eq!(std::fs::read_to_string(&program).unwrap(), "kept");
+    }
     // A link to a folder outside, written through into a folder not made yet.
     let outside = scratch("files-outside");
     let _ = std::fs::remove_dir_all(&outside);
     std::fs::create_dir_all(&outside).unwrap();
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside, root.join("data")).unwrap();
-    assert!(write("data/new/x.txt", true).is_err());
+    let made = std::os::unix::fs::symlink(&outside, root.join("data"));
+    // A link is made on Windows by one who is let to.
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_dir(&outside, root.join("data"));
+    let there = root.join("data").symlink_metadata();
+    if cfg!(unix) || there.is_ok_and(|m| m.is_symlink()) {
+        made.unwrap();
+        assert!(write("data/new/x.txt", true).is_err());
+    }
     assert!(
         std::fs::read_dir(&outside).unwrap().next().is_none(),
         "nothing was made outside the program's directory"
@@ -10881,6 +10904,9 @@ workflow main() -> Text {
     assert!(left.is_empty(), "{left:?}");
 }
 
+/// With programs that every Unix has. (That a Windows program is found, given
+/// what it needs and stopped is tested in `src/started.rs`.)
+#[cfg(unix)]
 #[test]
 fn a_program_of_the_machine_is_run_directly_and_only_if_it_is_allowed() {
     let dir = project(
@@ -10959,7 +10985,6 @@ workflow main(word: Text = "hello; ls /") -> Text {
         assert!(run("ls", args.clone()).is_err(), "{args}");
     }
     // A link on the way is refused, however the path is written.
-    #[cfg(unix)]
     std::os::unix::fs::symlink("/etc", root.join("lnk")).unwrap();
     assert!(run("cat", json!(["lnk/hostname"]))
         .unwrap_err()
@@ -10967,6 +10992,7 @@ workflow main(word: Text = "hello; ls /") -> Text {
     // A program that leaves its group (the `sleep 1` gives it the time to
     // leave) still carries the call's mark: on Linux it is stopped with the
     // call, and nothing of it is left running.
+    #[cfg(target_os = "linux")]
     let alive = |what: &str| {
         std::process::Command::new("pgrep")
             .args(["-f", what])
@@ -13035,6 +13061,10 @@ workflow main(free: Text = "bug", k: Kind = "bug", c: Colour = "red", ks: List<K
 
 #[test]
 fn the_model_works_a_number_out_with_code_and_a_check_counts_it_as_given() {
+    // Run where there is a sandbox to run code in.
+    if leash::code::available().is_err() {
+        return;
+    }
     let call = |id: &str, name: &str, args: Value| {
         json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
             {"id": id, "type": "function", "function": {"name": name, "arguments": args.to_string()}}]}}],
@@ -13100,6 +13130,10 @@ workflow main() -> Text {{
 
 #[test]
 fn what_the_code_printed_stays_worked_out_after_a_refusal() {
+    // Run where there is a sandbox to run code in.
+    if leash::code::available().is_err() {
+        return;
+    }
     let call = |id: &str, name: &str, args: Value| {
         json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
             {"id": id, "type": "function", "function": {"name": name, "arguments": args.to_string()}}]}}],
@@ -13153,6 +13187,10 @@ workflow main() -> Text {{
 
 #[test]
 fn a_turn_answered_before_a_crash_is_not_asked_again() {
+    // Run where there is a sandbox to run code in.
+    if leash::code::available().is_err() {
+        return;
+    }
     let call = |id: &str, name: &str, args: Value| {
         json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
             {"id": id, "type": "function", "function": {"name": name, "arguments": args.to_string()}}]}}],
@@ -14203,7 +14241,8 @@ HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
         let dir = project(
             "local-thinking",
             &[("serve.py", fake), ("tiny.gguf", "not a model")],
-        );
+        )
+        .replace('\\', "/");
         let src = format!(
             r#"
 agent small {{ provider: local model: "{dir}/tiny.gguf" serve: "python3 {dir}/serve.py {{port}}" max_turns: 2 {thinking} }}

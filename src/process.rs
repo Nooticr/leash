@@ -299,10 +299,7 @@ impl Proc {
     }
 
     fn stop_rest(&mut self) {
-        #[cfg(unix)]
-        unsafe {
-            libc::kill(-(self.child.id() as i32), libc::SIGKILL);
-        }
+        crate::started::stop_rest(&self.child);
         match &self.inside {
             Some(i) => i.gone(),
             None => crate::machine::stop_marked(&self.mark),
@@ -452,16 +449,15 @@ impl Processes {
                 let its = set.names.iter().find(|n| *n == program);
                 let its = its.map_or(Some(program), |n| set.program(n));
                 let (mut cmd, inside) = boxes.command(set, img, base, its, args, key, of, true)?;
-                let child =
-                    (cmd.spawn()).map_err(|e| format!("no container could be begun: {e}"))?;
+                let child = crate::started::begin(&mut cmd)
+                    .map_err(|e| format!("no container could be begun: {e}"))?;
                 (child, String::new(), Some(inside))
             }
             None => {
                 let program = set.remote_name(program);
                 let dir = set_dir(base, set)?;
                 let (mut cmd, mark) = crate::machine::command(&dir, program, args, key, set)?;
-                let child = cmd
-                    .spawn()
+                let child = crate::started::begin(&mut cmd)
                     .map_err(|e| crate::machine::not_started(&dir, program, &e))?;
                 (child, mark, None)
             }

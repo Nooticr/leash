@@ -352,6 +352,122 @@ test "t" {{
 }
 
 #[test]
+fn an_undo_that_a_time_limit_can_keep_from_being_written_down() {
+    let src = r#"use roles { owner }
+tools t {
+  url: "http://127.0.0.1:1"
+  tool book(key: Text) -> Text once "Books."
+  tool free(key: Text) -> Text once "Frees."
+}
+main() -> Text {
+  let key = uuid()
+  _a = try within 2h {
+    call book(key: "a") -> a: Text
+    undo { call free(key: a) }
+    yield a
+  } on fail { skip }
+  call book(key: "b") -> b: Text { within: 5m }
+  undo { call free(key: b) }
+  _c = try within 2h {
+    undo { call free(key: key) }
+    call book(key: key) -> c: Text
+    yield c
+  } on fail { skip }
+  call book(key: "d") -> d: Text
+  undo { call free(key: d) }
+  return "x"
+}
+test "it plays" {
+  run main() as owner
+  tool book returns "B"
+  expect result == "x"
+}
+"#;
+    let all = said(&program("late-undo", src));
+    assert_eq!(all.len(), 2, "{all:#?}");
+    has(
+        &all,
+        "hint late-undo 10:10 `book` is given up when the `try within 2h` is over",
+    );
+    has(&all, "hint late-undo 14:8 `book` is given up after 5m");
+}
+
+#[test]
+fn a_workflow_that_ended_before_the_race_did() {
+    let src = r#"use roles { owner }
+tools t {
+  url: "http://127.0.0.1:1"
+  tool book(key: Text) -> Text once "Books."
+  tool free(key: Text) -> Text once "Frees."
+}
+workflow place(key: Text) -> Text {
+  call book(key: key) -> a: Text
+  undo { call free(key: a) }
+  return a
+}
+workflow outer(key: Text) -> Text {
+  run place(key: key) -> a
+  return a
+}
+workflow plain(key: Text) -> Text {
+  call book(key: key) -> a: Text
+  return a
+}
+main() -> Text {
+  got = race {
+    run place(key: "1") -> a
+    yield a
+  } or {
+    run place(key: "2") -> a
+    undo { call free(key: "2") }
+    yield a
+  } or {
+    run plain(key: "3") -> a
+    yield a
+  }
+  some = for k in ["4", "5"] parallel 2 first 1 {
+    if k == "4" { run outer(key: k) -> a  yield a }
+  }
+  all = for k in ["6", "7"] parallel 2 {
+    run place(key: k) -> a
+    yield a
+  }
+  parallel early {
+    run place(key: "8") -> b
+    say b
+  } and last {
+    run place(key: "9") -> c
+  } and choice {
+    if all.len > 1 { run place(key: "10") } else { say "one" }
+  } and {
+    stop early, last, choice
+  }
+  return "{got} {some.len} {all.len} {c ?? "none"}"
+}
+test "it plays" {
+  run main() as owner
+  tool book returns "B"
+  tool free returns "F"
+  expect called book(key: "1")
+}
+"#;
+    let all = said(&program("run-undo", src));
+    assert_eq!(all.len(), 3, "{all:#?}");
+    has(
+        &all,
+        "hint run-undo 22:9 where `place` has come to its end before another way of the `race` comes in first",
+    );
+    has(
+        &all,
+        "hint run-undo 33:23 where `outer` has come to its end before the loop has enough",
+    );
+    has(
+        &all,
+        "hint run-undo 40:9 where `place` has come to its end before the branch is stopped",
+    );
+}
+
+#[test]
 fn a_program_with_no_test_is_told_once() {
     let path = program("untested", &CLEAN[..CLEAN.find("test \"plays\"").unwrap()]);
     let all = said(&path);
@@ -522,7 +638,7 @@ test "plays" {
     let helper = leash::lsp::uri_of(&dir.join("lib/helper.leash"));
     assert_eq!(
         leash::lsp::path_of(&uri).unwrap(),
-        dir.join("main.leash").canonicalize().unwrap()
+        leash::real::path(dir.join("main.leash")).unwrap()
     );
     let doc = json!({"uri": uri});
 
@@ -800,6 +916,12 @@ fn leash(args: &[&str], input: Option<&str>) -> (i32, String, String) {
     )
 }
 
+/// A file of a folder, as this system writes it.
+fn within(folder: &str, file: &str) -> String {
+    let at = std::path::Path::new(folder).join(file);
+    at.to_str().unwrap().to_string()
+}
+
 /// A mistake of the types in an `ensure`, and one of the rules lower down.
 const TWO_PASSES: &str = r#"use roles { owner }
 agent a { provider: http url: "http://agent.invalid" on fail { retry 1 notify owner "x" abort } }
@@ -824,7 +946,7 @@ fn check_says_every_error_where_it_is_written() {
     let p = program("check-place", TWO_PASSES);
     let (code, out, err) = leash(&["check", &p], None);
     assert_eq!(code, 1, "{out}{err}");
-    let main = format!("{p}/main.leash");
+    let main = within(&p, "main.leash");
     let want = format!(
         "{main}:9:16: a Text has no `.wrds` (did you mean `words`?)\n       9 |     ensure note.wrds <= 40 else \"at most forty words\"\n         |                ^^^^^\n{main}:11:11: `missing` is read before anything produces it\n      11 |   let z = missing + 1\n         |           ^^^^^^^\nnot checked until these are fixed: where each agent's failure goes, where text from outside goes\n2 error(s): nothing was run\n"
     );
@@ -884,7 +1006,7 @@ fn a_file_alone_is_a_program_and_a_folder_without_main_is_not() {
         None,
     );
     let v: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(v["files"][0], format!("{prog}/main.leash"), "{v}");
+    assert_eq!(v["files"][0], within(&prog, "main.leash"), "{v}");
 }
 
 /// `leash fmt -` lays out its standard input on its standard output; `fmt`
@@ -1229,4 +1351,55 @@ fn an_endpoint_says_that_it_is_on_its_way_out() {
     assert_eq!(said["paths"]["/n"]["post"]["deprecated"], true);
     let said = program("/// Counts.\n");
     assert!(said["paths"]["/n"]["post"]["deprecated"].is_null());
+}
+
+/// A `stop` that names a call ends that call alone, and an `undo` ahead of it
+/// is of what is around them.
+#[test]
+fn a_stop_of_a_call_whose_undo_is_ahead_of_it() {
+    let src = r#"use roles { owner }
+tools t {
+  url: "http://127.0.0.1:1"
+  tool book(key: Text) -> Text once "Books."
+  tool cancel(key: Text) -> Text once "Cancels by the key."
+}
+
+main() {
+  parallel {
+    let key = uuid()
+    undo { call cancel(key: key) }
+    call book(key: key) -> booked: Text
+    say "booked: {booked ?? "nothing"}"
+  } and {
+    ask owner -> no: Text { show: "Stop?" }
+    stop booked
+  }
+  parallel {
+    parallel trip { let other = uuid()  undo { call cancel(key: other) }  call book(key: other) -> second: Text }
+    call book(key: "a") -> third: Text
+    undo { call cancel(key: "a") }
+    call book(key: "b") -> fourth: Text
+    undo { call cancel(key: "b") }
+  } and {
+    ask owner -> off: Text { show: "Stop?" }
+    stop trip
+    stop fourth
+  }
+}
+
+test "it plays" {
+  run main() as owner
+  tool book returns "B"
+  answer no with provide "x"
+  answer off with provide "x"
+  expect called book 4 times
+}
+"#;
+    let all = said(&program("stop-ahead", src));
+    let late: Vec<_> = all.iter().filter(|a| a.contains("late-undo")).collect();
+    assert_eq!(late.len(), 1, "{all:#?}");
+    has(
+        &all,
+        "hint late-undo 12:10 `stop booked` ends this call alone, and the `undo` ahead of it belongs to what is around them",
+    );
 }

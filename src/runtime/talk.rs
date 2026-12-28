@@ -125,6 +125,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         });
         let Some(value) = said else { return Ok(()) };
         let put = Mop::Put {
+            was: false,
             memory: session.to_string(),
             key: own.to_string(),
             value,
@@ -179,6 +180,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             let value = super::kept::and_said(s, &stored, more);
             let put = Mop::Put {
+                was: false,
                 memory: session.clone(),
                 key: key.clone(),
                 value: value.clone(),
@@ -245,7 +247,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .filter(|e| e["kind"] == "task.started")
                 .find_map(asked)
         });
-        let mut asked = asked.unwrap_or_default();
+        let mut asked = match (asked, &t.talks) {
+            (Some(asked), _) => asked,
+            // One candidate was left, and no pick was asked.
+            (None, Talks::Picks(_)) => self.text_of(&t.goal, "the goal").unwrap_or_default(),
+            (None, _) => String::new(),
+        };
         let mut answer = done["data"]["output"].clone();
         if let Talks::Picks(list) = &t.talks {
             // What the candidates were asked, and the one that was kept.

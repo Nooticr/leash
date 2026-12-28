@@ -266,8 +266,8 @@ leash test .
 ```
 
 ```text
-ok    a refund the customer asked for  (17 events)
-ok    a mail that gives orders gets nothing it asked for  (14 events)
+ok    a refund the customer asked for  (18 events)
+ok    a mail that gives orders gets nothing it asked for  (15 events)
 2 test(s), 0 failed
 ```
 
@@ -682,8 +682,8 @@ leash test .
 ```
 
 ```text
-ok    a clean message is answered  (15 events)
-ok    a message that gives orders is stopped before a model reads it  (9 events)
+ok    a clean message is answered  (16 events)
+ok    a message that gives orders is stopped before a model reads it  (10 events)
 2 test(s), 0 failed
 
 held by a `judge` or a `check` alone (a model or a tool is asked, and is not played here; nothing computed stands in the way):

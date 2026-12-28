@@ -126,7 +126,8 @@ has to be done first, say `one per` what they are about: `one per spike.day` ([O
 
 The tests say what each run should do. `expect emitted signup_spike` holds
 when the run said the signal, whoever listens; `expect begun celebrate` holds
-when a signal (or a `spawn`) began that workflow.
+when a signal (or a `spawn`) began that workflow. A line `run begun celebrate` below them plays the
+run it began, in the same test ([A whole process](ch14-01-tests.md#a-whole-process-the-runs-that-a-run-begins)).
 
 ```bash
 $ leash test . --holes off

@@ -1,0 +1,89 @@
+use roles { owner, clerk }
+signal claim: Text
+signal bye: Text
+lock desk
+workflow nested() -> Text { wait for signal claim timeout 9d -> s  ask clerk -> ok: Text { label: "ok" show: "x" }  return ok }
+main(how: Text) {
+  if how == "direct race" { race { wait for signal claim timeout 9d -> s100  ask clerk -> ok100: Text { label: "ok" show: "x" } } or { wait 1h } }
+  if how == "direct stop" { parallel br101 { wait for signal claim timeout 9d -> s101  ask clerk -> ok101: Text { label: "ok" show: "x" } } and { wait 1h  stop br101 } }
+  if how == "direct within" { z102 = try within 1h { wait for signal claim timeout 9d -> s102  ask clerk -> ok102: Text { label: "ok" show: "x" } yield "x" } on fail { skip } }
+  if how == "direct fail" { z103 = try { parallel { wait for signal claim timeout 9d -> s103  ask clerk -> ok103: Text { label: "ok" show: "x" } } and { wait 1h  fail "no" } yield "x" } on fail { skip } }
+  if how == "loop race" { race { for x in [1, 2] { wait for signal claim timeout 9d -> s110  ask clerk -> ok110: Text { label: "ok" show: "x" } } } or { wait 1h } }
+  if how == "loop stop" { parallel br111 { for x in [1, 2] { wait for signal claim timeout 9d -> s111  ask clerk -> ok111: Text { label: "ok" show: "x" } } } and { wait 1h  stop br111 } }
+  if how == "loop within" { z112 = try within 1h { for x in [1, 2] { wait for signal claim timeout 9d -> s112  ask clerk -> ok112: Text { label: "ok" show: "x" } } yield "x" } on fail { skip } }
+  if how == "loop fail" { z113 = try { parallel { for x in [1, 2] { wait for signal claim timeout 9d -> s113  ask clerk -> ok113: Text { label: "ok" show: "x" } } } and { wait 1h  fail "no" } yield "x" } on fail { skip } }
+  if how == "hold race" { race { hold desk { wait for signal claim timeout 9d -> s120  ask clerk -> ok120: Text { label: "ok" show: "x" } } } or { wait 1h } }
+  if how == "hold stop" { parallel br121 { hold desk { wait for signal claim timeout 9d -> s121  ask clerk -> ok121: Text { label: "ok" show: "x" } } } and { wait 1h  stop br121 } }
+  if how == "hold within" { z122 = try within 1h { hold desk { wait for signal claim timeout 9d -> s122  ask clerk -> ok122: Text { label: "ok" show: "x" } } yield "x" } on fail { skip } }
+  if how == "hold fail" { z123 = try { parallel { hold desk { wait for signal claim timeout 9d -> s123  ask clerk -> ok123: Text { label: "ok" show: "x" } } } and { wait 1h  fail "no" } yield "x" } on fail { skip } }
+  if how == "par race" { race { parallel { wait for signal claim timeout 9d -> s130  ask clerk -> ok130: Text { label: "ok" show: "x" } } and { say "b" } } or { wait 1h } }
+  if how == "par stop" { parallel br131 { parallel { wait for signal claim timeout 9d -> s131  ask clerk -> ok131: Text { label: "ok" show: "x" } } and { say "b" } } and { wait 1h  stop br131 } }
+  if how == "par within" { z132 = try within 1h { parallel { wait for signal claim timeout 9d -> s132  ask clerk -> ok132: Text { label: "ok" show: "x" } } and { say "b" } yield "x" } on fail { skip } }
+  if how == "par fail" { z133 = try { parallel { parallel { wait for signal claim timeout 9d -> s133  ask clerk -> ok133: Text { label: "ok" show: "x" } } and { say "b" } } and { wait 1h  fail "no" } yield "x" } on fail { skip } }
+  if how == "parended race" { race { parallel { wait for signal claim timeout 9d -> s140 } and { say "b" } ask clerk -> ok140: Text { label: "ok" show: "x" } } or { wait 1h } }
+  if how == "parended stop" { parallel br141 { parallel { wait for signal claim timeout 9d -> s141 } and { say "b" } ask clerk -> ok141: Text { label: "ok" show: "x" } } and { wait 1h  stop br141 } }
+  if how == "parended within" { z142 = try within 1h { parallel { wait for signal claim timeout 9d -> s142 } and { say "b" } ask clerk -> ok142: Text { label: "ok" show: "x" } yield "x" } on fail { skip } }
+  if how == "parended fail" { z143 = try { parallel { parallel { wait for signal claim timeout 9d -> s143 } and { say "b" } ask clerk -> ok143: Text { label: "ok" show: "x" } } and { wait 1h  fail "no" } yield "x" } on fail { skip } }
+  if how == "try race" { race { u150 = try { wait for signal claim timeout 9d -> s150  ask clerk -> ok150: Text { label: "ok" show: "x" } yield "a" } on fail { skip } } or { wait 1h } }
+  if how == "try stop" { parallel br151 { u151 = try { wait for signal claim timeout 9d -> s151  ask clerk -> ok151: Text { label: "ok" show: "x" } yield "a" } on fail { skip } } and { wait 1h  stop br151 } }
+  if how == "try within" { z152 = try within 1h { u152 = try { wait for signal claim timeout 9d -> s152  ask clerk -> ok152: Text { label: "ok" show: "x" } yield "a" } on fail { skip } yield "x" } on fail { skip } }
+  if how == "try fail" { z153 = try { parallel { u153 = try { wait for signal claim timeout 9d -> s153  ask clerk -> ok153: Text { label: "ok" show: "x" } yield "a" } on fail { skip } } and { wait 1h  fail "no" } yield "x" } on fail { skip } }
+  if how == "race race" { race { race { wait for signal claim -> s160  ask clerk -> ok160: Text { label: "ok" show: "x" } } or { wait 20d } } or { wait 1h } }
+  if how == "race stop" { parallel br161 { race { wait for signal claim -> s161  ask clerk -> ok161: Text { label: "ok" show: "x" } } or { wait 20d } } and { wait 1h  stop br161 } }
+  if how == "race within" { z162 = try within 1h { race { wait for signal claim -> s162  ask clerk -> ok162: Text { label: "ok" show: "x" } } or { wait 20d } yield "x" } on fail { skip } }
+  if how == "race fail" { z163 = try { parallel { race { wait for signal claim -> s163  ask clerk -> ok163: Text { label: "ok" show: "x" } } or { wait 20d } } and { wait 1h  fail "no" } yield "x" } on fail { skip } }
+  if how == "listen race" { race { v170 = listen timeout 30d { on claim -> k { ask clerk -> ok170: Text { label: "ok" show: "x" } yield ok170 } until signal bye -> b170 } } or { wait 1h } }
+  if how == "listen stop" { parallel br171 { v171 = listen timeout 30d { on claim -> k { ask clerk -> ok171: Text { label: "ok" show: "x" } yield ok171 } until signal bye -> b171 } } and { wait 1h  stop br171 } }
+  if how == "listen within" { z172 = try within 1h { v172 = listen timeout 30d { on claim -> k { ask clerk -> ok172: Text { label: "ok" show: "x" } yield ok172 } until signal bye -> b172 } yield "x" } on fail { skip } }
+  if how == "listen fail" { z173 = try { parallel { v173 = listen timeout 30d { on claim -> k { ask clerk -> ok173: Text { label: "ok" show: "x" } yield ok173 } until signal bye -> b173 } } and { wait 1h  fail "no" } yield "x" } on fail { skip } }
+  if how == "each race" { race { w180 = for c in ["a"] and each signal claim parallel 5 { ask clerk -> ok180: Text { label: "ok" show: "x" } yield ok180 } } or { wait 1h } }
+  if how == "each stop" { parallel br181 { w181 = for c in ["a"] and each signal claim parallel 5 { ask clerk -> ok181: Text { label: "ok" show: "x" } yield ok181 } } and { wait 1h  stop br181 } }
+  if how == "each within" { z182 = try within 1h { w182 = for c in ["a"] and each signal claim parallel 5 { ask clerk -> ok182: Text { label: "ok" show: "x" } yield ok182 } yield "x" } on fail { skip } }
+  if how == "each fail" { z183 = try { parallel { w183 = for c in ["a"] and each signal claim parallel 5 { ask clerk -> ok183: Text { label: "ok" show: "x" } yield ok183 } } and { wait 1h  fail "no" } yield "x" } on fail { skip } }
+  if how == "run race" { race { run nested() -> i190 } or { wait 1h } }
+  if how == "run stop" { parallel br191 { run nested() -> i191 } and { wait 1h  stop br191 } }
+  if how == "run within" { z192 = try within 1h { run nested() -> i192 yield "x" } on fail { skip } }
+  if how == "run fail" { z193 = try { parallel { run nested() -> i193 } and { wait 1h  fail "no" } yield "x" } on fail { skip } }
+  wait for signal claim timeout 1d -> last
+  return last ?? "lost"
+}
+test "direct race" { run main(how: "direct race") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "direct stop" { run main(how: "direct stop") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "direct within" { run main(how: "direct within") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "direct fail" { run main(how: "direct fail") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "loop race" { run main(how: "loop race") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "loop stop" { run main(how: "loop stop") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "loop within" { run main(how: "loop within") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "loop fail" { run main(how: "loop fail") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "hold race" { run main(how: "hold race") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "hold stop" { run main(how: "hold stop") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "hold within" { run main(how: "hold within") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "hold fail" { run main(how: "hold fail") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "par race" { run main(how: "par race") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "par stop" { run main(how: "par stop") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "par within" { run main(how: "par within") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "par fail" { run main(how: "par fail") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "parended race" { run main(how: "parended race") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "parended stop" { run main(how: "parended stop") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "parended within" { run main(how: "parended within") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "parended fail" { run main(how: "parended fail") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "try race" { run main(how: "try race") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "try stop" { run main(how: "try stop") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "try within" { run main(how: "try within") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "try fail" { run main(how: "try fail") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "race race" { run main(how: "race race") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "race stop" { run main(how: "race stop") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "race within" { run main(how: "race within") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "race fail" { run main(how: "race fail") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "listen race" { run main(how: "listen race") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "listen stop" { run main(how: "listen stop") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "listen within" { run main(how: "listen within") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "listen fail" { run main(how: "listen fail") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "each race" { run main(how: "each race") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "each stop" { run main(how: "each stop") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "each within" { run main(how: "each within") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "each fail" { run main(how: "each fail") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "run race" { run main(how: "run race") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "run stop" { run main(how: "run stop") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "run within" { run main(how: "run within") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }
+test "run fail" { run main(how: "run fail") as owner  signal claim("C")  later 61m  later 2d  expect result == "C" }

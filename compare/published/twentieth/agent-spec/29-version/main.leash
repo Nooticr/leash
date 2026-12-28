@@ -7,5 +7,6 @@ workflow ship(order: Text) -> Text {
 }
 test "it says what it is, and which Leash plays it" {
   run ship(order: "A7") as owner
-  expect result.contains("shop.orders 1.4.0, played by Leash 2.8")
+  // As written it said 2.8, the version of that day. Changed when 2.9.0 came.
+  expect result.contains("shop.orders 1.4.0, played by Leash 2.")
 }

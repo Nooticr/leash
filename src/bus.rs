@@ -681,7 +681,9 @@ impl Bus {
             if path.extension().is_none_or(|x| x != "jsonl") {
                 continue;
             }
-            let Ok(meta) = e.metadata() else { continue };
+            // Of the file, not of the list: Windows says there how long a file
+            // was when it was last closed, and a run keeps its own open.
+            let Ok(meta) = path.metadata() else { continue };
             if self.seen.get(&path) == Some(&meta.len()) {
                 continue;
             }

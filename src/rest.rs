@@ -146,6 +146,8 @@ pub fn apply(m: &mut Map<String, Value>, op: &Rop, now: u64) -> Result<Value, St
             if began {
                 it["until"] = json!(now + rest);
                 it["tried"] = Value::Null;
+                // The run that says so on its record, if it goes on.
+                it["by"] = json!(who);
             }
             json!({"n": n, "until": until(it), "began": began})
         }

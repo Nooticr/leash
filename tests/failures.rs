@@ -1885,3 +1885,63 @@ workflow main() -> Text {{
     assert!(lines[0].contains("/items?tag=a "), "{lines:?}");
     assert!(lines[1].contains("/items?tag=a&cursor=b "), "{lines:?}");
 }
+
+const TRIED: &str = r#"
+use roles { owner }
+api far {
+  url: SVC  tries: 1
+  tool x(n: Int) -> Text once post "/x" "x"
+}
+workflow kinds(n: Int = 1) -> Text {
+  access { run: [owner] }
+  call x(n: n) -> r: Text { on fail transient, validation { retry 2 backoff 1s by 2 } }
+  return r
+}
+workflow condition(n: Int = 1) -> Text {
+  access { run: [owner] }
+  call x(n: n) -> r: Text { on fail when n == 1 { retry 2 backoff 1s by 2 } }
+  return r
+}
+workflow several(n: Int = 1) -> Text {
+  access { run: [owner] }
+  r = try { call x(n: n) -> v: Text  yield v } on fail transient, validation { retry 2 backoff 1s } on fail { abort }
+  return r
+}
+workflow apart(n: Int = 1) -> Text {
+  access { run: [owner] }
+  call x(n: n) -> r: Text { on fail transient { retry 2 backoff 1s } on fail validation { retry 1 backoff 1s } }
+  return r
+}
+"#;
+
+/// A section for two kinds, or for a condition, counts the failures it takes
+/// charge of together, whatever each of them was; two sections count apart.
+#[test]
+fn a_section_for_several_kinds_has_one_count() {
+    for name in ["kinds", "condition", "several"] {
+        played(&format!(
+            r#"{TRIED}
+test "the third failure of the two together is the last" {{
+  run {name}() as owner
+  tool x fails "503" then fails "400" then fails "503"
+  expect failed
+  expect event wait.started 2 times
+}}
+test "two are gone over" {{
+  run {name}() as owner
+  tool x fails "503" then fails "400" then returns "a third try"
+  expect result == "a third try"
+}}
+"#
+        ));
+    }
+    played(&format!(
+        r#"{TRIED}
+test "each has its own" {{
+  run apart() as owner
+  tool x fails "503" then fails "400" then fails "503" then returns "a fourth try"
+  expect result == "a fourth try"
+}}
+"#
+    ));
+}

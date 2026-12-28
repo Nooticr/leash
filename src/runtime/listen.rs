@@ -219,7 +219,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.emit(a, p, "signal.waiting", n as u32, d);
                 }
             }
-            let _one_at_a_time = CLAIM.lock().unwrap_or_else(|e| e.into_inner());
+            let _one_at_a_time = crate::orders::gesture(&CLAIM, &self.orders);
             type Came = (crate::inbox::Moment, usize, Vec<crate::inbox::Signal>);
             let mut first: Option<Came> = None;
             let mut until = (0, false);
@@ -231,6 +231,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     waiting["quiet"] == true,
                 );
                 let wait = SigWait {
+                    again: false,
                     signal: Some(&w.signal),
                     bind: &w.out_name,
                     cond: w.cond.as_ref(),

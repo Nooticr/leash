@@ -89,7 +89,7 @@ impl Folder {
         let dir = std::env::temp_dir().join(id);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        Folder(dir.canonicalize().unwrap())
+        Folder(leash::real::path(&dir).unwrap())
     }
 
     fn put(&self, name: &str, text: &str) {

@@ -751,8 +751,11 @@ fn a_server_goes_on_with_it_once_it_is_written() {
     let srv = serve(&d);
     let run = srv.begin("w", json!({"id": "A"}), "owner", "olga");
     srv.begin("set_", json!({"id": "A", "m": 90}), "owner", "olga");
-    std::thread::sleep(Duration::from_millis(500));
-    let (_, s) = srv.ask("GET", &format!("/runs/{run}?as=owner"), None);
+    let (mut s, began) = (Value::Null, std::time::Instant::now());
+    while s["state"] != "waiting" && began.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(100));
+        s = srv.ask("GET", &format!("/runs/{run}?as=owner"), None).1;
+    }
     assert_eq!(s["state"], "waiting", "{s}");
     assert_eq!(
         s["waits_until"][0]["reads"]["subjects"],

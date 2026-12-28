@@ -1,0 +1,14 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+main() {
+  hold desk { call act(w: "1") undo { run put() } ask clerk -> y: Text { show: "y" } }
+  return "ok"
+}
+workflow put() -> Text { hold desk { call und(w: "1") } return "x" }
+test "t" { run main() as owner tool act returns "ok" tool und returns "u" cancel as owner "c" expect cancelled expect called und 1 times }

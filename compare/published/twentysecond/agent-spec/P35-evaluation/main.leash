@@ -1,0 +1,84 @@
+// P35: the page's three evaluations: an exact match, strict and relaxed, over ready answers; a judge; judges repeated and several together.
+use roles { owner }
+
+agent j1 { provider: openai  url: MODEL_URL  model: "llama_3"  temperature: 0.0 }
+agent j2 from j1 { model: "llama_scout" }
+agent j3 from j1 { model: "llama_maverick" }
+agent broken from j1 { url: BROKEN_URL  tries: 1 }
+
+type Sample { id: Text  query: Text  reference: Text  response: Text }
+type Verdict { same: Bool  why: Text }
+type Facts { cities: List<Text> }
+
+workflow samples() -> List<Sample> {
+  return [
+    { id: "ch", query: "Where is the largest city of CH?", reference: "Zürich", response: "Zurich" },
+    { id: "capital", query: "Where is the capital of Switzerland?", reference: "Bern", response: "Bern" },
+    { id: "un", query: "Where is the UN European HQ?", reference: "Geneva", response: "Genève" },
+  ]
+}
+/// What was answered before: nothing is asked.
+workflow given_(response: Text) -> Text { return response }
+
+/// Letters without their marks. The book has no method for it.
+fn plain(t: Text) -> Text {
+  t.lower.replace("ü", "u").replace("ö", "o").replace("ä", "a").replace("é", "e").replace("è", "e").replace("ê", "e").replace("ç", "c")
+}
+/// One judge, once.
+workflow judged(by: Agent, reference: Text, response: Text untrusted) -> Verdict {
+  on fail transient { retry 2 backoff 100ms }
+  on fail { notify owner "no verdict"  abort }
+  task read -> v: Verdict { by: by  goal: "Do {reference} and {response} mean the same? SAY<<because>>"  ensure v.why.words <= 60 }
+  return v
+}
+/// RepeatMetric: the same judge three times, the mean.
+workflow repeated(reference: Text, response: Text untrusted) -> Number {
+  let all_ = for n in range(1, 3) parallel 2 { run judged(by: j1, reference: reference, response: response) -> v  yield if v.same { 1.0 } else { 0.0 } }
+  return all_.average ?? 0
+}
+/// EnsembleMetric: three judges, the mean.
+workflow ensemble(reference: Text, response: Text untrusted) -> Number {
+  let all_ = for j in [j1, j2, j3] parallel 3 { run judged(by: j, reference: reference, response: response) -> v  yield if v.same { 1.0 } else { 0.0 } }
+  return all_.average ?? 0
+}
+/// on_failure: set_none.
+workflow or_none(response: Text untrusted) -> Bool? {
+  task read -> v: Verdict? { by: broken  goal: "Same? {response}"  ensure (v?.why ?? "").words <= 60  on fail { retry 1  skip } }
+  return v?.same
+}
+
+eval "exact" {
+  cases from run samples()
+  run given_(response: case.response) as owner
+  score "strict": result == case.reference
+  score "relaxed": plain(result) == plain(case.reference) at least 60%
+}
+eval "by judges" {
+  cases from run samples()
+  run given_(response: case.response) as owner
+  run judged(by: j1, reference: case.reference, response: result) -> one
+  run repeated(reference: case.reference, response: result) -> three
+  run ensemble(reference: case.reference, response: result) -> together
+  run or_none(response: result) -> maybe
+  score "one judge": one.same because one.why
+  score "repeated": three at least 0.9
+  score "ensemble": together at least 0.9
+  score "a judge that is away, as none": maybe.exists
+  score "a judge that is away, as zero": if maybe ?? false { 1 } else { 0 }
+}
+eval "a judge that is away, raised" {
+  cases from run samples()
+  run given_(response: case.response) as owner
+  run judged(by: broken, reference: case.reference, response: result) -> one
+  score "one judge": one.same
+  score "short": result.words <= 3
+}
+main() -> Text { access { run: [owner] } return "" }
+
+test "the mean of three judges" {
+  run ensemble(reference: "Peking", response: "Beijing") as owner
+  task read when by == "j3" returns { same: false, why: "x" }
+  task read returns { same: true, why: "x" }
+  expect result.rounded(2) == 0.67
+}
+test "letters without marks" { run main() as owner  expect plain("Zürich") == "zurich"  expect plain("Genève") != plain("Geneva") }

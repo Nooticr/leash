@@ -86,6 +86,106 @@ pub(crate) fn fits_question(context: &Value, given: &Value) -> Result<(), String
     }
 }
 
+/// An answer to a question that came with a `draft`: with nothing said it is
+/// the draft, and of a record, what is left out stays as it is there. What
+/// somebody wrote of the answer so far (`ask.drafted`) stands over the draft.
+/// None where the answer is what was given, or the question had no draft.
+/// `was`: the question with its keys in their places (`as_it_was`), where
+/// what is shown has their names. A name that is no field of the record is
+/// refused: its value would be left out, and nobody told.
+pub(crate) fn on_the_draft(
+    asked: &Value,
+    was: &Value,
+    given: Option<&Value>,
+) -> Result<Option<Value>, String> {
+    let context = &asked["context"];
+    let (shown, draft) = (&context["draft"], &was["context"]["draft"]);
+    if draft.is_null() {
+        return Ok(None);
+    }
+    let names = context["in_parts"].as_array();
+    let names: Option<Vec<&str>> = names.map(|n| n.iter().filter_map(Value::as_str).collect());
+    let over = |all: &Value, v: &Value| -> Result<Value, String> {
+        // A record may be written as the text of one.
+        let read = (v.as_str().filter(|_| names.is_some()))
+            .and_then(|t| serde_json::from_str::<Value>(t).ok());
+        let v = read.as_ref().unwrap_or(v);
+        laid_over(all, v, (shown, draft), names.as_deref(), "")
+    };
+    let so_far = &was["draft"]["value"];
+    let stands = match so_far.is_null() {
+        true => draft.clone(),
+        // (Half an answer is of any shape: what is no part of one is left.)
+        false => (over(draft, so_far).ok())
+            .filter(|v| names.is_none() || v.is_object())
+            .unwrap_or_else(|| draft.clone()),
+    };
+    // (`null` is an answer where there may be none.)
+    match given.filter(|v| !v.is_null() || context["optional"] == true) {
+        Some(v) => over(&stands, v).map(Some),
+        None => Ok(Some(stands)),
+    }
+}
+
+/// What was given, laid over what stands there: a record field by field, and
+/// one that is a field of it too. `names`: those of the fields, one of a
+/// record inside as `address.zip`; `at`: the record this is (`address.`), all
+/// of it where it is empty. Sent back as it was shown, it is what it was.
+fn laid_over(
+    all: &Value,
+    v: &Value,
+    (shown, draft): (&Value, &Value),
+    names: Option<&[&str]>,
+    at: &str,
+) -> Result<Value, String> {
+    if v == shown {
+        return Ok(draft.clone());
+    }
+    let (Some(all), Some(of), Some(names)) = (all.as_object(), v.as_object(), names) else {
+        return Ok(v.clone());
+    };
+    let its = || names.iter().filter_map(|n| n.strip_prefix(at));
+    if its().next().is_none() {
+        return Ok(v.clone());
+    }
+    if let Some(k) = of.keys().find(|k| !its().any(|n| n == **k)) {
+        let whose = match at.strip_suffix('.') {
+            Some(record) => format!("`{record}`"),
+            None => "the answer".into(),
+        };
+        let has: Vec<&str> = its().filter(|n| !n.contains('.')).collect();
+        return Err(format!(
+            "`{k}` is no field of {whose}, which has {}",
+            has.join(", ")
+        ));
+    }
+    let mut all = all.clone();
+    for (k, one) in of {
+        let was = all.get(k).unwrap_or(&Value::Null);
+        let of = (&shown[k], &draft[k]);
+        let one = laid_over(was, one, of, Some(names), &format!("{at}{k}."))?;
+        all.insert(k.clone(), one);
+    }
+    Ok(Value::Object(all))
+}
+
+/// Of an answer that was laid over a draft and read as its type, what was
+/// given: `of`, as it was written.
+pub(crate) fn only_given(all: &mut Value, of: &Value, draft: &Value, names: &Value, at: &str) {
+    let inside = |at: &str| {
+        let mut names = names.as_array().into_iter().flatten();
+        names.any(|n| n.as_str().is_some_and(|n| n.starts_with(at)))
+    };
+    if let (Value::Object(all), Some(of), true, true) =
+        (all, of.as_object(), draft.is_object(), inside(at))
+    {
+        all.retain(|k, _| of.contains_key(k));
+        for (k, one) in all.iter_mut() {
+            only_given(one, &of[k], &draft[k], names, &format!("{at}{k}."));
+        }
+    }
+}
+
 /// Whether a line's value is an event, and not something else that happens to
 /// be JSON.
 fn is_event(v: &Value) -> bool {
@@ -191,8 +291,8 @@ impl Tail {
 }
 
 /// The mark that one process is playing a run: a file beside the journal,
-/// holding that process's number and its machine's name, taken away when it
-/// stops. Its date is renewed each time the run writes.
+/// holding that process's number, its machine's name and when it began, taken
+/// away when it stops. Its date is renewed each time the run writes.
 struct Held(std::path::PathBuf);
 
 impl Held {
@@ -231,7 +331,8 @@ fn mark(path: &Path) -> std::io::Result<Option<Held>> {
             ours.push(path.to_path_buf());
             drop(ours);
             let held = Held(path.to_path_buf());
-            let _ = f.write_all(format!("{}\n{}\n", std::process::id(), machine()).as_bytes());
+            let (pid, host, began) = here();
+            let _ = f.write_all(format!("{pid}\n{host}\n{began}\n").as_bytes());
             Ok(Some(held))
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
@@ -297,6 +398,8 @@ pub fn take_turn(journal: &str) -> Result<Turn, String> {
     }
 }
 
+use crate::alive::machine;
+
 /// The marks this very process holds: its own number in a mark it does not
 /// hold is someone else's (another machine sharing the directory, where
 /// process numbers repeat), or what an earlier process left.
@@ -316,40 +419,6 @@ pub fn beat_marks() {
     }
 }
 
-fn machine() -> String {
-    std::fs::read_to_string("/etc/hostname")
-        .ok()
-        .or_else(|| std::env::var("HOSTNAME").ok())
-        .or_else(|| std::env::var("COMPUTERNAME").ok())
-        .map(|h| h.trim().to_string())
-        .unwrap_or_default()
-}
-
-/// Whether a process of this machine is still there.
-fn alive(pid: u32) -> bool {
-    let proc = std::path::Path::new("/proc");
-    if proc.is_dir() {
-        // A process that was killed stays listed until its parent has
-        // collected it: there, but dead. Found on a real run, killed and
-        // started again at once, which was refused for its own corpse.
-        return match std::fs::read_to_string(proc.join(pid.to_string()).join("stat")) {
-            // "123 (name) S ...": the state follows the name's closing bracket.
-            Ok(stat) => !matches!(
-                stat.rsplit_once(')')
-                    .and_then(|(_, rest)| rest.trim_start().chars().next()),
-                Some('Z' | 'X') | None
-            ),
-            Err(_) => false,
-        };
-    }
-    std::process::Command::new("kill")
-        .args(["-0", &pid.to_string()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-}
-
 /// How long what a process of another machine has in hand is left to it: its
 /// marks are renewed every minute while it lives.
 pub(crate) const ABANDONED: std::time::Duration = std::time::Duration::from_secs(15 * 60);
@@ -359,18 +428,24 @@ fn held_by_another(path: &std::path::Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     let mut lines = text.lines();
     let pid = lines.next()?.trim().parse::<u32>().ok()?;
-    let host = lines.next().unwrap_or("").trim().to_string();
-    there(pid, &host, path)
+    let host = lines.next().unwrap_or("").trim();
+    // (One of an earlier version does not say when it began.)
+    there(pid, host, lines.next().unwrap_or("").trim(), path)
 }
 
-/// Who took what a file of the folder is about in hand: this process.
-pub(crate) fn here() -> (u32, String) {
-    (std::process::id(), machine())
+/// Who took what a file of the folder is about in hand: this process, by its
+/// number, its machine, and when it began (`alive`).
+pub(crate) fn here() -> (u32, String, String) {
+    static BEGAN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let pid = std::process::id();
+    let began = BEGAN.get_or_init(|| crate::alive::since(pid).unwrap_or_default());
+    (pid, machine(), began.clone())
 }
 
-/// The process `pid` of `host`, where it is still there and has in hand what
-/// the file at `path` is about. Of its own files a process knows better.
-pub(crate) fn there(pid: u32, host: &str, path: &std::path::Path) -> Option<String> {
+/// The process `pid` of `host` that began then, where it is still there and
+/// has in hand what the file at `path` is about. Of its own files a process
+/// knows better.
+pub(crate) fn there(pid: u32, host: &str, began: &str, path: &std::path::Path) -> Option<String> {
     let who = format!(
         "process {pid}{}",
         if host.is_empty() {
@@ -397,7 +472,7 @@ pub(crate) fn there(pid: u32, host: &str, path: &std::path::Path) -> Option<Stri
             .any(|p| p == path)
             .then_some(who);
     }
-    alive(pid).then_some(who)
+    crate::alive::is(pid, began).then_some(who)
 }
 
 /// Whether whoever played this run last was cut off: its mark is still there,
@@ -455,6 +530,8 @@ struct Broken {
 }
 
 pub struct Journal {
+    /// The process that plays it ends at one of its lines: see `crash.rs`.
+    pub(crate) crash: Option<std::sync::Arc<crate::crash::Crash>>,
     /// The moment it is, on the clock of a test; that of the machine without.
     pub moment: Option<u64>,
     /// The hash of the last line this process wrote: kept beside the file
@@ -546,6 +623,7 @@ pub struct Journal {
 impl Journal {
     pub fn open(path: Option<&str>, plan: &str, print: bool) -> Result<Journal, String> {
         let mut j = Journal {
+            crash: None,
             moment: None,
             of_a_test: false,
             wrote: None,
@@ -822,6 +900,17 @@ impl Journal {
         sits.iter().map(|i| &self.events[*i])
     }
 
+    /// Those of one kind that stand before this place, oldest first.
+    pub fn of_kind_before(
+        &self,
+        kind: &str,
+        place: usize,
+    ) -> impl DoubleEndedIterator<Item = &Value> {
+        let sits = self.by_kind.get(kind).map_or(&[][..], Vec::as_slice);
+        let sits = &sits[..sits.partition_point(|i| *i < place)];
+        sits.iter().map(|i| &self.events[*i])
+    }
+
     /// The signals this run has taken (`inbox::taken`).
     pub(crate) fn taken(&self) -> std::sync::Arc<HashSet<String>> {
         self.ears.taken()
@@ -1033,6 +1122,11 @@ impl Journal {
         if self.seen.contains(&key) {
             return None;
         }
+        if let Some(c) = &self.crash {
+            if !c.before(&self.events, kind, path, &data) {
+                return None;
+            }
+        }
         self.seq += 1;
         let ts = self.moment.unwrap_or_else(crate::inbox::now_ms);
         // A key is never written down, whoever said it: not the service that
@@ -1081,7 +1175,18 @@ impl Journal {
         self.seen.insert(key);
         self.apply(&ev);
         self.events.push(ev.clone());
+        if let Some(c) = &self.crash {
+            c.after(&self.events);
+        }
         Some(ev)
+    }
+
+    /// Whether the next line of this kind there would be one that is on
+    /// record already.
+    pub fn is_met(&self, addr: &str, kind: &str, n: u32) -> bool {
+        let base = format!("{addr}|{kind}|{n}");
+        let ord = self.ord.get(&base).copied().unwrap_or_default();
+        self.seen.contains(&format!("{base}|{ord}"))
     }
 
     /// Appends one event, chained to the line before it. The line before it
@@ -1151,11 +1256,12 @@ impl Journal {
         self.failed.get(addr).copied().unwrap_or(0)
     }
     /// What has been spent at this address and below it: model turns paid
-    /// for, and time in model turns and tool calls. Everything a budget
+    /// for, time in model turns and tool calls, and money in a currency (in
+    /// millionths). Everything a budget
     /// counts is on the event that incurred it, so a resumed run starts from
     /// the true total and not from zero.
-    pub fn spent_under(&self, prefix: &str) -> (i64, i64) {
-        let (mut credits, mut ms) = (0, 0);
+    pub fn spent_under(&self, prefix: &str, currency: &str) -> (i64, i64, i64) {
+        let (mut credits, mut ms, mut micros) = (0, 0, 0);
         for e in &self.events {
             let addr = e["addr"].as_str().unwrap_or("");
             let below = addr == prefix
@@ -1170,6 +1276,9 @@ impl Journal {
                 Some("agent.turn") => {
                     credits += i64::from(d["replayed"] != true);
                     ms += d["ms"].as_i64().unwrap_or(0);
+                    if d["money"]["currency"] == currency {
+                        micros += d["money"]["micros"].as_i64().unwrap_or(0);
+                    }
                 }
                 Some("tool.returned") => ms += d["ms"].as_i64().unwrap_or(0),
                 // In a test, how long an answer took (`takes 2s`).
@@ -1178,7 +1287,7 @@ impl Journal {
             }
             credits += d["credits"].as_i64().unwrap_or(0);
         }
-        (credits, ms)
+        (credits, ms, micros)
     }
 
     /// How the run ended, if it has: `Ok(output)` or `Err(reason)`.
@@ -1815,9 +1924,16 @@ impl Journal {
                 }
             ));
         }
+        let mut value = value;
+        let mut given = None;
         if answer == "provide" {
-            let given = value.as_ref().ok_or("`provide` needs a value")?;
-            fits_question(&d["context"], given)?;
+            let was = as_it_was(ask);
+            let whole = on_the_draft(d, &was["data"], value.as_ref())?;
+            if let Some(whole) = whole.filter(|w| Some(w) != value.as_ref()) {
+                given = Some(value.replace(whole));
+            }
+            let all = value.as_ref().ok_or("`provide` needs a value")?;
+            fits_question(&d["context"], all)?;
         }
         if edits.is_some() {
             if answer != "approve" {
@@ -1880,6 +1996,10 @@ impl Journal {
             }
             if let Some(e) = edits {
                 data["edits"] = e.clone();
+            }
+            // What they said of it, where the rest is the draft's.
+            if let Some(said) = given {
+                data["given"] = json!(said);
             }
             data
         });
@@ -2273,6 +2393,14 @@ pub fn brief(v: &Value) -> Value {
     }
 }
 
+/// The model a `turn.asked` was put to, in a word: of the hub, the last part
+/// of its repository's name.
+pub fn asked_model(d: &Value) -> &str {
+    let of = |k: &str| d[k].as_str().filter(|m| !m.is_empty());
+    let repo = of("repo").and_then(|r| r.rsplit('/').next());
+    repo.or(of("model")).unwrap_or("")
+}
+
 pub fn fmt_event(ev: &Value) -> String {
     let d = &ev["data"];
     let s = |v: &Value| v.as_str().unwrap_or("").to_string();
@@ -2289,6 +2417,19 @@ pub fn fmt_event(ev: &Value) -> String {
     let locks = |d: &Value| match d["any"] == true {
         true => words(&d["locks"]).replace(", ", " or "),
         false => words(&d["locks"]),
+    };
+    // The runs a wait read, as they stood when it ended.
+    let runs_seen = |d: &Value| {
+        let all = d["runs"].as_array().into_iter().flatten();
+        let said = |r: &Value| {
+            format!(
+                "{}({}) is {}",
+                s(&r["workflow"]),
+                r["which"],
+                s(&r["state"])
+            )
+        };
+        all.map(said).collect::<Vec<_>>().join(", ")
     };
     let kind = s(&ev["kind"]);
     let detail = match kind.as_str() {
@@ -2467,13 +2608,21 @@ pub fn fmt_event(ev: &Value) -> String {
         ),
         "until.waiting" => format!("until {}, at most {}", s(&d["cond"]), s(&d["for"])),
         "account.asked" => format!("{} to sign in to {}", s(&d["for"]), s(&d["set"])),
+        "until.held" if d["runs"].is_array() => runs_seen(d),
+        "until.timeout" if d["runs"].is_array() => {
+            format!(
+                "it did not hold within {}: {}",
+                s(&d["after"]),
+                runs_seen(d)
+            )
+        }
         "until.timeout" => format!("it did not hold within {}", s(&d["after"])),
         "lock.timeout" if d["none"] == true => "there was none to choose from".to_string(),
         "lock.timeout" => format!("{}: not had within {}", locks(d), s(&d["within"])),
         "lock.released" if d["lost"] == true => {
             format!("{}: held no more when the run came back", locks(d))
         }
-        "lock.released" if d["unsaid"].is_string() => {
+        "lock.released" | "lock.kept" if d["unsaid"].is_string() => {
             format!(
                 "{}: done with, and held until that can be said: {}",
                 locks(d),
@@ -2542,6 +2691,24 @@ pub fn fmt_event(ev: &Value) -> String {
             d["failed"],
             short(&d["why"], 100)
         ),
+        "queue.released" => {
+            let list = |k: &str| {
+                let all = d[k].as_array().into_iter().flatten();
+                let all = all.map(|i| format!("{} {}", s(&i["queue"]), s(&i["id"])));
+                all.collect::<Vec<_>>().join(", ")
+            };
+            let mut parts = vec![];
+            for (k, what) in [
+                ("items", "back"),
+                ("failed", "waits, and is tried again later"),
+            ] {
+                let its = list(k);
+                if !its.is_empty() {
+                    parts.push(format!("{its}: {what}"));
+                }
+            }
+            format!("{} ({})", parts.join("; "), short(&d["why"], 80))
+        }
         "queue.marked" => format!(
             "{} {}: marked {}",
             s(&d["queue"]),
@@ -2626,6 +2793,18 @@ pub fn fmt_event(ev: &Value) -> String {
             short(&d["workflow"], 40),
             short(&d["child"], 60)
         ),
+        "turn.asked" => {
+            let of = match asked_model(d) {
+                "" => s(&d["agent"]),
+                m => format!("{} ({m})", s(&d["agent"])),
+            };
+            match d["what"].as_str() {
+                Some("hear") => format!("{of}: what {} says", s(&d["file"])),
+                Some("pick") => format!("{of}: which of {} candidates", d["candidates"]),
+                Some(_) => format!("{of}: its verdict"),
+                None => format!("turn {} of {of}", d["turn"]),
+            }
+        }
         "agent.turn" if d["pick"].is_u64() => {
             let by = d["agent"]
                 .as_str()
@@ -3011,7 +3190,7 @@ pub fn fmt_event(ev: &Value) -> String {
         "loop.grew" => format!("one more {}: {} now", s(&d["over"]), d["count"]),
         "loop.closed" => format!("no more {}: {}", s(&d["over"]), s(&d["until"])),
         "branch.begun" | "branch.skipped" | "branch.stopped" | "branch.settled"
-        | "branch.ended" => branch_told(ev),
+        | "branch.ended" | "stop.said" => branch_told(ev),
         "item.came" => format!(
             "item {}, before the answer was whole",
             d["item"].as_u64().unwrap_or(0) + 1
@@ -3167,6 +3346,16 @@ pub fn listen_told(ev: &Value) -> String {
 /// A branch of a `parallel` that began, or was left out, in words.
 pub fn branch_told(ev: &Value) -> String {
     let d = &ev["data"];
+    if ev["kind"] == "stop.said" {
+        let names = d["names"].as_array().into_iter().flatten();
+        let names: Vec<String> = (names.filter_map(Value::as_str))
+            .map(|n| format!("`{n}`"))
+            .collect();
+        return match names.len() {
+            1 => format!("{} goes no further, wherever it is", names[0]),
+            _ => format!("{} go no further, wherever they are", names.join(", ")),
+        };
+    }
     let which = match d["name"].as_str() {
         Some(name) => format!("`{name}`"),
         None => format!("branch {}", d["branch"].as_u64().unwrap_or(0) + 1),
@@ -3179,6 +3368,7 @@ pub fn branch_told(ev: &Value) -> String {
             format!("{which} is stopped: what it went on beside has ended")
         }
         (Some("branch.stopped"), _) => format!("{which} is stopped"),
+
         (Some("branch.settled"), _) => match d["back"].as_array().map_or(0, |b| b.len()) {
             0 => format!("{which} has ended, for it was stopped"),
             1 => format!("{which} has ended, for it was stopped; a signal it had only heard is given back"),

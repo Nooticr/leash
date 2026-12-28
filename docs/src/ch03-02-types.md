@@ -528,7 +528,7 @@ test "more than the whole price" {
 ```text
 ok    a tenth off  (4 events)
 ok    of nothing  (0 events)
-ok    more than the whole price  (3 events)
+ok    more than the whole price  (5 events)
 3 test(s), 0 failed
 ```
 

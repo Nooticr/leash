@@ -53,7 +53,7 @@ pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
-        std::fs::rename(&tmp, path)
+        rename(&tmp, path)
     })();
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
@@ -69,6 +69,54 @@ pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         );
     }
     Ok(())
+}
+
+/// Removes a folder with all that is in it. Windows does not everywhere let
+/// go of a file marked as read only, and git marks its own so: the mark is
+/// taken away first.
+pub fn remove_dir_all(dir: &Path) -> std::io::Result<()> {
+    let done = std::fs::remove_dir_all(dir);
+    if cfg!(unix) || done.is_ok() || !dir.exists() {
+        return done;
+    }
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(d) = folders.pop() {
+        for e in std::fs::read_dir(&d)?.flatten() {
+            let Ok(m) = e.path().symlink_metadata() else {
+                continue;
+            };
+            if m.is_dir() {
+                folders.push(e.path());
+            } else if m.permissions().readonly() {
+                let mut may = m.permissions();
+                #[allow(clippy::permissions_set_readonly_false)] // Windows alone comes here.
+                may.set_readonly(false);
+                let _ = std::fs::set_permissions(e.path(), may);
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir)
+}
+
+/// `from` moved to `to`, in place of what was there.
+///
+/// Windows refuses it while another program (a reader of an older kind, a
+/// scanner, a backup) has either of them open, which lasts for a moment: it is
+/// asked again for up to two seconds.
+pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> std::io::Result<()> {
+    let began = Instant::now();
+    loop {
+        let e = match std::fs::rename(&from, &to) {
+            Err(e) if cfg!(windows) => e,
+            done => return done,
+        };
+        // Access denied, or in use by another.
+        let held = matches!(e.raw_os_error(), Some(5 | 32 | 33));
+        if !held || began.elapsed() > Duration::from_secs(2) || !from.as_ref().exists() {
+            return Err(e);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// The temporary files of `name` that writers which died before their rename

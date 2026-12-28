@@ -1,4 +1,5 @@
-//! Where an MCP server leads people to sign in (`issuer: discover`). It says
+//! Where a server leads people to sign in (`issuer: discover`), one of MCP or
+//! any other that has the document of RFC 9728. It says
 //! so itself: a request without a token is refused with the address of a
 //! document that names who signs people in to it (RFC 9728), and the document
 //! is at a known address of the server where the refusal does not say so.

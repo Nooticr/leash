@@ -72,6 +72,12 @@ struct M {
     says: &'static str,
 }
 
+/// Whether a method of this name is there, and none of them takes a value.
+pub fn takes_nothing(name: &str) -> bool {
+    let mut known = MEMBERS.iter().filter(|m| m.name == name).peekable();
+    known.peek().is_some() && known.all(|m| m.params.is_empty())
+}
+
 const MEMBERS: &[M] = &[
     // Text: what can be asked of it.
     M { name: "is_empty", on: On::Text, params: &[], gives: G::Bool, says: "it has no character" },

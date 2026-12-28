@@ -1,0 +1,21 @@
+asyncapi: 3.0.0
+info: { title: Chat, version: "1" }
+servers:
+  live: { host: "mq.example.com", protocol: mqtts }
+  near: { host: "127.0.0.1:{port}", protocol: mqtt5, security: [{ type: userPassword }], variables: { port: { default: "1883", enum: ["1883", "30530", "30531"] } } }
+channels:
+  room:
+    address: "rooms/{room}/said"
+    parameters: { room: { description: The room } }
+    messages:
+      said: { headers: { type: object, properties: { x-lang: { type: string } } }, payload: { $ref: "#/components/schemas/Said" } }
+  orders:
+    address: "orders/{city}"
+    parameters: { city: {} }
+    messages: { placed: { payload: { type: object, required: [id, total], properties: { id: { type: string }, total: { type: integer } } } } }
+operations:
+  hearRoom: { action: receive, channel: { $ref: "#/channels/room" } }
+  placeOrder: { action: send, channel: { $ref: "#/channels/orders" } }
+components:
+  schemas:
+    Said: { type: object, required: [room, by, text], properties: { room: { type: string }, by: { type: string }, text: { type: string }, n: { type: integer } } }

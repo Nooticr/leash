@@ -115,8 +115,8 @@ leash test hook
 ```
 
 ```text
-ok    the line over the limit is dropped, the expert picks  (21 events)
-ok    no candidate passes: three more are made  (37 events)
+ok    the line over the limit is dropped, the expert picks  (25 events)
+ok    no candidate passes: three more are made  (44 events)
 2 test(s), 0 failed
 
 checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
@@ -140,23 +140,27 @@ the first test and has `expert` pick its number 2:
 #2    1             main             workflow.started    
 #3    1.1           hook             task.started        attempt 1  agent junior
 #4    1.1           hook             task.candidate      candidate 1 of 3
-#5    1.1           hook             agent.turn          turn 0 -> submit
-#6    1.1           hook             ensure.failed       hook.words <= 12
-#7    1.1           hook             ensure.passed       hook.words >= 3
-#8    1.1           hook             candidate.dropped   candidate 1: ensure failed: hook.words <= 12 (hook.words is 17): at most twelve wor…
-#9    1.1           hook             task.candidate      candidate 2 of 3
-#10   1.1           hook             agent.turn          turn 0 -> submit
-#11   1.1           hook             ensure.passed       hook.words <= 12
-#12   1.1           hook             ensure.passed       hook.words >= 3
-#13   1.1           hook             task.candidate      candidate 3 of 3
-#14   1.1           hook             agent.turn          turn 0 -> submit
-#15   1.1           hook             ensure.passed       hook.words <= 12
-#16   1.1           hook             ensure.passed       hook.words >= 3
-#17   1.1           hook             agent.turn          pick by expert: candidate 2  (it names what the buyer does with the mu…)
-#18   1.1           hook             candidate.picked    candidate 3 of 3: it names what the buyer does with the mug
-#19   1.1           hook             task.done           by junior  Thrown by hand, held by you.
-#20   1             main             workflow.done       
-#21   1             main             run.done            Thrown by hand, held by you.
+#5    1.1           hook             turn.asked          turn 0 of junior
+#6    1.1           hook             agent.turn          turn 0 -> submit
+#7    1.1           hook             ensure.failed       hook.words <= 12
+#8    1.1           hook             ensure.passed       hook.words >= 3
+#9    1.1           hook             candidate.dropped   candidate 1: ensure failed: hook.words <= 12 (hook.words is 17): at most twelve wor…
+#10   1.1           hook             task.candidate      candidate 2 of 3
+#11   1.1           hook             turn.asked          turn 0 of junior
+#12   1.1           hook             agent.turn          turn 0 -> submit
+#13   1.1           hook             ensure.passed       hook.words <= 12
+#14   1.1           hook             ensure.passed       hook.words >= 3
+#15   1.1           hook             task.candidate      candidate 3 of 3
+#16   1.1           hook             turn.asked          turn 0 of junior
+#17   1.1           hook             agent.turn          turn 0 -> submit
+#18   1.1           hook             ensure.passed       hook.words <= 12
+#19   1.1           hook             ensure.passed       hook.words >= 3
+#20   1.1           hook             turn.asked          expert: which of 2 candidates
+#21   1.1           hook             agent.turn          pick by expert: candidate 2  (it names what the buyer does with the mu…)
+#22   1.1           hook             candidate.picked    candidate 3 of 3: it names what the buyer does with the mug
+#23   1.1           hook             task.done           by junior  Thrown by hand, held by you.
+#24   1             main             workflow.done       
+#25   1             main             run.done            Thrown by hand, held by you.
 -- done
 "Thrown by hand, held by you."
 ```
@@ -395,9 +399,9 @@ leash test desk
 ```
 
 ```text
-ok    a result the judge refuses is kept, with the reason  (23 events)
-ok    what was refused before is shown to the writer  (15 events)
-ok    the owner's no is kept too  (16 events)
+ok    a result the judge refuses is kept, with the reason  (27 events)
+ok    what was refused before is shown to the writer  (17 events)
+ok    the owner's no is kept too  (18 events)
 3 test(s), 0 failed
 
 held by a `judge` or a `check` alone (a model or a tool is asked, and is not played here; nothing computed stands in the way):
@@ -547,32 +551,36 @@ sixth run, for a milk jug:
 #2    1             main             workflow.started    
 #3    1.1           describe         memory.read         copy_lessons describe: version 5
 #4    1.1           describe         task.started        attempt 1  agent writer
-#5    1.1           describe         agent.turn          turn 0 -> submit
-#6    1.1           describe         ensure.passed       copy.words <= 40
-#7    1.1           describe         agent.turn          judge by critic: the copy promises nothing the product ca…  (false)
-#8    1.1           describe         judge.voted         0 of 1 (quorum 1): refused
-#9    1.1           describe         ensure.failed       judge by critic "the copy promises nothing the product cannot do"  (avoid the word ‘best’: we cannot prove it)
-#10   1.1           describe         memory.written      copy_lessons describe: now version 6
-#11   1.1           describe         task.attempt_failed output: ensure failed: judge by critic "the copy promises nothing the product cannot do" (avoid the word ‘best’: we cannot prove it)
-#12   1.1           describe         task.started        attempt 2  agent writer
-#13   1.1           describe         agent.turn          turn 0 -> submit
-#14   1.1           describe         ensure.passed       copy.words <= 40
-#15   1.1           describe         agent.turn          judge by critic: the copy promises nothing the product ca…  (true)
-#16   1.1           describe         judge.voted         1 of 1 (quorum 1): passed
-#17   1.1           describe         ensure.passed       judge by critic "the copy promises nothing the product cannot do"
-#18   1.1           describe         task.done           by writer  A jug for milk or water, thrown by hand.
-#19   1.2           ok               ask.waiting         owner: Publish this copy?  [approve | reject]
+#5    1.1           describe         turn.asked          turn 0 of writer
+#6    1.1           describe         agent.turn          turn 0 -> submit
+#7    1.1           describe         ensure.passed       copy.words <= 40
+#8    1.1           describe         turn.asked          critic: its verdict
+#9    1.1           describe         agent.turn          judge by critic: the copy promises nothing the product ca…  (false)
+#10   1.1           describe         judge.voted         0 of 1 (quorum 1): refused
+#11   1.1           describe         ensure.failed       judge by critic "the copy promises nothing the product cannot do"  (avoid the word ‘best’: we cannot prove it)
+#12   1.1           describe         memory.written      copy_lessons describe: now version 6
+#13   1.1           describe         task.attempt_failed output: ensure failed: judge by critic "the copy promises nothing the product cannot do" (avoid the word ‘best’: we cannot prove it)
+#14   1.1           describe         task.started        attempt 2  agent writer
+#15   1.1           describe         turn.asked          turn 0 of writer
+#16   1.1           describe         agent.turn          turn 0 -> submit
+#17   1.1           describe         ensure.passed       copy.words <= 40
+#18   1.1           describe         turn.asked          critic: its verdict
+#19   1.1           describe         agent.turn          judge by critic: the copy promises nothing the product ca…  (true)
+#20   1.1           describe         judge.voted         1 of 1 (quorum 1): passed
+#21   1.1           describe         ensure.passed       judge by critic "the copy promises nothing the product cannot do"
+#22   1.1           describe         task.done           by writer  A jug for milk or water, thrown by hand.
+#23   1.2           ok               ask.waiting         owner: Publish this copy?  [approve | reject]
 -- waiting for a human
    1.2  owner: Publish this copy?  [approve | reject]
--- resuming: 20 event(s) already in the journal
-#21   1.2           ok               ask.done            
-#22   1             main             workflow.done       
-#23   1             main             run.done            A jug for milk or water, thrown by hand.
+-- resuming: 24 event(s) already in the journal
+#25   1.2           ok               ask.done            
+#26   1             main             workflow.done       
+#27   1             main             run.done            A jug for milk or water, thrown by hand.
 -- done
 "A jug for milk or water, thrown by hand."
 ```
 
-Line #3 reads the store at version 5, before the first attempt. Line #10
+Line #3 reads the store at version 5, before the first attempt. Line #12
 writes the critic's refusal as it happens, before the retry. The stand-in
 server repeats its script whatever it is sent, so the writer here does not
 learn. A real model is shown the three newest turns and has a chance to.
@@ -580,7 +588,7 @@ In the runs the owner rejected, the write comes from the question step
 (`1.2`) instead:
 
 ```text
-#13   1.2           ok               memory.written      copy_lessons describe: now version 4
+#15   1.2           ok               memory.written      copy_lessons describe: now version 4
 ```
 
 `leash memory` shows what the store holds:

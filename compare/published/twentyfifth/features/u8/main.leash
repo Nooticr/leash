@@ -1,0 +1,33 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+// loop of loops with first, inside a try within, inside a race; return out of it
+workflow w(how: Text) -> Text {
+  call act(w: "0") undo { call und(w: "0") }
+  r = race {
+    t = try within 1h {
+      q = for a in ["A","B"] parallel 2 {
+        p = for b in [1,2] parallel 2 first 1 {
+          call act(w: "{a}{b}") -> k: Text
+          undo { call und(w: "{a}{b}") }
+          if how == "return" && a == "B" { return "R" }
+          ask clerk -> z: Text { show: "{a}{b}" }
+          yield z
+        }
+        yield p.join("")
+      }
+      yield q.join("-")
+    } on fail { notify owner "late" skip }
+    yield t ?? "none"
+  } or { wait 3h yield "never" }
+  return r
+}
+main(how: Text) { run w(how) -> x return x }
+test "return" { run main(how: "return") as owner tool act returns "ok" tool und returns "u" expect result == "R" expect called und(w: "0") 0 times expect called act(w: "A1") 1 times expect called und(w: "A1") 1 times }
+test "late" { run main(how: "l") as owner tool act returns "ok" tool und returns "u" later 2h expect result == "none" expect called und(w: "0") 0 times expect called und(w: "A1") 1 times expect called und(w: "A2") 1 times expect called und(w: "B1") 1 times expect called und(w: "B2") 1 times }
+test "in time" { run main(how: "l") as owner tool act returns "ok" tool und returns "u" answer z when a == "A" && b == 2 with provide "a" answer z when a == "B" && b == 1 with provide "b" expect result == "a-b" expect called und(w: "A1") 1 times expect called und(w: "A2") 0 times expect called und(w: "B1") 0 times expect called und(w: "B2") 1 times }

@@ -1,0 +1,78 @@
+// P12: one tool of a server, some, all; words of one's own; confirmation; a retry when a tool is gone for the moment.
+use roles { owner }
+
+/// Everything the server has.
+tools box   { url: BOX_URL   use: all  reads: [search] }
+/// Some of it: `search` by its name alone, `count-words` held to a signature and described by the program.
+tools some_ { url: SOME_URL  use: [search as find]  reads: [find]
+  tool "count-words" as count_words { describe: "How many words a text has."  input { text: Text }  output: Text  reads } }
+
+policy {
+  approve tool_call box.* by owner
+  approve tool_call some_.find by owner
+}
+
+agent clerk { provider: openai  url: MODEL_URL  model: "m" }
+
+failures patient {
+  on fail capability { retry 3 backoff 200ms by 2 up to 1s jitter }
+  on fail { retry 0  notify owner "{failure}: {failure_reason}"  abort }
+}
+
+/// A tool as a step.
+workflow by_call(text: Text = "one two") -> Text {
+  access { run: [owner] }
+  call count_words(text: text) -> n: Text { on fail as patient }
+  return n
+}
+/// All tools of the box, each with a yes.
+workflow by_box(asks: Text) -> Text {
+  access { run: [owner] }
+  on fail as patient
+  task work -> said: Text { by: clerk  tools: [box.*]  goal: "{asks} SAY<<Done as asked.>>"  ensure said.words >= 1 }
+  return said
+}
+/// The two named ones.
+workflow by_some(asks: Text = "how many") -> Text {
+  access { run: [owner] }
+  on fail as patient
+  task work -> said: Text { by: clerk  tools: [find, count_words]  goal: "{asks} SAY<<Done as asked.>>"  ensure said.words >= 1 }
+  return said
+}
+main() -> Text { access { run: [owner] } run by_some() -> x  return x }
+
+test "each tool of the box asks for a yes" {
+  tool wipe returns "gone"
+  run by_box(asks: "wipe it") as owner
+  task work calls wipe(what: "all") returns "Done."
+  answer work with approve
+  expect called wipe(what: "all") 1 times
+}
+test "a no, and it is not called" {
+  tool wipe returns "gone"
+  run by_box(asks: "wipe it") as owner
+  task work calls wipe(what: "all") returns "Done."
+  answer work with reject
+  expect failed "refused"
+  expect !called wipe
+}
+test "count_words asks nobody, find does" {
+  tool find returns "x"
+  tool count_words returns "2"
+  run by_some() as owner
+  task work calls count_words(text: "a b") then calls find(query: "a") returns "Done."
+  answer work with approve
+  expect event ask.waiting 1 times
+  expect called count_words(text: "a b") 1 times
+}
+test "gone for the moment" {
+  tool count_words fails "HTTP 404: unknown tool" then fails "HTTP 404: unknown tool" then returns "2"
+  run by_call() as owner
+  expect result == "2"
+}
+test "gone for good" {
+  tool count_words fails "HTTP 404: unknown tool"
+  run by_call() as owner
+  expect failed
+  expect event call.failed 4 times
+}

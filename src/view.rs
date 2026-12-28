@@ -357,6 +357,9 @@ pub struct View {
     label: Option<String>,
     credits_max: Option<i64>,
     time_max: Option<String>,
+    /// The `cost` of its budget, written out, and what the run spent of it.
+    cost_max: Option<(i64, String)>,
+    micros: i64,
     pub journal: Option<String>,
     steps: HashMap<String, St>,
     /// `(address of the workflow, loop def)` → how many items, how many at once.
@@ -415,6 +418,15 @@ impl View {
             label: wf.body.label.clone(),
             credits_max: budget.and_then(|b| b.credits),
             time_max: budget.and_then(|b| b.time.clone()),
+            cost_max: budget
+                .and_then(|b| b.cost.as_ref())
+                .and_then(|c| match &c.most {
+                    crate::ast::Most::Fixed { micros, currency } => {
+                        Some((*micros, currency.clone()))
+                    }
+                    crate::ast::Most::Of(_) => None,
+                }),
+            micros: 0,
             journal: None,
             steps: HashMap::new(),
             loops: HashMap::new(),
@@ -640,12 +652,21 @@ impl View {
                 st.failed = Some(s(&d["reason"]));
                 st.ask = None;
             }
+            // Whose answer is waited for: the model's own turn, or a judge's.
+            "turn.asked" => {
+                let other = d["what"].is_string();
+                let st = self.steps.entry(addr).or_default();
+                st.tool = other.then(|| format!("asking {}", s(&d["agent"])));
+            }
             "agent.turn" => {
                 if let Some(w) = self.writing.get_mut(ev["path"].as_str().unwrap_or("")) {
                     w.1 = true;
                 }
                 let asked = d["replayed"] != true;
                 self.credits += i64::from(asked);
+                if (self.cost_max.as_ref()).is_some_and(|(_, c)| d["money"]["currency"] == *c) {
+                    self.micros += d["money"]["micros"].as_i64().unwrap_or(0);
+                }
                 let st = self.steps.entry(addr).or_default();
                 st.turns += u64::from(asked);
                 st.tokens.0 += d["input_tokens"].as_u64().unwrap_or(0);
@@ -977,7 +998,7 @@ impl Line {
     }
 }
 
-fn dur(ms: u64) -> String {
+pub fn dur(ms: u64) -> String {
     let s = ms / 1000;
     if s < 60 {
         format!("{s}s")
@@ -1668,7 +1689,8 @@ impl<'v> Draw<'v> {
             self.lines.push(l);
         }
         // What the person is shown: a list item by item, else the value.
-        let shown = ctx.get("show").or_else(|| ctx.get("value"));
+        let of = Some(crate::people::looked_at(ctx)).filter(|v| !v.is_null());
+        let shown = of.or_else(|| ctx.get("value"));
         if let Some(v) = shown {
             match v {
                 Value::Array(items) => {
@@ -1720,6 +1742,13 @@ impl<'v> Draw<'v> {
                     self.lines.push(l);
                 }
             }
+        }
+        if let Some(v) = crate::people::starts_as(ctx) {
+            let mut l = Line::default();
+            bar(&mut l);
+            l.push("starts as: ", C::Dim);
+            l.push(short(v, w.saturating_sub(13)), C::Plain);
+            self.lines.push(l);
         }
         let mut blank = Line::default();
         bar(&mut blank);
@@ -1878,6 +1907,18 @@ impl View {
         right.push(dur(elapsed), C::Plain);
         if let Some(t) = &self.time_max {
             right.push(format!("/{t}"), C::Dim);
+        }
+        if let Some((most, currency)) = &self.cost_max {
+            let warn = self.micros as i128 * 100 / (*most).max(1) as i128 >= 80;
+            right.push(" · ", C::Dim);
+            right.push(
+                crate::spending::written(self.micros),
+                if warn { C::Amber } else { C::Plain },
+            );
+            right.push(
+                format!("/{} {currency}", crate::spending::written(*most)),
+                C::Dim,
+            );
         }
         let col = width.saturating_sub(right.width() + 1).max(h.width() + 2);
         h.pad_to(col);

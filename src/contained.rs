@@ -208,7 +208,7 @@ pub fn runner() -> Result<String, String> {
 /// It, with what it needs of the engine's environment to find its service
 /// and its images, and nothing else.
 fn client(runner: &str) -> Command {
-    let mut cmd = Command::new(runner);
+    let mut cmd = crate::started::command(runner);
     cmd.env_clear();
     let wanted = |n: &str| {
         const PLAIN: [&str; 15] = [
@@ -248,11 +248,6 @@ fn client(runner: &str) -> Command {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
     cmd
 }
 
@@ -281,9 +276,7 @@ fn ask_while(
     limit: Duration,
     ended: fn() -> Option<String>,
 ) -> Result<String, String> {
-    let mut child = client(runner)
-        .args(args)
-        .spawn()
+    let mut child = crate::started::begin(client(runner).args(args))
         .map_err(|e| format!("`{runner}` could not be started: {e}"))?;
     let read = |from: Option<Box<dyn std::io::Read + Send>>| {
         std::thread::spawn(move || {
@@ -299,6 +292,7 @@ fn ask_while(
     let began = Instant::now();
     let status = loop {
         if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
+            crate::started::over(&child);
             break s;
         }
         if let Some(why) = ended() {

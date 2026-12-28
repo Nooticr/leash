@@ -330,6 +330,32 @@ pub(crate) fn limit() -> Option<Duration> {
     WATCH.with(|w| w.borrow().quiet)
 }
 
+/// How often an agent of another program is asked how its work stands before
+/// it is said to have gone quiet: a question lost on the way is no reason to
+/// have the work done again.
+const LOOKS: usize = 3;
+
+/// What `look` gives, which only asks and can be asked again: once more where
+/// no answer came, unless the time for the whole is over.
+pub(crate) fn looked<T>(
+    until: Instant,
+    mut look: impl FnMut() -> Result<T, String>,
+    unheard: impl Fn(&str) -> bool,
+) -> Result<T, String> {
+    let mut nth = 1;
+    loop {
+        let why = match look() {
+            Err(why) if nth < LOOKS && unheard(&why) => why,
+            other => return other,
+        };
+        let watch = WATCH.with(|w| w.borrow().clone());
+        if watch.ended().is_some() || Instant::now() >= until {
+            return Err(why);
+        }
+        nth += 1;
+    }
+}
+
 /// What a wait that heard nothing for so long failed with.
 pub(crate) fn said(quiet: Duration) -> String {
     let long = crate::runtime::spelled(quiet.as_millis() as u64);

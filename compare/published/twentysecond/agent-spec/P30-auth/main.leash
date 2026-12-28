@@ -1,0 +1,67 @@
+// P30: people sign in to a service, in each way the page names.
+use roles { member }
+
+/// Found from the issuer; a client registered beforehand, with a secret; fixed scopes; the proof required.
+api found {
+  url: "http://127.0.0.1:30406/full/api"
+  oauth { account: per person  issuer: "http://127.0.0.1:30406/full"  client: APP_ID  secret: APP_SECRET  scopes: ["a", "b"]  pkce: required  redirect: "/oauth/callback" }
+  tool me() -> Json reads get "/me" "Who I am."
+}
+/// The addresses given one by one; a public client.
+api given_ {
+  url: "http://127.0.0.1:30406/short/api"
+  oauth { account: per person  token: "http://127.0.0.1:30406/short/token"  authorize: "http://127.0.0.1:30406/short/authorize"  renew: "http://127.0.0.1:30406/short/renew"  revoke: "http://127.0.0.1:30406/short/revoke"  client: APP_ID }
+  tool mine() -> Json reads get "/mine" "Mine."
+  tool claims() -> Json reads get "/userinfo" "The person's claims."
+}
+/// A client that registers itself, at an address the program says.
+api registered {
+  url: "http://127.0.0.1:30406/silent/api"
+  oauth { account: per person  issuer: "http://127.0.0.1:30406/silent"  client: register  register: "http://127.0.0.1:30406/silent/register"  resource: "http://127.0.0.1:30406/silent/api" }
+  tool there() -> Json reads get "/there" "There."
+}
+/// An MCP server that says who signs people in, and what to ask for.
+tools notes {
+  url: "http://127.0.0.1:30406/full/mcp"
+  oauth { account: per person  issuer: discover  client: register }
+  tool add_note(text: Text) -> Text once "Writes a note down."
+}
+/// Places that do not check the proof.
+api unproved { url: "http://127.0.0.1:30406/silent/api"  oauth { account: per person  issuer: "http://127.0.0.1:30406/silent"  client: APP_ID  pkce: required }  tool x1() -> Json reads get "/x" "x" }
+api plain_ { url: "http://127.0.0.1:30406/plain/api"  oauth { account: per person  issuer: "http://127.0.0.1:30406/plain"  client: APP_ID }  tool x2() -> Json reads get "/x" "x" }
+
+main(user: Text = "u-1") -> List<Json> {
+  access { run: [member] }
+  expose "/all" as member { key: DESK_KEY }
+  connect found for user "To read your name" timeout 1d
+  call me() -> a: Json
+  connect given_ for user "To read what is yours" timeout 1d
+  call mine() -> b: Json
+  call mine() -> b2: Json
+  connect registered for user "To look there" timeout 1d
+  call there() -> c: Json
+  connect notes for user "To keep your notes" timeout 1d
+  call add_note(text: "hi") -> d: Text
+  return [a, b, b2, c, d]
+}
+workflow no_proof(user: Text = "u-1") -> Json { access { run: [member] }  connect unproved for user "x" timeout 1d  call x1() -> a: Json  return a }
+workflow only_plain(user: Text = "u-1") -> Json { access { run: [member] }  connect plain_ for user "x" timeout 1d  call x2() -> a: Json  return a }
+
+test "nothing is asked for who did not sign in" {
+  given found for "u-1" not connected
+  run main() as member
+  later 1d
+  expect failed "u-1 did not sign in"
+  expect called me 0 times
+}
+test "once they have" {
+  given found for "u-1" not connected
+  tool me returns { sub: "S-1" }
+  tool mine returns {}
+  tool there returns {}
+  tool add_note returns "n"
+  run main() as member
+  expect waiting
+  connect found for "u-1"
+  expect done
+}

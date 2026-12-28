@@ -58,6 +58,7 @@ module.exports = grammar({
     [$.workflow_declaration, $._primary],
     [$.agent_declaration, $._primary],
     [$.visibility, $._clause_item],
+    [$.visibility, $._named_so],
     [$.tool_declaration, $._primary],
     [$.type_declaration, $._primary],
     [$.enum_declaration, $._primary],
@@ -477,7 +478,7 @@ module.exports = grammar({
     named_argument: $ => seq(
       field('name', $.field_name),
       ':',
-      field('value', choice($._expression, $._complex_type)),
+      field('value', choice($._expression, $._complex_type, $._named_so)),
       repeat(field('mark', $._mark)),
       optional(seq('=', field('default', $._expression))),
     ),
@@ -502,9 +503,12 @@ module.exports = grammar({
 
     list: $ => seq(
       '[',
-      repeat(seq(choice($._expression, $.spread, $.link), optional(','))),
+      repeat(seq(choice($._expression, $.spread, $.link, $._named_so), optional(','))),
       ']',
     ),
+
+    // An agent may be named so: `for a in [open, private]`, `run ask(who: private)`.
+    _named_so: $ => alias(choice('public', 'private'), $.identifier),
 
     // `triage -> [billing, tech]`: who may hand a task to whom.
     link: $ => seq(field('from', $._name), '->', field('to', $._primary)),

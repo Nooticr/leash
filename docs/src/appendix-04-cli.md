@@ -29,6 +29,19 @@ leash: a workflow language for agents
                                        program's snapshots/ (a new or changed one fails and
                                        is written beside as .snap.new); `accept`: write them
                                        for each test that passes, and remove the unused ones
+  leash test   [program] --crash [--filter TEXT[,TEXT]]
+                                         play each test again and again, its process killed at one
+                                         line of its record after the other, just before the line
+                                         and just after it, and its run taken up again: what the
+                                         test expects must hold all the same. Says at which line
+                                         it does not, and exits 1; and which tools that act are
+                                         sent a second time, under the same key
+  leash test   [program] --orders [--filter TEXT[,TEXT]]
+                                         play each test again with what is side by side (the
+                                         branches of a `parallel`, the items of a loop) in other
+                                         orders: one switch from one to another at each line,
+                                         then several. What the test expects must hold in all of
+                                         them. Says at which lines it does not, and exits 1
   leash test   <program> --from RUN.jsonl [--name "..."] [--into FILE]
                                          write the run of this journal as a test of the program:
                                          what each agent, tool, judge and person answered, in their
@@ -225,7 +238,8 @@ leash: a workflow language for agents
                [--drain-timeout 25] [--log text|json] [--says yes] [--metrics token|open|off]
                [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s [--rate-burst N]]
                [--tls-cert cert.pem --tls-key key.pem] [--model MODEL] [--view yes]
-               [--trace http://collector:4318 [--trace-words yes] [--trace-events yes] [--service NAME]]
+               [--trace http://collector:4318 [--trace-words yes] [--trace-events yes|pieces]
+                [--service NAME]]
                                          --view yes: a page at /view to look at the runs and answer
                                          what they ask, off unless asked for; it calls the
                                          server's own routes, with LEASH_TOKEN if there is one;
@@ -234,7 +248,8 @@ leash: a workflow language for agents
                                          --trace: what the runs do, sent to an OpenTelemetry collector
                                          while they do it; --trace-words yes: with what the models
                                          and the tools were given and said; --trace-events yes: each
-                                         step's beginning and what happens in it too, as log records;
+                                         step's beginning and what happens in it too, as log records,
+                                         with pieces: each piece of a model's answer as it is written;
                                          --tls-cert, --tls-key (or LEASH_TLS_CERT, LEASH_TLS_KEY):
                                          HTTPS, off unless both are given;
                                          --max-runs: runs played at once, shared by the tenants in a
@@ -248,7 +263,7 @@ leash: a workflow language for agents
                                          --keep-alive-requests on one; --rate-limit 50/s (or /min, /h):
                                          calls of the owner's routes for each token and role (or
                                          address), --rate-burst at once; one more is 429 + Retry-After;
-                                         SIGTERM/SIGINT drain: /ready 503, writes 503, what is under way
+                                         SIGTERM/SIGINT (Ctrl-C) drain: /ready 503, writes 503, what is under way
                                          has --drain-timeout seconds to end, then the process exits
                                          (a run still walking resumes from its journal at the next start);
                                          --says yes: what the runs `say`, in the log too, with the id
@@ -270,7 +285,7 @@ leash: a workflow language for agents
                                          locks, emit, tick, rules, team and versions reads that tenant's folder
   leash history <RUN.jsonl>              the points of a run one can go back to
   leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME] [--trace-words yes]
-               [--trace-events yes]
+               [--trace-events yes|pieces]
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
                                          or sent to a collector. `leash run --trace URL` sends it
                                          when the run ends, `leash serve --trace URL` as its runs go on
@@ -450,6 +465,8 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash accounts <program> [drop <tools> WHO]` | who is signed in to what, since when, allowed what; `drop` forgets it and tells the service. The server: `GET /accounts`, `POST` and `DELETE /accounts/{tools}` |
 | `leash test [program] [--holes fail\|off\|ask]` | plays the tests written in Leash, then says which wrong results each task's checks would let through; `ask` puts them to the program's judges, for real |
 | `leash test [program] [--filter TEXT] [--coverage yes\|json] [--coverage-out FILE] [--coverage-min N]` | `--filter`: only the tests whose name holds the text (repeated, or `a,b`: any of them), and how many were left out. `--coverage`: what of the plan the tests played, workflow by workflow: the steps never played and the branches never taken (an `if` never true or never false, a `match` arm, a loop never entered, a `break` or `continue` never hit, an `on fail`, `on error` or `on cancel` never played, an approval never answered no, a timeout), each at its file and line, and a total percentage ([Which tests, and what they played](ch14-01-tests.md#which-tests-and-what-they-played)). `json`: the report alone on stdout, the tests on stderr; `--coverage-out FILE` writes it to a file; `--coverage-min N` exits 1 under N percent |
+| `leash test [program] --crash [--filter TEXT]` | plays each test, then again with its process killed at each line of its record, just before the line and just after it, and its run taken up again. What the test expects must hold all the same: each crash that breaks it is said with its line, and the command exits 1. Names the tools that act and were sent a second time, under the same key ([Killed at every line](ch14-01-tests.md#killed-at-every-line---crash)) |
+| `leash test [program] --orders [--filter TEXT]` | plays each test, then again with what is side by side in other orders: one switch from one branch or item to another at each line of the record, then several. What the test expects must hold in all of them: the switches that break it are said with their lines, and the command exits 1 ([In every order](ch14-01-tests.md#in-every-order---orders)) |
 | `leash test <program> --from RUN.jsonl [--name NAME] [--into FILE]` | writes the run of that journal as a `test`: what each agent, tool, judge and person answered, and what came of it. It is played before it is given, and one that does not pass is not kept (exit 1). `--into`: added at the end of that file of the program ([A run that happened, as a test](ch14-01-tests.md#a-run-that-happened-as-a-test)) |
 | `leash test [program] [--snapshots check\|accept]` | `expect snapshot`: each snapshot compared with its file of `snapshots/`; a new or changed one fails the test (with a line-by-line diff) and is written beside as `.snap.new`; `accept` writes the snapshots of every test that passes otherwise and removes the files no test keeps; the last lines say how many were checked, new, changed ([Snapshots](ch14-01-tests.md#snapshots-expect-snapshot)) |
 | `leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, then what each agent is sent, word for word, as the tests play it: the task as the engine words it, the shape it hands in, what it is told after a refusal |

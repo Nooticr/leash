@@ -1009,7 +1009,7 @@ fn a_resource_is_read_by_its_address() {
     // Held to what the program says it answers, like any tool's answer.
     assert_eq!(next(), r#"[{"item":"cup","cents":700}]"#);
     // A file is kept, and named by its path.
-    let logo = next();
+    let logo = next().replace('\\', "/");
     assert!(
         logo.contains("out/files/") && logo.ends_with(".png"),
         "{logo}"

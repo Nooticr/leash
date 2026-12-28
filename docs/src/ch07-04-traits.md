@@ -363,8 +363,8 @@ leash test outline
 ```
 
 ```text
-ok    an outline is measured however deep it goes  (10 events)
-ok    an outline that is too deep or too thin is handed back  (20 events)
+ok    an outline is measured however deep it goes  (11 events)
+ok    an outline that is too deep or too thin is handed back  (23 events)
 ok    a part with no title is not a section  (14 events)
 3 test(s), 0 failed
 

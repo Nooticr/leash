@@ -1,0 +1,17 @@
+use roles { owner }
+notes log { n: Int = 0 }
+main(how: Text) {
+  if how == "stop" {
+    parallel a { note log.n += 1  undo  say "booked"  undo { say "freed" }  wait 5d } and { wait 1s  stop a }
+  }
+  if how == "while" {
+    parallel b { wait 1s } and w while b { note log.n += 1  undo  say "booked"  undo { say "freed" }  wait 5d }
+  }
+  if how == "within" {
+    z = try within 1s { note log.n += 1  undo  say "booked"  undo { say "freed" }  wait 5d  yield "a" } on fail { skip }
+  }
+  return "ok"
+}
+test "stop" { run main(how: "stop") as owner expect said "freed" expect log.n == 0 expect result == "ok" }
+test "while" { run main(how: "while") as owner expect said "freed" expect log.n == 0 expect result == "ok" }
+test "within" { run main(how: "within") as owner later 5s expect said "freed" expect log.n == 0 expect result == "ok" }

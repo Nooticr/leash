@@ -1,0 +1,71 @@
+use roles { owner, clerk }
+type S { id: Text }
+signal ping: S
+workflow taker(x: Text) -> Text {
+  wait for signal ping where s.id == x timeout 9d -> s
+  ask clerk -> t: Text { label: "t?" show: x }
+  return "took {s?.id ?? "none"}"
+}
+main(how: Text = "race", x: Text = "a") {
+  if how == "race" {
+    race {
+      wait for signal ping where s.id == x timeout 9d -> s
+      ask clerk -> t1: Text { label: "t?" show: x }
+    } or { ask owner -> g1: Text { label: "go?" show: x } }
+  }
+  if how == "stop" {
+    parallel left {
+      wait for signal ping where s2.id == x timeout 9d -> s2
+      ask clerk -> t2: Text { label: "t?" show: x }
+    } and { ask owner -> g2: Text { label: "go?" show: x }  stop left }
+  }
+  if how == "stopstep" {
+    parallel {
+      wait for signal ping where s3.id == x timeout 9d -> s3
+      ask clerk -> t3: Text { label: "t?" show: x }
+    } and { ask owner -> g3: Text { label: "go?" show: x }  stop s3, t3 }
+  }
+  if how == "nested" {
+    parallel left4 { run taker(x) -> i4 }
+    and { ask owner -> g4: Text { label: "go?" show: x }  stop left4 }
+  }
+  if how == "while" {
+    parallel w5 { ask owner -> g5: Text { label: "go?" show: x } }
+    and w while w5 {
+      wait for signal ping where s5.id == x -> s5
+      ask clerk -> t5: Text { label: "t?" show: x }
+    }
+  }
+  if how == "within" {
+    z = try within 30m {
+      wait for signal ping where s6.id == x timeout 9d -> s6
+      ask clerk -> t6: Text { label: "t?" show: x }
+      yield t6
+    } on fail { skip }
+  }
+  if how == "fail" {
+    z7 = try {
+      parallel {
+        wait for signal ping where s7.id == x timeout 9d -> s7
+        ask clerk -> t7: Text { label: "t?" show: x }
+      } and { ask owner -> g7: Text { label: "go?" show: x }  fail "no" }
+      yield "a"
+    } on fail { skip }
+  }
+  if how == "first" {
+    z8 = for k in ["x", "y"] parallel 2 first 1 {
+      if k == "x" { run taker(x) -> i8  yield i8 }
+      else { ask owner -> g8: Text { label: "go?" show: x }  yield g8 }
+    }
+  }
+  wait for signal ping where last.id == x timeout 1d -> last
+  return if last == none { "lost" } else { "there" }
+}
+test "race" { run main(how: "race") as owner  signal ping(S { id: "a" })  answer g1 with provide "x"  later 2d  expect result == "there" }
+test "stop branch" { run main(how: "stop") as owner  signal ping(S { id: "a" })  answer g2 with provide "x"  later 2d  expect result == "there" }
+test "stop step" { run main(how: "stopstep") as owner  signal ping(S { id: "a" })  answer g3 with provide "x"  later 2d  expect result == "lost" }
+test "nested" { run main(how: "nested") as owner  signal ping(S { id: "a" })  answer g4 with provide "x"  later 2d  expect result == "there" }
+test "while" { run main(how: "while") as owner  signal ping(S { id: "a" })  answer g5 with provide "x"  later 2d  expect result == "there" }
+test "within" { run main(how: "within") as owner  signal ping(S { id: "a" })  later 31m  later 2d  expect result == "there" }
+test "fail" { run main(how: "fail") as owner  signal ping(S { id: "a" })  answer g7 with provide "x"  later 2d  expect result == "there" }
+test "first" { run main(how: "first") as owner  signal ping(S { id: "a" })  answer g8 with provide "x"  later 2d  expect result == "there" }

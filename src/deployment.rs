@@ -2270,10 +2270,5 @@ fn line_diff(old: &str, new: &str) -> Vec<String> {
 
 /// Whether a command is on the PATH.
 pub fn on_path(tool: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|p| {
-        std::env::split_paths(&p).any(|d| {
-            let f = d.join(tool);
-            f.is_file()
-        })
-    })
+    crate::started::on_path(tool).is_some()
 }

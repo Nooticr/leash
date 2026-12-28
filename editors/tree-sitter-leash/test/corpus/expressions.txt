@@ -276,3 +276,35 @@ let x = match ?? "none"
       (identifier)
       (string
         (string_content)))))
+
+==================
+An agent named by a word that begins a declaration
+==================
+
+main() {
+  let all = [open, private]
+  run ask(who: private)
+}
+
+---
+
+(source_file
+  (clause
+    (call_expression
+      (identifier)
+      (arguments))
+    (block
+      (let_statement
+        (identifier)
+        (list
+          (identifier)
+          (identifier)))
+      (clause
+        (identifier)
+        (call_expression
+          (identifier)
+          (arguments
+            (named_argument
+              (field_name
+                (identifier))
+              (identifier))))))))

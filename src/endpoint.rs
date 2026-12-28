@@ -1423,7 +1423,11 @@ fn as_it_stands(
         .filter(|a| a["roles"].as_array().is_some_and(|r| r.iter().any(|x| x == role)))
         .map(|a| {
             let mut q = json!({"ask": a["id"], "n": a["n"].as_u64().unwrap_or(0), "message": a["message"], "choices": a["choices"], "context": a["context"]});
-            if let Some(s) = answer_schema(file, &a["context"]) {
+            if let Some(mut s) = answer_schema(file, &a["context"]) {
+                // What it starts as, for a form that knows the word.
+                if !a["context"]["draft"].is_null() {
+                    s["default"] = a["context"]["draft"].clone();
+                }
                 q["schema"] = s;
             }
             q

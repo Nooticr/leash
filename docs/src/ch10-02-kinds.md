@@ -75,8 +75,9 @@ a task, in any order. Its parts:
 - `<kind>[, <kind>]`: one kind, or several that share the section
   (`on fail transient, quota { … }`). A kind has at most one section per
   level.
-- `retry <N>`: that many more attempts, counted for this kind alone. Three
-  transient failures do not use up the retries of the plain `on fail`.
+- `retry <N>`: that many more attempts, counted for this section alone. Three
+  transient failures do not use up the retries of the plain `on fail`. A section for several kinds
+  counts them together: with `on fail transient, quota { retry 2 }`, the third failure of the two is the last.
 - `backoff <duration>`: a pause before each retry, doubled each time:
   `backoff 2s` waits 2s, then 4s, then 8s, and never more than an hour, or than you say:
   `backoff 2s up to 30s` stops growing at 30 seconds. After
@@ -154,13 +155,14 @@ $ leash run . --view lines --journal run.jsonl
 #1    1             main             run.started         main by owner  plan 90ad4495d21f…
 #2    1             main             workflow.started    
 #3    1.1           draft            task.started        attempt 1  agent clerk
-#4    1.1           draft            task.attempt_failed auth: agent `clerk`: HTTP 401 from http://127.0.0.1:7811/v1/chat/completions: {"error": {"message": "in
-#5    1.1           draft            ask.waiting         owner: Reconnect openai: agent `clerk`: HTTP 401 from http://127.0.0.1:7811/v1/chat/completions: {"erro
+#4    1.1           draft            turn.asked          turn 0 of clerk (qwen2.5:0.5b)
+#5    1.1           draft            task.attempt_failed auth: agent `clerk`: HTTP 401 from http://127.0.0.1:7811/v1/chat/completions: {"error": {"message": "in
+#6    1.1           draft            ask.waiting         owner: Reconnect openai: agent `clerk`: HTTP 401 from http://127.0.0.1:7811/v1/chat/completions: {"erro
 -- waiting for a human
    fail:auth:openai  owner: Reconnect openai: agent `clerk`: HTTP 401 from http://127.0.0.1:7811/v1/chat/completions: {"error": {"message": "invalid api key"}}
 ```
 
-One attempt, read as `auth` (line 4), and the owner is asked at once: no
+One attempt, read as `auth` (line 5), and the owner is asked at once: no
 retries were spent on a key that cannot work. The question's id is
 `fail:auth:openai`: the kind and the source. A question in a section is put
 **once for a kind and a source**, however many tasks meet the failure. If a
@@ -175,30 +177,34 @@ Point the agent at port 7813, which answers `503` with `overloaded`:
 #1    1             main             run.started         main by owner  plan 6803d088bb20…
 #2    1             main             workflow.started    
 #3    1.1           draft            task.started        attempt 1  agent clerk
-#4    1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
-#5    1.1#retry1    draft            wait.started        for 2000ms
-#6    1.1#retry1    draft            wait.done           
-#7    1.1           draft            task.started        attempt 2  agent clerk
-#8    1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
-#9    1.1#retry2    draft            wait.started        for 4000ms
-#10   1.1#retry2    draft            wait.done           
-#11   1.1           draft            task.started        attempt 3  agent clerk
-#12   1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
-#13   1.1#retry3    draft            wait.started        for 8000ms
-#14   1.1#retry3    draft            wait.done           
-#15   1.1           draft            task.started        attempt 4  agent clerk
-#16   1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
-#17   1.1           draft            task.failed         transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
-#18   1             main             workflow.failed     main/draft: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions:
-#19   1             main             notify.sent         -> owner: `main` failed: main/draft: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
-#20   1             main             run.failed          main/draft: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#4    1.1           draft            turn.asked          turn 0 of clerk (qwen2.5:0.5b)
+#5    1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#6    1.1#retry1    draft            wait.started        for 2000ms
+#7    1.1#retry1    draft            wait.done           
+#8    1.1           draft            task.started        attempt 2  agent clerk
+#9    1.1           draft            turn.asked          turn 0 of clerk (qwen2.5:0.5b)
+#10   1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#11   1.1#retry2    draft            wait.started        for 4000ms
+#12   1.1#retry2    draft            wait.done           
+#13   1.1           draft            task.started        attempt 3  agent clerk
+#14   1.1           draft            turn.asked          turn 0 of clerk (qwen2.5:0.5b)
+#15   1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#16   1.1#retry3    draft            wait.started        for 8000ms
+#17   1.1#retry3    draft            wait.done           
+#18   1.1           draft            task.started        attempt 4  agent clerk
+#19   1.1           draft            turn.asked          turn 0 of clerk (qwen2.5:0.5b)
+#20   1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#21   1.1           draft            task.failed         transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#22   1             main             workflow.failed     main/draft: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions:
+#23   1             main             notify.sent         -> owner: `main` failed: main/draft: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#24   1             main             run.failed          main/draft: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
 ```
 
 Three retries, held 2, 4 and 8 seconds by the backoff (lines 5, 9 and 13).
 Each hold is written on the journal as it begins (`wait.started` at
 `1.1#retry1`), so a run killed while it waits waits only what is left. The
 `transient` section says nothing after its retries, so the task fails and the
-run tells the owner who started it (line 19), as the engine always does.
+run tells the owner who started it (line 23), as the engine always does.
 
 This run took about a minute, more than the fourteen seconds of backoff.
 That is because **the engine has its own patience** before a failure reaches
@@ -278,7 +284,7 @@ What each `jitter` makes of a wait:
 | `backoff 1s by 3 up to 1m jitter decorrelated` | anything from the first wait to `by` times the wait before |
 | `backoff 10s up to 1m jitter 1s to 10s` | the wait, and between one and ten seconds more |
 
-None is longer than `up to`: there, a wait with `jitter 1s to 10s` is shortened so that what is added still fits. Each kind of failure may have its own:
+None is longer than `up to`: there, a wait with `jitter 1s to 10s` is shortened so that what is added still fits, though never under the first wait. Each kind of failure may have its own:
 `on fail quota { retry 6 backoff 30s jitter }  on fail transient { retry 5 backoff 1s jitter full }`.
 
 ### A used-up quota: `quota`
@@ -289,8 +295,9 @@ Port 7812 answers `429` with `rate limit reached`:
 #1    1             main             run.started         main by owner  plan a43740db290c…
 #2    1             main             workflow.started    
 #3    1.1           draft            task.started        attempt 1  agent clerk
-#4    1.1           draft            task.attempt_failed quota: agent `clerk`: HTTP 429 from http://127.0.0.1:7812/v1/chat/completions: {"error": {"message": "r
-#5    1.1#retry1    draft            wait.started        for 3600000ms
+#4    1.1           draft            turn.asked          turn 0 of clerk (qwen2.5:0.5b)
+#5    1.1           draft            task.attempt_failed quota: agent `clerk`: HTTP 429 from http://127.0.0.1:7812/v1/chat/completions: {"error": {"message": "r
+#6    1.1#retry1    draft            wait.started        for 3600000ms
 -- waiting: a `wait` until 2026-12-14 20:42 UTC; `leash serve` goes on with it then, or play it again with `leash run <program> --journal run.jsonl`
 ```
 
@@ -304,7 +311,7 @@ $ leash status run.jsonl .
 ```
 
 ```text
-plan a43740db290c   run: waiting   5 event(s)
+plan a43740db290c   run: waiting   6 event(s)
 version: the newest
 cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 1 attempt(s) refused (1 quota), 0.0s busy
 1              ● main  running
@@ -449,11 +456,12 @@ main(name: Text = "Ana") {
 #1    1             main             run.started         main by owner  plan 50a61ce07fe5…
 #2    1             main             workflow.started    
 #3    1.1           draft            task.started        attempt 1  agent clerk
-#4    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
-#5    1.1           draft            notify.sent         -> owner: openai is not there: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
-#6    1.1           draft            task.failed         unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
-#7    1             main             workflow.failed     main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
-#8    1             main             run.failed          main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+#4    1.1           draft            turn.asked          turn 0 of clerk (qwen2.5:0.5b)
+#5    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+#6    1.1           draft            notify.sent         -> owner: openai is not there: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+#7    1.1           draft            task.failed         unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+#8    1             main             workflow.failed     main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+#9    1             main             run.failed          main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
 ```
 
 One attempt, then the section's message. Compare [Listing
@@ -676,7 +684,7 @@ there; it calls no tool. `failure_status` is text, since there may be none.
   any kind.
 - At one level, the sections with a condition are asked first, in the order
   they are written, then the one without.
-- Each section counts its own retries.
+- Each section counts its own retries, whatever the kinds of the failures it takes charge of.
 
 None of the first three sections says how it ends, so each leaves that to the
 plain one: the owner is told, and the run goes on without the item.
@@ -837,7 +845,7 @@ leash test .
 ```
 
 ```text
-ok    the long one has more time than the short one  (23 events)
+ok    the long one has more time than the short one  (28 events)
 1 test(s), 0 failed
 ```
 

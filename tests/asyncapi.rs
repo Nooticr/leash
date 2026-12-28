@@ -540,6 +540,21 @@ fn the_protocols_of_a_document() {
         let at = format!("{:?}", e.sends[0].to);
         assert!(at.contains(&format!("\"{to}\"")), "{server}: {at}");
     }
+    // A place is written as the server the program names wants it, whatever
+    // others the document has.
+    let two = "{ host: 'q.example:1883', protocol: mqtt }\n  web: { host: shop.example, protocol: https }";
+    for (server, to) in [("one", "orders"), ("web", "/orders")] {
+        let main = main.replace(
+            "form: plain",
+            &format!("server: \"{server}\"\n  form: plain"),
+        );
+        let doc = new(two, "orders");
+        let d = Folder::new("two", &[("shop.yaml", &doc), ("main.leash", &main)]);
+        let p = leash::Program::load(d.0.join("main.leash").to_str().unwrap());
+        let p = p.unwrap_or_else(|e| panic!("{server}: {e:?}"));
+        let at = format!("{:?}", p.file.events[0].sends[0].to);
+        assert!(at.contains(&format!("\"{to}\"")), "{server}: {at}");
+    }
 }
 
 #[test]

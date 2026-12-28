@@ -36,7 +36,9 @@ pub fn history_path(leash_home: Option<&str>, home: Option<&str>) -> Option<Path
 pub fn history_file() -> Option<PathBuf> {
     history_path(
         std::env::var("LEASH_HOME").ok().as_deref(),
-        std::env::var("HOME").ok().as_deref(),
+        crate::started::home()
+            .and_then(|h| h.to_str().map(String::from))
+            .as_deref(),
     )
 }
 

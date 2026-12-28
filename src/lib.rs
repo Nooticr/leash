@@ -11,6 +11,7 @@ pub mod access;
 pub mod accounts;
 mod ag_ui;
 mod aim;
+pub mod alive;
 pub mod aloud;
 mod amount;
 pub mod analyze;
@@ -46,6 +47,7 @@ pub mod contained;
 pub mod container;
 pub mod costs;
 pub mod coverage;
+pub mod crash;
 pub mod dap;
 pub mod data_policy;
 pub mod dates;
@@ -60,6 +62,7 @@ pub mod durable;
 mod each;
 pub mod edits;
 pub mod egress;
+mod endings;
 pub mod endpoint;
 pub mod evaluate;
 pub mod events;
@@ -129,6 +132,7 @@ pub mod offers;
 pub mod on_model;
 pub mod once;
 pub mod openapi;
+pub mod orders;
 pub mod org;
 pub mod others;
 pub mod packages;
@@ -147,6 +151,7 @@ pub mod proto;
 mod questions;
 mod quiet;
 pub mod race;
+pub mod real;
 pub mod recorded;
 pub mod redact;
 pub mod repl;
@@ -180,8 +185,10 @@ pub mod signs;
 pub mod skills;
 pub mod snapshot;
 mod span;
+pub mod spending;
 pub mod stackless;
 pub mod staff;
+mod started;
 pub mod stdio;
 pub mod steps;
 mod tables;
@@ -250,6 +257,7 @@ pub use runtime::Outcome;
 pub use serde_json::Value;
 pub use testing::TestReport;
 
+use crate::real::Real as _;
 use runtime::{Observer, Runtime};
 use std::path::{Path, PathBuf};
 
@@ -277,9 +285,9 @@ pub struct Program {
 /// A file as it stands from the program's folder; what stands elsewhere, by
 /// the name it was found under.
 fn from_folder(file: &str, root: &Path) -> String {
-    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let real = |p: &Path| p.real().unwrap_or_else(|_| p.to_path_buf());
     let (f, r) = (real(Path::new(file)), real(root));
-    let from = f.strip_prefix(&r).map(|p| p.to_string_lossy().to_string());
+    let from = f.strip_prefix(&r).map(real::shown);
     from.unwrap_or_else(|_| file.trim_start_matches("./").to_string())
 }
 
@@ -369,6 +377,7 @@ pub(crate) fn prepared(file: &mut ast::File, aside: &mut Vec<String>) -> Vec<Str
     if errs.is_empty() {
         errs = link::link(file);
     }
+    unrecorded::what_is_undone(file);
     // What a field is where nothing says it, before a value of the type is
     // read or made.
     if errs.is_empty() {
@@ -423,6 +432,10 @@ fn verify_as_written(file: &mut ast::File) -> Vec<String> {
     if errs.is_empty() {
         errs = taint::analyze(file);
     }
+    // Whether what its budgets limit is counted.
+    if errs.is_empty() {
+        errs = spending::check(file);
+    }
     // Who its people are, in a program that is right but for their names.
     if errs.is_empty() {
         errs = staff::settle(file);
@@ -450,7 +463,7 @@ static OVERLAY: std::sync::Mutex<Vec<(PathBuf, String)>> = std::sync::Mutex::new
 /// Says what a file holds for as long as it is open in an editor: the
 /// loader reads this in place of the disk. `None` forgets it.
 pub fn overlay(path: &Path, text: Option<String>) {
-    let key = path.canonicalize().unwrap_or(path.to_path_buf());
+    let key = path.real().unwrap_or(path.to_path_buf());
     let mut all = OVERLAY.lock().unwrap_or_else(|e| e.into_inner());
     all.retain(|(p, _)| p != &key);
     if let Some(text) = text {
@@ -530,7 +543,7 @@ fn with_texts(
             )]);
         }
         let target = dir.join(&path);
-        if target.exists() && !target.canonicalize().is_ok_and(|t| t.starts_with(root)) {
+        if target.exists() && !target.real().is_ok_and(|t| t.starts_with(root)) {
             return Err(vec![format!(
                 "{at}: import \"{path}\" is outside the program's directory"
             )]);
@@ -654,7 +667,7 @@ fn with_texts(
 }
 
 pub(crate) fn read_source(p: &Path) -> std::io::Result<String> {
-    let key = p.canonicalize().unwrap_or(p.to_path_buf());
+    let key = p.real().unwrap_or(p.to_path_buf());
     let held = OVERLAY
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -744,7 +757,7 @@ pub(crate) fn aside<T>(f: impl FnOnce() -> T) -> T {
 
 /// The text an editor holds for a file, when it holds one.
 pub(crate) fn overlaid(p: &Path) -> Option<String> {
-    let key = p.canonicalize().unwrap_or(p.to_path_buf());
+    let key = p.real().unwrap_or(p.to_path_buf());
     OVERLAY
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -808,7 +821,7 @@ fn merge_read(
     // From the entry's full path: `main.leash` alone has the empty path
     // for its folder, which names no folder at all.
     let root = entry
-        .canonicalize()
+        .real()
         .ok()
         .and_then(|e| e.parent().map(Path::to_path_buf))
         .or_else(|| {
@@ -822,7 +835,7 @@ fn merge_read(
     // read with the program's, under the package's name.
     let mounts = packages::resolve(&root, &entry).map_err(|e| vec![e])?;
     let _documents = documents::of(&root).map_err(|e| vec![e])?;
-    let entry_canon = entry.canonicalize().unwrap_or(entry.clone());
+    let entry_canon = entry.real().unwrap_or(entry.clone());
     // The packages the program itself names: the only ones its files reach.
     let direct: Vec<String> = packages::declared(&read_source(&entry).unwrap_or_default())
         .into_iter()
@@ -919,7 +932,7 @@ fn merge_read(
         for f in files {
             let Ok(src) = read_source(&f) else { continue };
             too_new = too_new.or_else(|| marks::too_new(&src).map(|w| (f.clone(), w)));
-            let canon = f.canonicalize().unwrap_or(f.clone());
+            let canon = f.real().unwrap_or(f.clone());
             let (module, _) = module_at(&canon);
             all.add(parser::Declares::of(&src), &module);
         }
@@ -933,7 +946,7 @@ fn merge_read(
             (Ok(rel), Some(at)) if p.is_absolute() && !entry.is_absolute() => at.join(rel),
             _ => p.to_path_buf(),
         };
-        shown.to_string_lossy().to_string()
+        real::shown(shown)
     };
     if let Some((file, (line, why))) = too_new {
         return Err(vec![format!("{}:{line}: {why}", shown_of(&file))]);
@@ -958,7 +971,7 @@ fn merge_read(
             }
             continue;
         };
-        let canon = p.canonicalize().unwrap_or(p.clone());
+        let canon = p.real().unwrap_or(p.clone());
         if seen.contains(&canon) {
             continue;
         }
@@ -1161,9 +1174,7 @@ fn merge_read(
                 )]);
             }
             // A program is its directory: it does not reach outside it.
-            let inside = target
-                .canonicalize()
-                .is_ok_and(|t| t.starts_with(&file_root));
+            let inside = target.real().is_ok_and(|t| t.starts_with(&file_root));
             if target.exists() && !inside {
                 return Err(vec![format!(
                     "{at}: import \"{}\" is outside the program's directory",
@@ -2869,6 +2880,58 @@ impl Program {
             .collect()
     }
 
+    /// Plays each test again, its process ended at one line after the other:
+    /// `leash test --crash`. A test that does not hold whole is an `Err`.
+    pub fn crashed(
+        &self,
+        keep: &dyn Fn(&str) -> bool,
+        each: &mut dyn FnMut(Result<crash::Crashed, Box<TestReport>>),
+    ) {
+        for t in self.file.tests.iter().filter(|t| keep(&t.name)) {
+            let said = |all: &mut Vec<String>| {
+                for f in all {
+                    *f = locate(f, &self.files);
+                }
+            };
+            each(match crash::each_line(&self.file, &self.plan, t) {
+                Ok(mut c) => {
+                    c.broken.iter_mut().for_each(|b| said(&mut b.failures));
+                    Ok(c)
+                }
+                Err(mut r) => {
+                    said(&mut r.failures);
+                    Err(r)
+                }
+            });
+        }
+    }
+
+    /// Plays each test again, what is side by side in other orders:
+    /// `leash test --orders`. A test that does not hold as written is an `Err`.
+    pub fn ordered(
+        &self,
+        keep: &dyn Fn(&str) -> bool,
+        each: &mut dyn FnMut(Result<orders::Ordered, Box<TestReport>>),
+    ) {
+        for t in self.file.tests.iter().filter(|t| keep(&t.name)) {
+            let said = |all: &mut Vec<String>| {
+                for f in all {
+                    *f = locate(f, &self.files);
+                }
+            };
+            each(match orders::every_order(&self.file, &self.plan, t) {
+                Ok(mut o) => {
+                    o.broken.iter_mut().for_each(|b| said(&mut b.failures));
+                    Ok(o)
+                }
+                Err(mut r) => {
+                    said(&mut r.failures);
+                    Err(r)
+                }
+            });
+        }
+    }
+
     /// Compares what the tests' `expect snapshot` took with the files of
     /// the program's `snapshots/`, and writes them under `accept`: what
     /// differs is put in the reports' failures.
@@ -3708,16 +3771,25 @@ pub fn answer_to(
         if on.is_some() || its().is_some_and(|p| p == own.plan) {
             let open = pending(journal)?;
             let asked = open.iter().find(|q| q["data"]["id"] == id);
-            let context = asked.map_or(&Value::Null, |q| &q["data"]["context"]);
+            let asked = asked.map_or(&Value::Null, |q| &q["data"]);
+            let context = &asked["context"];
+            // What is left out of a draft is there already.
+            let whole = journal::on_the_draft(asked, asked, Some(v))?;
+            let all = whole.as_ref().unwrap_or(v);
             // (What is wrong with a plain value, `answer_as` says shorter.)
             let ty = endpoint::answer_type(&own.file, context);
-            let ty = ty.filter(|_| journal::fits_question(context, v).is_ok());
+            let ty = ty.filter(|_| journal::fits_question(context, all).is_ok());
             if let Some(ty) = ty {
                 // An enum's shape by its name alone, a record as JSON text.
-                given = expr::read_as(v, &ty, &own.file);
-                if let Err(why) = expr::conform(given.as_ref().unwrap_or(v), &ty, &own.file) {
+                given = expr::read_as(all, &ty, &own.file);
+                if let Err(why) = expr::conform(given.as_ref().unwrap_or(all), &ty, &own.file) {
                     let wants = context["wants"].as_str().unwrap_or("");
                     return Err(format!("the question wants {wants}: {why}"));
+                }
+                // What they gave stays what they gave: the rest is laid
+                // under it as the answer is recorded.
+                if let (Some(all), true) = (&mut given, whole.is_some()) {
+                    journal::only_given(all, v, &context["draft"], &context["in_parts"], "");
                 }
             }
         }
@@ -3791,6 +3863,7 @@ pub fn cancel(program: &Program, journal: &str, role: &str, reason: &str) -> Res
         by: role.to_string(),
         reason: reason.to_string(),
         next: None,
+        from: None,
     };
     stop(program, journal, &said)
 }
@@ -4085,6 +4158,18 @@ pub fn wind_up_by(
                 let name = first["workflow"].as_str().unwrap_or("");
                 j.emit("1", name, "run.cancelled", 0, said);
                 let run = first["id"].as_str().unwrap_or("");
+                // Nor does anybody play it to its end: what it took from the
+                // queues, and the locks it held, are let go of here.
+                let board = board::FileBoard(beside_run(journal).join("board.json"));
+                let over = keep::Op::Release {
+                    run: run.to_string(),
+                    why: "the run was cancelled with it open".into(),
+                    idle: false,
+                    to: stop_word(journal).and_then(|s| s.next).map(Box::new),
+                };
+                if !run.is_empty() && board.0.exists() {
+                    board::kept(&board, "", &over, inbox::now_ms())?;
+                }
                 contained::over(
                     &program.file,
                     run,
@@ -4239,6 +4324,9 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
                 run = "cancelled";
                 reason = ev["data"]["reason"].clone();
                 cancelled = json!({"by": ev["data"]["by"], "reason": ev["data"]["reason"]});
+                if ev["data"]["from"].is_string() {
+                    cancelled["from"] = ev["data"]["from"].clone();
+                }
                 continue;
             }
             "workflow.cancelled" => "cancelled",
@@ -4293,6 +4381,7 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     // What each step did, by address: its attempts, the model that worked
     // and what it took, its checks and what it handed in.
     let mut more = played(&j.events);
+    let mut busy = busy(&j.events);
     for e in &open {
         if let Some(a) = e["addr"].as_str() {
             let m = more.entry(a.to_string()).or_insert_with(|| json!({}));
@@ -4452,6 +4541,10 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
             if let (Some(n), "retrying") = (next_try.get(a), rests(now, a)) {
                 step["next_try"] = n.clone();
             }
+            // What it has asked and not been answered yet.
+            if let (Some(b), "running") = (busy.remove(a), rests(now, a)) {
+                step["busy"] = b;
+            }
             // Its result is one an earlier run had: which.
             if let Some(e) = reused.get(a.as_str()) {
                 step["reused"] = json!({"run": e["data"]["run"], "at": e["data"]["at"]});
@@ -4529,6 +4622,7 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
             .events
             .iter()
             .filter(|e| e["kind"] == "tool.called" && e["data"]["again"] != true)
+            .filter(|e| e["data"]["replayed"] != true)
             .count(),
         "attempts_refused": count("task.attempt_failed"),
         // The same, by the kind of failure (SPEC section 7).
@@ -4577,6 +4671,11 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     });
     if run == "failed" {
         shown["failure"] = run_failure;
+    }
+    // Which agent each `trial` gave it.
+    let trials = j.events[0]["data"]["trials"].as_object();
+    for (trial, took) in trials.into_iter().flatten() {
+        shown["trials"][trial] = took["agent"].clone();
     }
     if let Some(next) = j.goes_on() {
         shown["goes_on"] = json!(next);
@@ -4678,6 +4777,39 @@ pub fn status_graph(journal: &str, status: &Value, program: &Program) -> Result<
 
 /// The most of a step's output `leash status` shows, in characters.
 const OUTPUT_SHOWN: usize = 500;
+
+/// What each step has asked and waits to be answered: the model whose turn it
+/// is, or the tool it called; and since when.
+fn busy(events: &[Value]) -> std::collections::HashMap<String, Value> {
+    use serde_json::json;
+    let mut now: std::collections::HashMap<String, Value> = Default::default();
+    for e in events {
+        let Some(addr) = e["addr"].as_str() else {
+            continue;
+        };
+        let d = &e["data"];
+        let what = match e["kind"].as_str().unwrap_or("") {
+            "turn.asked" => {
+                let mut b = json!({"model": journal::asked_model(d), "agent": d["agent"], "since": e["ts"]});
+                if d["turn"].is_u64() {
+                    b["turn"] = d["turn"].clone();
+                }
+                b
+            }
+            "tool.called" => json!({"tool": d["tool"], "since": e["ts"]}),
+            k if ["agent.", "turn.", "tool.", "task.", "call.", "file."]
+                .iter()
+                .any(|its| k.starts_with(its)) =>
+            {
+                now.remove(addr);
+                continue;
+            }
+            _ => continue,
+        };
+        now.insert(addr.to_string(), what);
+    }
+    now
+}
 
 /// What each step of a run did, by its address, from the journal: how many
 /// attempts, the agent and model that worked and what they took (turns,
@@ -4822,7 +4954,7 @@ pub fn program_of(file: &Path) -> PathBuf {
     let up = file
         .components()
         .any(|c| c == std::path::Component::ParentDir);
-    let whole = up.then(|| file.canonicalize().ok()).flatten();
+    let whole = up.then(|| file.real().ok()).flatten();
     let mut dir = whole.as_deref().unwrap_or(file).parent();
     while let Some(d) = dir {
         if d.join("main.leash").is_file() {
@@ -4839,11 +4971,16 @@ pub fn program_of(file: &Path) -> PathBuf {
 
 /// An error with the line it points at shown under it.
 pub fn with_source(err: &str) -> String {
-    let mut parts = err.splitn(3, ':');
-    let (Some(file), Some(line)) = (
-        parts.next(),
-        parts.next().and_then(|n| n.trim().parse::<usize>().ok()),
-    ) else {
+    // (The first `:` of `C:\work\main.leash:3: …` is of the drive.)
+    let drive = match err.as_bytes() {
+        [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic() => 2,
+        _ => 0,
+    };
+    let place = err[drive..].split_once(':').and_then(|(file, rest)| {
+        let line = rest.split(':').next()?.trim().parse::<usize>().ok()?;
+        Some((&err[..drive + file.len()], line))
+    });
+    let Some((file, line)) = place else {
         return err.to_string();
     };
     match std::fs::read_to_string(file)
@@ -5271,38 +5408,13 @@ impl Program {
 
     /// The workflows a run of one may play or begin, itself among them.
     fn reached(&self, workflow: &str) -> Vec<String> {
-        type In<'f> = (&'f ast::File, condense::Sums<'f>);
-        fn walk(f: &In, steps: &[ast::Step], met: &mut Vec<String>) {
-            for s in steps {
-                match s {
-                    ast::Step::Workflow(w) => walk(f, &w.body.steps, met),
-                    ast::Step::Run(r) => named(f, &r.target, met),
-                    ast::Step::Task(t) => {
-                        let offered = t.tools.iter().filter_map(|n| f.0.offered_workflow(n));
-                        let sums = f.1.of(t).iter().copied();
-                        offered.chain(sums).for_each(|w| named(f, &w.name, met));
-                    }
-                    _ => {}
-                }
-                for b in s.blocks() {
-                    walk(f, b, met);
-                }
-            }
+        let mut met = match self.file.workflow(workflow) {
+            Some(w) => spending::reached(&self.file, &w.body.steps, true),
+            None => vec![],
+        };
+        if !met.iter().any(|n| n == workflow) {
+            met.push(workflow.to_string());
         }
-        fn named(f: &In, name: &str, met: &mut Vec<String>) {
-            if !met.iter().any(|n| n == name) {
-                met.push(name.to_string());
-                if let Some(w) = f.0.workflow(name) {
-                    walk(f, &w.body.steps, met);
-                }
-            }
-        }
-        let mut met = vec![];
-        named(
-            &(&self.file, condense::Sums::new(&self.file)),
-            workflow,
-            &mut met,
-        );
         met
     }
 

@@ -101,7 +101,8 @@ desk.open = true }` opens the desk once, however many runs begin together.
 
 The lock is let go of when the block ends, **whichever way** it ends: at its
 last step, at a `break`, when a step in it fails, when the run is stopped.
-There is no step to let go of it, and so none to forget.
+There is no step to let go of it, and so none to forget. When a step in it fails, or the run is stopped, the
+[`undo`s](ch10-03-undo.md) written inside the block are played first, and the lock is let go of after them.
 
 A name the block makes can be read after it. The work that needs the lock
 stays inside, and what only uses its result goes after, where nobody waits for
@@ -253,6 +254,8 @@ main.leash:9:3: `recall balances(from)`: `balances` is guarded by the lock `acco
 - With a key, the lock held and the step name the same one, written the same way: inside `hold account(from)`, `balances(from)` is
   covered and `balances(to)` is not.
 - The `hold` is in the workflow of the step. A workflow that is run inside a `hold` of another takes its own.
+- An `undo` alone, under a note or a `remember` that a lock guards, may be played long after the block has ended. It takes the lock again, and waits for it up to an
+  hour. In an `undo { … }` of your own, take it there: `undo { hold desk { … } }`.
 - Four things read without the lock: a condition that waits or begins a run (`wait until`, `when`), a search in a memory, which knows
   no key before it has found one, what `on fail` and `on cancel` tell somebody, and a person at the command line.
 
@@ -294,7 +297,7 @@ The reason is another run that transfers the other way at the same moment: each
 would hold one account and wait for the other, and neither would ever go on.
 That is a *deadlock*. The compiler rules it out for every lock: a `hold` inside
 another may only take locks **declared after** those it is inside of, and this is
-checked through the workflows it runs, starts, or gives an agent as a tool.
+checked through the workflows it runs, starts, or gives an agent as a tool, and in an `undo` written inside the block.
 
 ### A workflow that takes its own lock
 
@@ -741,6 +744,10 @@ test "it gives up after ten minutes" {
   expect failed
 }
 ```
+
+Whether a lock is held for long enough is a question for
+[`leash test --orders`](ch14-01-tests.md#in-every-order---orders): it plays what is side by side in one run in many orders, and names the line where one came in
+between.
 
 In a test, `uuid()`, `random` and `run_id()` give the same every time the test is played, so a
 [snapshot](ch14-01-tests.md#snapshots-expect-snapshot) of a result that holds

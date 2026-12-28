@@ -108,7 +108,8 @@ impl<'a> Runtime<'a, '_> {
 
     /// Gives back the credit of a turn that its provider refused to take.
     pub(super) fn unreserve(&self) {
-        let _till = self.till.lock().unwrap_or_else(|e| e.into_inner());
+        let till = self.till.clone();
+        let _till = crate::orders::gesture(&till, &self.orders);
         for b in &self.budgets {
             b.lock().unwrap().used -= 1;
         }

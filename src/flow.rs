@@ -518,7 +518,8 @@ impl<'f> Walk<'f> {
                         ..
                     }] = b.list.as_slice()
                     {
-                        if let Some(Step::For(For { bind: Some(of), .. })) = steps.first() {
+                        let of = crate::ast::counted_loop(steps);
+                        if let Some(of) = of.and_then(|(f, _)| f.bind.as_ref()) {
                             let from = self.from(&Expr::Var(of.clone()), top, *line);
                             self.give(node(name), from);
                         }
@@ -622,7 +623,8 @@ pub fn analyze(f: &File) -> Flow {
             },
         );
     }
-    for t in f.tests.iter().flat_map(|t| t.plays()) {
+    let runs = f.tests.iter().flat_map(|t| t.plays());
+    for t in runs.filter(|t| t.which == WhichRun::New) {
         for (name, value) in &t.args {
             let from = w.from(value, &t.workflow, t.line);
             w.give((t.workflow.clone(), name.clone()), from);

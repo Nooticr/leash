@@ -1,0 +1,6 @@
+use roles { buyer }
+api desk {
+  url: SLOW_URL  a2a: "0.3"  timeout: 3m  quiet: 3s  poll: 500ms
+  tool quote(text: Text) -> Text rpc "SendMessage" "A price."
+}
+main() -> Text { access { run: [buyer] } call quote(text: "a coat") -> t: Text return t }

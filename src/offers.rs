@@ -1195,6 +1195,13 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
     }
     match last_word {
         "run" | "spawn" | "start" => {
+            if place == "test" {
+                out.words(&["begun", "above"]);
+            }
+            workflows(f, &mut out);
+            return out.0;
+        }
+        "begun" | "above" if place == "test" && words(this_line).first() == Some(&"run") => {
             workflows(f, &mut out);
             return out.0;
         }

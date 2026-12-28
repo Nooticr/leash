@@ -1,0 +1,28 @@
+// P33: what is secret stands in the program by its name alone; its value is given when it is run.
+use roles { owner }
+
+tls ours { hosts: ["localhost"]  cert: CLIENT_CERT  key: CLIENT_KEY  ca: OUR_CA }
+
+agent clerk { provider: openai  url: "https://localhost:30401/v1"  model: "some_model_id"  key: LLM_KEY  headers { "X-Plan": PLAN_KEY } }
+api shop {
+  url: "http://127.0.0.1:30400"
+  key: SHOP_KEY
+  headers { "X-Secret": SHOP_SECRET  "X-Open": "growth" }
+  tool look(id: Text) -> Json untrusted reads get "/echo/orders/{id}" "Look at an order."
+  tool broken(id: Text) -> Json reads get "/fail/500/leaky/9/echo/{id}" "It fails."
+}
+main(id: Text = "17") -> Json {
+  access { run: [owner] }
+  call look(id: id) -> a: Json
+  task say_it -> line: Text { by: clerk  goal: "Say what you see: {a}. SAY<<it is {a.at("headers.x-secret")?.text ?? "-"} >>"  ensure line.words >= 1 }
+  say "{line} {a.at("headers.authorization")?.text ?? ""}"
+  return { a: a, line: line }
+}
+workflow fails_(id: Text = "1") -> Json { access { run: [owner] }  call broken(id: id) -> a: Json  return a }
+
+test "it plays with no secret at all" {
+  run main() as owner
+  tool look returns { ok: true }
+  task say_it returns "Ok."
+  expect done
+}

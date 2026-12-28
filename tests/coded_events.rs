@@ -460,6 +460,8 @@ fn what_comes_and_goes_is_the_value_in_avro() {
     until(&d, "it goes on", || !kept.lock().unwrap().sent.is_empty());
     until(&d, "the third is refused", || !refusals(&d).is_empty());
     // 0.50 is not above 1.
+    // (The run ends a moment after its message went.)
+    until(&d, "its run is done", || !results(&d).is_empty());
     assert_eq!(results(&d), ["P7 2.5 Lyon OUT nobody"]);
     // 3.50, `DONE`.
     let sent = b"\x04P7\x04\x01\x5e\x08Lyon\x02\x00".to_vec();
@@ -518,6 +520,8 @@ fn a_registry_says_what_a_value_was_written_by() {
     until(&d, "it is said", || {
         log(&d).contains("is not registered as")
     });
+    // (The run ends a moment after its message went.)
+    until(&d, "its run is done", || !results(&d).is_empty());
     assert_eq!(results(&d), ["P7 2.5 Lyon OUT nobody"]);
     until(&d, "two are refused", || refusals(&d).len() >= 2);
     let said = refusals(&d).join("\n");
@@ -573,6 +577,8 @@ fn a_message_of_protobuf_says_which_of_its_file_it_is() {
     let d = folder("proto", &main);
     let _held = serve(&d, &[("FEED_URL", &url), ("SCHEMAS_URL", &schemas)]);
     until(&d, "it goes", || !kept.lock().unwrap().sent.is_empty());
+    // (The run ends a moment after its message went.)
+    until(&d, "its run is done", || !results(&d).is_empty());
     assert_eq!(results(&d), ["P7 2.5 Lyon OUT nobody"]);
     let next = [
         &b"\x02\x02\x0a\x02P7\x11"[..],

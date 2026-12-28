@@ -354,7 +354,8 @@ The line where the opening quotes stand and the line of the closing quotes
 are not part of the text, and neither is the margin that all its lines
 share: here, the four spaces before `Dear`. Indentation beyond the margin is
 kept, as the two spaces before `a blue mug` show. A single `"` inside is
-part of the text, and braces write values as in any text.
+part of the text, and braces write values as in any text. A new line in it is
+`\n` on every system, whatever ends the lines of the file it stands in.
 
 ## Operators
 

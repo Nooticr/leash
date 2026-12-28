@@ -482,7 +482,8 @@ main(sku: Text) -> Text {{
                 .iter()
                 .map(|l| serde_json::from_str(l).unwrap())
                 .collect();
-            let over = |e: &&Value| e["kind"] == "call.done" || e["kind"] == "call.failed";
+            // One that has its answer on record is not sent again.
+            let over = |e: &&Value| e["kind"] == "tool.returned";
             let done = events.iter().filter(over).count();
             *asked.lock().unwrap() = calls[..done].to_vec();
             let journal = dir.join("cut.jsonl");

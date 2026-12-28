@@ -102,16 +102,99 @@ struct TestHost<'a> {
     asked: Arc<Mutex<HashMap<String, usize>>>,
     /// Where each task stands in what its line says, by its place in the run.
     stands: Arc<Mutex<HashMap<String, Stand>>>,
+    /// What the turn being answered costs, as the test says.
+    paid: Option<(i64, String)>,
     /// Of each question, by its id, the `answer` lines whose `when` holds
     /// where it is asked; or why one could not be read there.
     open: Open,
     /// The answers of a recorded run, in the place of the test's lines.
     tape: Option<Arc<Mutex<crate::recorded::Tape>>>,
+    /// The databases the test filled, and whose run it is.
+    dbs: Dbs,
+    /// Where the process ends, in `leash test --crash`.
+    crash: Option<Arc<crate::crash::Crash>>,
+}
+
+/// The databases a test filled (`given db shop holds schema`), by their name:
+/// one run leaves them to the next. And the tenant whose run plays on them.
+#[derive(Default, Clone)]
+struct Dbs {
+    held: Arc<Mutex<HashMap<String, Arc<crate::db::tried::Tried>>>>,
+    tenant: String,
+}
+
+impl Dbs {
+    /// The same databases, for a run of this tenant.
+    fn of(&self, tenant: &str) -> Dbs {
+        Dbs {
+            held: self.held.clone(),
+            tenant: tenant.to_string(),
+        }
+    }
+
+    fn get(&self, name: &str) -> Option<Arc<crate::db::tried::Tried>> {
+        self.held.lock().unwrap().get(name).cloned()
+    }
+
+    /// Plays one `given db` line: the first of a database makes it.
+    fn fill(&self, file: &File, d: &crate::ast::GivenDb) -> Result<(), String> {
+        let text = eval_in(file, &d.text, &Value::Null)?;
+        let text = text.as_str().ok_or("it is given a text of statements")?;
+        let db = match self.get(&d.db) {
+            Some(db) => db,
+            None => {
+                let dsn = match &d.on {
+                    None => None,
+                    Some(v) => match std::env::var(v) {
+                        Ok(dsn) if !dsn.trim().is_empty() => Some(dsn),
+                        _ => {
+                            return Err(format!(
+                                "{v} is not set: it holds the connection string of a database for tests"
+                            ))
+                        }
+                    },
+                };
+                let certs = crate::tls::Certs::of(file);
+                let db = Arc::new(crate::db::tried::Tried::new(dsn.as_deref(), &certs)?);
+                let set = file.tools.iter().find(|e| e.name == d.db);
+                let named = set.and_then(|e| e.db_kind.as_deref());
+                if let Some(is) = named.and_then(crate::db::kind_named) {
+                    if is != db.kind() {
+                        return Err(format!(
+                            "db `{}` is `kind: {}`, and {} holds the connection string of another",
+                            d.db,
+                            named.unwrap_or(""),
+                            d.on.as_deref().unwrap_or("the test")
+                        ));
+                    }
+                }
+                self.held.lock().unwrap().insert(d.db.clone(), db.clone());
+                db
+            }
+        };
+        db.put(text)
+    }
+
+    /// The tool of a database the test filled, and that database.
+    fn tool<'f>(
+        &self,
+        file: &'f File,
+        full: &str,
+    ) -> Option<(
+        &'f crate::ast::Endpoint,
+        &'f crate::ast::ApiTool,
+        Arc<crate::db::tried::Tried>,
+    )> {
+        let (set, name) = full.split_once('.')?;
+        let ep = file.tools.iter().find(|e| e.db && e.name == set)?;
+        let tool = ep.apis.iter().find(|t| t.name == name)?;
+        Some((ep, tool, self.get(set)?))
+    }
 }
 
 /// Where a task stands in `task t calls a() then calls b() then returns v`:
 /// the part that answers now, and whether its calls were made.
-#[derive(Default, Clone)]
+#[derive(Default, Clone, PartialEq)]
 struct Stand {
     attempt: u32,
     /// The part its attempt began with: where one that is gone through again,
@@ -122,6 +205,98 @@ struct Stand {
     /// Its attempts are those of the run a `fork failed` goes on from: the
     /// first one after them begins the line.
     before: bool,
+    /// The process ended in the middle of it: the attempt after it is the
+    /// same one, played again from what is on record.
+    cut: bool,
+}
+
+/// The attempts under way when the process ended.
+fn cut_short(stands: &Mutex<HashMap<String, Stand>>, events: &[Value]) {
+    let mut open: HashMap<&str, u32> = HashMap::new();
+    for e in events {
+        let path = e["path"].as_str().unwrap_or("");
+        match e["kind"].as_str().unwrap_or("") {
+            "task.started" => {
+                let n = e["data"]["attempt"].as_u64().unwrap_or(1);
+                open.insert(path, n as u32);
+            }
+            // It goes on with the same agent, now with a person beside it.
+            "task.handed" if crate::desks::by_person(e) => {}
+            "task.handed"
+            | "task.attempt_failed"
+            | "task.attempt_interrupted"
+            | "task.done"
+            | "task.abandoned"
+            | "task.failed" => {
+                open.remove(path);
+            }
+            _ => {}
+        };
+    }
+    let mut all = stands.lock().unwrap_or_else(|e| e.into_inner());
+    all.values_mut().for_each(|s| s.cut = false);
+    for (path, attempt) in open {
+        // One that was told nothing yet stands at the line it would have had.
+        let first = first_part(all.get(path), attempt);
+        let s = all.entry(path.to_string()).or_default();
+        if s.attempt != attempt {
+            *s = Stand {
+                attempt,
+                first,
+                part: first,
+                ..Stand::default()
+            };
+        }
+        s.cut = true;
+    }
+}
+
+/// Which part of its line an attempt begins with, from where the ones before
+/// it stood.
+fn first_part(stood: Option<&Stand>, attempt: u32) -> usize {
+    match stood {
+        Some(s) if s.attempt == attempt => s.first,
+        Some(s) if s.attempt < attempt && s.cut => s.first + (attempt - s.attempt - 1) as usize,
+        Some(s) if s.attempt < attempt => {
+            s.part + (attempt - s.attempt) as usize - usize::from(s.before)
+        }
+        _ => attempt as usize - 1,
+    }
+}
+
+/// Where a script stands, before and after an answer: how to put it back.
+fn put_back(
+    asked: Arc<Mutex<HashMap<String, usize>>>,
+    stands: Arc<Mutex<HashMap<String, Stand>>>,
+) -> Box<dyn FnOnce() -> crate::crash::Undo> {
+    fn changed<V: Clone + PartialEq>(
+        was: &HashMap<String, V>,
+        is: &HashMap<String, V>,
+    ) -> Vec<(String, Option<V>)> {
+        let other = is.iter().filter(|(k, v)| was.get(*k) != Some(*v));
+        other
+            .map(|(k, _)| (k.clone(), was.get(k).cloned()))
+            .collect()
+    }
+    fn put<V>(all: &Mutex<HashMap<String, V>>, was: Vec<(String, Option<V>)>) {
+        let mut all = all.lock().unwrap_or_else(|e| e.into_inner());
+        for (k, v) in was {
+            match v {
+                Some(v) => all.insert(k, v),
+                None => all.remove(&k),
+            };
+        }
+    }
+    let was = asked.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let stood = stands.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    Box::new(move || {
+        let was = changed(&was, &asked.lock().unwrap_or_else(|e| e.into_inner()));
+        let stood = changed(&stood, &stands.lock().unwrap_or_else(|e| e.into_inner()));
+        Box::new(move || {
+            put(&asked, was);
+            put(&stands, stood);
+        })
+    })
 }
 
 /// Where the tasks stand that a run goes on from, tried again.
@@ -453,6 +628,11 @@ impl TestHost<'_> {
     /// What the test's `judge` lines make this judge say about this task,
     /// in turn: yes or no, why, and whether it is sure.
     fn scripted_judge(&mut self, agent: &AgentDecl, task: &str) -> Option<(bool, String, bool)> {
+        let of = crate::crash::Asked::Judge(&agent.name);
+        self.answers_as(of, |me| me.judge_said(agent, task))
+    }
+
+    fn judge_said(&mut self, agent: &AgentDecl, task: &str) -> Option<(bool, String, bool)> {
         if let Some(tape) = &self.tape {
             return tape.lock().unwrap().judge(&agent.name, task);
         }
@@ -640,13 +820,7 @@ impl TestHost<'_> {
     /// The part of its line an attempt begins with: the one after the last
     /// that the attempts before it got to.
     fn begins(&self, path: &str, attempt: u32) -> usize {
-        match self.stands.lock().unwrap().get(path) {
-            Some(s) if s.attempt == attempt => s.first,
-            Some(s) if s.attempt < attempt => {
-                s.part + (attempt - s.attempt) as usize - usize::from(s.before)
-            }
-            _ => attempt as usize - 1,
-        }
+        first_part(self.stands.lock().unwrap().get(path), attempt)
     }
 
     /// Which part of its line answers this turn, and whether by calling the
@@ -662,6 +836,9 @@ impl TestHost<'_> {
         let first = self.begins(req.path, req.attempt);
         let mut all = self.stands.lock().unwrap();
         let s = all.entry(req.path.to_string()).or_default();
+        if std::mem::take(&mut s.cut) && req.turn > 0 {
+            s.attempt = req.attempt;
+        }
         if s.attempt != req.attempt || req.turn == 0 {
             *s = Stand {
                 attempt: req.attempt,
@@ -669,6 +846,7 @@ impl TestHost<'_> {
                 part: first,
                 called: false,
                 before: false,
+                cut: false,
             };
         } else if crate::runtime::asked_again(req.messages)
             || s.called && s.part < last && parts[s.part].goes_on()
@@ -715,6 +893,9 @@ impl TestHost<'_> {
             })?;
         let (nth, calls) = self.part(req, attempts);
         let script = &attempts[nth];
+        if calls || script.calls.is_empty() {
+            self.paid.clone_from(&script.costs);
+        }
         if let Some(line) = at {
             let mut parts = self.parts.lock().unwrap();
             let got = parts.entry(line).or_insert(0);
@@ -729,6 +910,13 @@ impl TestHost<'_> {
                 let mut obj = Map::new();
                 for (name, e) in args {
                     obj.insert(name.clone(), eval_in(self.file, e, req.scope)?);
+                }
+                // A question comes with the words it is answered with, or
+                // with none: the test need not say so, a real one does.
+                if let Some(asked) = req.asked.filter(|a| a.tool == *tool) {
+                    if let Some(c) = &asked.choices {
+                        obj.entry(c.clone()).or_insert_with(|| json!([]));
+                    }
                 }
                 // Called by the name the model is shown, as a model would.
                 calls.push(ToolCall {
@@ -885,7 +1073,74 @@ fn asked_in_races(file: &File) -> Vec<Vec<HashSet<&str>>> {
 }
 
 /// Where a signal goes: the inbox, and the runs that signals begin.
-type Told<'t> = (&'t dyn crate::inbox::Inbox, &'t Mutex<Vec<(String, Value)>>);
+type Told<'t> = (&'t dyn crate::inbox::Inbox, &'t Begins);
+
+/// A run that another of the test began. It is played by a `run begun` below,
+/// and by nothing else: it is a run of its own.
+struct Due {
+    spawn: crate::runtime::Spawn,
+    /// The moment it was begun, and what was said since.
+    at: u64,
+    inbox: Arc<crate::inbox::MemoryInbox>,
+}
+
+/// Where the runs that a run begins go.
+struct Begins {
+    /// Each, with what it was given: what `expect begun` reads.
+    seen: Mutex<Vec<(String, Value)>>,
+    ids: Mutex<HashSet<String>>,
+    /// Those of the whole test that are still to be played.
+    due: Dues,
+    /// The moment it is, and the inbox of the run being played.
+    now: Mutex<(u64, Arc<crate::inbox::MemoryInbox>)>,
+    /// The run went back in the one above it: what it begins is begun again.
+    fork: bool,
+}
+
+/// The runs begun and not played, and the ids of all that were begun.
+#[derive(Default)]
+struct NotPlayed {
+    left: Vec<Due>,
+    ids: HashSet<String>,
+}
+type Dues = Arc<Mutex<NotPlayed>>;
+
+impl Begins {
+    /// Under an id that was begun already it is the same run, as it is for a
+    /// server. `false`: it was.
+    fn begin(&self, spawn: &crate::runtime::Spawn) -> bool {
+        if !self.ids.lock().unwrap().insert(spawn.id.clone()) {
+            return false;
+        }
+        if spawn.origin["queued"].is_object() {
+            return true;
+        }
+        let with = (spawn.workflow.clone(), spawn.inputs.clone());
+        self.seen.lock().unwrap().push(with);
+        let mut due = self.due.lock().unwrap();
+        if !due.ids.insert(spawn.id.clone()) && !self.fork {
+            return true;
+        }
+        let (at, inbox) = &*self.now.lock().unwrap();
+        // One that goes on in the place of another has what that one was told
+        // and did not take.
+        let inbox = match spawn.origin["again"].is_u64() {
+            true => inbox.copied(),
+            false => crate::inbox::MemoryInbox::new(),
+        };
+        due.left.push(Due {
+            spawn: spawn.clone(),
+            at: *at,
+            inbox: Arc::new(inbox),
+        });
+        true
+    }
+
+    /// The moment it is as a run is played on, and where it hears.
+    fn at(&self, now: u64, inbox: &Arc<crate::inbox::MemoryInbox>) {
+        *self.now.lock().unwrap() = (now, inbox.clone());
+    }
+}
 
 /// A signal that comes while the run is played: whoever waits for it hears
 /// it, and the workflows that listen begin.
@@ -910,8 +1165,15 @@ fn said_now(
             .as_ref()
             .is_some_and(|(b, c, src)| crate::events::skips(file, b, c, src, &s).unwrap_or(false));
         if !skipped && l.gather.is_none() {
-            let with = json!({w.params[0].name.clone(): s.value.clone()});
-            to.1.lock().unwrap().push((w.name.clone(), with));
+            to.1.begin(&crate::runtime::Spawn {
+                id: crate::run_of_signal(name, id, &w.name),
+                workflow: w.name.clone(),
+                inputs: json!({w.params[0].name.clone(): s.value.clone()}),
+                context: json!({}),
+                role: l.role.clone(),
+                origin: json!({"signal": name, "from": "outside", "by": role,
+                    "signals": [s.brief()]}),
+            });
         }
     }
     Ok(())
@@ -943,13 +1205,9 @@ fn by_hand(
     crate::keep_admin::act_at(file, board, &h.queue, &text(&h.id)?, &h.what, &hand, now)
 }
 
-/// The runs before this one that still wait, each with its own time: counted
-/// from when it began. `now`: this one's, and when this one began.
+/// The runs before this one that still wait, at the moment it is.
 fn asleep(all: &mut [Asleep], now: u64) -> impl Iterator<Item = (&mut Journal, u64)> {
-    all.iter_mut().map(move |a| {
-        let at = now.saturating_sub(a.began);
-        (&mut a.journal, at)
-    })
+    all.iter_mut().map(move |a| (&mut a.journal, now))
 }
 
 /// Somebody is away, or back, as the test says it: what they have in hand in
@@ -1084,7 +1342,7 @@ fn lost_race(file: &File, journal: &Journal, name: &str) -> bool {
                     Step::Branches(b) => {
                         (b.list.iter()).any(|b| b.stopped || crate::ast::leaves(&b.steps))
                     }
-                    Step::For(f) => f.parallel.is_some() && crate::ast::leaves(&f.steps),
+                    Step::For(f) => f.deep || f.parallel.is_some() && crate::ast::leaves(&f.steps),
                     _ => false,
                 };
                 let racing = racing || ends_others;
@@ -1106,35 +1364,38 @@ fn lost_race(file: &File, journal: &Journal, name: &str) -> bool {
             .any(|w| stands(&w.body.steps, name, false))
 }
 
-impl Host for TestHost<'_> {
-    fn fork(&self) -> Option<Box<dyn Host + '_>> {
-        // The same script, and one shared record of what was called.
-        Some(Box::new(TestHost {
-            file: self.file,
-            test: self.test,
-            called: self.called.clone(),
-            unscripted: self.unscripted.clone(),
-            said: self.said.clone(),
-            played: self.played.clone(),
-            asked: self.asked.clone(),
-            parts: self.parts.clone(),
-            stands: self.stands.clone(),
-            open: self.open.clone(),
-            tape: self.tape.clone(),
-        }))
+impl TestHost<'_> {
+    /// An answer of the script. In `leash test --crash`, one that the end of
+    /// the process loses is given again.
+    fn answers<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        self.answers_as(crate::crash::Asked::Anyone, f)
     }
 
-    /// No model is asked in a test: the stand-in that hashes words takes the
-    /// place of every embedding model (`knowledge::stand_in`).
-    fn embed(&mut self, _: &AgentDecl, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
-        Ok(texts
-            .iter()
-            .map(|t| crate::knowledge::stand_in(t))
-            .collect())
+    /// The same, of a judge or of a tool.
+    fn answers_as<T>(&mut self, of: crate::crash::Asked, f: impl FnOnce(&mut Self) -> T) -> T {
+        let Some(c) = self.crash.clone() else {
+            return f(self);
+        };
+        let (asked, stands) = (self.asked.clone(), self.stands.clone());
+        c.answers(of, || put_back(asked, stands), || f(self))
     }
 
-    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
-        let answered = self.scripted(req);
+    fn turn_said(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        let mut answered = self.scripted(req);
+        // What the test says the turn costs.
+        let paid = self.paid.take();
+        if let (Ok(turn), Some((micros, currency))) = (&mut answered, paid) {
+            let theirs = req.agent.price.as_ref().map(|p| p.2.as_str());
+            if theirs != Some(currency.as_str()) {
+                self.met(format!(
+                    "`task {}` costs {} {currency}, and agent `{}` has no `price` in {currency}: a run counts nothing of it",
+                    req.task,
+                    crate::spending::written(micros),
+                    req.agent.name
+                ));
+            }
+            turn.paid = Some((micros, currency));
+        }
         let messages = req
             .messages
             .iter()
@@ -1205,111 +1466,7 @@ impl Host for TestHost<'_> {
         answered
     }
 
-    fn asks(&mut self, name: &str, id: &str, scope: &Value) {
-        let mut holds = Ok(vec![]);
-        for (i, s) in self.test.steps.iter().enumerate() {
-            let TestStep::Answer(n, _, _, Some(when), _) = s else {
-                continue;
-            };
-            if n != name {
-                continue;
-            }
-            match (eval_in(self.file, when, scope), &mut holds) {
-                (Ok(Value::Bool(true)), Ok(lines)) => lines.push(i),
-                (Ok(Value::Bool(false)), _) | (_, Err(_)) => {}
-                (Ok(v), _) => {
-                    holds = Err(format!(
-                        "the `when` of `answer {n}` is {v}, not true or false"
-                    ))
-                }
-                // A name only the inputs of another tool have (the checker
-                // knows them all): this question is not the one meant.
-                (Err(m), _) if m.ends_with("is not defined here") => {}
-                (Err(m), _) => holds = Err(format!("the `when` of `answer {n}`: {m}")),
-            }
-        }
-        self.open.lock().unwrap().insert(id.to_string(), holds);
-    }
-
-    fn not_asked(&mut self, path: &str, attempt: u32) {
-        let part = self.begins(path, attempt);
-        let still = Stand {
-            attempt,
-            first: part,
-            part,
-            called: false,
-            before: true,
-        };
-        self.stands.lock().unwrap().insert(path.to_string(), still);
-    }
-
-    fn takes(&mut self, at: (&str, &str), attempt: u32, scope: &Value) -> u64 {
-        if let Some(tape) = &self.tape {
-            return tape.lock().unwrap().takes(at.1);
-        }
-        let said = self.said_of(at, attempt, scope);
-        let takes = said.and_then(|a| a.takes.as_deref());
-        let takes = takes.and_then(crate::expr::duration_ms);
-        let takes = takes.unwrap_or(0).max(0) as u64;
-        // One that is not waited for to its end has had this part all the
-        // same.
-        if takes > 0 {
-            let first = self.begins(at.0, attempt.max(1));
-            let mut all = self.stands.lock().unwrap();
-            let s = all.entry(at.0.to_string()).or_default();
-            if s.attempt < attempt.max(1) {
-                *s = Stand {
-                    attempt: attempt.max(1),
-                    first,
-                    part: first,
-                    ..Stand::default()
-                };
-            }
-        }
-        takes
-    }
-
-    fn tried_anew(&mut self, path: &str, names: &[&str], from: &str, to: &str) {
-        let mut all = self.stands.lock().unwrap();
-        let anew: Vec<(String, Stand)> = all
-            .iter()
-            .filter_map(|(at, s)| {
-                let rest = at.strip_prefix(path)?.strip_prefix('/')?;
-                let (name, rest) = rest.split_at(rest.find('[')?);
-                let rest = rest.strip_prefix(from).filter(|_| names.contains(&name))?;
-                let s = Stand {
-                    attempt: 0,
-                    first: s.part,
-                    part: s.part,
-                    called: false,
-                    before: s.before && s.attempt > 0,
-                };
-                Some((format!("{path}/{name}{to}{rest}"), s))
-            })
-            .collect();
-        for (at, s) in anew {
-            all.entry(at).or_insert(s);
-        }
-    }
-
-    fn so_far(&mut self, at: (&str, &str), attempt: u32, scope: &Value) -> Option<String> {
-        if let Some(tape) = &self.tape {
-            return tape.lock().unwrap().so_far(at.1);
-        }
-        let e = self.said_of(at, attempt, scope)?.so_far.clone()?;
-        text_in(self.file, &e, scope).ok()
-    }
-
-    fn setting(&mut self, name: &str, var: &str, other: Option<String>) -> Option<String> {
-        let given = self.test.steps.iter().find_map(|s| match s {
-            TestStep::Given(n, e) if n == name => eval_in(self.file, e, &Value::Null).ok(),
-            _ => None,
-        });
-        let said = given.as_ref().and_then(Value::as_str).map(String::from);
-        said.or(other).or_else(|| Some(var.to_string()))
-    }
-
-    fn id_given(&mut self, name: &str) -> Option<Value> {
+    fn id_given_said(&mut self, name: &str) -> Option<Value> {
         let e = self.test.steps.iter().find_map(|s| match s {
             TestStep::Given(n, e) if n == name => Some(e),
             _ => None,
@@ -1325,11 +1482,7 @@ impl Host for TestHost<'_> {
         }
     }
 
-    fn key(&mut self, k: &crate::ast::KeyVar) -> Result<String, String> {
-        Ok(crate::seals::of_a_test(&k.var))
-    }
-
-    fn given_whole(&mut self, name: &str) -> Option<Value> {
+    fn given_whole_said(&mut self, name: &str) -> Option<Value> {
         let said = self.test.steps.iter().find_map(|s| match s {
             TestStep::Given(n, e) if n == name => eval_in(self.file, e, &Value::Null).ok(),
             _ => None,
@@ -1340,7 +1493,7 @@ impl Host for TestHost<'_> {
         Some(said)
     }
 
-    fn tool_was_late(&mut self, full: &str, args: &Value) {
+    fn tool_was_late_said(&mut self, full: &str, args: &Value) {
         let short = full.rsplit('.').next().unwrap_or(full);
         if self.tape.is_some() {
             return;
@@ -1352,55 +1505,27 @@ impl Host for TestHost<'_> {
         }
     }
 
-    fn tool_takes(&mut self, full: &str, args: &Value) -> u64 {
-        let short = full.rsplit('.').next().unwrap_or(full);
-        let lines = self.lines_of(short);
-        if self.tape.is_some() || lines.is_empty() {
-            return 0;
-        }
-        let Ok(Some(i)) = self.pick(lines, args, &format!("tool {short}")) else {
-            return 0;
+    fn tool_keyed_said(&mut self, full: &str, args: &Value, key: &str) -> Result<Value, String> {
+        let own = match self.answers_for(full) {
+            true => None,
+            false => self.dbs.tool(self.file, full),
         };
-        let TestStep::Tool(_, says, _) = &self.test.steps[i] else {
-            return 0;
+        let Some((ep, tool, db)) = own else {
+            return self.tool(full, args);
         };
-        let nth = self
-            .asked
-            .lock()
-            .unwrap()
-            .get(&format!("{i}\u{0}{args}"))
-            .copied();
-        let takes = says[nth.unwrap_or(0).min(says.len() - 1)].takes();
-        takes.and_then(crate::expr::duration_ms).unwrap_or(0).max(0) as u64
+        crate::db::query(
+            (&db.dsn, &crate::tls::Certs::of(self.file)),
+            None,
+            tool,
+            args,
+            &self.dbs.tenant,
+            crate::live::call_limit(ep),
+            self.file,
+            (full, key),
+        )
     }
 
-    fn tool_spec(&mut self, full: &str) -> ToolSpec {
-        open_spec(full)
-    }
-
-    fn hands_over(&mut self, block: &str) -> Result<(), String> {
-        match &self.tape {
-            Some(tape) => tape.lock().unwrap().hands_over(block),
-            None => self.sent_by(block),
-        }
-    }
-
-    fn writes_files(&self) -> bool {
-        false
-    }
-
-    fn answers_for(&self, full: &str) -> bool {
-        let short = full.rsplit('.').next().unwrap_or(full);
-        if let Some(tape) = &self.tape {
-            return tape.lock().unwrap().answers_for(short);
-        }
-        self.test
-            .steps
-            .iter()
-            .any(|s| matches!(s, TestStep::Tool(n, _, _) if n == short))
-    }
-
-    fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String> {
+    fn tool_said(&mut self, full: &str, args: &Value) -> Result<Value, String> {
         let short = full.rsplit('.').next().unwrap_or(full);
         if let Some(tape) = &self.tape {
             return tape.lock().unwrap().tool(short, args);
@@ -1457,8 +1582,14 @@ impl Host for TestHost<'_> {
                 ))
             }
             _ => {
+                let mut of_a_db = self.file.tools.iter().filter(|e| e.db);
+                let set = full.split_once('.').map_or("", |f| f.0);
+                let or = match of_a_db.any(|e| e.name == set) {
+                    true => format!("; or say what its database holds, `given db {set} holds ...`, and its own query is played"),
+                    false => String::new(),
+                };
                 self.met(format!(
-                    "tool `{short}` was called, but the test does not say what it answers: add `tool {short} returns ...`, or `tool {short} fails \"...\"`"
+                    "tool `{short}` was called, but the test does not say what it answers: add `tool {short} returns ...`, or `tool {short} fails \"...\"`{or}"
                 ));
                 Err(format!(
                     "this test does not say what tool `{short}` returns"
@@ -1467,38 +1598,7 @@ impl Host for TestHost<'_> {
         }
     }
 
-    fn judge(&mut self, agent: &AgentDecl, task: &str, p: &str, o: &Value) -> Option<bool> {
-        self.judge_why(agent, task, p, o).map(|v| v.0)
-    }
-
-    fn judge_why(
-        &mut self,
-        agent: &AgentDecl,
-        task: &str,
-        _: &str,
-        _: &Value,
-    ) -> Option<(bool, String)> {
-        self.scripted_judge(agent, task).map(|(v, why, _)| (v, why))
-    }
-
-    fn judge_kit(
-        &mut self,
-        agent: &AgentDecl,
-        task: &str,
-        _: &str,
-        _: &Value,
-        kit: &crate::host::JudgeKit,
-    ) -> Option<crate::host::Said> {
-        // What it is shown is on the journal; the script says what it answers.
-        self.scripted_judge(agent, task)
-            .map(|(pass, why, sure)| crate::host::Said {
-                pass,
-                why,
-                sure: kit.sure.then_some(sure),
-            })
-    }
-
-    fn pick_one(
+    fn pick_one_said(
         &mut self,
         agent: &AgentDecl,
         task: &str,
@@ -1540,6 +1640,277 @@ impl Host for TestHost<'_> {
         };
         let (_, k, why) = mine[nth.min(mine.len() - 1)];
         Some((*k, (**why).clone().unwrap_or_default()))
+    }
+}
+
+impl Host for TestHost<'_> {
+    fn fork(&self) -> Option<Box<dyn Host + '_>> {
+        // The same script, and one shared record of what was called.
+        Some(Box::new(TestHost {
+            file: self.file,
+            test: self.test,
+            called: self.called.clone(),
+            unscripted: self.unscripted.clone(),
+            said: self.said.clone(),
+            played: self.played.clone(),
+            asked: self.asked.clone(),
+            parts: self.parts.clone(),
+            stands: self.stands.clone(),
+            paid: None,
+            open: self.open.clone(),
+            tape: self.tape.clone(),
+            dbs: self.dbs.clone(),
+            crash: self.crash.clone(),
+        }))
+    }
+
+    /// No model is asked in a test: the stand-in that hashes words takes the
+    /// place of every embedding model (`knowledge::stand_in`).
+    fn embed(&mut self, _: &AgentDecl, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+        Ok(texts
+            .iter()
+            .map(|t| crate::knowledge::stand_in(t))
+            .collect())
+    }
+
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        self.answers(|me| me.turn_said(req))
+    }
+
+    fn asks(&mut self, name: &str, id: &str, scope: &Value) {
+        let mut holds = Ok(vec![]);
+        for (i, s) in self.test.steps.iter().enumerate() {
+            let TestStep::Answer(n, _, _, Some(when), _) = s else {
+                continue;
+            };
+            if n != name {
+                continue;
+            }
+            match (eval_in(self.file, when, scope), &mut holds) {
+                (Ok(Value::Bool(true)), Ok(lines)) => lines.push(i),
+                (Ok(Value::Bool(false)), _) | (_, Err(_)) => {}
+                (Ok(v), _) => {
+                    holds = Err(format!(
+                        "the `when` of `answer {n}` is {v}, not true or false"
+                    ))
+                }
+                // A name only the inputs of another tool have (the checker
+                // knows them all): this question is not the one meant.
+                (Err(m), _) if m.ends_with("is not defined here") => {}
+                (Err(m), _) => holds = Err(format!("the `when` of `answer {n}`: {m}")),
+            }
+        }
+        self.open.lock().unwrap().insert(id.to_string(), holds);
+    }
+
+    fn not_asked(&mut self, path: &str, attempt: u32) {
+        let part = self.begins(path, attempt);
+        let still = Stand {
+            attempt,
+            first: part,
+            part,
+            called: false,
+            before: true,
+            cut: false,
+        };
+        self.stands.lock().unwrap().insert(path.to_string(), still);
+    }
+
+    fn takes(&mut self, at: (&str, &str), attempt: u32, scope: &Value) -> u64 {
+        if let Some(tape) = &self.tape {
+            return tape.lock().unwrap().takes(at.1);
+        }
+        let said = self.said_of(at, attempt, scope);
+        let takes = said.and_then(|a| a.takes.as_deref());
+        let takes = takes.and_then(crate::expr::duration_ms);
+        let takes = takes.unwrap_or(0).max(0) as u64;
+        // One that is not waited for to its end has had this part all the
+        // same.
+        if takes > 0 {
+            let first = self.begins(at.0, attempt.max(1));
+            let mut all = self.stands.lock().unwrap();
+            let s = all.entry(at.0.to_string()).or_default();
+            if s.attempt < attempt.max(1) {
+                *s = Stand {
+                    attempt: attempt.max(1),
+                    first,
+                    part: first,
+                    ..Stand::default()
+                };
+            }
+        }
+        takes
+    }
+
+    fn tried_anew(&mut self, path: &str, names: &[&str], from: &str, to: &str) {
+        let mut all = self.stands.lock().unwrap();
+        let anew: Vec<(String, Stand)> = all
+            .iter()
+            .filter_map(|(at, s)| {
+                let rest = at.strip_prefix(path)?.strip_prefix('/')?;
+                let (name, rest) = rest.split_at(rest.find('[')?);
+                let rest = rest.strip_prefix(from).filter(|_| names.contains(&name))?;
+                let s = Stand {
+                    attempt: 0,
+                    first: s.part,
+                    part: s.part,
+                    called: false,
+                    before: s.before && s.attempt > 0,
+                    cut: false,
+                };
+                Some((format!("{path}/{name}{to}{rest}"), s))
+            })
+            .collect();
+        for (at, s) in anew {
+            all.entry(at).or_insert(s);
+        }
+    }
+
+    fn so_far(&mut self, at: (&str, &str), attempt: u32, scope: &Value) -> Option<String> {
+        if let Some(tape) = &self.tape {
+            return tape.lock().unwrap().so_far(at.1);
+        }
+        let e = self.said_of(at, attempt, scope)?.so_far.clone()?;
+        text_in(self.file, &e, scope).ok()
+    }
+
+    fn setting(&mut self, name: &str, var: &str, other: Option<String>) -> Option<String> {
+        let given = self.test.steps.iter().find_map(|s| match s {
+            TestStep::Given(n, e) if n == name => eval_in(self.file, e, &Value::Null).ok(),
+            _ => None,
+        });
+        let said = given.as_ref().and_then(Value::as_str).map(String::from);
+        said.or(other).or_else(|| Some(var.to_string()))
+    }
+
+    fn id_given(&mut self, name: &str) -> Option<Value> {
+        self.answers(|me| me.id_given_said(name))
+    }
+
+    fn key(&mut self, k: &crate::ast::KeyVar) -> Result<String, String> {
+        Ok(crate::seals::of_a_test(&k.var))
+    }
+
+    fn given_whole(&mut self, name: &str) -> Option<Value> {
+        self.answers(|me| me.given_whole_said(name))
+    }
+
+    fn tool_was_late(&mut self, full: &str, args: &Value) {
+        self.answers(|me| me.tool_was_late_said(full, args))
+    }
+
+    fn tool_takes(&mut self, full: &str, args: &Value) -> u64 {
+        let short = full.rsplit('.').next().unwrap_or(full);
+        let lines = self.lines_of(short);
+        if self.tape.is_some() || lines.is_empty() {
+            return 0;
+        }
+        let Ok(Some(i)) = self.pick(lines, args, &format!("tool {short}")) else {
+            return 0;
+        };
+        let TestStep::Tool(_, says, _) = &self.test.steps[i] else {
+            return 0;
+        };
+        let nth = self
+            .asked
+            .lock()
+            .unwrap()
+            .get(&format!("{i}\u{0}{args}"))
+            .copied();
+        let takes = says[nth.unwrap_or(0).min(says.len() - 1)].takes();
+        takes.and_then(crate::expr::duration_ms).unwrap_or(0).max(0) as u64
+    }
+
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+
+    fn hands_over(&mut self, block: &str) -> Result<(), String> {
+        match &self.tape {
+            Some(tape) => tape.lock().unwrap().hands_over(block),
+            None => self.sent_by(block),
+        }
+    }
+
+    fn writes_files(&self) -> bool {
+        false
+    }
+
+    fn answers_for(&self, full: &str) -> bool {
+        let short = full.rsplit('.').next().unwrap_or(full);
+        if let Some(tape) = &self.tape {
+            return tape.lock().unwrap().answers_for(short);
+        }
+        self.test
+            .steps
+            .iter()
+            .any(|s| matches!(s, TestStep::Tool(n, _, _) if n == short))
+    }
+
+    fn in_database(&mut self, full: &str, key: &str) -> Option<bool> {
+        let (ep, _, db) = self.dbs.tool(self.file, full)?;
+        let certs = crate::tls::Certs::of(self.file);
+        let limit = crate::live::call_limit(ep);
+        let tenant = &self.dbs.tenant;
+        let done = crate::db::done((&db.dsn, &certs), None, tenant, limit, (full, key));
+        Some(done.unwrap_or(false))
+    }
+
+    /// A tool of a database the test filled plays its own query on it, where
+    /// no `tool` line of the test answers for it.
+    fn tool_keyed(&mut self, full: &str, args: &Value, key: &str) -> Result<Value, String> {
+        // What a database was given under a key it is not given again.
+        let of = match self.dbs.tool(self.file, full).is_some() && !self.answers_for(full) {
+            true => crate::crash::Asked::Anyone,
+            false => crate::crash::Asked::Tool(full),
+        };
+        self.answers_as(of, |me| me.tool_keyed_said(full, args, key))
+    }
+
+    fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String> {
+        let of = crate::crash::Asked::Tool(full);
+        self.answers_as(of, |me| me.tool_said(full, args))
+    }
+
+    fn judge(&mut self, agent: &AgentDecl, task: &str, p: &str, o: &Value) -> Option<bool> {
+        self.judge_why(agent, task, p, o).map(|v| v.0)
+    }
+
+    fn judge_why(
+        &mut self,
+        agent: &AgentDecl,
+        task: &str,
+        _: &str,
+        _: &Value,
+    ) -> Option<(bool, String)> {
+        self.scripted_judge(agent, task).map(|(v, why, _)| (v, why))
+    }
+
+    fn judge_kit(
+        &mut self,
+        agent: &AgentDecl,
+        task: &str,
+        _: &str,
+        _: &Value,
+        kit: &crate::host::JudgeKit,
+    ) -> Option<crate::host::Said> {
+        // What it is shown is on the journal; the script says what it answers.
+        self.scripted_judge(agent, task)
+            .map(|(pass, why, sure)| crate::host::Said {
+                pass,
+                why,
+                sure: kit.sure.then_some(sure),
+            })
+    }
+
+    fn pick_one(
+        &mut self,
+        agent: &AgentDecl,
+        task: &str,
+        p0: &str,
+        p1: &[Value],
+    ) -> Option<(usize, String)> {
+        self.answers(|me| me.pick_one_said(agent, task, p0, p1))
     }
 
     fn handler(&mut self, call: &Call) -> Result<(), String> {
@@ -1600,6 +1971,7 @@ fn given_kept(
         board,
         "",
         &Op::Memory(Mop::Put {
+            was: false,
             memory: name.into(),
             key,
             value: stored,
@@ -1869,6 +2241,7 @@ fn given_run(
         from: if after.is_some() { from } else { 0 },
         after: None,
         begun: w.body.one_per.is_some(),
+        asked_as: String::new(),
         // One that is `done after 15m` is at work until then.
         at_work: g.state != "waiting" && (!over || after.is_some()),
     })
@@ -1893,6 +2266,7 @@ fn reacher(runs: crate::runtime::others::Runs) -> crate::others::Reacher<'static
             (json!("cancelled"), json!(false), json!(ask.reason));
         (s["result"], s["ended"]) = (Value::Null, s["began"].clone());
         s["stopped_by"] = json!(ask.role);
+        s["stopped_from"] = json!(ask.step());
         one.from = 0;
         Ok(true)
     })
@@ -2157,13 +2531,37 @@ fn asked_no_more(journal: &Journal, name: &str, choice: &str) -> Option<String> 
 }
 
 /// What is said of an `answer` no question took.
-fn never(name: &str, choice: &str, s: &TestStep) -> String {
+fn never(file: &File, due: &Dues, name: &str, choice: &str, s: &TestStep) -> String {
     match s {
         TestStep::Answer(_, _, _, Some(_), _) => {
             format!("`answer {name} when ... with {choice}` was for no question: its `when` held for none")
         }
-        _ => format!("`answer {name} with {choice}` was never asked for"),
+        _ => format!(
+            "`answer {name} with {choice}` was never asked for{}",
+            in_one_begun(file, due, name)
+        ),
     }
+}
+
+/// Where a line of the test is for a step of a run that was begun, and that
+/// no line plays: what does.
+fn in_one_begun(file: &File, due: &Dues, step: &str) -> String {
+    fn has(steps: &[Step], name: &str) -> bool {
+        steps.iter().any(|s| {
+            let its = match s {
+                Step::Task(t) => t.name == name,
+                Step::Ask(a) => a.out_name == name,
+                _ => false,
+            };
+            its || s.blocks().into_iter().any(|b| has(b, name))
+        })
+    }
+    let due = due.lock().unwrap();
+    let mut names = due.left.iter().map(|d| &d.spawn.workflow);
+    let one = names.find(|w| (file.workflow(w)).is_some_and(|w| has(&w.body.steps, step)));
+    one.map_or(String::new(), |w| {
+        format!(": a run of `{w}` was begun, and is a run of its own: `run begun {w}` plays it")
+    })
 }
 
 pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
@@ -2180,7 +2578,40 @@ pub(crate) fn run_recorded(
     test: &TestDecl,
     tape: Arc<Mutex<crate::recorded::Tape>>,
 ) -> TestReport {
-    play(file, plan, test, None, Some(tape))
+    play(file, plan, test, None, Some(tape), Trial::None)
+}
+
+/// A test whose process ends at one line, and whose run is taken up again:
+/// `leash test --crash`.
+pub(crate) fn run_test_ended(
+    file: &File,
+    plan: &str,
+    test: &TestDecl,
+    crash: Arc<crate::crash::Crash>,
+) -> TestReport {
+    let spelled = crate::whole::of_test(file, test);
+    let file = spelled.as_ref().unwrap_or(file);
+    play(file, plan, test, None, None, Trial::Crash(crash))
+}
+
+/// A test, what plays side by side in it in one order of many: `leash test
+/// --orders`.
+pub(crate) fn run_test_in_order(
+    file: &File,
+    plan: &str,
+    test: &TestDecl,
+    orders: Arc<crate::orders::Orders>,
+) -> TestReport {
+    let spelled = crate::whole::of_test(file, test);
+    let file = spelled.as_ref().unwrap_or(file);
+    play(file, plan, test, None, None, Trial::Orders(orders))
+}
+
+/// What is tried with a test besides whether it holds.
+enum Trial {
+    None,
+    Crash(Arc<crate::crash::Crash>),
+    Orders(Arc<crate::orders::Orders>),
 }
 
 /// A test played with a debugger told of each step and event: `leash dap`.
@@ -2190,7 +2621,7 @@ pub fn run_test_debugged<'f>(
     test: &'f TestDecl,
     debug: Option<Arc<dyn crate::runtime::Debugger + 'f>>,
 ) -> TestReport {
-    play(file, plan, test, debug, None)
+    play(file, plan, test, debug, None, Trial::None)
 }
 
 /// What the runs of one test share: what each leaves is what the next finds.
@@ -2218,6 +2649,16 @@ struct World {
     above: Vec<Value>,
     /// What the program's `watch` lines have seen, in one run as in the next.
     watched: Arc<crate::events::MemorySeen>,
+    dbs: Dbs,
+    /// Where the process ends, in `leash test --crash`.
+    crash: Option<Arc<crate::crash::Crash>>,
+    /// Who goes on, in `leash test --orders`.
+    orders: Option<Arc<crate::orders::Orders>>,
+    /// The runs that those played so far began.
+    due: Dues,
+    /// The runs that had ended as the line under them did, each with what it
+    /// was given.
+    over: Vec<(String, Value)>,
 }
 
 /// A run of the test that waited when the next one began. It goes on as a
@@ -2248,6 +2689,8 @@ struct Asleep {
     stood: Option<Value>,
     outcome: Outcome,
     nth: usize,
+    /// The runs its queued calls were handed to.
+    children: Vec<(crate::runtime::Spawn, Journal, Outcome)>,
 }
 
 /// What a run of a test that goes on beside another one shares with it.
@@ -2265,17 +2708,23 @@ struct With<'a, 'f> {
     /// The inbox of the run being played, and the moment it began.
     inbox: Arc<crate::inbox::MemoryInbox>,
     began: u64,
+    begins: Arc<Begins>,
     timed: bool,
+    dbs: Dbs,
+    crash: Option<Arc<crate::crash::Crash>>,
+    orders: Option<Arc<crate::orders::Orders>>,
 }
 
 /// Whether another run of the test told this one to stop: as whom, and why.
 fn told_to_stop(
     runs: &crate::runtime::others::Runs,
     journal: &Journal,
+    named: &str,
 ) -> Option<(String, String)> {
-    let id = &journal.events.first()?["data"]["id"];
+    let began = journal.events.first();
+    let id = began.map_or(json!(named), |e| e["data"]["id"].clone());
     let all = runs.lock().unwrap_or_else(|e| e.into_inner());
-    let one = all.runs.iter().rev().find(|g| g.stands["run"] == *id)?;
+    let one = all.runs.iter().rev().find(|g| g.stands["run"] == id)?;
     let (by, why) = (&one.stands["stopped_by"], &one.stands["error"]);
     Some((by.as_str()?.into(), why.as_str().unwrap_or("").into()))
 }
@@ -2294,19 +2743,16 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
             .iter()
             .enumerate()
             .filter(|(k, _)| *k != i)
-            .map(|(_, a)| (a.inbox.clone(), a.began))
-            .chain([(with.inbox.clone(), with.began)])
+            .map(|(_, a)| a.inbox.clone())
+            .chain([with.inbox.clone()])
             .collect();
         let one = &mut asleep[i];
         if !matches!(one.outcome, Outcome::Waiting) {
             continue;
         }
-        let hears = {
-            let here = (now + with.began).saturating_sub(one.began);
-            crate::inbox::to_hear(&one.journal.events, &*one.inbox, here)
-        };
-        let stands = data_stands([&one.journal], &*with.board, now);
-        let told = told_to_stop(&with.runs, &one.journal);
+        let hears = crate::inbox::to_hear(&one.journal.events, &*one.inbox, now);
+        let stands = data_stands([&one.journal], (&*with.board, &with.runs), now);
+        let told = told_to_stop(&with.runs, &one.journal, "");
         let news =
             !hears.is_empty() && hears != one.looked_at.0 || stands != one.stood || told.is_some();
         if !news && one.looked_at.1 == now {
@@ -2315,6 +2761,7 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
         one.looked_at = (hears, now);
         one.stood = stands;
         still = 0;
+        with.begins.at(now, &one.inbox);
         let test = one.test.clone();
         let Some(wf) = with.file.workflow(&test.workflow) else {
             continue;
@@ -2332,8 +2779,11 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
             asked: with.asked.clone(),
             parts: with.parts.clone(),
             stands: one.stands.clone(),
+            paid: None,
             open: Arc::default(),
             tape: None,
+            dbs: with.dbs.of(&one.tenant.0),
+            crash: with.crash.clone(),
         };
         let empty = Journal::of_a_test(with.plan, vec![]);
         let mut journal = std::mem::replace(&mut one.journal, empty);
@@ -2345,8 +2795,8 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
         rt.board(with.board.clone());
         rt.inbox(Arc::new(Beside {
             own: one.inbox.clone(),
-            began: one.began,
             others,
+            due: with.begins.due.clone(),
         }));
         rt.seen(one.watched.clone());
         rt.holes = Some(with.holes.clone());
@@ -2357,6 +2807,7 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
         rt.origin = one.origin.clone();
         rt.skew_ms = now.saturating_sub(one.began).max(one.skew);
         rt.no_sleep = true;
+        rt.orders = with.orders.clone();
         rt.nth = Some(one.nth);
         rt.timed = with.timed;
         // Another of the test's runs told it to stop.
@@ -2365,14 +2816,34 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
             stopper.stop(by, why);
             rt.halt_on(stopper.halt());
         }
-        one.outcome = rt.launch(wf, &one.inputs, &one.context, &test.role);
+        let out = crate::crash::until_it_ends(&with.crash, || {
+            rt.launch(wf, &one.inputs, &one.context, &test.role)
+        });
         one.skew = rt.skew_ms;
-        rt.stands_now();
-        one.journal = rt.into_journal();
+        match out {
+            Ok(out) => {
+                one.outcome = out;
+                rt.stands_now();
+                one.journal = rt.into_journal();
+            }
+            Err(left) => {
+                drop(rt);
+                cut_short(&one.stands, &left);
+                one.journal = taken_up(with.plan, left, &with.crash);
+                one.looked_at.1 = 0;
+            }
+        }
         unscripted.extend(host.unscripted.lock().unwrap().drain(..));
         one.own = swap_own(&with.asked, theirs);
     }
     unscripted
+}
+
+/// The journal of a run whose process has ended, as the next one reads it.
+fn taken_up(plan: &str, events: Vec<Value>, crash: &Option<Arc<crate::crash::Crash>>) -> Journal {
+    let mut j = Journal::of_a_test(plan, events);
+    j.crash = crash.clone();
+    j
 }
 
 /// Whether a line of a test reads how the run ended, or that something in it
@@ -2408,7 +2879,7 @@ const MOST_BY_THEMSELVES: usize = 2_000;
 /// (`wait until`), if any of them does.
 fn data_stands<'j>(
     runs: impl IntoIterator<Item = &'j Journal>,
-    board: &dyn crate::board::Board,
+    (board, beside): (&dyn crate::board::Board, &crate::runtime::others::Runs),
     now: u64,
 ) -> Option<Value> {
     let waits = runs.into_iter();
@@ -2417,8 +2888,43 @@ fn data_stands<'j>(
         .collect();
     (!waits.is_empty()).then(|| {
         let reads: Vec<&Value> = waits.iter().map(|w| &w["reads"]).collect();
-        crate::until::stands(board, reads, now)
+        let mut stands = crate::until::stands(board, reads.clone(), now);
+        for r in crate::until::runs_read(reads) {
+            let (name, is) = crate::until::run_seen(r, Ok(beside_it(beside, r, now).0));
+            stands[name] = is;
+        }
+        stands
     })
+}
+
+/// How a run that a wait reads stands, of those the test speaks of or has
+/// begun, and when it comes to what the test says of it.
+fn beside_it(
+    beside: &crate::runtime::others::Runs,
+    read: &Value,
+    now: u64,
+) -> (Value, Option<u64>) {
+    let workflow = read["workflow"].as_str().unwrap_or("");
+    crate::runtime::others::given(beside, workflow, &read["which"], now)
+        .unwrap_or_else(|| (crate::others::none(), None))
+}
+
+/// How long until one of the runs that these wait for has come to what the
+/// test says of it (`given archive("r-1") done "kept" after 2h`).
+fn next_of_those_beside<'j>(
+    runs: impl IntoIterator<Item = &'j Journal>,
+    beside: &crate::runtime::others::Runs,
+    now: u64,
+) -> Option<u64> {
+    let waits = runs
+        .into_iter()
+        .flat_map(|j| crate::until::open_waits(&j.events));
+    let at = |w: Value| {
+        let runs =
+            crate::until::runs_read([&w["reads"]]).filter_map(|r| beside_it(beside, r, now).1);
+        runs.min()
+    };
+    waits.filter_map(at).min().map(|at| at - now)
 }
 
 /// How long until the next moment a run waits for: a `wait`, an answer that
@@ -2622,20 +3128,18 @@ fn swap_own(
 /// that goes by from its own beginning (`began`).
 struct Beside {
     own: Arc<crate::inbox::MemoryInbox>,
-    began: u64,
-    others: Vec<(Arc<crate::inbox::MemoryInbox>, u64)>,
+    others: Vec<Arc<crate::inbox::MemoryInbox>>,
+    /// Those of the runs that were begun and are still to be played.
+    due: Dues,
 }
 
 impl crate::inbox::Inbox for Beside {
     fn put(&self, s: &crate::inbox::Signal) -> Result<bool, String> {
-        for (inbox, began) in &self.others {
-            let mut s = s.clone();
-            s.at = (s.at + self.began).saturating_sub(*began);
-            let until = s.about.until.as_mut();
-            if let Some(t) = until {
-                *t = (*t + self.began).saturating_sub(*began);
-            }
-            inbox.put(&s)?;
+        for inbox in &self.others {
+            inbox.put(s)?;
+        }
+        for due in &self.due.lock().unwrap().left {
+            due.inbox.put(s)?;
         }
         self.own.put(s)
     }
@@ -2677,8 +3181,16 @@ fn play<'f>(
     test: &'f TestDecl,
     debug: Option<Arc<dyn crate::runtime::Debugger + 'f>>,
     tape: Option<Arc<Mutex<crate::recorded::Tape>>>,
+    trial: Trial,
 ) -> TestReport {
+    let (crash, orders) = match trial {
+        Trial::None => (None, None),
+        Trial::Crash(c) => (Some(c), None),
+        Trial::Orders(o) => (None, Some(o)),
+    };
     let mut world = World {
+        crash,
+        orders,
         last: test.then.is_empty(),
         snapshots: crate::snapshot::of_test(test),
         ..Default::default()
@@ -2752,6 +3264,91 @@ fn one_of(file: &File, test: &TestDecl, k: usize) -> TestDecl {
     }
 }
 
+impl World {
+    /// The run that a `run begun` or a `run above` goes on with: what it was
+    /// given tells which.
+    fn takes(
+        &mut self,
+        file: &File,
+        test: &TestDecl,
+    ) -> Result<(Option<Due>, Option<Asleep>), String> {
+        if test.which == WhichRun::New {
+            return Ok((None, None));
+        }
+        let name = &test.workflow;
+        let mut with = vec![];
+        for (n, e) in &test.args {
+            let v = eval_in(file, e, &Value::Null).map_err(|m| format!("`{n}`: {m}"))?;
+            with.push((n, v));
+        }
+        let its = |workflow: &str, inputs: &Value| {
+            workflow == name
+                && (with.iter()).all(|(n, v)| crate::expr::same(v, &inputs[n.as_str()], file))
+        };
+        let words: Vec<String> = with.iter().map(|(n, v)| format!("{n}: {v}")).collect();
+        let words = match words.is_empty() {
+            true => String::new(),
+            false => format!(" with {}", words.join(", ")),
+        };
+        // Those of the name that were given something else, or the others.
+        let others = |all: Vec<(&str, &Value)>| {
+            let of: Vec<String> = (all.iter())
+                .filter(|(w, _)| w == name)
+                .map(|(_, v)| crate::expr::short(v, 200))
+                .collect();
+            let mut names: Vec<&str> = all.iter().map(|(w, _)| *w).collect();
+            names.dedup();
+            match (of.is_empty(), names.is_empty()) {
+                (false, _) => format!(" (of `{name}`: {})", of.join(", ")),
+                (true, false) => format!(" (of others: {})", names.join(", ")),
+                (true, true) => String::new(),
+            }
+        };
+        if test.which == WhichRun::Begun {
+            let left = &mut self.due.lock().unwrap().left;
+            let at = left
+                .iter()
+                .position(|d| its(&d.spawn.workflow, &d.spawn.inputs));
+            return match at {
+                Some(at) => Ok((Some(left.remove(at)), None)),
+                None => {
+                    let all = left.iter();
+                    let all = all.map(|d| (d.spawn.workflow.as_str(), &d.spawn.inputs));
+                    Err(format!(
+                        "`run begun {name}`: no run above began one{words} that is still to be played{}",
+                        others(all.collect())
+                    ))
+                }
+            };
+        }
+        let of = |a: &Asleep| its(&a.test.workflow, &a.inputs);
+        let first = self.asleep.iter().find(|a| of(a)).map(|a| a.inputs.clone());
+        let several = (self.asleep.iter()).any(|a| of(a) && Some(&a.inputs) != first.as_ref());
+        if several {
+            let all = self.asleep.iter();
+            let all = all.map(|a| (a.test.workflow.as_str(), &a.inputs));
+            return Err(format!(
+                "`run above {name}` may be one of several: say which, by what it was given{}",
+                others(all.collect())
+            ));
+        }
+        if let Some(at) = self.asleep.iter().rposition(of) {
+            return Ok((None, Some(self.asleep.remove(at))));
+        }
+        let all = self.asleep.iter();
+        let all = all.map(|a| (a.test.workflow.as_str(), &a.inputs));
+        Err(match self.over.iter().any(|(w, v)| its(w, v)) {
+            true => format!(
+                "`run above {name}`: it had ended before the next `run` line: what became of it is said under its own"
+            ),
+            false => format!(
+                "`run above {name}`: no run above{words} went on beside the others{}",
+                others(all.collect())
+            ),
+        })
+    }
+}
+
 fn play_run<'f>(
     file: &'f File,
     plan: &str,
@@ -2776,6 +3373,39 @@ fn play_run<'f>(
     let Some(wf) = file.workflow(&test.workflow) else {
         fail(&mut report, format!("no workflow `{}`", test.workflow));
         return report;
+    };
+    // One the test has already: another run began it, or it has waited since.
+    let (due, back) = match world.takes(file, test) {
+        Ok(it) => it,
+        Err(m) => {
+            fail(&mut report, format!("line {}: {m}", test.line));
+            return report;
+        }
+    };
+    let (own, already);
+    let test = match (&due, &back) {
+        (Some(d), _) => {
+            crate::runtime::others::takes_over(&world.runs, &d.spawn);
+            own = TestDecl {
+                role: d.spawn.role.clone(),
+                ..test.clone()
+            };
+            already = Some((d.spawn.inputs.clone(), d.spawn.context.clone()));
+            &own
+        }
+        (_, Some(b)) => {
+            own = TestDecl {
+                role: b.test.role.clone(),
+                who: b.test.who.clone(),
+                ..test.clone()
+            };
+            already = Some((b.inputs.clone(), b.context.clone()));
+            &own
+        }
+        _ => {
+            already = None;
+            test
+        }
     };
     // A `fork` begins with what the run above it had on record there, and with
     // that run's inputs.
@@ -2803,6 +3433,7 @@ fn play_run<'f>(
         (None, None) => None,
     };
     let given = match (&forked, begun) {
+        _ if already.is_some() => Ok(already.as_ref().map(|a| a.0.clone()).unwrap_or_default()),
         (Some(events), _) => Ok(events[0]["data"]["inputs"].clone()),
         (None, Some(begun)) => match begun {
             Ok((inputs, signal)) => {
@@ -2825,7 +3456,10 @@ fn play_run<'f>(
             Map::new()
         }
     };
-    let mut context = Map::new();
+    let mut context = match already {
+        Some((_, Value::Object(context))) => context,
+        _ => Map::new(),
+    };
     // Whose notes the run's are: refused as it begins if that cannot be told.
     let holder = crate::others::holder(file, wf, &Value::Object(inputs.clone()))
         .unwrap_or_else(|_| wf.name.clone());
@@ -3014,7 +3648,10 @@ fn play_run<'f>(
         }
         None => (crate::tenant::DEFAULT.to_string(), Value::Null),
     };
-    let begun: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+    let (tenant_id, profile) = match &back {
+        Some(b) => b.tenant.clone(),
+        None => (tenant_id, profile),
+    };
     let open: Open = Arc::default();
     // Which `answer ... when` lines answered which question.
     let mut gave: Vec<(usize, String)> = vec![];
@@ -3029,6 +3666,7 @@ fn play_run<'f>(
             })
             .collect(),
     );
+    let takes = back.as_ref().map_or(takes, |b| b.trials.clone());
     let frozen = clock_of(test);
     if let (Some(at), Some(was), true) = (frozen, world.clock, world.nth > 0) {
         if at < was {
@@ -3045,18 +3683,29 @@ fn play_run<'f>(
     let unsaid = frozen.is_none();
     let frozen = frozen.or_else(|| Some(crate::inbox::now_ms()));
     // What each queue holds before the run, as earlier runs left it.
-    let start = frozen.unwrap_or_else(crate::inbox::now_ms);
+    let opens = frozen.unwrap_or_else(crate::inbox::now_ms);
     // And what people had done with them.
     for (i, s) in test.steps.iter().enumerate() {
         match s {
             TestStep::GivenQueue(q, e, line) => {
-                if let Err(m) = given_queue(file, &*board, q, e, start) {
+                if let Err(m) = given_queue(file, &*board, q, e, opens) {
                     fail(&mut report, format!("line {line}: given queue {q}: {m}"));
+                }
+            }
+            // What comes after a database that could not be filled says
+            // nothing of the program.
+            TestStep::GivenDb(d) => {
+                if let Err(m) = world.dbs.fill(file, d) {
+                    fail(
+                        &mut report,
+                        format!("line {}: given db {}: {m}", d.line, d.db),
+                    );
+                    return report;
                 }
             }
             TestStep::ItemHand(h) if h.early => {
                 used[i] = true;
-                if let Err(m) = as_expected(Some(&h.by), by_hand(file, &*board, h, start)) {
+                if let Err(m) = as_expected(Some(&h.by), by_hand(file, &*board, h, opens)) {
                     fail(&mut report, format!("{} {}: {m}", h.what, h.queue));
                 }
             }
@@ -3068,7 +3717,7 @@ fn play_run<'f>(
             }
             TestStep::Away(a) if a.early => {
                 used[i] = true;
-                let done = away(file, &*board, a, &mut [], start);
+                let done = away(file, &*board, a, &mut [], opens);
                 if let Err(m) = as_expected(a.by.as_ref(), done) {
                     fail(&mut report, format!("away {}: {m}", a.who));
                 }
@@ -3082,7 +3731,7 @@ fn play_run<'f>(
     let earlier = runs.lock().unwrap().runs.len();
     for s in &test.steps {
         if let TestStep::GivenRun(g) = s {
-            match given_run(file, g, start) {
+            match given_run(file, g, opens) {
                 Ok(mut one) => {
                     let runs = &mut runs.lock().unwrap().runs;
                     let same = |r: &&crate::runtime::others::Given| {
@@ -3094,7 +3743,7 @@ fn play_run<'f>(
                     if before > 0 && one.begun {
                         let run = one.stands["run"].as_str().unwrap_or("");
                         one.stands["run"] = json!(format!("{run}-{}", before + 1));
-                        one.after = (one.from > start).then(|| one.from - start);
+                        one.after = (one.from > opens).then(|| one.from - opens);
                         one.begun = false;
                     }
                     runs.push(one)
@@ -3130,7 +3779,7 @@ fn play_run<'f>(
                 .collect();
             let held = key.and_then(|key| {
                 let until = time.as_deref().and_then(crate::expr::duration_ms);
-                let_go_at.extend(until.map(|ms| start + ms as u64));
+                let_go_at.extend(until.map(|ms| opens + ms as u64));
                 let op = crate::lock::Lop::Given {
                     slot: crate::lock::slot(
                         &file
@@ -3139,9 +3788,9 @@ fn play_run<'f>(
                         &key,
                     ),
                     shared: on.shared,
-                    until: until.map(|ms| start + ms as u64),
+                    until: until.map(|ms| opens + ms as u64),
                 };
-                crate::board::kept(&*board, "", &crate::keep::Op::Lock(op), start)
+                crate::board::kept(&*board, "", &crate::keep::Op::Lock(op), opens)
             });
             if let Err(m) = held {
                 fail(
@@ -3155,17 +3804,21 @@ fn play_run<'f>(
         return report;
     }
     // How things stand as the test begins is nothing new to anybody.
-    let at = frozen.unwrap_or_else(crate::inbox::now_ms);
     let any = crate::when::Wrote::Any;
-    if let Err(m) = crate::when::look(file, &*board, any, at, true) {
+    if let Err(m) = crate::when::look(file, &*board, any, opens, true) {
         fail(&mut report, m);
     }
     let (inputs, context) = (Value::Object(inputs), Value::Object(context));
+    // A run that waited is on the clock it began by: what went by since is
+    // behind it.
+    let start = back.as_ref().map_or(opens, |b| b.began);
+    let past = (back.as_ref()).map_or(0, |b| opens.saturating_sub(b.began).max(b.skew));
+    let nth = back.as_ref().map_or(world.nth, |b| b.nth);
     // A workflow begun by a signal, played by a test, reads `received` as
     // if each signal it is given had come in as the run began: `<signal>-test-1`, ...
     let test_origin = match wf.body.listens.first() {
         Some(l) if !l.and.is_empty() => {
-            let at = frozen.unwrap_or_else(crate::inbox::now_ms);
+            let at = start;
             let nth = match world.nth {
                 0 => String::new(),
                 nth => format!("{}-", nth + 1),
@@ -3198,7 +3851,7 @@ fn play_run<'f>(
                 (Value::Null, _) => 0,
                 _ => 1,
             };
-            let at = frozen.unwrap_or_else(crate::inbox::now_ms);
+            let at = start;
             let signals: Vec<Value> = (1..=n)
                 .map(|i| {
                     let i = match world.nth {
@@ -3218,30 +3871,66 @@ fn play_run<'f>(
         None => Value::Null,
     };
 
+    let test_origin = match (&due, &back) {
+        (Some(d), _) => d.spawn.origin.clone(),
+        (_, Some(b)) => b.origin.clone(),
+        _ => test_origin,
+    };
+
     // A launch the runtime refuses (role, inputs, context) is its own outcome:
     // it must not pass for a run that started and failed.
-    let refusal = unheard.or_else(|| {
-        crate::runtime::may_begin(file, wf, &inputs, &context, &test.role, start).err()
-    });
+    let refusal = match &back {
+        Some(_) => None,
+        None => unheard.or_else(|| {
+            crate::runtime::may_begin(file, wf, &inputs, &context, &test.role, start).err()
+        }),
+    };
     if test.fork().is_some_and(|f| f.failed) {
         *world.stands.lock().unwrap() = tried(forked.as_deref().unwrap_or(&[]));
     }
-    let mut journal = Journal::of_a_test(plan, forked.unwrap_or_default());
+    // The moment one that was begun was asked for: from then on it is told.
+    let asked_at = due.as_ref().map(|d| d.at);
+    // The name of a run that has it before its first line.
+    let mut named = due.as_ref().map_or(String::new(), |d| d.spawn.id.clone());
+    let (due_inbox, mut children, journal, had, watched) = match (due, back) {
+        (Some(d), _) => (Some(d.inbox), vec![], None, 0, None),
+        (_, Some(mut b)) => {
+            swap_own(&world.asked, b.own);
+            world.stands = b.stands;
+            let had = b.journal.events.len();
+            // Read from its first line again, as every run that goes on is.
+            b.journal.rewind();
+            b.children.iter_mut().for_each(|c| c.1.rewind());
+            (
+                Some(b.inbox),
+                b.children,
+                Some(b.journal),
+                had,
+                Some(b.watched),
+            )
+        }
+        _ => (None, vec![], None, 0, None),
+    };
+    let mut journal =
+        journal.unwrap_or_else(|| taken_up(plan, forked.unwrap_or_default(), &world.crash));
     let mut called = vec![];
-    let mut skew = 0u64;
+    let mut skew = past;
     let mut unscripted: Vec<String> = vec![];
     let stopper = crate::host::Stopper::new();
     // Signals the test sends last as long as the test: each walk of the run
     // is a look at the same inbox.
-    let own_inbox = Arc::new(crate::inbox::MemoryInbox::new());
+    let own_inbox = due_inbox.unwrap_or_default();
     let inbox = Arc::new(Beside {
         own: own_inbox.clone(),
-        began: start,
-        others: world
-            .asleep
-            .iter()
-            .map(|a| (a.inbox.clone(), a.began))
-            .collect(),
+        others: world.asleep.iter().map(|a| a.inbox.clone()).collect(),
+        due: world.due.clone(),
+    });
+    let begun = Arc::new(Begins {
+        seen: Mutex::default(),
+        ids: Mutex::default(),
+        due: world.due.clone(),
+        now: Mutex::new((start + past, own_inbox.clone())),
+        fork: test.fork().is_some(),
     });
     // What the runs before this one had on record as it began.
     let asleep_had: Vec<usize> = world
@@ -3249,7 +3938,7 @@ fn play_run<'f>(
         .iter()
         .map(|a| a.journal.events.len())
         .collect();
-    let watched = world.watched.clone();
+    let watched = watched.unwrap_or_else(|| world.watched.clone());
     let mut outcome;
     let said: Arc<Mutex<Vec<Exchange>>> = Arc::default();
     let played = world.played.clone();
@@ -3261,7 +3950,6 @@ fn play_run<'f>(
     // The runs queued calls were handed to: each with its journal and where
     // it stands.
     let queued_asked: Arc<Mutex<Vec<crate::runtime::Spawn>>> = Arc::default();
-    let mut children: Vec<(crate::runtime::Spawn, Journal, Outcome)> = vec![];
     // How much was on record when a wait last looked for a signal the run
     // had given itself.
     let mut looked_at: Option<(usize, Vec<String>)> = None;
@@ -3273,17 +3961,14 @@ fn play_run<'f>(
     // How what a `wait until` reads stood when it last looked.
     let mut stood: Option<Value> = None;
     // In a test a spawned run is put on record and not played: it is a
-    // run of its own, with tests of its own.
+    // run of its own, for a `run begun` below.
     let seen = begun.clone();
     let handed = queued_asked.clone();
     let spawner: crate::runtime::Spawner = Arc::new(move |req| {
         // A queued call is handed to a run of its own: the test plays
         // it beside this one, and answers it with `answer queued`.
-        if req.origin["queued"].is_object() {
+        if seen.begin(req) && req.origin["queued"].is_object() {
             handed.lock().unwrap().push(req.clone());
-        } else {
-            let began = (req.workflow.clone(), req.inputs.clone());
-            seen.lock().unwrap().push(began);
         }
         Ok(())
     });
@@ -3300,7 +3985,11 @@ fn play_run<'f>(
         said: said.clone(),
         inbox: own_inbox.clone(),
         began: start,
+        begins: begun.clone(),
         timed: world.timed,
+        dbs: world.dbs.clone(),
+        crash: world.crash.clone(),
+        orders: world.orders.clone(),
     };
     // The `later` under way: its line, what is left of it, and how often time
     // has stopped on the way, and what the run waited for as it began.
@@ -3310,27 +3999,41 @@ fn play_run<'f>(
     let mut due_at: Option<usize> = None;
     // The signals that nobody took in the days they are kept.
     let mut let_go: Vec<(String, bool)> = vec![];
+    // Its process has just ended: it is taken up again before others go on.
+    let mut cut = false;
     // Run, answer what the test answers, resume: as a real run would be.
     loop {
         let here = start + skew;
         let_go.extend(own_inbox.let_go(here));
         for a in &world.asleep {
-            a.inbox.let_go((here + start).saturating_sub(a.began));
+            a.inbox.let_go(here);
         }
         // Work handed over whose time has passed says so.
         let has_terms = world.timed && !file.queues.is_empty();
         if has_terms {
-            let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+            let now = start + skew;
             let mut to = (&*inbox as &dyn crate::inbox::Inbox, &*begun);
             if let Err(m) = lateness(file, &*board, &mut to, now, &mut late) {
                 fail(&mut report, m);
             }
         }
         // The runs before this one whose time has come go on first.
-        for t in wake(&mut world.asleep, &with, skew) {
+        let first: &mut [Asleep] = match std::mem::take(&mut cut) {
+            true => &mut [],
+            false => &mut world.asleep,
+        };
+        for t in wake(first, &with, skew) {
             if !unscripted.contains(&t) {
                 unscripted.push(t);
             }
+        }
+        begun.at(start + skew, &own_inbox);
+        // Another run of the test told it to stop, before its first step too.
+        if let Some((by, why)) = told_to_stop(&runs, &journal, &named) {
+            stopper.stop(&by, &why);
+        }
+        if journal.events.is_empty() {
+            journal.asked = asked_at;
         }
         let mut host = TestHost {
             file,
@@ -3342,8 +4045,11 @@ fn play_run<'f>(
             asked: asked.clone(),
             parts: parts.clone(),
             stands: stands.clone(),
+            paid: None,
             open: open.clone(),
             tape: tape.clone(),
+            dbs: world.dbs.of(&tenant_id),
+            crash: world.crash.clone(),
         };
         let mut rt = Runtime::new(file, &mut host, journal, vec![]);
         if let Some(d) = &debug {
@@ -3357,23 +4063,43 @@ fn play_run<'f>(
         rt.seen(watched.clone());
         rt.holes = Some(holes.clone());
         rt.who = test.who.clone();
+        rt.run_id = named.clone();
         rt.tenant = tenant_id.clone();
         rt.profile = profile.clone();
-        rt.frozen = frozen;
+        rt.frozen = Some(start);
         rt.unsaid = unsaid;
         rt.trials = takes.clone();
         rt.origin = test_origin.clone();
         rt.halt_on(stopper.halt());
         rt.skew_ms = skew;
         rt.no_sleep = true;
-        rt.nth = Some(world.nth);
+        rt.orders = world.orders.clone();
+        rt.nth = Some(nth);
         rt.timed = world.timed;
-        outcome = rt.launch(wf, &inputs, &context, &test.role);
+        let out = crate::crash::until_it_ends(&world.crash, || {
+            rt.launch(wf, &inputs, &context, &test.role)
+        });
         // What it slept through has gone by for everything that follows.
         let mut slept = rt.skew_ms;
-        rt.stands_now();
-        journal = rt.into_journal();
-        called.append(&mut host.called.lock().unwrap());
+        let ended = match out {
+            Ok(out) => {
+                outcome = out;
+                rt.stands_now();
+                journal = rt.into_journal();
+                false
+            }
+            Err(left) => {
+                if left.is_empty() {
+                    named = rt.run_id.clone();
+                }
+                drop(rt);
+                cut_short(&stands, &left);
+                outcome = Outcome::Waiting;
+                journal = taken_up(plan, left, &world.crash);
+                true
+            }
+        };
+        called.append(&mut host.called.lock().unwrap_or_else(|e| e.into_inner()));
         let seen: Vec<String> = host.unscripted.lock().unwrap().drain(..).collect();
         for t in seen {
             if !unscripted.contains(&t) {
@@ -3384,10 +4110,16 @@ fn play_run<'f>(
         // the same tools, board and clock.
         for req in queued_asked.lock().unwrap().drain(..) {
             if !children.iter().any(|c| c.0.id == req.id) {
-                let j = Journal::of_a_test(plan, vec![]);
+                let j = taken_up(plan, vec![], &world.crash);
                 children.push((req, j, Outcome::Waiting));
             }
         }
+        if ended {
+            skew = slept;
+            cut = true;
+            continue;
+        }
+        let mut ended = false;
         for child in children.iter_mut() {
             if !matches!(child.2, Outcome::Waiting) {
                 continue;
@@ -3402,8 +4134,11 @@ fn play_run<'f>(
                 asked: asked.clone(),
                 parts: parts.clone(),
                 stands: stands.clone(),
+                paid: None,
                 open: Arc::default(),
                 tape: tape.clone(),
+                dbs: world.dbs.of(&tenant_id),
+                crash: world.crash.clone(),
             };
             let j = std::mem::replace(&mut child.1, Journal::of_a_test(plan, vec![]));
             let mut rt = Runtime::new(file, &mut host, j, vec![]);
@@ -3415,19 +4150,38 @@ fn play_run<'f>(
             rt.seen(watched.clone());
             rt.tenant = tenant_id.clone();
             rt.profile = profile.clone();
-            rt.frozen = frozen;
+            rt.frozen = Some(start);
             rt.unsaid = unsaid;
             rt.origin = child.0.origin.clone();
             rt.skew_ms = skew;
             rt.no_sleep = true;
+            rt.orders = world.orders.clone();
             rt.timed = world.timed;
-            child.2 = rt.launch(wf, &json!({}), &json!({}), &child.0.role);
+            let out = crate::crash::until_it_ends(&world.crash, || {
+                rt.launch(wf, &json!({}), &json!({}), &child.0.role)
+            });
             slept = slept.max(rt.skew_ms);
-            rt.stands_now();
-            child.1 = rt.into_journal();
-            called.append(&mut host.called.lock().unwrap());
+            match out {
+                Ok(out) => {
+                    child.2 = out;
+                    rt.stands_now();
+                    child.1 = rt.into_journal();
+                }
+                Err(left) => {
+                    drop(rt);
+                    cut_short(&stands, &left);
+                    child.1 = taken_up(plan, left, &world.crash);
+                    ended = true;
+                }
+            }
+            called.append(&mut host.called.lock().unwrap_or_else(|e| e.into_inner()));
         }
         skew = slept;
+        if ended {
+            journal.rewind();
+            children.iter_mut().for_each(|c| c.1.rewind());
+            continue;
+        }
         // What this run gave, the ones that wait hear at once.
         for t in wake(&mut world.asleep, &with, skew) {
             if !unscripted.contains(&t) {
@@ -3450,7 +4204,7 @@ fn play_run<'f>(
             j.events.iter().filter(look).count()
         };
         let on_record = news(&journal) + children.iter().map(|c| news(&c.1)).sum::<usize>();
-        let here = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+        let here = start + skew;
         let mut to_hear = crate::inbox::to_hear(&journal.events, &*inbox, here);
         for c in &children {
             to_hear.extend(crate::inbox::to_hear(&c.1.events, &*inbox, here));
@@ -3480,9 +4234,9 @@ fn play_run<'f>(
             continue;
         }
         // So with a note or a figure that a `wait until` reads.
-        let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+        let now = start + skew;
         let own = std::iter::once(&journal).chain(children.iter().map(|c| &c.1));
-        let stands = data_stands(own, &*board, now);
+        let stands = data_stands(own, (&*board, &runs), now);
         if stands.is_some() && stood != stands {
             stood = stands;
             journal.rewind();
@@ -3495,11 +4249,13 @@ fn play_run<'f>(
         // for, as it would, and goes on from there. Not past a question or a
         // wait that the next lines are for: the time given brought it here.
         let next = {
-            let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+            let now = start + skew;
             let mut all = vec![next_moment(&journal, now)];
             all.extend(children.iter().map(|c| next_moment(&c.1, now)));
             let asleep = world.asleep.iter();
-            all.extend(asleep.map(|a| next_moment(&a.journal, now + start - a.began)));
+            all.extend(asleep.map(|a| next_moment(&a.journal, now)));
+            let own = std::iter::once(&journal).chain(children.iter().map(|c| &c.1));
+            all.push(next_of_those_beside(own, &runs, now));
             if has_terms {
                 let term = crate::keep::next_term_of(&*board, now);
                 all.push(term.map(|at| at.saturating_sub(now)));
@@ -3579,7 +4335,7 @@ fn play_run<'f>(
         // From a recorded run, what came next is said as it is reached.
         let next_on_tape: Vec<TestStep> = match &tape {
             Some(t) => {
-                let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+                let now = start + skew;
                 t.lock().unwrap().next(file, &journal, now)
             }
             None => vec![],
@@ -3656,10 +4412,10 @@ fn play_run<'f>(
                     }
                     used[i] = true;
                     moved = true;
-                    let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+                    let now = start + skew;
                     let others = children.iter_mut().map(|c| (&mut c.1, now));
                     let mut all = vec![(&mut journal, now)];
-                    all.extend(others.chain(asleep(&mut world.asleep, now + start)));
+                    all.extend(others.chain(asleep(&mut world.asleep, now)));
                     let done = as_expected(a.by.as_ref(), away(file, &*board, a, &mut all, now));
                     if let Err(m) = done {
                         fail(&mut report, format!("away {}: {m}", a.who));
@@ -3684,7 +4440,7 @@ fn play_run<'f>(
                     }
                     used[i] = true;
                     moved = true;
-                    let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+                    let now = start + skew;
                     let mut to = (&*inbox as &dyn crate::inbox::Inbox, &*begun);
                     let done = as_expected(Some(&h.by), by_hand(file, &*board, h, now))
                         .and_then(|_| lateness(file, &*board, &mut to, now, &mut late));
@@ -3702,7 +4458,7 @@ fn play_run<'f>(
                     }
                     used[i] = true;
                     moved = true;
-                    let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+                    let now = start + skew;
                     let says = match step {
                         TestStep::Webhook(call) => crate::webhook::played(file, call, now),
                         TestStep::Signal(s) => {
@@ -3904,7 +4660,7 @@ fn play_run<'f>(
                         true => {
                             let words = value.as_ref().and_then(Value::as_str);
                             let mut with = crate::people::Doing {
-                                at: Some(frozen.unwrap_or_else(crate::inbox::now_ms) + skew),
+                                at: Some(start + skew),
                                 file: Some(file),
                                 fresh: by.as_ref().is_some_and(|b| b.fresh),
                                 ..Default::default()
@@ -3972,8 +4728,8 @@ fn play_run<'f>(
         if let (TestStep::Away(a), false, false) = (s, used[i], matches!(outcome, Outcome::Waiting))
         {
             used[i] = true;
-            let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
-            let mut all: Vec<_> = asleep(&mut world.asleep, now + start).collect();
+            let now = start + skew;
+            let mut all: Vec<_> = asleep(&mut world.asleep, now).collect();
             if let Err(m) = as_expected(a.by.as_ref(), away(file, &*board, a, &mut all, now)) {
                 fail(&mut report, format!("away {}: {m}", a.who));
             }
@@ -3983,7 +4739,7 @@ fn play_run<'f>(
             (s, used[i], matches!(outcome, Outcome::Waiting))
         {
             used[i] = true;
-            let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+            let now = start + skew;
             let mut to = (&*inbox as &dyn crate::inbox::Inbox, &*begun);
             let done = as_expected(Some(&h.by), by_hand(file, &*board, h, now))
                 .and_then(|_| lateness(file, &*board, &mut to, now, &mut late));
@@ -3995,14 +4751,14 @@ fn play_run<'f>(
             used[i] = true;
             let mut left = crate::expr::duration_ms(d).unwrap_or(0) as u64;
             for stops in 0..=MOST_STOPS {
-                let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+                let now = start + skew;
                 let waits = (world.asleep.iter()).filter(|a| matches!(a.outcome, Outcome::Waiting));
                 let term = match file.queues.is_empty() {
                     true => None,
                     false => crate::keep::next_term_of(&*board, now),
                 };
                 let next = waits
-                    .filter_map(|a| next_moment(&a.journal, now + start - a.began))
+                    .filter_map(|a| next_moment(&a.journal, now))
                     .chain(term.map(|at| at.saturating_sub(now)))
                     .filter(|ms| *ms > 0 && *ms <= left && stops < MOST_STOPS)
                     .min()
@@ -4010,7 +4766,7 @@ fn play_run<'f>(
                 let by = next.unwrap_or(left);
                 (skew, left) = (skew + by, left - by);
                 if !file.queues.is_empty() {
-                    let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+                    let now = start + skew;
                     let mut to = (&*inbox as &dyn crate::inbox::Inbox, &*begun);
                     if let Err(m) = lateness(file, &*board, &mut to, now, &mut late) {
                         fail(&mut report, format!("later {d}: {m}"));
@@ -4056,11 +4812,11 @@ fn play_run<'f>(
             report.failures.push(m.clone());
         }
     }
-    let clock_now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+    let clock_now = start + skew;
     if world.clock.is_some() {
         world.clock = Some(clock_now);
     }
-    report.events = journal.events.len();
+    report.events = journal.events.len() - had;
     report.journal = journal.events.clone();
     report.calls = crate::offered::calls(&journal.events);
     report.holes = holes.lock().unwrap().clone();
@@ -4113,6 +4869,11 @@ fn play_run<'f>(
             "the run failed, and no line of the test says it does (`expect failed \"...\"`): {reason}"
         ));
     }
+    // What an attempt says again once its process has ended (`--crash`).
+    let again = match world.crash.is_some() {
+        true => crate::crash::repeats(journal.events.iter().chain(child_events.iter())),
+        false => Default::default(),
+    };
     let counted = |tool: &str| {
         let of = |e: &Expectation| matches!(e, Expectation::CalledTimes(c, _) if c.tool == tool);
         test.steps
@@ -4127,7 +4888,13 @@ fn play_run<'f>(
                 && (full == tool || full.rsplit('.').next() == Some(tool))
         })
     };
-    for (i, s) in test.steps.iter().enumerate() {
+    // In another order (`--orders`) one may end before its neighbour asked for
+    // what the test has for it: that is no mistake of the test.
+    let lines = match world.orders.is_some() {
+        true => &[][..],
+        false => &test.steps[..],
+    };
+    for (i, s) in lines.iter().enumerate() {
         if let (TestStep::Signal(s), false) = (s, used[i]) {
             let name = &s.signal;
             report.failures.push(format!(
@@ -4235,7 +5002,7 @@ fn play_run<'f>(
             {
                 let got = reached(i).unwrap_or(0) + 1;
                 report.failures.push(format!(
-                    "`tool {n}` has {} answers in turn (`then`), and {} never asked for: no call was made {} with the same inputs (to show that it is not, count them: `expect called {n} {}`)",
+                    "`tool {n}` has {} answers in turn (`then`), and {} never asked for: no call was made {} with the same inputs (to show that it is not, count them: `expect called {n} {}`{})",
                     says.len(),
                     match says.len() - got {
                         1 => "the last was".to_string(),
@@ -4248,6 +5015,11 @@ fn play_run<'f>(
                     match got {
                         1 => "1 time".to_string(),
                         k => format!("{k} times"),
+                    },
+                    // Each try of a call that failed took one of the answers.
+                    match says.iter().any(|s| s.fails().is_some()) {
+                        true => ", less those made again after they failed, which are one call",
+                        false => "",
                     },
                 ))
             }
@@ -4310,7 +5082,8 @@ fn play_run<'f>(
                 report.failures.push(if ran {
                     format!("the {k} `task {n}` line never answered: another line answered each time the task ran{again}")
                 } else {
-                    format!("the {k} `task {n}` line never answered: task `{n}` never ran")
+                    let where_it_is = in_one_begun(file, &world.due, n);
+                    format!("the {k} `task {n}` line never answered: task `{n}` never ran{where_it_is}")
                 })
             }
             // A tool line whose tool was never called stays allowed: it says
@@ -4384,9 +5157,13 @@ fn play_run<'f>(
                             report.failures.push(format!("answer `{name}`: {m}"));
                         }
                     }
-                    None => report.failures.push(never(name, choice, s)),
+                    None => report
+                        .failures
+                        .push(never(file, &world.due, name, choice, s)),
                 },
-                None => report.failures.push(never(name, choice, s)),
+                None => report
+                    .failures
+                    .push(never(file, &world.due, name, choice, s)),
             }
         }
         if let (TestStep::AnswerQueued(tool, choice, ..), false) = (s, used[i]) {
@@ -4408,11 +5185,7 @@ fn play_run<'f>(
         );
         // The day and the moment the run began, as its steps read
         // them (a test's `clock` sets them).
-        let began = match frozen {
-            Some(at) => Some(at as i64),
-            None => journal.events.first().and_then(|e| e["ts"].as_i64()),
-        };
-        if let Some(t) = began.and_then(chrono::DateTime::from_timestamp_millis) {
+        if let Some(t) = chrono::DateTime::from_timestamp_millis(start as i64) {
             let zone = journal.events.first().and_then(crate::zone::recorded);
             if let Some(day) = crate::zone::day_at(t.timestamp_millis(), zone.as_deref()) {
                 scope["today"] = json!(day);
@@ -4453,6 +5226,9 @@ fn play_run<'f>(
             let mut under_way: HashMap<&str, &Value> = HashMap::new();
             let mut each: Vec<&Value> = vec![];
             for ev in journal.events.iter().chain(child_events.iter()) {
+                if again.contains(&(ev as *const Value)) {
+                    continue;
+                }
                 let (addr, kind) = (ev["addr"].as_str().unwrap_or(""), ev["kind"].as_str());
                 let attempt = &ev["data"]["attempt"];
                 match kind.unwrap_or("") {
@@ -4490,6 +5266,22 @@ fn play_run<'f>(
             {
                 None
             }
+            Expectation::Rows { db, sql, are, src } => {
+                match (eval_in(file, are, &scope_now()), world.dbs.get(db)) {
+                    (Err(m), _) => Some(m),
+                    (_, None) => Some(format!(
+                        "no `given db {db} holds ...` line of the test says what it held"
+                    )),
+                    (Ok(want), Some(held)) => match held.rows(sql) {
+                        Err(m) => Some(format!("expect db {db} \"{sql}\": {m}")),
+                        Ok(got) if crate::expr::same(&got, &want, file) => None,
+                        Ok(got) => Some(format!(
+                            "expect db {db} \"{sql}\" == {src}: the rows are {}",
+                            crate::expr::short(&got, 600)
+                        )),
+                    },
+                }
+            }
             Expectation::Outcome(want) => {
                 let mut m = format!("expected {want}, the run is {state}");
                 if want == "waiting" && on.is_some() {
@@ -4501,12 +5293,19 @@ fn play_run<'f>(
                 Some(m)
             }
             Expectation::Begun(c) => {
-                let mut all = begun.lock().unwrap().clone();
-                // Started by an agent, as a tool: played in this run.
+                let mut all = begun.seen.lock().unwrap().clone();
+                // Started by an agent, as a tool: played in this run. One that
+                // waited inside is told of again as the run goes on, under the
+                // key it had.
                 let played = journal.events.iter();
+                let mut keys = std::collections::HashSet::new();
+                let mut first = |ev: &Value| {
+                    let key = ev["data"]["key"].as_str();
+                    key.is_none_or(|k| keys.insert(k.to_string()))
+                };
                 all.extend(
                     played
-                        .filter(|ev| ev["kind"] == "workflow.called")
+                        .filter(|ev| ev["kind"] == "workflow.called" && first(ev))
                         .map(|ev| {
                             let w = ev["data"]["workflow"].as_str().unwrap_or("");
                             (w.to_string(), ev["data"]["args"].clone())
@@ -4532,9 +5331,10 @@ fn play_run<'f>(
                 which,
                 text,
                 stopped,
-            } => match eval_in(file, which, &scope_now()) {
-                Err(m) => Some(m),
-                Ok(of) => {
+            } => match which.as_ref().map(|w| eval_in(file, w, &scope_now())) {
+                Some(Err(m)) => Some(m),
+                of => {
+                    let of = of.and_then(Result::ok);
                     let (kind, says, did) = match stopped {
                         true => ("run.stopped", "reason", "cancelled"),
                         false => ("run.spoken", "text", "told"),
@@ -4542,7 +5342,9 @@ fn play_run<'f>(
                     let to = |ev: &Value| {
                         ev["kind"] == kind
                             && ev["data"]["workflow"] == workflow.as_str()
-                            && (ev["data"]["which"] == of || ev["data"]["run"] == of)
+                            && of.as_ref().is_none_or(|of| {
+                                ev["data"]["which"] == *of || ev["data"]["run"] == *of
+                            })
                     };
                     let holds = |ev: &Value| {
                         let said = ev["data"][says].as_str().unwrap_or("");
@@ -4552,7 +5354,10 @@ fn play_run<'f>(
                         Some(t) => format!("{did} \"{t}\""),
                         None => did.to_string(),
                     };
-                    let who = format!("`{workflow}({})` was", crate::expr::short(&of, 60));
+                    let who = match &of {
+                        Some(of) => format!("`{workflow}({})` was", crate::expr::short(of, 60)),
+                        None => format!("a run of `{workflow}` was"),
+                    };
                     counted(&who, &did, &|ev| {
                         to(ev) && holds(ev) && ev["data"]["heard"] == true
                     })
@@ -4770,7 +5575,16 @@ fn play_run<'f>(
                 }
             }
             Expectation::Called(one) if one.len() == 1 && file.handlers.contains(&one[0].tool) => {
-                (!called.contains(&one[0].tool))
+                // One is called once at most: on record first, and not again
+                // where the process ended right then (`--crash`).
+                let its = |kind: &str| {
+                    let of = |e: &&Value| {
+                        e["kind"] == kind && e["data"]["handler"] == one[0].tool.as_str()
+                    };
+                    journal.events.iter().filter(of).count()
+                };
+                let went = its("handler.called") > its("handler.failed");
+                (!called.contains(&one[0].tool) && !went)
                     .then(|| format!("handler `{}` was never called", one[0].tool))
             }
             Expectation::Called(_) | Expectation::CalledTimes(..) | Expectation::NotCalled(_) => {
@@ -4782,7 +5596,9 @@ fn play_run<'f>(
                     task.as_ref().is_none_or(|t| at == t)
                 };
                 let asks = |ev: &Value| {
-                    ev["kind"] == "task.started" && ev["data"]["resting"] != true
+                    ev["kind"] == "task.started"
+                        && ev["data"]["resting"] != true
+                        && ev["data"]["few"] != true
                         || ev["kind"] == "agent.turn" && ev["data"]["judge"] == true
                 };
                 let place = task
@@ -4887,9 +5703,13 @@ fn play_run<'f>(
     if !world.last {
         world.above = journal.events.clone();
     }
+    if !world.last && !matches!(outcome, Outcome::Waiting) {
+        world.over.push((wf.name.clone(), inputs.clone()));
+    }
     // One that waits as the next begins goes on beside it.
     if !world.last && matches!(outcome, Outcome::Waiting) {
         journal.rewind();
+        children.iter_mut().for_each(|c| c.1.rewind());
         crate::runtime::others::goes_by(&world.runs, file, wf, &inputs, &journal);
         world.asleep.push(Asleep {
             test: test.clone(),
@@ -4908,7 +5728,8 @@ fn play_run<'f>(
             watched,
             trials: takes,
             outcome,
-            nth: world.nth,
+            nth,
+            children,
         });
     }
     // What they played counts as played.

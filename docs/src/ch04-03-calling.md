@@ -292,7 +292,8 @@ this one, `1a27627dc52-33ae-0-1_4.jsonl`, and its log beside that:
 Under `leash serve` the child is a run of the same server. The child's id is
 the same each time that step of that run is played, so a run resumed from its
 journal begins no second child. Use `spawn` for work whose result this run
-does not need: archiving, a follow-up, a report to someone else. Stopping a
+does not need: archiving, a follow-up, a report to someone else. (A run can [wait for
+its end](ch11-02-waiting.md#waiting-for-another-run) later on, and read how it went.) Stopping a
 run does not stop what it spawned unless asked (`leash cancel ... --spawned
 yes`). What this run was given from outside (`use context`) is given to the child too.
 
@@ -751,7 +752,7 @@ leash test desk
 ```
 
 ```text
-ok    the note and the total  (14 events)
+ok    the note and the total  (15 events)
 1 test(s), 0 failed
 ```
 

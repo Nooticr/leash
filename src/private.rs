@@ -11,6 +11,7 @@ use std::path::Path;
 
 /// Options for a file made for its owner alone, if it is made.
 pub fn options() -> OpenOptions {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut o = OpenOptions::new();
     #[cfg(unix)]
     {

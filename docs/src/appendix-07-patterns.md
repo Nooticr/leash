@@ -21,15 +21,15 @@ The tables below are ours: 41 of the forty-three are called *yes*, written as th
 way*, where the work comes out the same but the program is not a drawing of the pattern.
 
 **Somebody else rates it by a stricter measure.** Several times in December 2026, readers who had never seen Leash rated it by the initiative's own criteria, with this book
-(without this page) and the compiler. The last of them to rate each gave direct support to 41 of these forty-three and partial support to 2: cancelling a region (25), where only a branch can be stopped by its name, and the general synchronizing merge (38), where no branch goes to a place in another.
+(without this page) and the compiler. The last of them to rate each gave direct support to 42 of these forty-three and partial support to one: the general synchronizing merge (38), where no branch goes to a place in another.
 In the first of the rounds it had been 23, 19, and one with none. The page [*Published workflows*](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-fifteenth-the-same-list-a-third-time)
 has their verdicts and their programs, and where to be careful with them: they are AI agents, and not people.
 [In the fourth round](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-sixteenth-the-patterns-that-others-publish-for-agents) they rated what
 Google Cloud, Microsoft and AWS publish for agents too, and Camunda's processes: 47 of those 52 with direct support, 5 with partial support, and
 [in a fifth](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-seventeenth-messages-between-systems-and-a-whole-other-language) 49 and 3. There they rated the Enterprise Integration
-Patterns too, and the Open Workflow Specification, a language of its own. After [the last rounds](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-twenty-first-the-agent-specification-again-and-what-was-not-whole), all 55
-integration patterns and 51 of the 52 patterns for agents and processes have direct support; of the 39 things of the specification, 37 are met in full and 2 in part. Of two more languages, rated twice, Leash meets 28 of 31 things in full
-(the Amazon States Language) and 22 of 35 (the Open Agent Specification), and the others in part. Some of what they lacked was added after they had looked, and nobody has rated that yet.
+Patterns too, and the Open Workflow Specification, a language of its own. After [the last rounds](https://github.com/nooticr/leash/blob/main/compare/published/README.md#what-is-still-not-whole), all 55
+integration patterns and 51 of the 52 patterns for agents and processes have direct support; the 39 things of the specification are met in full. Of two more languages, rated more than once, Leash meets all 31 things in full
+(the Amazon States Language) and 31 of 35 (the Open Agent Specification), the others in part. [What is still not whole, and why](https://github.com/nooticr/leash/blob/main/compare/published/README.md#what-is-still-not-whole), is one table. Some of what they lacked was added after they had looked, and nobody has rated that yet.
 
 ## Splitting, choosing and coming together
 
@@ -104,7 +104,7 @@ the others are stopped (29, 32, 35: `race` and `first`), or they go on and are f
 | 20 | Cancel Case | yes | `leash cancel`, and the workflow's `on cancel` |
 | 21 | Structured Loop | yes | `repeat … until`, `for`, `break` |
 | 22 | Recursion | yes | a workflow that says `depth: 5` runs itself; an `fn` calls itself |
-| 25 | Cancel Region | yes | the region is some branches of a `parallel`, and another one ends them with `stop packed, billed`: their locks are let go of and their `on cancel` played |
+| 25 | Cancel Region | yes | the region is some branches of a `parallel`, or steps inside them, alone or several under one name, and another branch ends them with `stop packed, exam`: their locks are let go of, their `undo` and `on cancel` played. It reaches a step in another way of a `race` and in the other items of a loop too. It does not reach inside a workflow that is `run`, whose `run` it ends whole, nor what comes later in its own line, which an `if` leaves out |
 | 43 | Explicit Termination | yes | `return`, wherever it stands: what is under way beside it is stopped, and the run ends well |
 
 **Why a workflow that runs itself says how deep.** Its [plan](ch04-02-the-plan.md) is
@@ -192,13 +192,12 @@ patterns of data, of who does the work and of exceptions, and the readers rated 
 
 | | Patterns | Direct support | Partial | None |
 |---|---|---|---|---|
-| Control | 43 | 41 | 2 | 0 |
+| Control | 43 | 42 | 1 | 0 |
 | Data | 40 | 39 | 1 | 0 |
 | Who does the work | 43 | 43 | 0 | 0 |
-| Exceptions | 26 | 25 | 1 | 0 |
+| Exceptions | 26 | 26 | 0 | 0 |
 
-The one of data is a question put to a person, which takes no copy of what is kept and gives none back; the one of exceptions, going back to where a run was with what it had
-kept as it was then. For the second, [`undo` alone](ch10-03-undo.md#what-leash-keeps-it-puts-back-undo-alone) was added after they had looked: nobody has rated that yet.
+The one of data is a question put to a person, which takes no copy of what is kept and gives none back.
 
 That a pattern can be written does not make it the right one,
 either: most programs need the first seven, and an agent with one good task often

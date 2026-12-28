@@ -854,8 +854,11 @@ fn what_speaks_no_grpc_is_told_apart() {
     let at = on.local_addr().unwrap();
     std::thread::spawn(move || {
         for mut s in on.incoming().flatten() {
-            let mut b = [0; 500];
-            let _ = s.read(&mut b);
+            // All of it: a connection closed on what was not read is cut, and
+            // on Windows what was answered is lost with it.
+            let mut b = [0; 4096];
+            let _ = s.set_read_timeout(Some(Duration::from_millis(200)));
+            while s.read(&mut b).is_ok_and(|n| n > 0) {}
             let _ = s.write_all(b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\n\r\n");
         }
     });

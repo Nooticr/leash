@@ -1,0 +1,29 @@
+use roles { owner }
+type Left { n: Int }
+type Acc { id: Text, sum: Int, log: List<Text> }
+memory acc: Acc by id { keep 30d }
+db books { url: BOOKS tenant: none
+  tool left(id: Text) -> List<Left> reads sql "select n from stock where id = {id}" "Left."
+  tool put(id: Text, n: Int) -> Int once sql "update stock set n = {n} where id = {id}" "Puts."
+}
+// a lost update in a memory: read, thought about, written
+workflow mem() -> Int {
+  for i in range(1, 2) parallel 2 { recall acc("x") -> p let s = p?.sum ?? 0 remember acc("x") { sum: s + 1 } }
+  recall acc("x") -> end
+  return end?.sum ?? 0
+}
+workflow mem_right() -> Int {
+  for i in range(1, 2) parallel 2 { remember acc("x") { sum: acc.sum + 1 } }
+  recall acc("x") -> end
+  return end?.sum ?? 0
+}
+// a lost update in a database
+workflow data() -> Text {
+  for i in range(1, 2) parallel 2 { call left(id: "mug") -> l: List<Left> call put(id: "mug", n: (l.first?.n ?? 0) - 1) -> r: Int }
+  return "ok"
+}
+workflow above_all() -> Text { spawn data() -> d wait until !data.status(d).alive timeout 1h let s = data.status(d) return s.state }
+test "memory" { run mem() as owner expect result == 2 }
+test "memory, worked out as it is written" { run mem_right() as owner expect result == 2 }
+test "database" { given db books holds "create table stock (id text, n int); insert into stock values ('mug', 5)" run data() as owner expect db books "select n from stock" == [{ n: 3 }] }
+test "in a run that was begun" { given db books holds "create table stock (id text, n int); insert into stock values ('mug', 5)" run above_all() as owner run begun data expect db books "select n from stock" == [{ n: 3 }] run above above_all expect result == "done" }

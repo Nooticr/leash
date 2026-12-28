@@ -1,0 +1,22 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+type Job { id: Text }
+queue jobs: Job by id
+main() {
+  for i in ["1","2","3"] { add jobs Job { id: i } }
+  parallel {
+    q = for j in jobs.ready limit 3 { ask clerk -> y: Text { show: "y{j.id}" } if y == none { continue } close jobs j done yield j.id }
+    say "q {q}"
+  } and { ask owner -> o: Text { show: "o" } if o == "y" { stop y } else { stop q } }
+  let f = jobs.figures()
+  let at = f.ready
+  rest = for j in jobs.ready limit 5 { close jobs j done yield j.id }
+  return "{at} {rest.join(",")}"
+}
+test "stop q" { run main() as owner answer y when j.id == "1" with provide "Y" answer o with provide "q" expect result == "2 2,3" }
+test "stop y" { run main() as owner answer y when j.id == "1" with provide "Y" answer o with provide "y" expect done }

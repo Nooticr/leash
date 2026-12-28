@@ -135,7 +135,8 @@ function field(name, s, needed, was, inside) {
     return boxed(box, "It goes to this run alone, and is shown to nobody.", (b) => b.value || undefined);
   }
   if (s.type === "string") {
-    const box = el("textarea", { required: needed, rows: 1 });
+    // What a draft leaves empty, or what one empties, is what they mean.
+    const box = el("textarea", { required: needed && (was === undefined || was === null), rows: 1 });
     if (was !== undefined && was !== null) box.value = String(was);
     return boxed(box, "", (b) => (b.value === "" && !needed ? undefined : b.value));
   }
@@ -146,9 +147,9 @@ function field(name, s, needed, was, inside) {
       return { node: group(all.map((b) => el("p", null, el("label", null, b, " ", b.value))), "Any of these."), read: () => all.filter((b) => b.checked).map((b) => b.value) };
     }
     if (s.items.type === "string") {
-      const box = el("textarea", { required: needed, rows: 3 });
+      const box = el("textarea", { rows: 3 });
       box.value = has.join("\n");
-      return boxed(box, "One a line.", (b) => { const v = b.value.split("\n").map((l) => l.trim()).filter(Boolean); return v.length || needed ? v : undefined; });
+      return boxed(box, needed ? "One a line. None: leave it empty." : "One a line.", (b) => { const v = b.value.split("\n").map((l) => l.trim()).filter(Boolean); return v.length || needed ? v : undefined; });
     }
     const rows = [], list = el("div");
     const add = (v) => {
@@ -178,10 +179,10 @@ function field(name, s, needed, was, inside) {
     return { node: group(all.map((f) => f.node), needed || inside ? "" : "May be left empty."), read: () => together(all, needed) };
   }
   if (s.type === "object" && s.additionalProperties && s.additionalProperties.type === "string") {
-    const box = el("textarea", { required: needed, rows: 2, placeholder: "name: value" });
+    const box = el("textarea", { rows: 2, placeholder: "name: value" });
     box.value = Object.entries(was || {}).map(([k, v]) => `${k}: ${v}`).join("\n");
     s = { ...s, description: /^Any keys/.test(s.description) ? "" : s.description };
-    return boxed(box, "One a line, as name: value.", (b) => {
+    return boxed(box, needed ? "One a line, as name: value. None: leave it empty." : "One a line, as name: value.", (b) => {
       const all = b.value.split("\n").filter((l) => l.trim()).map((l) => {
         const i = l.indexOf(":");
         if (i < 1) throw new Wrong(`"${l.trim()}" is written as name: value.`, b);
@@ -647,6 +648,17 @@ function one(id, place, ends) {
     timer = setTimeout(look, turns < 30 ? 1000 : turns < 120 ? 2000 : 5000);
   }
 
+  const hasParts = (parts, at) => parts.some((n) => n.startsWith(at));
+  const plain = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+  /// What was taken out of a draft is said to be none: what is not said stays.
+  function emptied(got, was, parts, at = "") {
+    if (!plain(was) || !plain(got) || !hasParts(parts, at)) return got;
+    for (const k of Object.keys(was)) {
+      if (got[k] === undefined) { if (was[k] !== null) got[k] = null; } else emptied(got[k], was[k], parts, `${at}${k}.`);
+    }
+    return got;
+  }
+
   function question(q) {
     const c = q.context || {}, bad = el("p", { class: "wrong", role: "alert", hidden: !c.not_taken }, c.not_taken || ""), all = [];
     const send = async (answer, value) => {
@@ -667,10 +679,13 @@ function one(id, place, ends) {
     if (q.choices.includes("provide")) {
       const s = q.schema || { type: "string" };
       if (s.enum) {
-        row.push(...s.enum.map((v) => button(v, () => send("provide", v))));
+        row.push(...s.enum.map((v) => button(v, () => send("provide", v), v === c.draft)));
       } else {
-        const f = field("Your answer", s, true);
-        read = f.read;
+        // What it starts as is in the boxes; one that is emptied is sent empty,
+        // since what is not said of a draft stays as it was.
+        const { default: _, ...of } = s, was = c.draft === null ? undefined : c.draft;
+        const f = field("Your answer", of, true, was);
+        read = !c.in_parts ? f.read : () => emptied(f.read(), was, c.in_parts);
         inside.push(f.node);
         row.push(button("Send", null, true));
       }
@@ -688,7 +703,7 @@ function one(id, place, ends) {
       const got = read && taken(read, bad);
       if (got) send("provide", got.value);
     } }, el("h2", { tabindex: "-1" }, q.message),
-    c.show !== null && c.show !== undefined && el("div", { class: "result" }, drawn(c.show)),
+    c.show !== null && c.show !== undefined && !(read && JSON.stringify(c.show) === JSON.stringify(c.draft)) && el("div", { class: "result" }, drawn(c.show)),
     q.n > 0 && el("p", { class: "quiet" }, "It is asked again."),
     (c.must || []).map((m) => el("p", { class: "quiet" }, m)),
     inside, bad, el("div", { class: "row" }, row));

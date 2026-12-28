@@ -1,6 +1,6 @@
 //! A port for a server a test is about to start.
 
-use std::net::{TcpListener, UdpSocket};
+use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::Mutex;
 
@@ -24,6 +24,15 @@ pub fn free_port() -> u16 {
             continue;
         };
         if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            // A program another test began in that instant has the listener
+            // too, until it is loaded: a call would be taken by nobody, and
+            // the server find its port in use.
+            for _ in 0..1000 {
+                if TcpStream::connect(("127.0.0.1", port)).is_err() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
             HELD.lock().unwrap_or_else(|e| e.into_inner()).push(held);
             return port;
         }

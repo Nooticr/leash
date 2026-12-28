@@ -212,6 +212,11 @@ fn one_customer_always_has_the_same_agent_and_the_run_says_which() {
     let id = format!("c{odd_one}");
     let (wrote, _) = run(&dir, "hand", &id, &["--trial", "short_letters=shorter"]);
     assert_eq!(wrote, "brief");
+    let (said, _) = leash(&dir, &["status", "runs/hand.jsonl"]);
+    assert!(said.contains("\ntrial short_letters: shorter\n"), "{said}");
+    let (said, _) = leash(&dir, &["status", "runs/hand.jsonl", "--format", "json"]);
+    let s: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(s["trials"], json!({"short_letters": "shorter"}));
     let (again, _) = leash(&dir, &["trial", "main.leash", "--format", "json"]);
     assert_eq!(serde_json::from_str::<Value>(&again).unwrap(), r);
     let (said, ok) = leash(

@@ -645,7 +645,7 @@ fn a_picture_a_tool_answers_is_kept_and_shown_back_to_anthropic_in_the_tool_resu
     let content = result["content"].as_array().expect("blocks");
     let words = content[0]["text"].as_str().unwrap();
     assert!(
-        words.contains("the snapshot") && words.contains("out/files/snap-"),
+        words.contains("the snapshot") && words.replace("\\\\", "/").contains("out/files/snap-"),
         "{words}"
     );
     assert_eq!(content[1]["type"], "image");

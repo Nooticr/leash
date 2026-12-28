@@ -3,7 +3,9 @@
 
 A fenced block in docs/src/**/*.md is checked by its info string:
 
-    ```leash            a whole program: `leash check` must accept it
+    ```leash            a whole program: `leash check` must accept it, and its
+                        tests must pass
+    ```leash,unplayed   the same, but its tests need what stands elsewhere
     ```leash,fails      a whole program the compiler must refuse; the block
                         that follows it, ```text, holds the refusal as printed
     ```leash,fragment   part of a program, shown for its shape: not checked
@@ -11,13 +13,19 @@ A fenced block in docs/src/**/*.md is checked by its info string:
                         the nearest block above it that is no program and
                         no output holds
 
-    python3 docs/check-listings.py [LEASH] [FILE.md ...]
+    python3 docs/check-listings.py [--crash | --orders] [LEASH] [FILE.md ...]
+
+With --crash each test is played with its process killed at each line of its
+record too (`leash test --crash`), with --orders with what is side by side in
+other orders (`leash test --orders`).
 """
 import re, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 args = sys.argv[1:]
+more = [a for a in args if a in ("--crash", "--orders")]
+args = [a for a in args if a not in more]
 leash = args.pop(0) if args and not args[0].endswith(".md") else str(ROOT / "target/release/leash")
 files = [Path(a).resolve() for a in args] or sorted((ROOT / "docs/src").rglob("*.md"))
 FENCE = re.compile(r"^```(\S*)\s*$")
@@ -35,7 +43,7 @@ def blocks(text):
         i += 1
     return out
 
-bad = checked = 0
+bad = checked = played = 0
 for f in files:
     bs = blocks(f.read_text())
     for k, (info, line, body) in enumerate(bs):
@@ -49,7 +57,11 @@ for f in files:
                 # The nearest block above that is no program and no output.
                 held = next(b for b in reversed(bs[:k]) if b[0].split(",")[0] not in ("leash", "text", "bash"))
                 (Path(d) / beside).write_text(held[2] + "\n")
+            plays = not {"fails", "unplayed"} & set(kind) and re.search(r"^test ", body, re.M)
             r = subprocess.run([leash, "check", d], capture_output=True, text=True)
+            if plays and r.returncode == 0:
+                played += 1
+                r = subprocess.run([leash, "test", *more, d], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         said = (r.stdout + r.stderr).replace(d + "/", "").replace(d, ".")
         where = f"{f.relative_to(ROOT)}:{line}"
         if "fails" in kind:
@@ -65,6 +77,6 @@ for f in files:
             if not shown or any(l not in said for l in shown):
                 bad += 1; print(f"{where}: the compiler says\n{said.strip()}\n  but the book shows\n{nxt[2].strip()}")
         elif r.returncode != 0:
-            bad += 1; print(f"{where}: refused by the compiler (mark it ```leash,fragment if it is a part):\n{said.strip()}")
-print(f"{checked} listing(s) checked, {bad} wrong")
+            bad += 1; print(f"{where}: refused by the compiler (mark it ```leash,fragment if it is a part), or a test fails:\n{said.strip()}")
+print(f"{checked} listing(s) checked, the tests of {played} played, {bad} wrong")
 sys.exit(1 if bad else 0)

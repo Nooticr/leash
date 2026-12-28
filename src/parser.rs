@@ -41,6 +41,8 @@ pub struct Parser<'s> {
     noted: usize,
     /// `explore: N` and `pick: "..."` of the task just read, if it had them.
     explore: (Option<i64>, Option<String>),
+    /// `explore: 3 at least 1`: how many of them have to pass.
+    explore_least: Option<i64>,
     /// `note: Text = task draft { ... }`: what the task about to be read
     /// hands in, said before it.
     named: Option<(String, Type)>,
@@ -743,6 +745,7 @@ pub struct Declares {
     pub queues: std::collections::HashSet<String>,
     pub rules: std::collections::HashSet<String>,
     pub memories: std::collections::HashSet<String>,
+    pub workflows: std::collections::HashSet<String>,
     /// `use roles { owner, clerk }`.
     pub roles: std::collections::HashSet<String>,
     /// `failures patient { ... }`, and what each says once its file is read.
@@ -765,6 +768,7 @@ impl Declares {
                     ("queue", ":") => &mut out.queues,
                     ("rule", "(") => &mut out.rules,
                     ("memory", ":") => &mut out.memories,
+                    ("workflow", "(") => &mut out.workflows,
                     _ => continue,
                 };
                 of.insert(n.clone());
@@ -786,6 +790,7 @@ impl Declares {
             (more.queues, &mut self.queues),
             (more.rules, &mut self.rules),
             (more.memories, &mut self.memories),
+            (more.workflows, &mut self.workflows),
         ] {
             for n in from {
                 if !module.is_empty() {
@@ -1124,6 +1129,7 @@ impl<'s> Parser<'s> {
             blocks: 0,
             noted: 0,
             explore: (None, None),
+            explore_least: None,
             named: None,
             named_at: None,
             uses_hub: false,
@@ -5651,7 +5657,7 @@ impl<'s> Parser<'s> {
                     return address(p).map(Told::Text);
                 };
                 if key == "token" && crate::net::names_a_secret(&v) {
-                    return p.stop("`token` is the address of the sign-in service: `token: \"https://auth.example.com/oauth/token\"`, or a variable that holds that address (`token: SIGN_IN_URL`). A token you already hold is a key: `key: THE_VARIABLE`, and no `oauth`");
+                    return p.stop(&format!("`token` is the address of the sign-in service: `token: \"https://auth.example.com/oauth/token\"`, or a variable that holds that address (`token: SIGN_IN_URL`). `{v}` has the name of a secret, by its end: if it holds the address, name it otherwise. A token you already hold is a key: `key: {v}`, and no `oauth`"));
                 }
                 let var = p.key_name()?;
                 Ok(match p.per_tenant() {
@@ -5910,7 +5916,7 @@ impl<'s> Parser<'s> {
             ),
             (
                 no_token && !named && o.each && o.authorize.is_none(),
-                "does not say where people sign in: `issuer: \"https://...\"` (`issuer: discover` for an MCP server that says who it is), or `authorize: \"https://...\"` and `token: \"https://...\"`",
+                "does not say where people sign in: `issuer: \"https://...\"` (`issuer: discover` for a server that says who it is), or `authorize: \"https://...\"` and `token: \"https://...\"`",
             ),
             (
                 no_token && !named,
@@ -7249,6 +7255,21 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// Whether the name of a workflow stands behind the word that is `at`
+    /// so many from here, `cancelled job`: on its line, and not the first
+    /// word of what the test says next (`expect cancelled expect said "x"`),
+    /// unless its id stands behind it (`cancelled answer("t-1")`).
+    fn names_one_after(&self, at: usize) -> bool {
+        const NEXT: [&str; 13] = [
+            "expect", "run", "fork", "answer", "later", "signal", "webhook", "cancel", "clock",
+            "tool", "task", "take", "close",
+        ];
+        let line = |n: usize| self.toks.get(self.pos + n).map(|t| t.line);
+        let with_id = matches!(self.peek_n(at + 2), Tok::Sym("("));
+        matches!(self.peek_n(at + 1), Tok::Ident(w) if with_id || !NEXT.contains(&w.as_str()))
+            && line(at) == line(at + 1)
+    }
+
     /// `event lock.waiting in pay`, `begun reminder(id: 7)`, `emitted paid`,
     /// `notified owner "not charged"`: in a test, at least one; `2 times`
     /// after it, so many; `!` before it, none.
@@ -7265,10 +7286,14 @@ impl<'s> Parser<'s> {
         let named = matches!(self.peek_n(at + 1), Tok::Ident(_)) && there(at) == there(at + 1);
         // `cancelled account("ana")`, `told account("ana") "..."`: another run.
         let to_run = matches!(self.peek_n(at + 2), Tok::Sym("("));
+        // `cancelled job "no need"`: whichever run of `job`, where the test
+        // does not know the id that `spawn` gave.
+        let some_run = self.is_kw_at(at, "cancelled") && self.names_one_after(at);
         let of = ["event", "begun", "emitted", "notified", "loaded", "asked"]
             .into_iter()
             .chain(["read"].into_iter().filter(|_| text(2)))
-            .chain(["cancelled", "told"].into_iter().filter(|_| to_run))
+            .chain(["cancelled"].into_iter().filter(|_| to_run || some_run))
+            .chain(["told"].into_iter().filter(|_| to_run))
             .find(|w| named && self.is_kw_at(at, w))
             .or(said.then_some("said"))
             .or(told.then_some("told"));
@@ -7309,7 +7334,10 @@ impl<'s> Parser<'s> {
             }
             "cancelled" | "told" => {
                 let workflow = self.ident()?;
-                let which = self.which_run(&format!("expect {of} {workflow}"))?;
+                let which = match to_run {
+                    true => Some(self.which_run(&format!("expect {of} {workflow}"))?),
+                    false => None,
+                };
                 let text = match self.peek() {
                     Tok::Str(_) => Some(self.string()?),
                     _ if of == "told" && !none => {
@@ -7609,6 +7637,7 @@ impl<'s> Parser<'s> {
         let mut t = TestDecl {
             name,
             workflow: String::new(),
+            which: WhichRun::New,
             args: vec![],
             role: String::new(),
             who: None,
@@ -7653,6 +7682,7 @@ impl<'s> Parser<'s> {
                     let next = TestDecl {
                         name: t.name.clone(),
                         workflow: String::new(),
+                        which: WhichRun::New,
                         args: vec![],
                         role: String::new(),
                         who: None,
@@ -7683,6 +7713,50 @@ impl<'s> Parser<'s> {
                     let fork = self.test_fork(l)?;
                     t.steps.push(TestStep::Fork(fork));
                     continue;
+                }
+                if let (Tok::Ident(w), Tok::Ident(of)) =
+                    (self.peek().clone(), self.peek_n(1).clone())
+                {
+                    let which = match w.as_str() {
+                        "begun" => WhichRun::Begun,
+                        "above" => WhichRun::Above,
+                        _ => WhichRun::New,
+                    };
+                    if which != WhichRun::New {
+                        // The line ended after it: `of` begins the next one.
+                        const NEXT: &[&str] = &[
+                            "answer", "cancel", "clock", "expect", "fork", "given", "judge",
+                            "later", "run", "signal", "task", "tool",
+                        ];
+                        if NEXT.contains(&of.as_str()) && !self.is_workflow(&of) {
+                            let its = match (before.last(), which) {
+                                (Some(t), WhichRun::Above) => &t.workflow,
+                                _ => "the_workflow",
+                            };
+                            return self.stop(&format!(
+                                "`run {w}` says of which workflow the run is: `run {w} {its}`"
+                            ));
+                        }
+                        if before.is_empty() {
+                            return self.stop(&format!(
+                                "`run {w} {of}` goes on with a run the test has already, and this is its first: `run {of}(...) as ...`"
+                            ));
+                        }
+                        self.bump();
+                        t.which = which;
+                        t.workflow = self.workflow_name()?;
+                        if self.is_sym("(") {
+                            t.args = self.named_args()?;
+                        }
+                        if self.is_kw("as") || self.is_kw("who") {
+                            let why = match which {
+                                WhichRun::Begun => "what began it says as whom",
+                                _ => "it has the role it began with",
+                            };
+                            return self.stop(&format!("`run {w} {of}` takes no `as`: {why}"));
+                        }
+                        continue;
+                    }
                 }
                 t.workflow = self.workflow_name()?;
                 if self.is_kw("from")
@@ -7739,6 +7813,37 @@ impl<'s> Parser<'s> {
                     let q = self.ident()?;
                     self.bump();
                     t.steps.push(TestStep::GivenQueue(q, self.expr()?, line));
+                    continue;
+                }
+                // `given db shop holds schema on TEST_DB`: what a database
+                // holds, for the queries of its tools to be played on.
+                if self.is_kw("db") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                    let line = self.line();
+                    self.bump();
+                    let db = self.ident()?;
+                    if !self.eat_kw("holds") {
+                        return self.stop(&format!(
+                            "what a database holds before the run is said `given db {db} holds schema`: a text of statements that make its tables and put rows in them"
+                        ));
+                    }
+                    let text = self.expr()?;
+                    let on = match self.eat_kw("on") {
+                        false => None,
+                        true => match self.bump() {
+                            Tok::Ident(v) if crate::ast::is_variable(&v) => Some(v),
+                            _ => {
+                                return self.err(
+                                    "`on` names a variable with the connection string of a database for tests: `given db shop holds schema on TEST_DB`",
+                                )
+                            }
+                        },
+                    };
+                    t.steps.push(TestStep::GivenDb(crate::ast::GivenDb {
+                        db,
+                        text,
+                        on,
+                        line,
+                    }));
                     continue;
                 }
                 // `given account("A-17") held`, `given prices held shared for
@@ -7815,6 +7920,9 @@ impl<'s> Parser<'s> {
                     } else {
                         if matches!(self.peek(), Tok::Sym("(")) {
                             return self.stop("which call it answers is said with `when`: `tool pay when sku == \"a\" returns \"ok\"`");
+                        }
+                        if self.is_kw("costs") {
+                            return self.stop("the money a run counts is what its models cost: `costs` is said of a `task`");
                         }
                         return self.err("expected `returns` or `fails`");
                     };
@@ -7900,10 +8008,12 @@ impl<'s> Parser<'s> {
                 let mut attempts = vec![];
                 loop {
                     let mut a = ScriptAttempt::default();
+                    self.costs(&n, &mut a)?;
                     while self.eat_kw("calls") {
                         let tool = self.tool_alone()?;
                         a.calls.push((tool, self.named_args()?));
                     }
+                    self.costs(&n, &mut a)?;
                     if self.eat_kw("takes") {
                         a.takes = match self.bump() {
                             Tok::Dur(d) if crate::expr::duration_ms(&d).is_some() => Some(d),
@@ -7914,6 +8024,7 @@ impl<'s> Parser<'s> {
                             }
                         };
                     }
+                    self.costs(&n, &mut a)?;
                     if self.is_kw("so_far") {
                         let at = self.pos;
                         self.bump();
@@ -7929,6 +8040,8 @@ impl<'s> Parser<'s> {
                     }
                     if self.eat_kw("returns") {
                         a.returns = Some(self.expr()?);
+                    } else if self.is_kw("fails") && a.costs.is_some() {
+                        return self.stop("a model that did not answer is not paid: `costs` stands before what it answers, `returns ...`");
                     } else if self.eat_kw("fails") {
                         a.fails = Some(self.expr()?);
                     } else if self.is_kw("hands")
@@ -8030,6 +8143,8 @@ impl<'s> Parser<'s> {
                 // "..."`, `with pass "bo"`: what is said, and to whom.
                 let words = matches!(self.peek(), Tok::Str(_));
                 let value = match choice.as_str() {
+                    // With nothing after it, the question's own `draft`.
+                    "provide" if self.line() != l || self.is_kw("as") || self.is_sym("}") => None,
                     "provide" | "draft" => Some(self.expr()?),
                     "share" if !words => return self.stop(&format!(
                         "`answer {n} with share` is followed by a text: who helps, `with share \"cy\" as clerk who ana`"
@@ -8219,7 +8334,7 @@ impl<'s> Parser<'s> {
                     && (self.is_kw("done")
                         || self.is_kw("failed")
                         || self.is_kw("waiting")
-                        || (self.is_kw("cancelled") && !matches!(self.peek_n(2), Tok::Sym("(")))
+                        || (self.is_kw("cancelled") && !self.names_one_after(0))
                         || self.is_kw("refused"))
                 {
                     let state = self.ident()?;
@@ -8262,6 +8377,22 @@ impl<'s> Parser<'s> {
                     self.bump();
                     let name = self.ident()?;
                     Expectation::Rule(name, self.level()?.word())
+                } else if self.is_kw("db") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                    self.bump();
+                    let db = self.ident()?;
+                    if !matches!(self.peek(), Tok::Str(_)) {
+                        return self.stop(&format!(
+                            "what a database holds after the run is a query and its rows: `expect db {db} \"select state from orders\" == [{{ state: \"paid\" }}]`"
+                        ));
+                    }
+                    let sql = self.string()?;
+                    if !self.eat_sym("==") {
+                        return self.stop(&format!(
+                            "the rows of a query are said whole, in their order: `expect db {db} \"...\" == [{{ state: \"paid\" }}]`, or `== []` for none"
+                        ));
+                    }
+                    let (are, src) = self.expr_src()?;
+                    Expectation::Rows { db, sql, are, src }
                 } else if self.is_kw("snapshot")
                     && (matches!(self.peek_n(1), Tok::Str(_) | Tok::Sym("}") | Tok::Eof)
                         || self.is_kw_at(1, "of")
@@ -8665,8 +8796,9 @@ impl<'s> Parser<'s> {
             } else if self.eat_kw("answer") {
                 let n = self.ident()?;
                 self.expect_kw("with")?;
+                let on = self.line();
                 let choice = self.ident()?;
-                let value = if choice == "provide" {
+                let value = if choice == "provide" && self.line() == on && !self.is_sym("}") {
                     Some(self.expr()?)
                 } else {
                     None
@@ -9846,19 +9978,19 @@ impl<'s> Parser<'s> {
                 self.line()
             ));
         }
-        if matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "task" | "run" | "call" | "ask" | "spawn" | "emit" | "say" | "wait" | "return" | "yield" | "fail" | "ensure" | "post" | "start"))
+        // What other languages write on the last line of a function.
+        if self.is_kw("return") {
+            return Err(format!(
+                "line {}: `return` is not written here: {of} gives the value it ends with, so write that value alone",
+                self.line()
+            ));
+        }
+        if matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "task" | "run" | "call" | "ask" | "spawn" | "emit" | "say" | "wait" | "yield" | "fail" | "ensure" | "post" | "start"))
             && matches!(self.peek_n(1), Tok::Ident(_) | Tok::Str(_) | Tok::Dur(_))
         {
             let Tok::Ident(k) = self.peek().clone() else {
                 unreachable!()
             };
-            // What other languages write on the last line of a function.
-            if k == "return" {
-                return Err(format!(
-                    "line {}: `return` is not written here: {of} gives the value it ends with, so write that value alone",
-                    self.line()
-                ));
-            }
             return Err(format!(
                 "line {}: `{k}` is a step, and {of} works a value out without one: steps go in a workflow (`name = if ... {{ ... yield ... }}`, `match ... {{ ... => {{ ... }} }}`)",
                 self.line()
@@ -10731,6 +10863,7 @@ impl<'s> Parser<'s> {
         self.expect_sym("}")?;
         let def = self.fingerprint(start);
         Ok(Workflow {
+            undone: false,
             name,
             params,
             out_name,
@@ -10881,6 +11014,7 @@ impl<'s> Parser<'s> {
             ..Default::default()
         };
         Ok(Workflow {
+            undone: false,
             name,
             params,
             out_name: None,
@@ -11139,6 +11273,7 @@ impl<'s> Parser<'s> {
             ..Default::default()
         };
         Ok(Workflow {
+            undone: false,
             name,
             params: vec![],
             out_name: None,
@@ -11744,6 +11879,11 @@ impl<'s> Parser<'s> {
         self.bump();
         let signal = self.ident()?;
         let value = self.one_value(&format!("signal {signal}"))?;
+        if self.is_kw("as") {
+            return self.stop(&format!(
+                "a test says no role with a signal: `signal {signal}(...)` is enough, and who hears it is written where it is waited for"
+            ));
+        }
         let said = self.said_of_it(&signal)?;
         Ok(Emit {
             signal,
@@ -12680,17 +12820,108 @@ impl<'s> Parser<'s> {
         self.expect_sym("{")?;
         let mut b = Budget::default();
         while !self.is_sym("}") {
+            let at = self.pos;
             let key = self.ident()?;
+            if [
+                "money", "price", "usd", "eur", "dollars", "spend", "max_cost",
+            ]
+            .contains(&key.as_str())
+            {
+                self.pos = at;
+                return self.stop(&format!(
+                    "a budget has no `{key}`: the most it may spend on models is its `cost`: `cost: 0.50 USD`"
+                ));
+            }
+            if ["tokens", "max_tokens"].contains(&key.as_str()) {
+                self.pos = at;
+                return self.stop("a budget counts model turns (`credits: 20`), work (`time: 10m`) and money (`cost: 0.50 USD`): tokens are limited for a whole run, by the policy: `policy { limit tokens 250000 }`");
+            }
             self.expect_sym(":")?;
+            if key == "cost" {
+                b.cost = Some(self.cost("cost:")?);
+                self.eat_sym(",");
+                continue;
+            }
             match (key.as_str(), self.bump()) {
                 ("credits", Tok::Int(n)) => b.credits = Some(n),
                 ("time", Tok::Dur(d)) => b.time = Some(d),
-                _ => return self.err("budget takes `credits: <number>` and `time: <duration>`"),
+                _ => {
+                    return self.err(
+                        "budget takes `credits: <number>`, `time: <duration>` and `cost: <amount>`",
+                    )
+                }
             }
             self.eat_sym(",");
         }
         self.expect_sym("}")?;
         Ok(b)
+    }
+
+    /// `costs 0.10 USD`, in what a test says a task does.
+    fn costs(&mut self, task: &str, a: &mut ScriptAttempt) -> PResult<()> {
+        let at = self.pos;
+        if !self.is_kw("costs") {
+            return Ok(());
+        }
+        self.bump();
+        if a.costs.is_some() {
+            self.pos = at;
+            return self.stop("what a turn costs is said once");
+        }
+        let said = self.cost("costs")?;
+        let Most::Fixed { micros, currency } = said.most else {
+            self.pos = at;
+            return self.stop(&format!(
+                "`costs` is followed by an amount written out: `task {task} costs 0.10 USD returns ...`"
+            ));
+        };
+        a.costs = Some((micros, currency));
+        Ok(())
+    }
+
+    /// `0.50 USD`, `0.005 USD`, or a `Money` that is worked out.
+    fn cost(&mut self, word: &str) -> PResult<Cost> {
+        let line = self.line();
+        let at = self.pos;
+        let amount = match self.peek() {
+            Tok::Dec(d) | Tok::Str(d) => Some(d.clone()),
+            Tok::Int(n) => Some(n.to_string()),
+            _ => None,
+        };
+        if let Some(amount) = amount {
+            self.bump();
+            let named = matches!(self.peek(), Tok::Ident(c) if c.len() == 3 && c.chars().all(|x| x.is_ascii_uppercase()));
+            if !named {
+                self.pos = at;
+                return self.stop(&format!(
+                    "`{word} {amount}` says no currency: `{word} {amount} USD`"
+                ));
+            }
+            let currency = self.ident()?;
+            // (`0.10 USD * items.len` is worked out.)
+            if matches!(self.peek(), Tok::Sym("}" | ",") | Tok::Ident(_)) {
+                if crate::money::decimals(&currency).is_none() {
+                    return Err(format!("line {line}: {}", crate::money::unknown(&currency)));
+                }
+                let micros = decimal_micros(&amount)
+                    .filter(|m| *m > 0)
+                    .ok_or(format!(
+                        "line {line}: `{word} {amount} {currency}`: it is an amount above zero, with six decimals at most"
+                    ))?;
+                return Ok(Cost {
+                    src: format!("{amount} {currency}"),
+                    most: Most::Fixed { micros, currency },
+                    line,
+                });
+            }
+            self.pos = at;
+        }
+        let (on, src) = self.expr_src()?;
+        Ok(Cost {
+            most: Most::Of(on),
+            src,
+            line,
+        })
     }
 
     fn access(&mut self) -> PResult<Access> {
@@ -14090,7 +14321,7 @@ impl<'s> Parser<'s> {
             } else if matches!(self.peek(), Tok::Ident(w) if habits::STEPS.contains(&w.as_str())) {
                 let w = self.written().to_string();
                 return self.stop(&format!(
-                    "`{w}` is a step, and here stand actions: `log`, `notify`, `emit`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask`, `skip` or `abort`. What is to be done step by step is written in the workflow, before or after the task; before or after each step of a kind, once, in an `around`: `{AROUND}`; when steps fail, around them: `try {{ ... }} on fail {{ ... }}`"
+                    "`{w}` is a step, and here stand actions: `log`, `notify`, `emit`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask`, `skip` or `abort`. What is to be done step by step is written in the workflow, before or after the task; before or after each step of a kind, once, in an `around`: `{AROUND}`. For steps when others fail, let the policy go on and look at what came of it: `done = try {{ ...  yield \"done\" }} on fail {{ skip }}`, then `if done == none {{ {w} ... }}`"
                 ));
             } else if matches!(v.last(), Some(Action::Retry(1)))
                 && matches!(self.peek(), Tok::Ident(_))
@@ -14520,6 +14751,7 @@ impl<'s> Parser<'s> {
             background,
             again: false,
             deeper: false,
+            undone: false,
             whom: self.whom(),
             metadata: None,
         };
@@ -14679,6 +14911,7 @@ impl<'s> Parser<'s> {
             isolated: None,
             isolated_with: Lost::Why,
             limit: Some(limit.time),
+            deep: false,
             line,
             seq: self.next_block(),
             def,
@@ -14714,6 +14947,7 @@ impl<'s> Parser<'s> {
             coming: false,
             more: None,
             counted: false,
+            deep: false,
             steps,
             line,
             seq: self.next_block(),
@@ -14987,6 +15221,7 @@ impl<'s> Parser<'s> {
     #[inline(never)]
     fn step_task(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
         self.explore = (None, None);
+        self.explore_least = None;
         let mut t = self.task()?;
         t.num = next_num(n);
         t.number_needs(n);
@@ -15014,7 +15249,28 @@ impl<'s> Parser<'s> {
                 t.name
             )),
             (Some(count), Some(criterion)) if (2..=8).contains(&count) => {
-                Ok(self.explored(t, count, criterion, n))
+                let least = self.explore_least.take();
+                if let Some(m) = least.filter(|m| !(1..=count).contains(m)) {
+                    return Err(format!(
+                        "line {line}: `explore: {count} at least {m}`: how many of the {count} candidates have to pass is a number from 1 to {count}"
+                    ));
+                }
+                let acts = t.on_fail.as_deref().unwrap_or_default();
+                if least.is_none() && crate::failure::skips(acts) {
+                    return Err(format!(
+                        "line {line}: task `{}` is open (`explore: {count}`), and every candidate has to pass: what is gone on without is said with how many are enough: `explore: {count} at least 1`",
+                        t.name
+                    ));
+                }
+                if least.is_some() && acts.iter().any(|a| matches!(a, Action::Ask(..))) {
+                    return Err(format!(
+                        "line {line}: task `{}` goes on with the candidates that pass (`at least`), and its `on fail` asks: there is no candidate left to try again. Write `skip`, make its type `{}?`, and ask in a step after it: `if {} == none {{ ask ... }}`",
+                        t.name,
+                        crate::expr::type_name(&t.out_type).trim_end_matches('?'),
+                        t.out_name
+                    ));
+                }
+                Ok(self.explored(t, (count, least), criterion, n))
             }
             (Some(_), Some(_)) => Err(format!(
                 "line {line}: `explore` takes 2 to 8 candidates"
@@ -15042,6 +15298,7 @@ impl<'s> Parser<'s> {
                 || self.holds_a_lock(self.pos + 2)
                 || self.listens(self.pos + 2)
                 || self.staged(self.pos + 2)
+                || self.tries(self.pos + 2)
                 || self.races(self.pos + 2))
         {
             return self.step(n);
@@ -15059,6 +15316,9 @@ impl<'s> Parser<'s> {
         }
         if ty.is_some() && self.races(self.pos) {
             return self.stop(&habits::untyped(&name, "race"));
+        }
+        if ty.is_some() && self.tries(self.pos) {
+            return self.stop(&habits::untyped(&name, "try"));
         }
         if let Some(made) = self.let_made(&name, &ty, start, n, line)? {
             return Ok(*made);
@@ -15700,7 +15960,7 @@ impl<'s> Parser<'s> {
 
     /// `timeout 3d` of a wait: how long, and as written. In a way of a
     /// `race` it may be left out, and the others end it (`true`), or in a
-    /// branch with a name, which another may stop; nowhere else (none).
+    /// branch of a `parallel`, where another may stop it; nowhere else (none).
     fn waits_at_most(&mut self, line: usize) -> PResult<Option<(Lasts, String, bool)>> {
         if !self.eat_kw("timeout") {
             let open = self.racing > 0;
@@ -15728,6 +15988,11 @@ impl<'s> Parser<'s> {
                     Some((q.clone(), Some(key.clone())))
                 }
                 (Expr::Var(q), "figures", []) if self.is_queue(q) => Some((q.clone(), None)),
+                (Expr::Var(w), "status", [Arg::Expr(which)])
+                    if self.is_workflow(w) && !self.has_fn("status") =>
+                {
+                    Some((w.clone(), Some(which.clone())))
+                }
                 _ => None,
             },
             Expr::Rule(m, args) => match args.as_slice() {
@@ -15745,6 +16010,11 @@ impl<'s> Parser<'s> {
             if let Some(x) = one.filter(|_| self.is_memory(&queue)) {
                 return Err(format!(
                     "`{queue}(...)` is read once each time this is asked, so its key cannot be `{x}`, one of a list: wait for each, `for {x} in ... parallel 10 {{ wait until {queue}({x}) != none timeout 3d }}`"
+                ));
+            }
+            if let Some(x) = one.filter(|_| self.is_workflow(&queue)) {
+                return Err(format!(
+                    "`{queue}.status(...)` is read once each time this is asked, so the run it names cannot be `{x}`, one of a list: wait for each, `for {x} in ... parallel 10 {{ wait until !{queue}.status({x}).alive timeout 3d }}`"
                 ));
             }
             if let Some(x) = one {
@@ -16683,7 +16953,10 @@ impl<'s> Parser<'s> {
             return self.stop("steps that follow one another beside others are a block of their own: `parallel { a  b } and { c }`; `parallel { a  c }` begins each step at once");
         }
         let (mut list, headed) = self.branches(n, line)?;
-        if headed && list.len() < 2 {
+        // (One with a name is a stretch of steps that a `stop` elsewhere may
+        // end: that one does is seen once the program is whole.)
+        let named = list.len() == 1 && list[0].name.is_some() && list[0].cond.is_none();
+        if headed && list.len() < 2 && !named {
             return Err(format!(
                 "line {line}: this `parallel` has one branch, and nothing goes on beside it: `parallel {} {{ ... }} and {{ ... }}`",
                 list[0].head(&list)
@@ -16691,14 +16964,12 @@ impl<'s> Parser<'s> {
         }
         if headed {
             let whole = self.branched(list, line, start);
-            if let (Step::Branches(b), 0) = (&whole, self.racing) {
-                branches::end_some_day(b)?;
-            }
-            return Ok(whole);
+            return self.ends(whole);
         }
         if list.len() > 1 {
             let list = list.into_iter().map(|b| Step::Seq(b.steps)).collect();
-            return Ok(self.side_by_side(list, line, start));
+            let whole = self.side_by_side(list, line, start);
+            return self.ends(whole);
         }
         let first = std::mem::take(&mut list[0].steps);
         if self.is_kw("or") && matches!(self.peek_n(1), Tok::Sym("{")) {
@@ -16724,7 +16995,16 @@ impl<'s> Parser<'s> {
                 if word == "ensure" { "an" } else { "a" }
             ));
         }
-        Ok(self.side_by_side(first, line, start))
+        let whole = self.side_by_side(first, line, start);
+        self.ends(whole)
+    }
+
+    /// The outermost of what goes on side by side answers for every wait in it.
+    fn ends(&self, whole: Step) -> PResult<Step> {
+        if self.racing == 0 {
+            branches::end_some_day(&whole)?;
+        }
+        Ok(whole)
     }
 
     /// A branch of `step`, out of line: each arm inlined there made the
@@ -16793,6 +17073,7 @@ impl<'s> Parser<'s> {
             background: false,
             again: false,
             deeper: false,
+            undone: false,
             whom: self.whom(),
             metadata: None,
         });
@@ -16876,6 +17157,7 @@ impl<'s> Parser<'s> {
             background: true,
             again: true,
             deeper: false,
+            undone: false,
             whom: vec![],
             metadata: None,
         }))
@@ -17192,6 +17474,7 @@ impl<'s> Parser<'s> {
                 open[0].0, open[0].1
             ));
         }
+        let deep = self.reach(&mut ways.iter_mut().collect::<Vec<_>>(), seq, false);
         Ok(Step::Race(Race {
             bind,
             ways,
@@ -17199,6 +17482,7 @@ impl<'s> Parser<'s> {
             isolated,
             isolated_with,
             limit: None,
+            deep,
             line,
             seq,
             // The whole of it: once a way has won, the race is history.
@@ -17654,6 +17938,7 @@ impl<'s> Parser<'s> {
             .collect();
         steps.splice(0..0, apart);
         let def = self.fingerprint(start);
+        let deep = parallel.is_some() && self.reach(&mut [&mut steps], seq, true);
         let lp = Step::For(For {
             bind,
             var,
@@ -17668,6 +17953,7 @@ impl<'s> Parser<'s> {
             coming,
             more,
             counted: false,
+            deep,
             steps,
             line,
             seq,
@@ -17720,11 +18006,21 @@ impl<'s> Parser<'s> {
         ELSEWHERE.with(|e| e.borrow().memories.contains(name)) || self.declares("memory", name)
     }
 
+    /// Whether `name` is a workflow, of this file or another.
+    fn is_workflow(&self, name: &str) -> bool {
+        ELSEWHERE.with(|e| e.borrow().workflows.contains(name))
+            || self.begins_with("workflow", name, "(")
+    }
+
     fn declares(&self, word: &str, name: &str) -> bool {
+        self.begins_with(word, name, ":")
+    }
+
+    fn begins_with(&self, word: &str, name: &str, then: &'static str) -> bool {
         self.all_tokens().windows(3).any(|w| {
             matches!(&w[0].tok, Tok::Ident(k) if k == word)
                 && matches!(&w[1].tok, Tok::Ident(q) if q == name)
-                && w[2].tok == Tok::Sym(":")
+                && w[2].tok == Tok::Sym(then)
         })
     }
 
@@ -18306,8 +18602,16 @@ impl<'s> Parser<'s> {
     /// criterion. It is built from what the language already has (a loop,
     /// a task, a branch), so every candidate is held to the task's own
     /// `ensure`s, and all of it is on the plan, in the journal and in the
-    /// audit like anything else.
-    fn explored(&mut self, t: Task, count: i64, criterion: String, n: &mut usize) -> Step {
+    /// audit like anything else. With `at least 1`, one that does not pass is
+    /// set aside as an item of an `isolated` loop is, and the pick is among
+    /// those left; too few of them, and it is the pick that fails.
+    fn explored(
+        &mut self,
+        t: Task,
+        (count, least): (i64, Option<i64>),
+        criterion: String,
+        n: &mut usize,
+    ) -> Step {
         let line = t.line;
         let out = t.out_name.clone();
         let (list, index, choice) = (
@@ -18315,8 +18619,11 @@ impl<'s> Parser<'s> {
             format!("{out}_number"),
             format!("{out}_choice"),
         );
+        let dropped = format!("{out}_dropped");
+        let skips = crate::failure::skips(t.on_fail.as_deref().unwrap_or_default());
         let mut candidate = t.clone();
         candidate.talks = Talks::Reads;
+        candidate.open = least.map(|_| Open::Candidate);
         candidate.goal.push(Part::Lit(
             // In brackets and addressed to the agent: a small model handed
             // this as a plain sentence gave the sentence back as its answer.
@@ -18332,7 +18639,7 @@ impl<'s> Parser<'s> {
             var: index,
             iter: Expr::List((1..=count).map(|i| Expr::Lit(Value::from(i))).collect()),
             parallel: Some(Width::Fixed(count)),
-            isolated: None,
+            isolated: least.map(|_| dropped.clone()),
             isolated_with: Lost::Why,
             again: None,
             trip: vec![],
@@ -18341,6 +18648,7 @@ impl<'s> Parser<'s> {
             coming: false,
             more: None,
             counted: false,
+            deep: false,
             steps: vec![
                 Step::Task(candidate),
                 Step::Yield(Expr::Var(out.clone()), line),
@@ -18356,6 +18664,19 @@ impl<'s> Parser<'s> {
         goal.push(Part::Lit(format!(
             "\n\nThey are in `{list}`, in order, the first being number 1. Choose the one that best meets this: {criterion}\nHand in its number."
         )));
+        // One that passed: of all there are, or of those left.
+        let (last, last_src) = match least {
+            None => (Expr::Lit(Value::from(count)), count.to_string()),
+            Some(_) => (
+                Expr::Field(Box::new(Expr::Var(list.clone())), "len".to_string()),
+                format!("{list}.len"),
+            ),
+        };
+        let is_one = Expr::Binary(
+            Box::new(Expr::Var(choice.clone())),
+            "!=",
+            Box::new(Expr::Lit(Value::Null)),
+        );
         let within = Expr::Binary(
             Box::new(Expr::Binary(
                 Box::new(Expr::Var(choice.clone())),
@@ -18366,13 +18687,24 @@ impl<'s> Parser<'s> {
             Box::new(Expr::Binary(
                 Box::new(Expr::Var(choice.clone())),
                 "<=",
-                Box::new(Expr::Lit(Value::from(count))),
+                Box::new(last),
             )),
         );
+        let within_src = format!("{choice} >= 1 && {choice} <= {last_src}");
+        let (within, within_src) = match skips {
+            true => (
+                Expr::Binary(Box::new(is_one.clone()), "&&", Box::new(within)),
+                format!("{choice} != none && {within_src}"),
+            ),
+            false => (within, within_src),
+        };
         let picker = Step::Task(Task {
             name: format!("{}_pick", t.name),
             out_name: choice.clone(),
-            out_type: Type::Int,
+            out_type: match skips {
+                true => Type::Optional(Box::new(Type::Int)),
+                false => Type::Int,
+            },
             label: None,
             by: t.by.clone(),
             system: t.system.clone(),
@@ -18405,16 +18737,20 @@ impl<'s> Parser<'s> {
             unchecked_ok: false,
             reuse: None,
             reuse_most: None,
-            ensures: vec![Ensure::Expr(
-                within,
-                format!("{choice} >= 1 && {choice} <= {count}"),
-                None,
-            )],
+            ensures: vec![Ensure::Expr(within, within_src, None)],
             best: None,
             on_fail: t.on_fail.clone(),
             within: None,
             quiet: None,
             house: true,
+            open: least.map(|least| {
+                Open::Pick(Box::new(Enough {
+                    kept: Expr::Var(list.clone()),
+                    dropped: Expr::Var(dropped.clone()),
+                    least,
+                    of: count,
+                }))
+            }),
             kept: Default::default(),
             line,
             num: next_num(n),
@@ -18432,10 +18768,19 @@ impl<'s> Parser<'s> {
         };
         let keep = Step::If(IfStep {
             bind: Some(out),
-            cond: Expr::Lit(Value::Bool(true)),
-            src: "true".to_string(),
+            cond: match skips {
+                true => is_one.clone(),
+                false => Expr::Lit(Value::Bool(true)),
+            },
+            src: match skips {
+                true => format!("{choice} != none"),
+                false => "true".to_string(),
+            },
             then: kept(),
-            els: kept(),
+            els: match skips {
+                true => vec![Step::Yield(Expr::Lit(Value::Null), line)],
+                false => kept(),
+            },
             line,
             seq: self.next_block(),
             def: crate::journal::key_of(&[&t.def.to_string(), "keep"]),
@@ -18545,6 +18890,7 @@ impl<'s> Parser<'s> {
             best: None,
             on_fail: None,
             house: false,
+            open: None,
             kept: Default::default(),
             line,
             num: 0,
@@ -18720,6 +19066,11 @@ impl<'s> Parser<'s> {
                 }
             } else if self.setting("explore")? {
                 self.explore.0 = Some(self.int()?);
+                if self.is_kw("at") && self.is_kw_at(1, "least") {
+                    self.bump();
+                    self.bump();
+                    self.explore_least = Some(self.int()?);
+                }
             } else if self.setting("pick")? {
                 self.explore.1 = Some(self.label()?);
             } else if self.setting("autonomy")? {
@@ -19110,6 +19461,7 @@ impl<'s> Parser<'s> {
             out_type,
             label: None,
             show: None,
+            draft: None,
             timeout: None,
             backup: None,
             moves: vec![],
@@ -19131,6 +19483,8 @@ impl<'s> Parser<'s> {
                 a.label = Some(self.label()?);
             } else if self.setting("show")? {
                 a.show = Some(self.expr()?);
+            } else if self.setting("draft")? {
+                a.draft = Some(self.expr()?);
             } else if self.is_kw("ensure") {
                 let l = self.line();
                 let en = self.ensure()?;
@@ -19166,9 +19520,10 @@ impl<'s> Parser<'s> {
                     };
                     return self.stop(&habits::nobody_answered(&word, &d));
                 }
-                const SETTINGS: [&str; 14] = [
+                const SETTINGS: [&str; 15] = [
                     "label",
                     "show",
+                    "draft",
                     "ensure",
                     "teaches",
                     "conversation",
@@ -19221,10 +19576,10 @@ impl<'s> Parser<'s> {
                 a.suspend = Some(self.so_long("`suspend up to`")?);
             } else if self.pressing(&mut a.press)? {
             } else {
-                if let Some(why) = self.no_colon(&["label", "show", "teaches", "early"]) {
+                if let Some(why) = self.no_colon(&["label", "show", "draft", "teaches", "early"]) {
                     return self.stop(&why);
                 }
-                return self.err("an ask takes `label`, `show`, `ensure`, `teaches`, `conversation: none`, `early`, `priority`, `due`, `timeout`, `else <role> after <duration>`, `pass to <role> after <duration>`, `release after <duration>`, `suspend up to <duration>` (a minute or more) and `begin at once`");
+                return self.err("an ask takes `label`, `show`, `draft`, `ensure`, `teaches`, `conversation: none`, `early`, `priority`, `due`, `timeout`, `else <role> after <duration>`, `pass to <role> after <duration>`, `release after <duration>`, `suspend up to <duration>` (a minute or more) and `begin at once`");
             }
         }
         self.expect_sym("}")?;
@@ -19888,6 +20243,11 @@ impl<'s> Parser<'s> {
                                 self.line()
                             ));
                         }
+                        if crate::members::takes_nothing(&name) {
+                            return self.stop(&format!(
+                                "`.{name}` is given nothing: `.{name}`, with no brackets after it"
+                            ));
+                        }
                         return Err(format!(
                             "line {}: `.{name}(...)` is given its values in order, without their names: `.{name}(3)`",
                             self.line()
@@ -20491,12 +20851,28 @@ fn a_count(inner: &str) -> bool {
         .is_some_and(|(from, to)| !from.is_empty() && digits(from) && digits(to))
 }
 
+/// An `undo` stands after this step: it is of the workflow it plays, one with
+/// `within:` or `on fail` of its own too, that ends as it does.
+fn undone(s: &mut Step) {
+    let within = match s {
+        Step::Run(r) => return r.undone = true,
+        Step::Workflow(w) => return w.undone = true,
+        Step::For(f) if f.again.is_some() => &mut f.steps,
+        Step::Race(r) if r.limit.is_some() => &mut r.ways[0],
+        _ => return,
+    };
+    if let [one] | [one, Step::Yield(..)] = within.as_mut_slice() {
+        undone(one);
+    }
+}
+
 /// An `undo` alone, the last of these steps, is of the one above it: what the
 /// engine keeps itself it can put back, and nobody else's.
 fn puts_back(steps: &mut [Step]) -> PResult<()> {
     let Some((Step::Undo(u), above)) = steps.split_last_mut() else {
         return Ok(());
     };
+    above.last_mut().into_iter().for_each(undone);
     if u.back.is_empty() {
         return Ok(());
     }

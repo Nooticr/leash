@@ -9,6 +9,7 @@
 //! says to what the document does.
 use super::{address, operations, parse, snake, Op, LARGEST};
 use crate::ast::{ApiTool, File, Operation, Place, Type, TypeDecl};
+use crate::real::Real as _;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,8 +33,8 @@ pub fn read(path: &str, dir: &Path, root: &Path, asked: &[String]) -> Result<Rea
         true => crate::documents::place(path)?,
         false => dir.join(path),
     };
-    let real = (there.canonicalize()).map_err(|e| format!("{path}: {e}"))?;
-    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let real = (there.real()).map_err(|e| format!("{path}: {e}"))?;
+    let root = root.real().unwrap_or_else(|_| root.to_path_buf());
     if !real.starts_with(&root) && !crate::documents::keeps(&real) {
         return Err(format!("{path} is outside the program's directory"));
     }

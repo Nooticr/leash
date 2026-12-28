@@ -1,0 +1,34 @@
+use roles { owner, clerk }
+main(x: Text = "a") {
+  parallel {
+    ask owner -> a: Text { label: "a?" show: x }
+    say "a {a ?? "none"}"
+    ask owner -> a2: Text { label: "a2?" show: x }
+    say "a2 {a2}"
+  } and {
+    ask owner -> b: Text { label: "b?" show: x }
+    stop a, c
+    say "b {b ?? "none"}"
+  } and {
+    ask owner -> c: Text { label: "c?" show: x }
+    stop a, b
+    say "c {c ?? "none"}"
+  }
+  return "ok {a ?? "-"} {a2} {b ?? "-"} {c ?? "-"}"
+}
+test "b cancels" {
+  run main() as owner
+  answer b with provide "B"
+  expect waiting
+  answer a2 with provide "A2"
+  expect said "c none"
+  expect said "a none"
+  expect result == "ok - A2 B -"
+}
+test "c cancels" {
+  run main() as owner
+  answer a with provide "A"
+  answer c with provide "C"
+  answer a2 with provide "A2"
+  expect result == "ok A A2 - C"
+}

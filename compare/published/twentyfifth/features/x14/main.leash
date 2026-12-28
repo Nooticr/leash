@@ -1,0 +1,13 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+main() {
+  parallel { call act(w: "1") -> k: Text undo { call und(w: "1") } ask clerk -> y: Text { show: "y" } } and b { ask owner -> o: Text { show: "o" } stop y, k }
+  parallel c { call act(w: "2") -> k2: Text undo { call und(w: "2") } call act(w: "3") -> k3: Text undo { call und(w: "3") } ask clerk -> y2: Text { show: "y2" } } and { ask owner -> o2: Text { show: "o2" } stop c }
+  return "on"
+}
+test "t" { run main() as owner tool act returns "ok" tool und when w == "3" fails "400 no" tool und returns "u" answer o with provide "x" answer o2 with provide "x" expect result == "on" expect called und(w: "2") 1 times expect called und(w: "1") 0 times expect notified owner }

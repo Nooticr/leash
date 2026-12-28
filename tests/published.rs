@@ -145,6 +145,29 @@ fn the_ninth_raters_programs_still_pass() {
     rated("twentyfirst", 63, 245);
 }
 
+/// The twenty-second's: what was still partly met of the three languages.
+#[test]
+fn the_tenth_raters_programs_still_pass() {
+    rated("twentysecond", 16, 72);
+}
+
+/// The twenty-third's: what was still partly met, and features that nobody outside had seen. (One
+/// more program stands apart from them: its tests want a Postgres.)
+#[test]
+fn the_eleventh_raters_programs_still_pass() {
+    rated("twentythird", 24, 68);
+}
+
+#[test]
+fn the_twelfth_raters_programs_still_pass() {
+    rated("twentyfourth", 29, 121);
+}
+
+#[test]
+fn the_thirteenth_raters_programs_still_pass() {
+    rated("twentyfifth", 80, 93);
+}
+
 fn rated(round: &str, all: usize, tests: usize) {
     let (mut programs, mut played) = (0, 0);
     let parts = [
@@ -158,6 +181,8 @@ fn rated(round: &str, all: usize, tests: usize) {
         "second",
         "states",
         "agent-spec",
+        "patterns",
+        "features",
     ];
     for part in parts
         .iter()
@@ -199,7 +224,8 @@ fn the_page_lists_them_all() {
         "tenth", "twelfth",
     ] {
         for folder in folders(round) {
-            let name = folder.trim_start_matches("compare/published/").to_string();
+            let folder = folder.replace('\\', "/");
+            let name = folder.trim_start_matches("compare/published/");
             assert!(page.contains(&format!("]({name}/main.leash)")), "{name}");
         }
     }

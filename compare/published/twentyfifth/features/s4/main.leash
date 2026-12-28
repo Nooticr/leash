@@ -1,0 +1,19 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+main() {
+  parallel {
+    wait for signal go timeout 9d -> g
+    ask clerk -> y: Text { show: "y {g ?? "-"}" }
+    say "got {g ?? "-"}"
+  } and { ask owner -> o: Text { show: "o" } stop g, y }
+  wait for signal go timeout 1d -> h
+  return "{h ?? "lost"}"
+}
+test "stopped y" { run main() as owner signal go("one") answer o with provide "x" later 2d expect said "got one" }
+test "stopped g" { run main() as owner answer o with provide "x" signal go("one") later 2d expect result == "one" }

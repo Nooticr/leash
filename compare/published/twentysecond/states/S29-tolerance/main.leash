@@ -1,0 +1,120 @@
+// S29: how many failures a map tolerates.
+use roles { owner }
+
+api svc {
+  url: "http://127.0.0.1:30400"  tries: 1
+  tool x(way: Text, id: Text) -> Json reads get "/seq/{id}/{way}/echo/x" "Fails or not, as it is told."
+}
+
+/// One item: `-` is well, any other is an error of that name.
+workflow item(way: Text, id: Text) -> Text { call x(way: way, id: id) -> r: Json { on fail { abort } }  return "done" }
+
+/// ToleratedFailureCount and ToleratedFailurePercentage, both worked out; the map fails if either is breached.
+workflow both(ways: List<Text>, id: Text, count: Int = 0, share: Number = 0) -> Text {
+  access { run: [owner] }
+  got = for (n, w) in ways.enumerate isolated as lost trip over count in all or over share% of all { run item(way: w, id: "{id}-{n}") -> t  yield t }
+  return "{got.len} done, {lost.len} lost"
+}
+/// The default: one is one too many.
+workflow default_(ways: List<Text>, id: Text) -> Text {
+  access { run: [owner] }
+  got = for (n, w) in ways.enumerate { run item(way: w, id: "{id}-{n}") -> t  yield t }
+  return "{got.len} done"
+}
+workflow count_only(ways: List<Text>, id: Text) -> Text {
+  access { run: [owner] }
+  got = for (n, w) in ways.enumerate isolated as lost trip over 2 in all { run item(way: w, id: "{id}-{n}") -> t  yield t }
+  return "{got.len} done, {lost.len} lost"
+}
+workflow share_only(ways: List<Text>, id: Text, share: Number) -> Text {
+  access { run: [owner] }
+  got = for (n, w) in ways.enumerate isolated as lost trip over share% of all { run item(way: w, id: "{id}-{n}") -> t  yield t }
+  return "{got.len} done, {lost.len} lost"
+}
+/// A share worked out from the input, and side by side.
+workflow worked_out(ways: List<Text>, id: Text) -> Text {
+  access { run: [owner] }
+  got = for (n, w) in ways.enumerate parallel 3 isolated as lost trip over (ways.len / 5) in all { run item(way: w, id: "{id}-{n}") -> t  yield t }
+  return "{got.len} done, {lost.len} lost"
+}
+/// What stands around the loop knows that it was the threshold.
+workflow caught(ways: List<Text>, id: Text) -> Text {
+  access { run: [owner] }
+  got = try { rs = for (n, w) in ways.enumerate isolated as _lost trip over 1 in all { run item(way: w, id: "{id}-{n}") -> t  yield t }  yield "{rs.len}" }
+    on fail when failure_code == "tripped" { skip }
+  return got ?? "too many"
+}
+main() -> Text { access { run: [owner] } return "" }
+
+test "a number: two may fail" {
+  run count_only(ways: ["a", "-", "b", "-"], id: "t") as owner
+  tool x when way == "-" returns { ok: true }
+  tool x fails "500 no"
+  expect result == "2 done, 2 lost"
+}
+test "a number: the third is one too many" {
+  run count_only(ways: ["-", "a", "b", "c", "-"], id: "t") as owner
+  tool x when way == "-" returns { ok: true }
+  tool x fails "500 no"
+  expect failed
+  expect event loop.tripped 1 times
+  expect event tool.called 4 times
+}
+test "a share: two of ten may fail at 20 of the hundred, whatever came first" {
+  run share_only(ways: ["a", "b", "-", "-", "-", "-", "-", "-", "-", "-"], id: "t", share: 20) as owner
+  tool x when way == "-" returns { ok: true }
+  tool x fails "500 no"
+  expect result == "8 done, 2 lost"
+}
+test "a share: the third is more than 20 of the hundred" {
+  run share_only(ways: ["-", "a", "b", "c", "-", "-", "-", "-", "-", "-"], id: "t", share: 20) as owner
+  tool x when way == "-" returns { ok: true }
+  tool x fails "500 no"
+  expect failed
+  expect event tool.called 4 times
+}
+test "a hundred: it goes on though all fail" {
+  run share_only(ways: ["a", "b", "c", "d", "e", "f"], id: "t", share: 100) as owner
+  tool x fails "500 no"
+  expect result == "0 done, 6 lost"
+}
+test "none said: the first is one too many" {
+  run default_(ways: ["-", "a", "-"], id: "t") as owner
+  tool x when way == "-" returns { ok: true }
+  tool x fails "500 no"
+  expect failed
+  expect event tool.called 2 times
+}
+test "both left at zero: the first is one too many" {
+  run both(ways: ["-", "a", "-"], id: "t") as owner
+  tool x when way == "-" returns { ok: true }
+  tool x fails "500 no"
+  expect failed
+  expect event tool.called 2 times
+}
+test "both: the number is breached first" {
+  run both(ways: ["-", "a", "b", "-", "-", "-", "-", "-", "-", "-"], id: "t", count: 1, share: 50) as owner
+  tool x when way == "-" returns { ok: true }
+  tool x fails "500 no"
+  expect failed
+  expect event tool.called 3 times
+}
+test "both: the share is breached first" {
+  run both(ways: ["-", "a", "b", "-", "-", "-", "-", "-", "-", "-"], id: "t", count: 9, share: 10) as owner
+  tool x when way == "-" returns { ok: true }
+  tool x fails "500 no"
+  expect failed
+  expect event tool.called 3 times
+}
+test "a number worked out: two of ten" {
+  run worked_out(ways: ["a", "-", "b", "-", "-", "-", "-", "-", "-", "-"], id: "t") as owner
+  tool x when way == "-" returns { ok: true }
+  tool x fails "500 no"
+  expect result == "8 done, 2 lost"
+}
+test "what stands around it can tell" {
+  run caught(ways: ["-", "a", "b"], id: "t") as owner
+  tool x when way == "-" returns { ok: true }
+  tool x fails "500 no"
+  expect result == "too many"
+}

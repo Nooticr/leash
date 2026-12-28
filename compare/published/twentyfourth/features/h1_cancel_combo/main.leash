@@ -1,0 +1,49 @@
+use roles { owner, clerk }
+tools t {
+  url: "https://t.example"
+  tool book(id: Text) -> Text acts "Books."
+  tool free(id: Text) -> Text acts "Frees."
+}
+signal word: Text
+lock desk
+type Job { id: Text }
+queue jobs: Job by id
+notes log { n: Int = 0, who: Text = "nobody" }
+workflow leaf(id: Text) -> Text {
+  on cancel { notify owner "cancel {id}" }
+  on finalize { notify owner "final {id}" }
+  together {
+    note log.n += 1
+    add jobs Job { id: id }
+  }
+  undo
+  note log.who = id
+  undo
+  got = try {
+    call book(id: "{id}-t") -> r: Text
+    undo { call free(id: "{id}-t") }
+    ask clerk -> ok: Text { label: "ok?" show: id }
+    if ok == "again" { fail "again" as transient }
+    yield ok
+  } on fail transient { retry 2 backoff 1s }
+  ask clerk -> ok2: Text { label: "ok2?" show: id }
+  return got
+}
+main(how: Text = "x") {
+  parallel a { run leaf(id: "a") -> i } and b { run leaf(id: "b") -> i2 }
+  and { ask owner -> g: Text { label: "g" show: how }  stop a  ask owner -> g2: Text { label: "g" show: how } }
+  let f = jobs.figures()
+  return "{log.n} {log.who} {f.ready}"
+}
+test "stop a after a retry, b goes through" { run main() as owner tool book returns "B" tool free returns "F"
+  answer ok with provide "again" answer ok with provide "fine" answer ok with provide "fine"
+  answer g with provide "x" answer ok2 when id == "b" with provide "x" answer g2 with provide "x"
+  expect called free(id: "a-t") 2 times expect called book(id: "a-t") 2 times expect !called free(id: "b-t")
+  expect notified owner "cancel a" 1 times
+  expect result == "1 b 1" }
+test "cancel from outside after a retry" { run main() as owner tool book returns "B" tool free returns "F"
+  answer ok with provide "again" answer ok with provide "fine"
+  cancel as owner
+  expect called free(id: "a-t") 2 times expect called free(id: "b-t") 1 times
+  expect log.n == 0 expect jobs.len == 0
+  expect cancelled }

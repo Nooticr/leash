@@ -862,7 +862,7 @@ fn places_in(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Place
             }
             Step::Branches(b) => {
                 let at = format!("{addr}{idx}#{}", b.seq);
-                out.insert(at.clone(), ("parallel".to_string(), b.def));
+                out.insert(at.clone(), (s.label(), b.def));
                 for (k, one) in b.list.iter().enumerate() {
                     let head = one.head(&b.list);
                     out.insert(
@@ -1345,7 +1345,7 @@ pub fn prove(
             | "loop.enough" | "race.failed" | "block.left" | "tries.spent" => {
                 (format!("{}#{seq}", open_loops(addr)), "def", "begun")
             }
-            "branch.stopped" if d["while"].is_array() => (
+            "branch.stopped" if d["while"].is_array() || d["by"].is_string() => (
                 format!("{}#{seq}branch{}", open_loops(addr), d["branch"]),
                 "def",
                 "decided",
@@ -1374,7 +1374,7 @@ pub fn prove(
             | "rule.proposed" | "run.shown" | "run.looked" | "run.stopped" | "runs.stopped"
             | "work.moved" | "run.spoken" | "metric.posted" | "signal.emitted"
             | "signal.received" | "signal.timeout" | "follow.done" | "watch.done"
-            | "undo.ready" | "branch.stopped" | "together.kept"
+            | "undo.ready" | "branch.stopped" | "stop.said" | "together.kept"
                 if d["def"].is_u64() =>
             {
                 let at = open_loops(addr);

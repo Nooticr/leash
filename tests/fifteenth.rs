@@ -1094,7 +1094,8 @@ fn a_run_redone_takes_the_place_of_the_old_one() {
     };
     // The new one is found from the old: beside it.
     let o = redo("b.jsonl");
-    assert!(said(&o).contains("--to runs/b.jsonl"), "{}", said(&o));
+    let to = said(&o).replace('\\', "/");
+    assert!(to.contains("--to runs/b.jsonl"), "{to}");
     let o = redo("runs/b.jsonl");
     assert!(o.status.success(), "{}", said(&o));
     // Cut short between the two: asked again, it goes on where it was.

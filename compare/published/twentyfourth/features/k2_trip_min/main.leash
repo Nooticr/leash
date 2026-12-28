@@ -1,0 +1,28 @@
+use roles { owner }
+workflow job(id: Text) -> Text {
+  on cancel { notify owner "cancel {id}" }
+  on error { notify owner "error {id}" }
+  on finalize { notify owner "final {id}" }
+  say "did {id}"
+  undo { say "undid {id}" }
+  wait 5d
+  return "x"
+}
+main() {
+  z = try {
+    for k in ["a", "b"] parallel 2 isolated as _lost trip 1 {
+      if k == "a" { run job(id: "a") -> i } else { wait 1s  fail "no" }
+    }
+    yield "x"
+  } on fail { skip }
+  wait 3s
+  return "ok"
+}
+test "tripped: the other is cancelled, once" {
+  run main() as owner
+  expect said "undid a"
+  expect notified owner "cancel a" 1 times
+  expect notified owner "final a" 1 times
+  expect notified owner "error a" 0 times
+  expect result == "ok"
+}

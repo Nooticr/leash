@@ -1,0 +1,16 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+agent wri { provider: anthropic model: "claude-haiku-5-5" on fail { retry 1 notify owner "f" abort } }
+main() {
+  agent: wri
+  parallel tt { task tell -> s: Text { goal: "g" ensure s.exists } }
+  and { ask owner -> o: Text { show: "o" } if o == "stop" { stop tt } }
+  return work(tell).so_far
+}
+test "stopped" { run main() as owner task tell takes 30s so_far "Once upon" returns "never" later 10s answer o with provide "stop" expect result == "Once upon" }

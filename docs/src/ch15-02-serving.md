@@ -285,6 +285,12 @@ curl -H "Authorization: Bearer s3cret" -X POST localhost:7700/runs/r1a2761af59c0
 {"recorded":true}
 ```
 
+Where the question starts from a [`draft`](ch09-01-ask.md#an-answer-that-starts-from-what-is-there-draft) (`draft`, in its
+`context`), `{"ask": "1.2", "answer": "provide", "value": {"copies": 2}}` says what is another, and the rest of the record stays.
+
+A `410` says that the answer was not taken, since this run can no longer go on: [the version it began on](ch15-03-versions.md) was not kept, or does not read
+with this Leash. Nothing is written then. A caller of an [exposed workflow](#a-door-for-others-expose) gets the same `410`, without the reason.
+
 Unlike the command line, the server goes on with the run by itself: the
 feed sent five more events (`ask.answered`, `ask.done`, `said`,
 `workflow.done`, `run.done`) and the run is `done` with its result,
@@ -828,8 +834,11 @@ The server asks for the token, shows it to Kafka, RabbitMQ, Pulsar or another of
 - **Some keep nothing.** NATS keeps messages where you made a stream for the subject. Where there is none, and with a channel of Redis or a WebSocket, only who listens at that moment hears. The server says so as it begins.
 
 What comes is [untrusted](ch08-02-untrusted.md), like all that strangers can write. `received(p)?.attributes?.get("topic")` says where a message came.
-Its headers are attributes too, each under its name in small letters and digits alone: `X-Order-Id` is `.get("xorderid")`. (In a workflow that begins with `on signal`, or after
-`wait for signal`, there always was a message: write `received(p).attributes.get("topic")`.)
+Its headers are attributes too, each under its name in small letters and digits alone: `X-Order-Id` is `.get("xorderid")`. (The `?.` is there because a run can also be begun
+by hand, and a wait can end with nothing.)
+
+A request that wants an answer says two things beside it: a name for itself, and where the answer goes. MQTT 5 and AMQP keep a place in the message for both. `headers { "correlation-id": o.id  "reply-to": "answers/desk" }`
+puts them there, and `.get("correlationid")` and `.get("replyto")` read what others sent.
 
 ### A message that is its value alone
 
@@ -1366,11 +1375,14 @@ collector shows them together:
 | `leash.branch`, `leash.ensure.failed`, `leash.notify`... | something happens in a step | which branch was taken, which check refused |
 | `leash.span.ended` | it is over | all that its span has, and how long it took (`leash.span.ms`); its severity is `ERROR` if it failed |
 
-- A model's turn is told once the model has answered. Its task is told before the model is asked, and a tool before it is called.
+- A model's turn is told as the model is asked, and again when it has answered or failed. A call that hangs is a `chat` that has begun and not ended.
 - Each record is sent once, and has an id of its own (`leash.event.id`).
 - Many places that take spans take no log records. They answer `404`, the server's log says so, and the spans go on as before.
 - `leash run` takes it as well, and `leash trace run.jsonl --trace-events yes` writes all the records of a run that is over.
-- The pieces of an answer while a model writes it are in no trace. A page reads them [as they are written](#the-answer-as-it-is-written-streams).
+- `--trace-events pieces` tells all of this and one record more, `leash.piece`, for each piece of an answer as the model writes it: which one it is, its kind and
+  how many characters it has. Its words (`leash.piece.text`) go only if you also say `--trace-words yes`. No check has read them yet. The words are left out in
+  a program whose `policy` masks personal data, because half an address cannot be told from a word. A page of your own reads an answer
+  [as it is written](#the-answer-as-it-is-written-streams), without a trace.
 
 **A service of your own that must know when a step begins** can be told by the program. A hook sends each event as it happens, with its `kind`, `path` and `data`,
 to an address of yours:
@@ -1495,7 +1507,7 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
 ```
 
 - **Stopping.** `SIGTERM` (what Kubernetes and `docker stop` send) or
-  `SIGINT` drains the server: `/ready` turns 503, every call that would
+  `SIGINT` (Ctrl-C; on Windows Ctrl-Break too) drains the server: `/ready` turns 503, every call that would
   begin or change something is answered 503 with `Retry-After: 5`, reads
   are still answered, and the runs being walked are given
   `--drain-timeout` seconds (25 by default) to reach a question, a `wait` or
@@ -1503,7 +1515,8 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
   sent only to be cut. Then the process exits 0. A run that has more to do, or one
   accepted and still waiting for a place, is picked up from its journal at
   the next start. Where several servers share the folder, another begins it within
-  a minute. A second signal stops it at once.
+  a minute. A second signal stops it at once. On Windows, closing the window or shutting the
+  machine down drains it too, for the few seconds that the system gives a program.
 - **Crashes.** After a `kill -9` the next start resumes every run that was
   under way; a tool call that was sent and not answered is sent again under
   the same idempotency key.

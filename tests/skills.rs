@@ -330,7 +330,7 @@ fn a_folder_outside_the_program_is_refused() {
     std::fs::write(out.join("SKILL.md"), SKILL).unwrap();
     for dir in [
         format!("../{}", out.file_name().unwrap().to_string_lossy()),
-        out.to_string_lossy().to_string(),
+        out.to_string_lossy().replace('\\', "/"),
         "skills/../..".to_string(),
     ] {
         p.write("main.leash", &MAIN.replace("skills/refunds", &dir));

@@ -225,8 +225,9 @@ $ leash run . ask question="When is my refund paid back to my card?" --journal r
 #2    1             ask              workflow.started    
 #3    1.1           answer           knowledge.retrieved policies: 3 passage(s) for "When is my refund paid back to my card?"
 #4    1.1           answer           task.started        attempt 1  agent care
-#5    1.1           answer           task.attempt_failed unavailable: agent `care`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Fail
-#6    1.1           answer           ask.waiting         owner: Answer this question yourself  [retry | provide | abort]
+#5    1.1           answer           turn.asked          turn 0 of care (qwen2.5:0.5b)
+#6    1.1           answer           task.attempt_failed unavailable: agent `care`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Fail
+#7    1.1           answer           ask.waiting         owner: Answer this question yourself  [retry | provide | abort]
 -- waiting for a human
    1.1  owner: Answer this question yourself  [retry | provide | abort]
 ```
@@ -238,13 +239,13 @@ $ leash run . ask --journal runs/q1.jsonl
 ```
 
 ```text
--- resuming: 7 event(s) already in the journal
-#8    1.1           answer           ensure.passed       a.sources.len >= 1
-#9    1.1           answer           ensure.passed       a.sources.all(s => policies.contains(s))
-#10   1.1           answer           ensure.passed       a.text.words >= 3
-#11   1.1           answer           task.done           by owner  {"text":"Within 5 business days of our receiving the parcel.…
-#12   1             ask              workflow.done       
-#13   1             ask              run.done            Within 5 business days of our receiving the parcel.
+-- resuming: 8 event(s) already in the journal
+#9    1.1           answer           ensure.passed       a.sources.len >= 1
+#10   1.1           answer           ensure.passed       a.sources.all(s => policies.contains(s))
+#11   1.1           answer           ensure.passed       a.text.words >= 3
+#12   1.1           answer           task.done           by owner  {"text":"Within 5 business days of our receiving the parcel.…
+#13   1             ask              workflow.done       
+#14   1             ask              run.done            Within 5 business days of our receiving the parcel.
 -- done
 "Within 5 business days of our receiving the parcel."
 ```

@@ -1,0 +1,15 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+workflow hear(n: Int) -> Text { wait for signal go timeout 9d -> g  ask clerk -> y: Text { show: "y {n} {g ?? "-"}" } return y }
+main() {
+  f = for i in [1,2,3] parallel 3 first 1 { run hear(i) -> x yield x }
+  hs = for i in [1,2] { wait for signal go timeout 1d -> h  yield h ?? "lost" }
+  return "{f.join(",")} {hs.join(",")}"
+}
+test "back" { run main() as owner signal go("one") signal go("two") signal go("three") answer y when n == 2 with provide "x" later 3d expect result.starts_with("x ") expect !result.contains("lost") }

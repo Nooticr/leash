@@ -525,7 +525,7 @@ impl Kept<'_> {
     fn schema(&mut self, file: &str, dir: &Path, at: &str) -> Result<Found, String> {
         let path = self.at(file, dir, false)?;
         if let Some((doc, text)) = self.avro_at(&path)? {
-            let real = path.canonicalize().map_err(|e| format!("{file}: {e}"))?;
+            let real = path.real().map_err(|e| format!("{file}: {e}"))?;
             let key = match self.keys.get(&real) {
                 Some(k) => k.clone(),
                 None => format!("avro{}", self.keys.len()),
@@ -548,7 +548,7 @@ impl Kept<'_> {
         let address = crate::documents::address_of(path);
         let name = address.clone().unwrap_or(path.display().to_string());
         let own = [".avsc", ".avpr"].iter().any(|e| name.ends_with(e));
-        let Ok(real) = path.canonicalize() else {
+        let Ok(real) = path.real() else {
             return Ok(None);
         };
         // (Said where any other file is read.)
@@ -589,7 +589,7 @@ impl Kept<'_> {
             Ok(None)
         })?;
         for (path, text) in more {
-            let real = path.canonicalize().unwrap_or(path);
+            let real = path.real().unwrap_or(path);
             self.take(real, text);
         }
         let one = whole.at(at)?;
@@ -626,7 +626,7 @@ impl Kept<'_> {
         let place = read.place(&doc, at)?;
         let wire = read.message_at(&doc, &place);
         let wire = wire.map(|(m, text)| Wire::Message(m, text));
-        let real = self.at(file, dir, false)?.canonicalize();
+        let real = self.at(file, dir, false)?.real();
         let real = real.map_err(|e| format!("{file}: {e}"))?;
         if let Some(key) = self.keys.get(&real) {
             return Ok((key.clone(), place, wire));
@@ -661,7 +661,7 @@ impl Kept<'_> {
         let address = crate::documents::address_of(path);
         let shown = address.clone().unwrap_or(path.display().to_string());
         let root = self.folder()?.to_path_buf();
-        let real = path.canonicalize().map_err(|e| format!("{shown}: {e}"))?;
+        let real = path.real().map_err(|e| format!("{shown}: {e}"))?;
         if let Some(key) = self.keys.get(&real) {
             return Ok(key.clone());
         }
@@ -993,7 +993,7 @@ pub(crate) fn joined(
     dir: &Path,
     root: &Path,
 ) -> Result<(Value, String, Files), String> {
-    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let root = root.real().unwrap_or_else(|_| root.to_path_buf());
     let mut kept = Kept {
         root: Some(&root),
         keys: HashMap::new(),

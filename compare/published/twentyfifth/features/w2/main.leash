@@ -1,0 +1,17 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+main() {
+  parallel c { ask clerk -> z: Text { show: "z" } }
+  and b while c { ask clerk -> y: Text { show: "y" } }
+  and a while b { ask clerk -> x: Text { show: "x" } }
+  and d after a { say "d after {x ?? "-"}" }
+  and e after 2 of a, b, c { say "e" call act(w: "e") -> ee: Text }
+  return "{x ?? "-"}{y ?? "-"}{z}{ee ?? "none"}"
+}
+test "t" { run main() as owner answer z with provide "Z" expect result == "--Znone" expect said "d after -" }

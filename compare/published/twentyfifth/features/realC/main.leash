@@ -1,0 +1,107 @@
+use roles { owner, clerk }
+
+api s {
+  url: "http://127.0.0.1:8911"
+  tool make(r: Text, w: Text) -> Text once post "/do/{r}/{w}" "Does."
+  tool unmake(r: Text, w: Text) -> Text once post "/un/{r}/{w}" "Undoes."
+  tool look(r: Text, w: Text) -> Text get "/look/{r}/{w}" "Looks."
+}
+
+workflow deep(r: Text, n: Text) -> Text {
+  on cancel { notify owner "cancelled {n}" }
+  on finalize { notify owner "final {n}" }
+  parallel {
+    call make(r: r, w: "{n}1") -> a: Text
+    undo { call unmake(r: r, w: "{n}1") }
+  } and {
+    call make(r: r, w: "{n}2") -> b: Text
+    undo { call unmake(r: r, w: "{n}2") }
+    call make(r: r, w: "{n}3") -> c: Text
+    undo { call unmake(r: r, w: "{n}3") }
+  }
+  return n
+}
+
+// a `return` in one branch while another works
+workflow early(r: Text) -> Text {
+  call make(r: r, w: "I0") -> i0: Text
+  undo { call unmake(r: r, w: "I0") }
+  parallel {
+    call make(r: r, w: "I1") -> i1: Text
+    undo { call unmake(r: r, w: "I1") }
+    call make(r: r, w: "I2") -> i2: Text
+    undo { call unmake(r: r, w: "I2") }
+  } and {
+    call look(r: r, w: "t3") -> t3: Text
+    if t3 != "-" { return "early" }
+  }
+  return "late"
+}
+
+main(r: Text) -> Text {
+  won = race {
+    run deep(r, "A") -> a
+    undo { call unmake(r: r, w: "A1")  call unmake(r: r, w: "A2")  call unmake(r: r, w: "A3") }
+    yield "A"
+  } or {
+    run deep(r, "B") -> b
+    undo { call unmake(r: r, w: "B1")  call unmake(r: r, w: "B2")  call unmake(r: r, w: "B3") }
+    yield "B"
+  } or {
+    call look(r: r, w: "t1") -> t1: Text
+    yield "T"
+  }
+  f = for i in [1, 2, 3, 4] parallel 4 first 2 {
+    call make(r: r, w: "F{i}") -> x: Text
+    undo { call unmake(r: r, w: "F{i}") }
+    call make(r: r, w: "f{i}") -> y: Text
+    undo { call unmake(r: r, w: "f{i}") }
+    yield "{i}"
+  }
+  tr = try {
+    parallel {
+      call make(r: r, w: "G1") -> g1: Text
+      undo { call unmake(r: r, w: "G1") }
+      run deep(r, "J") -> j
+      undo { call unmake(r: r, w: "J1")  call unmake(r: r, w: "J2")  call unmake(r: r, w: "J3") }
+    } and {
+      call look(r: r, w: "t2") -> t2: Text
+      if t2 == "t2" { fail "no use" }
+    }
+    yield "G"
+  } on fail { notify owner "try failed: {failure_reason}"  skip }
+  run early(r) -> e
+  call make(r: r, w: "end")
+  return "{won}|{f.join(",")}|{tr ?? "none"}|{e}"
+}
+
+test "the third way is first" {
+  run main(r: "x") as owner
+  tool look returns "t2"
+  tool make takes 10m returns "ok"
+  tool unmake returns "ok"
+  later 1h
+  expect done
+  expect result == "T|1,2|none|early"
+  expect called unmake(w: "A1") 1 times
+  expect called unmake(w: "A2") 1 times
+  expect called unmake(w: "B1") 1 times
+  expect called unmake(w: "G1") 1 times
+  expect called unmake(w: "I1") 1 times
+  expect called unmake(w: "I0") 0 times
+  expect called unmake(w: "F1") 0 times
+}
+
+test "all at once" {
+  run main(r: "x") as owner
+  tool look takes 1h returns "t"
+  tool make returns "ok"
+  tool unmake returns "ok"
+  later 3h
+  expect done
+  expect result == "A|1,2|G|early"
+  expect called unmake(w: "A1") 0 times
+  expect called unmake(w: "I1") 0 times
+  expect called unmake(w: "I2") 0 times
+  expect called unmake(w: "I0") 0 times
+}

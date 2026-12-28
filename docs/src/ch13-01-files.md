@@ -116,7 +116,7 @@ tasks/classify.leash
 $ leash check .
 ok: 2 workflow(s), 1 agent(s), 1 test(s) in 3 file(s)
 $ leash test . --holes off
-ok    a refund is recognised  (10 events)
+ok    a refund is recognised  (11 events)
 1 test(s), 0 failed
 ```
 
@@ -256,7 +256,7 @@ test "a refund is recognised and answered" {
 
 ```bash
 $ leash test . --holes off
-ok    a refund is recognised and answered  (14 events)
+ok    a refund is recognised and answered  (16 events)
 1 test(s), 0 failed
 ```
 
@@ -363,8 +363,8 @@ tests sit in `tests.leash` and name the tasks by their short paths:
 $ leash check examples/modules
 ok: 5 workflow(s), 1 agent(s), 2 test(s) in 7 file(s)
 $ leash test examples/modules --holes off
-ok    a delivery question is summarised and answered  (25 events)
-ok    a refund goes through the refund desk and a person  (30 events)
+ok    a delivery question is summarised and answered  (28 events)
+ok    a refund goes through the refund desk and a person  (33 events)
 2 test(s), 0 failed
 ```
 

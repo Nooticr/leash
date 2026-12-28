@@ -27,6 +27,7 @@ use crate::inbox::{About, Signal};
 use crate::mcp;
 use crate::mcp_sse;
 use crate::page_sign_in;
+use crate::real::Real as _;
 use crate::serve_ops::lock;
 use crate::serve_tls::Conn;
 use crate::transport::{self, Transport};
@@ -1260,13 +1261,13 @@ fn build(
     access: &str,
 ) -> Result<Arc<Server>, String> {
     let here = crate::tenant::of_dir(
-        &std::fs::canonicalize(runs).unwrap_or_else(|_| std::path::PathBuf::from(runs)),
+        &crate::real::path(runs).unwrap_or_else(|_| std::path::PathBuf::from(runs)),
     );
     if here != "default" {
         return Err(format!(
             "{runs} is the folder of tenant `{here}`: `leash serve` serves every tenant from the runs folder above it (`--runs {}`)",
             crate::tenant::root_of(
-                &std::fs::canonicalize(runs).unwrap_or_else(|_| std::path::PathBuf::from(runs))
+                &crate::real::path(runs).unwrap_or_else(|_| std::path::PathBuf::from(runs))
             )
             .display()
         ));
@@ -2123,6 +2124,16 @@ fn parked_on_data(server: &Arc<Server>, id: &str, status: &Value) {
     }
 }
 
+/// Whether one of those waits for how another run stands.
+fn waits_for_runs(server: &Arc<Server>) -> bool {
+    let parked = lock(&server.for_data);
+    let reads = |one: &ForData| {
+        let reads = one.waits.iter().map(|w| &w["reads"]);
+        crate::until::runs_read(reads).next().is_some()
+    };
+    parked.values().any(reads)
+}
+
 /// Plays the runs that wait until something holds, each once for every
 /// change of what it reads: the notes and the figures are looked at for all
 /// of them at once, and one for which nothing has changed is left alone.
@@ -2263,7 +2274,10 @@ fn settle_locks(server: &Arc<Server>) {
                 .iter()
                 .rev()
                 .find(|e| over(e) || e["data"]["hold"] == id);
-            let Some(last) = last.filter(|e| over(e) || e["data"]["unsaid"].is_string()) else {
+            let done = |e: &Value| {
+                over(e) || e["kind"] == "lock.released" || e["data"]["unsaid"].is_string()
+            };
+            let Some(last) = last.filter(|e| done(e)) else {
                 continue;
             };
             let (id, at) = (id.to_string(), last["ts"].as_u64().unwrap_or(0));
@@ -2552,7 +2566,7 @@ fn keep_held(clock: &Arc<Server>, st: &mut ClockState, now: i64) {
     let kept = if text.is_empty() {
         std::fs::remove_file(&path)
     } else {
-        crate::private::write(&tmp, &text).and_then(|_| std::fs::rename(&tmp, &path))
+        crate::private::write(&tmp, &text).and_then(|_| crate::durable::rename(&tmp, &path))
     };
     if let Err(e) = kept {
         eprintln!(
@@ -3357,13 +3371,14 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
     let sweeper = root.clone();
     std::thread::spawn(move || {
         let mut states: std::collections::HashMap<String, SweepState> = Default::default();
+        let mut heard = 0;
         loop {
             // A lock that a run here lets go of is not left for the next
             // look: the first of the runs parked on it has it at once.
             let next = std::time::Instant::now() + every;
             loop {
                 let left = next.saturating_duration_since(std::time::Instant::now());
-                if left.is_zero() || !crate::bell::freed_within(left) {
+                if left.is_zero() || !crate::bell::freed_within(left, &mut heard) {
                     break;
                 }
                 for server in &looked_after(&sweeper) {
@@ -3442,7 +3457,7 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
                 .fold(began, i64::min);
             let tmp = mark.with_extension("tmp");
             if crate::private::write(&tmp, until.to_string()).is_ok() {
-                let _ = std::fs::rename(&tmp, &mark);
+                let _ = crate::durable::rename(&tmp, &mark);
             }
         }
     });
@@ -3497,7 +3512,9 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
                     let runs = std::path::Path::new(&server.runs);
                     let who = people.then(|| crate::accounts::moved_at(runs)).flatten();
                     let moved = (moved, who);
-                    if seen.get(&server.tenant) != Some(&moved) {
+                    // A run that is waited for says nothing here when another
+                    // process plays it: its own journal does.
+                    if seen.get(&server.tenant) != Some(&moved) || waits_for_runs(server) {
                         look_at_data(server);
                     }
                     now.insert(server.tenant.clone(), moved);
@@ -3881,20 +3898,8 @@ pub(crate) fn kept_secret(runs: &str) -> Vec<u8> {
 /// Bytes nobody else could have: what run ids are made from.
 fn secret() -> Vec<u8> {
     let mut bytes = vec![0u8; 32];
-    let read = std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .is_ok();
-    if !read {
-        // No such file on this machine: the moment, the process and where
-        // its memory happens to be, hashed.
-        use sha2::{Digest, Sha256};
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let here = &bytes as *const _ as usize;
-        bytes = Sha256::digest(format!("{now}:{}:{here}", std::process::id())).to_vec();
-    }
+    // A server whose ids could be guessed does not go on.
+    getrandom::fill(&mut bytes).expect("this system gives no random bytes");
     bytes
 }
 
@@ -4253,7 +4258,13 @@ fn connection(
             Ok(req) => req,
             Err(why) => {
                 crate::serve_ops::close_after();
-                return refuse_unread(&stream, why);
+                let said = why.is_some();
+                refuse_unread(&stream, why)?;
+                if said {
+                    stream.shutdown_write();
+                    crate::serve_ops::see_out(stream.tcp().try_clone()?);
+                }
+                return Ok(());
             }
         };
         served += 1;
@@ -4737,7 +4748,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                             .then(|| p.file_stem().and_then(|s| s.to_str()).map(String::from))
                             .flatten()?;
                         let written = (last != usize::MAX)
-                            .then(|| e.metadata().and_then(|m| m.modified()).ok())
+                            .then(|| e.path().metadata().and_then(|m| m.modified()).ok())
                             .flatten();
                         Some((written, id))
                     })
@@ -5479,8 +5490,8 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                         && same_person(&by, role, b["who"].as_str())
                         && match always {
                             // What it set is kept beside its words.
-                            true => v["always"] == *said && v["reason"] == json!(value),
-                            false => v == json!(value),
+                            true => v[0]["always"] == *said && v[0]["reason"] == json!(value),
+                            false => v.contains(&json!(value)),
                         } =>
                     {
                         respond(&stream, 200, &json!({"recorded": true, "again": true}))
@@ -5941,16 +5952,7 @@ fn asking_mismatch(
     edits: &Value,
     (role, who): (&str, Option<&str>),
 ) -> Option<(u16, Value)> {
-    let open = crate::pending(journal)
-        .ok()?
-        .into_iter()
-        .map(|p| match p["data"].is_object() {
-            true => p["data"].clone(),
-            false => p,
-        })
-        .find(|d| d["id"] == ask)
-        .map(|d| d["n"].as_u64().unwrap_or(0));
-    if open == Some(n) {
+    if open_asking(journal, ask)? == Some(n) {
         return None;
     }
     let text = std::fs::read_to_string(journal).ok()?;
@@ -5963,7 +5965,7 @@ fn asking_mismatch(
     Some(match given {
         Some(e)
             if e["data"]["answer"] == answer
-                && e["data"]["value"] == *value
+                && its_values(&e["data"]).contains(value)
                 && e["data"]["edits"] == *edits
                 && same_person(&e["data"], role, who) =>
         {
@@ -5980,10 +5982,28 @@ fn asking_mismatch(
     })
 }
 
+/// What an answer on record says, and what was given of it where the rest is
+/// the question's own draft: either, sent again, is the same answer.
+fn its_values(answered: &Value) -> Vec<Value> {
+    let given = answered.get("given");
+    std::iter::once(&answered["value"])
+        .chain(given)
+        .cloned()
+        .collect()
+}
+
+/// Which asking of this question waits for an answer now, if one does. None
+/// where the journal cannot be read.
+fn open_asking(journal: &str, ask: &str) -> Option<Option<u64>> {
+    let open = crate::pending(journal).ok()?;
+    let its = open.iter().find(|p| p["data"]["id"] == ask);
+    Some(its.map(|p| p["data"]["n"].as_u64().unwrap_or(0)))
+}
+
 /// The last answer recorded to a question no longer open.
 struct Before {
     answer: String,
-    value: Value,
+    value: Vec<Value>,
     edits: Value,
     /// `{"by": role, "who": name}`.
     by: Value,
@@ -5998,11 +6018,7 @@ fn same_person(on_record: &Value, role: &str, who: Option<&str>) -> bool {
 }
 
 fn answered_before(journal: &str, ask: &str) -> Option<Before> {
-    if ask.is_empty() {
-        return None;
-    }
-    let open = crate::pending(journal).ok()?.iter().any(|p| p["id"] == ask);
-    if open {
+    if ask.is_empty() || open_asking(journal, ask)?.is_some() {
         return None;
     }
     let text = std::fs::read_to_string(journal).ok()?;
@@ -6012,7 +6028,7 @@ fn answered_before(journal: &str, ask: &str) -> Option<Before> {
         .rfind(|e| e["kind"] == "ask.answered" && e["data"]["id"] == ask)
         .map(|e| Before {
             answer: e["data"]["answer"].as_str().unwrap_or("").to_string(),
-            value: e["data"]["value"].clone(),
+            value: its_values(&e["data"]),
             edits: e["data"]["edits"].clone(),
             by: json!({"by": e["data"]["by"], "who": e["data"]["who"]}),
         })
@@ -6543,11 +6559,70 @@ fn goes_on_with(
     }
 }
 
+/// The runs that hold a lock, or an item of a queue.
+fn holders(server: &Server, board: &crate::board::FileBoard) -> HashSet<String> {
+    let file = &server.program.file;
+    let ask = |op| crate::board::kept(board, "", &op, crate::inbox::now_ms()).unwrap_or_default();
+    let mut out = HashSet::new();
+    if (file.queues.is_empty() && file.locks.is_empty()) || !board.0.exists() {
+        return out;
+    }
+    for q in &file.queues {
+        let queue = q.name.clone();
+        let all = ask(crate::keep::Op::Items { queue });
+        let taken = all.as_array().into_iter().flatten();
+        let taken = taken.filter(|i| i["state"] == "taken");
+        out.extend(taken.filter_map(|i| i["taken_by"].as_str().map(String::from)));
+    }
+    let held = ask(crate::keep::Op::Lock(crate::lock::Lop::Held {
+        of: String::new(),
+    }));
+    let held = held.as_array().into_iter().flatten();
+    out.extend(held.filter_map(|h| h["run"].as_str().map(String::from)));
+    out
+}
+
+/// What a run that has ended holds all the same is let go of. A run lets go
+/// before it writes its last line; up to version 2.8.0 it did so after it, and
+/// a process that died in between left an item taken, or a lock held, by a run
+/// nobody would ever play again.
+fn free_of_ended(
+    holders: &HashSet<String>,
+    board: &crate::board::FileBoard,
+    journal: &str,
+    state: &str,
+) {
+    if holders.is_empty() || !matches!(state, "done" | "failed" | "cancelled") {
+        return;
+    }
+    let first = std::fs::File::open(journal).ok().and_then(|f| {
+        let mut line = String::new();
+        std::io::BufReader::new(f).read_line(&mut line).ok()?;
+        serde_json::from_str::<Value>(&line).ok()
+    });
+    let run = first.and_then(|e| e["data"]["id"].as_str().map(String::from));
+    let Some(run) = run.filter(|r| holders.contains(r)) else {
+        return;
+    };
+    let over = crate::keep::Op::Release {
+        run: run.clone(),
+        why: "the run ended without closing it".into(),
+        idle: state == "done",
+        to: None,
+    };
+    match crate::board::kept(board, "", &over, crate::inbox::now_ms()) {
+        Ok(_) => println!("leash: run {run} has ended, and what it still held is let go of"),
+        Err(m) => eprintln!("leash: run {run} has ended, and still holds something: {m}"),
+    }
+}
+
 /// A server that stopped mid-run left runs with no one working on them.
 /// Each is picked up where its journal ends.
 fn resume_unfinished(server: &Arc<Server>) {
     find_unbegun(server);
     begin_unbegun(server);
+    let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+    let holders = holders(server, &board);
     let Ok(dir) = std::fs::read_dir(&server.runs) else {
         return;
     };
@@ -6580,6 +6655,12 @@ fn resume_unfinished(server: &Arc<Server>) {
             println!("leash: run {id} is left to {who}, which plays it");
             continue;
         }
+        free_of_ended(
+            &holders,
+            &board,
+            &journal,
+            s["state"].as_str().unwrap_or(""),
+        );
         // Under way, or told to stop while the server was down: wound up now.
         // One that waits for something and was cut off had an agent at work
         // beside it, maybe.
@@ -6886,6 +6967,7 @@ fn forked(server: &Arc<Server>, from: &str, path: &str, b: &Value) -> Result<Val
                     .unwrap_or(crate::travel::GOES_ON)
                     .to_string(),
                 next: Some(next),
+                from: None,
             };
             wound_up(server, &old, path, &said).inspect_err(|m| {
                 if m.ends_with(ASK_AGAIN) {
@@ -7237,13 +7319,18 @@ fn launch_file(journal: &str) -> String {
     format!("{journal}.launch")
 }
 
+/// This server, as a file says who has a run to begin.
+fn this_server() -> Value {
+    let (pid, host, began) = crate::journal::here();
+    json!({"pid": pid, "host": host, "began": began})
+}
+
 /// Keeps what an accepted run is begun with, and which server will begin it.
 fn keep_launch(journal: &str, mut with: Value) -> bool {
-    let (pid, host) = crate::journal::here();
-    with["by"] = json!({"pid": pid, "host": host});
+    with["by"] = this_server();
     let tmp = format!("{}.tmp", launch_file(journal));
     crate::private::write(&tmp, with.to_string()).is_ok()
-        && std::fs::rename(&tmp, launch_file(journal)).is_ok()
+        && crate::durable::rename(&tmp, launch_file(journal)).is_ok()
 }
 
 /// How long ago a server last said that it has a run to begin.
@@ -7281,8 +7368,8 @@ fn nobody_begins(journal: &str) -> bool {
         return begins_since(file).is_some_and(|a| a >= crate::journal::ABANDONED);
     };
     // An earlier process may have had this one's number.
-    (pid as u32, host.to_string()) == crate::journal::here()
-        || crate::journal::there(pid as u32, host, file).is_none()
+    let began = by["began"].as_str().unwrap_or("");
+    *by == this_server() || crate::journal::there(pid as u32, host, began, file).is_none()
 }
 
 /// How long a run that was accepted and cannot begin (its tenant has no key
@@ -7432,8 +7519,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 }
                 let _ = crate::private::create_new(&path);
                 // This server's to begin from now on.
-                let (pid, host) = crate::journal::here();
-                if l["by"] != json!({"pid": pid, "host": host}) {
+                if l["by"] != this_server() {
                     keep_launch(&path, l.clone());
                 }
                 if let Some(who) = l["who"].as_str() {
@@ -7498,7 +7584,8 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 let stopped = server.clone();
                 let elsewhere = server.clone();
                 let mut engine = Engine::live(&program);
-                if server.stream || crate::aloud::any(&program.file) {
+                let traced = crate::trace_out::pieces();
+                if server.stream || traced || crate::aloud::any(&program.file) {
                     let sink = crate::aloud::kept(&path, &program.file, server.stream);
                     engine = engine.stream(sink);
                 }
@@ -7541,24 +7628,14 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     // run waits for, leaves it: the sweeper comes back to it.
                     .parked_after(5_000)
                     .parked_when(&wanted)
-                    // And a lock let go of is somebody else's at once.
+                    // A lock it is done with and could not say so of is looked
+                    // at again.
                     .on_event(move |ev| {
                         if let Some(id) = says.as_ref().filter(|_| ev["kind"] == "said") {
                             crate::serve_ops::said(id, ev);
                         }
                         if ev["data"]["unsaid"].is_string() {
                             freed.unsaid.store(true, Ordering::SeqCst);
-                        }
-                        if ev["kind"] == "lock.released" {
-                            look_at_locks(&freed);
-                            // One of the workspace may be what a run of
-                            // another member of this process waits for.
-                            if freed.remote.is_none() && freed.meet.is_some() {
-                                let peers = freed.peers.get().into_iter().flatten();
-                                peers
-                                    .filter(|(name, _)| *name != freed.me)
-                                    .for_each(|(_, p)| look_at_locks(p));
-                            }
                         }
                     })
                     .journal(&path)
@@ -7686,6 +7763,8 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     }
                     parked_on_data(&server, &id, &s);
                     wake_at(&server, &id, &s);
+                    // One may wait until this one asks, or is parked.
+                    crate::bell::written();
                     // A signal that came while it was being played, for a
                     // wait it had already passed by: it is played once more.
                     if s["waits_for"].as_array().is_some_and(|w| !w.is_empty()) {
@@ -7713,6 +7792,9 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
             lock(&server.ahead).remove(&id);
         }
         crate::footprint::walked();
+        // One may wait until this one is over (`wait until !archive.status(id)
+        // .alive`).
+        crate::bell::written();
     });
 }
 
@@ -9658,13 +9740,16 @@ fn exposed(
                 }
                 match answer_exposed(server, &path, id, e, b) {
                     Ok(()) => respond_with(stream, 200, &json!({"recorded": true}), &headers),
+                    Err(m) if m == GONE => {
+                        respond_with(stream, 410, &json!({"error": m}), &headers)
+                    }
                     Err(m) => {
                         let ask = b["ask"].as_str().unwrap_or("");
                         let answer = b["answer"].as_str().unwrap_or("");
                         match answered_before(&path, ask) {
                             Some(was)
                                 if was.answer == answer
-                                    && was.value == json!(given_with(b, answer))
+                                    && was.value.contains(&json!(given_with(b, answer)))
                                     && was.edits == b["edits"]
                                     && same_person(&was.by, &e.role, by_name(e)) =>
                             {
@@ -9776,6 +9861,10 @@ fn by_name(e: &Expose) -> Option<&str> {
     e.who.as_ref().map(|w| w.subject.as_str())
 }
 
+/// What a caller is told whose answer nothing can take up any more. Why is for
+/// the owner, who reads it in the run: it may quote the program.
+const GONE: &str = "this run can no longer go on, so the answer was not taken";
+
 /// What a run asked of its caller is answered, as the endpoint's role: a
 /// question for anyone else is not this caller's to answer.
 fn answer_exposed(
@@ -9788,6 +9877,9 @@ fn answer_exposed(
     let (Some(ask), Some(answer)) = (b["ask"].as_str(), b["answer"].as_str()) else {
         return Err("an answer is {\"ask\": ..., \"answer\": ..., \"value\": ...}".into());
     };
+    if crate::versions::stuck(&server.program, path).is_some() {
+        return Err(GONE.into());
+    }
     let value = given_with(b, answer);
     let who = by_name(e);
     if b["edits"].is_null() {
@@ -10184,7 +10276,7 @@ fn tool_message(
 /// What the program is called outside: the folder that holds it.
 fn program_name(server: &Server) -> String {
     let dir = &server.program.root;
-    let whole = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+    let whole = dir.real().unwrap_or_else(|_| dir.clone());
     let name = whole.file_name().map(|n| n.to_string_lossy().to_string());
     name.unwrap_or_default()
 }

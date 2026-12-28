@@ -206,7 +206,7 @@ fn scrub_beside(journal: &Path, kinds: &[Kind], dry: bool) -> Result<bool, Strin
         if !dry {
             let tmp = PathBuf::from(format!("{}.scrubbing", path.display()));
             crate::private::write(&tmp, new).map_err(|e| said(&tmp, e))?;
-            std::fs::rename(&tmp, &path).map_err(|e| said(&path, e))?;
+            crate::durable::rename(&tmp, &path).map_err(|e| said(&path, e))?;
         }
     }
     Ok(touched)
@@ -405,7 +405,7 @@ fn scrub(path: &Path, text: &str, kinds: &[Kind], dry: bool) -> Result<bool, Str
     let tmp = PathBuf::from(format!("{name}.scrubbing"));
     let _ = std::fs::remove_file(&tmp);
     crate::private::write(&tmp, new).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| {
+    crate::durable::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("{name}: {e}")
     })?;

@@ -88,7 +88,9 @@ fn leash_sharing(dir: &Path, args: &[&str], shared: &Path) -> (i32, String) {
 }
 
 fn url(p: &Path) -> String {
-    format!("file://{}", p.display())
+    let p = p.display().to_string().replace('\\', "/");
+    // On Windows a path begins with a drive: `file:///C:/work`.
+    format!("file://{}{p}", if p.starts_with('/') { "" } else { "/" })
 }
 
 const LIB_MAIN: &str =
@@ -157,6 +159,29 @@ fn setup(name: &str) -> (PathBuf, PathBuf) {
         )],
     );
     (lib, prog)
+}
+
+/// Git for Windows is set up to hand out files with other line ends than were
+/// committed. What is locked is the hash of the files, the same everywhere.
+#[test]
+fn a_package_is_the_same_files_however_git_is_set_up() {
+    let (_, prog) = setup("ends");
+    let (code, said) = leash(&prog, &["fetch"]);
+    assert_eq!(code, 0, "{said}");
+    let config = prog.parent().unwrap().join("gitconfig");
+    std::fs::write(&config, "[core]\n\tautocrlf = true\n").unwrap();
+    std::fs::remove_dir_all(prog.join(".leash")).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_leash"))
+        .current_dir(&prog)
+        .env("LEASH_PACKAGES", prog.parent().unwrap().join("none yet"))
+        .env("GIT_CONFIG_GLOBAL", &config)
+        .arg("fetch")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "{said}");
+    let (code, said) = leash(&prog, &["test", "."]);
+    assert_eq!(code, 0, "{said}");
 }
 
 fn lock(prog: &Path) -> serde_json::Value {
@@ -333,7 +358,7 @@ fn a_package_fetched_once_is_read_from_the_machines_cache() {
     for f in ["main.leash", "packages.lock"] {
         std::fs::copy(prog.join(f), other.join(f)).unwrap();
     }
-    std::fs::remove_dir_all(&lib).unwrap();
+    leash::durable::remove_dir_all(&lib).unwrap();
     let (code, said) = leash_sharing(&other, &["fetch"], &shared);
     assert!(
         code == 0 && said.contains("from the machine's cache"),
@@ -833,7 +858,7 @@ fn a_kept_version_holds_its_packages_and_reads_them_without_the_cache() {
     let journal = runs.join("r1.jsonl").to_string_lossy().to_string();
     leash::versions::keep(&program, &journal).unwrap();
     // The cache is cleared: the kept version has its own copy.
-    std::fs::remove_dir_all(prog.join(".leash")).unwrap();
+    leash::durable::remove_dir_all(&prog.join(".leash")).unwrap();
     std::fs::remove_file(prog.join("packages.lock")).unwrap();
     let store = leash::versions::store_of(&journal);
     let back = leash::versions::load(&store, &program.plan, &program).unwrap();

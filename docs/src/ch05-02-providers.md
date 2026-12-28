@@ -242,7 +242,7 @@ main(question: Text = "Can I have two lamps?") -> Text {
 test "the stock is looked up first" {
   run main() as owner
   task reply calls in_stock(article: "lamp") then returns "Yes: we have three."
-  expect "Yes: we have three."
+  expect result == "Yes: we have three."
 }
 ```
 
@@ -255,6 +255,52 @@ test "the stock is looked up first" {
 
 Everything else of the program stays as it is, and a [variant](ch05-03-variants.md)
 can go back with `interface: chat`.
+
+### Models that Oracle's cloud keeps
+
+Oracle's Generative AI service serves Llama, Cohere, Gemini, GPT and others, and is asked in a form of its
+own. `interface: oci` writes it:
+
+*Listing 5-16c: a model in Oracle's cloud (desk/main.leash)*
+
+```leash
+use roles { owner }
+
+type Kind = "damage" | "delivery" | "other"
+
+agent clerk {
+  provider:  openai
+  interface: oci
+  url:       "https://inference.generativeai.us-chicago-1.oci.oraclecloud.com"
+  model:     "meta.llama-3.3-70b-instruct"
+  oci { identity: machine }
+  headers { "opc-compartment-id": ORACLE_COMPARTMENT }
+}
+
+main(message: Text = "My lamp came broken.") -> Kind {
+  agent: clerk
+  task sort -> kind: Kind {
+    goal: "What is this message about? {message}"
+    unchecked: ok
+  }
+  return kind
+}
+
+test "a broken lamp is damage" {
+  task sort returns "damage"
+  run main() as owner
+  expect result == "damage"
+}
+```
+
+- `url` is the address of the service in your region.
+- `oci` signs each request. `identity: machine` goes by the machine the program runs on; `oci { profile: "DESK" }` goes
+  by a profile of `~/.oci/config`, and [four settings](ch08-01-declaring.md#a-service-that-wants-more-than-a-key) by a key.
+- `opc-compartment-id` says whose request it is. The service wants it with each one, so `leash check` does too.
+- For a model on a cluster of your own, `model` is the id of its endpoint: `"ocid1.generativeaiendpoint…"`.
+- `parameters` go by Oracle's names: `parameters: { topK: 20 }`.
+
+An agent that you built in Oracle's cloud is [asked as a whole](#an-agent-built-in-oracles-cloud).
 
 ### vLLM, and AWS Inferentia
 
@@ -337,17 +383,19 @@ leash run desk --view lines
 #1    1             main             run.started         main by owner  plan 2e4d9ecc6d35…
 #2    1             main             workflow.started    
 #3    1.1           thanks           task.started        attempt 1  agent writer
-#4    1.1           thanks           agent.turn          turn 0 -> submit
-#5    1.1           thanks           ensure.passed       note.contains(name)
-#6    1.1           thanks           ensure.failed       note.words >= 5
-#7    1.1           thanks           task.attempt_failed output: ensure failed: note.words >= 5 (note.words is 1): a sentence, not a name
-#8    1.1           thanks           task.started        attempt 2  agent writer
-#9    1.1           thanks           agent.turn          turn 0 -> submit
-#10   1.1           thanks           ensure.passed       note.contains(name)
-#11   1.1           thanks           ensure.passed       note.words >= 5
-#12   1.1           thanks           task.done           by writer  Thank you, Ana, for your order!
-#13   1             main             workflow.done       
-#14   1             main             run.done            Thank you, Ana, for your order!
+#4    1.1           thanks           turn.asked          turn 0 of writer
+#5    1.1           thanks           agent.turn          turn 0 -> submit
+#6    1.1           thanks           ensure.passed       note.contains(name)
+#7    1.1           thanks           ensure.failed       note.words >= 5
+#8    1.1           thanks           task.attempt_failed output: ensure failed: note.words >= 5 (note.words is 1): a sentence, not a name
+#9    1.1           thanks           task.started        attempt 2  agent writer
+#10   1.1           thanks           turn.asked          turn 0 of writer
+#11   1.1           thanks           agent.turn          turn 0 -> submit
+#12   1.1           thanks           ensure.passed       note.contains(name)
+#13   1.1           thanks           ensure.passed       note.words >= 5
+#14   1.1           thanks           task.done           by writer  Thank you, Ana, for your order!
+#15   1             main             workflow.done       
+#16   1             main             run.done            Thank you, Ana, for your order!
 -- done
 "Thank you, Ana, for your order!"
 ```
@@ -866,6 +914,70 @@ test "a price and its reason" {
   nothing: the engine looks at the task there until it is done.
 - An agent of your own program remembers with a [session](ch12-01-memory.md#sessions-what-was-said-in-a-conversation) or with `history:`. A workflow that another
   Leash program exposes keeps no conversation.
+
+#### An agent built in Oracle's cloud
+
+Oracle's cloud runs agents too, each with a model, instructions and knowledge that you gave it there. Such an
+agent is `remote` with `interface: oci`, and its `url` is the address of its endpoint:
+
+*Listing 5-22e: a stockroom that calls back, and asks for a yes (shop/main.leash)*
+
+```leash
+use roles { buyer }
+
+agent stockroom {
+  provider:  remote
+  interface: oci
+  url:       "https://agent-runtime.generativeai.us-chicago-1.oci.oraclecloud.com/20240531/agentEndpoints/ocid1.genaiagentendpoint.oc1..stock"
+  oci { identity: machine }
+  on fail { retry 1  notify buyer "The stockroom did not answer"  abort }
+}
+
+/// How many of an article are on the shelf.
+workflow on_shelf(article: Text) -> Int {
+  return if article == "oak table" { 3 } else { 0 }
+}
+
+/// What it wants a yes to is put to the buyer.
+workflow agree(question: Text) -> Text {
+  ask buyer -> yes: Bool { label: "The stockroom asks"  show: question }
+  return if yes { "APPROVE" } else { "DENY" }
+}
+
+main(article: Text = "oak table") -> Text {
+  task look -> found: Text {
+    by:        stockroom
+    goal:      "Is there an {article}, and when can it be sent?"
+    tools:     [on_shelf]
+    questions: agree
+    ensure found.words <= 60
+  }
+  task ask_on -> why: Text {
+    by:           stockroom
+    goal:         "What do the house rules say about sending it?"
+    conversation: work(look).conversation
+    ensure why != ""
+  }
+  return "{found} {why}"
+}
+
+test "the shelf is looked at, and the buyer says yes" {
+  task look calls on_shelf(article: "oak table")
+    then calls agree(question: "Look into the lorries' plan?")
+    then returns "Three. They can go out on Monday."
+  answer yes with provide true
+  task ask_on returns "Furniture goes by carrier."
+  run main() as buyer
+  expect result == "Three. They can go out on Monday. Furniture goes by carrier."
+}
+```
+
+- Each task is a session there, and `conversation:` goes on in the one of an earlier task.
+- An agent there may have functions that its caller plays. They are the task's `tools:`, by the same names. Leash
+  holds each call to its types and its limits, as it does for a model.
+- Before one of the agent's own tools acts, it may ask for a yes. `questions:` names the workflow that answers.
+  The words it takes are `APPROVE` and `DENY`.
+- What the agent cites from its knowledge is in the run's journal, beside its answer.
 
 A `task` waits for what the agent hands over. To begin a task there and go on with something else, to
 look at it later or to be called back, call the agent

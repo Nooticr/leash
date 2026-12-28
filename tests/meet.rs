@@ -262,9 +262,12 @@ fn while_the_wire_is_cut_nobody_enters_and_nothing_done_is_lost() {
         ..Default::default()
     };
     assert_eq!(done(finance.go(&bank, "f", "bill", "A-17")), "done");
-    let said = &finance.events("f", "lock.released")[1]["data"];
-    assert_eq!(said["ended"], true);
-    assert!(said["unsaid"].as_str().unwrap().contains("the wire is cut"));
+    let released = finance.events("f", "lock.released");
+    let kept = finance.events("f", "lock.kept");
+    assert!(released.len() == 2 && kept.len() == 1, "{kept:?}");
+    assert_eq!(released[1]["data"]["hold"], kept[0]["data"]["hold"]);
+    let said = kept[0]["data"]["unsaid"].as_str().unwrap();
+    assert!(said.contains("the wire is cut"), "{said}");
     // Not had, and it says why; after its time it takes the other way.
     assert_eq!(done(care.go(&bank, "c", "hurry", "A-17")), "busy");
     let why = &care.events("c", "lock.timeout")[0]["data"]["by"][0]["unasked"];
