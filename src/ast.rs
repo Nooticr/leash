@@ -7948,6 +7948,8 @@ pub struct Trial {
 pub struct TestDecl {
     pub name: String,
     pub workflow: String,
+    /// Whether it is one of its own, or one the test has already.
+    pub which: WhichRun,
     pub args: Vec<(String, Expr)>,
     pub role: String,
     /// `run main() as clerk who ana`: the person who starts the run.
@@ -7969,6 +7971,19 @@ pub struct TestDecl {
     /// The runs that come after this one, each a `run` line with what is said
     /// of it: they find what the ones before them left.
     pub then: Vec<TestDecl>,
+}
+
+/// Which run a `run` line of a test speaks of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WhichRun {
+    /// `run order(id: "o-1") as clerk`: one that the line begins.
+    #[default]
+    New,
+    /// `run begun ship(order: "o-1")`: one that a run above it began (a
+    /// `spawn`, a signal, a condition). What it gives tells which.
+    Begun,
+    /// `run above order`: one that waited, and went on beside those after it.
+    Above,
 }
 
 /// `webhook "/github" "issues" { action: "opened" }`, in a test: what another

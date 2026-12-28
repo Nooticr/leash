@@ -158,6 +158,16 @@
   (identifier) @_from
   (#any-of? @_from "before" "with")
   (#eq? @keyword "fork"))
+; `run begun ship(...)` and `run above order`, in a test.
+(clause
+  .
+  (identifier) @_run
+  .
+  (identifier) @keyword
+  .
+  (identifier)
+  (#eq? @_run "run")
+  (#any-of? @keyword "begun" "above"))
 ; `holds account(id)`, above the steps of a workflow.
 (clause
   .

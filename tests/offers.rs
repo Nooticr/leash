@@ -202,6 +202,15 @@ fn a_word_says_what_follows_it() {
         offered(&dir, "expect done", "expect event task.done in §"),
         ["find"]
     );
+    // A run that another began, and one to go back to.
+    assert_eq!(
+        offered(&dir, "expect done", "run §\n  expect done"),
+        ["begun", "above", "main"]
+    );
+    for word in ["begun", "above"] {
+        let line = format!("run {word} §\n  expect done");
+        assert_eq!(offered(&dir, "expect done", &line), ["main"]);
+    }
     // After `impl`: what a type may answer to, and the types.
     let answers = offered(&dir, "impl Summary for Lead", "impl §");
     has(&answers, &["Summary", "Lead", "Fact"]);

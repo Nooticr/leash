@@ -2350,6 +2350,12 @@ came `notes.read in main/book[1]` ``. ([In every order](docs/src/ch14-01-tests.m
 - Played over the 222 programs of this repository (3,321 orders of the 87 tests that have anything side by side) and over the book's listings, it found no fault of the engine, and one test of the book that said who came
   first where nothing decides it. That test is mended.
 
+**A test follows a whole process: `run begun` and `run above`.** A run that another begins (`spawn`, a signal, `when`, `on change`, `begin again`) was put on record in a test and never played: what the two did together was tried by nobody
+before a real run. `run begun pack(id: "A-17")` plays it, with what it was given, as whom it was begun, told of all that was said since; `run above order` then goes back to the run that waited for it.
+([A whole process](docs/src/ch14-01-tests.md#a-whole-process-the-runs-that-a-run-begins).)
+- A `task` or an `answer` line for a step of a run that was only begun says so, and which line plays it.
+- *Found by it.* In a test of several runs, one that waited (`wait 1h`) while a later one was played woke too late, by as long as had gone by between the two: begun at 9:00, it went on at 10:15 where the next was begun at 9:15.
+
 **Smaller faults, mended.**
 - A retry with `jitter A to B` close to its `up to` could wait less than its first wait: `backoff 500ms up to 1s jitter 0s to 900ms` could wait a tenth of a second. It waits between half a second and one now.
 - `url: "sqlite::memory:"` was taken for the name of a file. `leash check` refuses it, and says that such a database is empty at each query.

@@ -11638,7 +11638,7 @@ alone, and calls no tool.
   one of the ring says `depth: 4` (§6). A `when` may change what it reads, for that is mostly its purpose; its runs may begin
   one another 32 times, and the next is refused, on record.
 - `GET /listeners` lists them under `changes`. On the journal of the run that wrote: `when.began`, with the workflow and the run.
-  In a test: `expect begun order() 1 times`; the run it would begin is not played.
+  In a test: `expect begun order() 1 times`; `run begun order` plays the run it began.
 
 A run begun that way that fails before it takes the item (a tool refused, the
 role paused by its application) leaves the item ready, and nothing counts it
@@ -12691,8 +12691,8 @@ it stands when the run begins; an expectation reads the figures as the run
 left them, and `today` and `started` as the run read them (the day in the
 run's `zone`, §6; the moment a
 `clock` line sets, else when the test began it); `expect begun name` says a workflow was begun by a `spawn` or a
-signal (it is put on record, not played: it is a run of its own, with tests of
-its own; the run a `queued` call is handed to is the exception, played beside
+signal (it is put on record, and played where a line `run begun name` says so, *Several runs in one
+test* below; the run a `queued` call is handed to is played beside
 the test's run and answered with `answer queued`), and `expect begun account(points:
 40)` with what, which a `begin again` is read by too (§6); `expect emitted name` says the run said that signal, whoever listens
 (a member of a workspace tests what it tells the others this way, §8).
@@ -12945,6 +12945,34 @@ speak only to the run they stand under. `expect event`, `emitted`, `begun`, `not
 `told` also find what it did while that run was played, and in the time a `later` under the last
 run lets go by. If it failed, the run that waits for it says so; and a test with no line that says
 something failed (`expect event workflow.failed`, or the `fails "…"` that made it fail) fails, whatever became of its last run.
+
+**`run begun` plays a run that another began, and `run above` goes back to one that waited.** A run begun by a `spawn`, a signal, `on
+change`, `when` or `begin again` is put on record, and is played where the test says:
+
+```
+test "from the cart to the parcel" {
+  run order(id: "A-17", items: "two mugs") as clerk
+  expect waiting
+
+  run begun pack(id: "A-17")
+  task plan returns "S"
+  answer code with provide "DHL-1"
+  expect result == "DHL-1"
+
+  run above order
+  expect result == "A-17 left: DHL-1"
+}
+```
+
+- `run begun w(...)` is the first run of `w` that was begun above it, by a run of the test or by its own `signal`, and that no
+  line has played. The inputs written, any number of them, say which of several: they are compared with those it was begun with, and a
+  test that asks for one nobody began fails, with those there are. It has the id, the inputs, the context, the tenant, the role and the origin it was
+  begun with, so it takes no `as`. It hears every signal said since it was asked for, also those said before the line that plays it.
+  One that `begin again` begins takes the place of the run that said so.
+- `run above w(...)` goes on with a run of `w` that a line above began and that was still waiting as the next `run` line began: its journal, its
+  answers in turn, its clock and the calls it queued are those it had. The lines below it are about it, and the `task`, `tool` and `judge` lines
+  among them answer it as those under its first `run` do. Two that fit and were given different inputs are refused until the line says which.
+- Neither is the first `run` of a test. A program that has a workflow called `begun` or `above` begins it as before, `run begun(...)`.
 
 **`fork` begins a run by going back in the one above it** (§12, "Going back"):
 
@@ -17533,8 +17561,6 @@ prints the command if it is not; `leash deploy` never stores credentials.
   and a server that cannot be reached stops a locked program from running.
 - **`approve`** covers the calls agents make, not the `check`s the engine makes
   in an `ensure`.
-- **In a test**, a workflow begun by a `spawn` or a signal is put on record and
-  not played.
 - **Where an agent goes** is followed by name, not by position: of a list
   of agents, any item may be any of them, and of a record, any field. A
   task that rests on `desk.worker` asks an `on fail` of every agent `desk`

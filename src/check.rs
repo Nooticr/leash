@@ -6572,6 +6572,21 @@ impl<'a> Checker<'a> {
                 self.err(t.line, format!("test \"{}\" expects nothing", t.name));
             }
         }
+        for t in &self.f.tests {
+            let mut above: Vec<&str> = vec![];
+            for run in t.plays() {
+                if run.which == WhichRun::Above && !above.contains(&run.workflow.as_str()) {
+                    self.err(
+                        run.line,
+                        format!(
+                            "test \"{}\": `run above {}`: there is no run of `{}` above it",
+                            t.name, run.workflow, run.workflow
+                        ),
+                    );
+                }
+                above.push(&run.workflow);
+            }
+        }
         for t in self.f.tests.iter().flat_map(|t| t.plays()) {
             let mut took: Vec<&str> = vec![];
             for s in &t.steps {
@@ -6603,7 +6618,7 @@ impl<'a> Checker<'a> {
                     format!("test \"{}\": no workflow `{}`", t.name, t.workflow),
                 ),
                 Some(w) => {
-                    if let Some(why) = w.not_startable() {
+                    if let Some(why) = w.not_startable().filter(|_| t.which == WhichRun::New) {
                         self.err(t.line, format!("test \"{}\": {why}", t.name));
                     }
                     if let Some(call) = &t.hook {

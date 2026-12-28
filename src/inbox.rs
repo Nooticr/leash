@@ -333,6 +333,12 @@ impl MemoryInbox {
         });
         gone
     }
+
+    /// Another, that holds what this one holds.
+    pub fn copied(&self) -> Self {
+        let all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        Self(Mutex::new(all.clone()))
+    }
 }
 
 impl Inbox for MemoryInbox {

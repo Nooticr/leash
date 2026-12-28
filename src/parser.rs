@@ -7595,6 +7595,7 @@ impl<'s> Parser<'s> {
         let mut t = TestDecl {
             name,
             workflow: String::new(),
+            which: WhichRun::New,
             args: vec![],
             role: String::new(),
             who: None,
@@ -7639,6 +7640,7 @@ impl<'s> Parser<'s> {
                     let next = TestDecl {
                         name: t.name.clone(),
                         workflow: String::new(),
+                        which: WhichRun::New,
                         args: vec![],
                         role: String::new(),
                         who: None,
@@ -7669,6 +7671,36 @@ impl<'s> Parser<'s> {
                     let fork = self.test_fork(l)?;
                     t.steps.push(TestStep::Fork(fork));
                     continue;
+                }
+                if let (Tok::Ident(w), Tok::Ident(of)) =
+                    (self.peek().clone(), self.peek_n(1).clone())
+                {
+                    let which = match w.as_str() {
+                        "begun" => WhichRun::Begun,
+                        "above" => WhichRun::Above,
+                        _ => WhichRun::New,
+                    };
+                    if which != WhichRun::New {
+                        if before.is_empty() {
+                            return self.stop(&format!(
+                                "`run {w} {of}` goes on with a run the test has already, and this is its first: `run {of}(...) as ...`"
+                            ));
+                        }
+                        self.bump();
+                        t.which = which;
+                        t.workflow = self.workflow_name()?;
+                        if self.is_sym("(") {
+                            t.args = self.named_args()?;
+                        }
+                        if self.is_kw("as") || self.is_kw("who") {
+                            let why = match which {
+                                WhichRun::Begun => "what began it says as whom",
+                                _ => "it has the role it began with",
+                            };
+                            return self.stop(&format!("`run {w} {of}` takes no `as`: {why}"));
+                        }
+                        continue;
+                    }
                 }
                 t.workflow = self.workflow_name()?;
                 if self.is_kw("from")

@@ -63,6 +63,8 @@ syn match   leashStatement   "\<with\s\+metadata\>\ze\s*{"
 " `connect calendar for user`, and `given calendar not connected` in a test.
 syn match   leashStatement   "\<connect\>\ze\s\+\k\+\s\+for\>"
 syn match   leashKeyword     "\%(\<not\s\+\)\@<=connected\>"
+" `run begun ship(...)` and `run above order`, in a test.
+syn match   leashKeyword     "\%(\<run\s\+\)\@<=\%(begun\|above\)\>\ze\s\+\k"
 syn match   leashKeyword     "\%(\<backoff\s\+\d\+\w*\s\+\)\@<=plus\>"
 syn match   leashKeyword     "\%(\<as\s\+\k\+\s\+\)\@<=code\>\ze\s*\""
 syn match   leashKeyword     "\%(\<as\s.*\)\@<=\<title\>\ze\s*\""

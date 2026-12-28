@@ -94,6 +94,22 @@ pub fn goes_by(
     });
 }
 
+/// One that goes on in the place of another (`begin again`) is, from when it
+/// is played, the one that is of what that one was.
+pub fn takes_over(runs: &Runs, next: &Spawn) {
+    if !next.origin["again"].is_u64() {
+        return;
+    }
+    let mut all = runs.lock().unwrap_or_else(|e| e.into_inner());
+    let before =
+        |g: &&mut Given| g.workflow == next.workflow && g.stands["run"] == next.origin["run"];
+    if let Some(g) = all.runs.iter_mut().rev().find(before) {
+        g.stands["run"] = json!(next.id);
+        g.asked_as = next.id.clone();
+        g.from = 0;
+    }
+}
+
 impl<'a, 'h> Runtime<'a, 'h> {
     /// The runs of other workflows a test speaks of.
     pub fn given_runs(&mut self, runs: Runs) {

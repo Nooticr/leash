@@ -632,7 +632,7 @@ An outcome is one kind of expectation. The others read what the run left:
 | `expect refused "not 9"` | it was not begun, for a reason that has these words: those of a [`require`](ch04-01-declaring.md#what-the-inputs-must-meet-require), for one |
 | `expect event ensure.failed in answer` | the journal has that event, in that step if `in` is given |
 | `expect told answer "A-17"`, `expect !told answer "4111"` | the agent of task `answer` was sent that text in its first message, or was not |
-| `expect begun celebrate` | a `spawn` or a signal began that workflow (put on record, not played); `expect begun celebrate(who: "Ana")`, with this |
+| `expect begun celebrate` | a `spawn` or a signal began that workflow (put on record; [`run begun celebrate`](#a-whole-process-the-runs-that-a-run-begins) plays it); `expect begun celebrate(who: "Ana")`, with this |
 | `expect emitted order_paid` | the run said that signal; `expect emitted order_paid(id: "A-17")`, with this in it (`expect emitted closed("till 3")`, for one that is a text) |
 | `expect notified owner "not charged"` | a `notify` to that role had these words (any, without them) |
 | `expect emitted order_paid 2 times`, `expect !event run.failed` | so many of them, or none: of an `event`, of what was `begun`, `emitted` or `notified` |
@@ -952,12 +952,93 @@ ok    a client whose account is not there gives up  (6 events)
   `account` before it failed: ...)`. Where the last run went well and an earlier one failed, the test fails too, unless a
   line says that something did (`expect event workflow.failed`), or handed it that very failure (`tool perform fails "422 card refused"`).
 
+### A whole process: the runs that a run begins
+
+A `spawn`, a signal, a `when`, an `on change` and a `begin again` begin a run of their own. A test
+puts it on record, for `expect begun`, and goes no further, unless it says so: `run begun pack(...)`
+plays it, and `run above order` goes back to the run that waited for it.
+
+*Listing 14-5c: from the cart to the parcel (main.leash)*
+
+```leash
+use roles { clerk, packer }
+
+type Parcel { order: Text, code: Text }
+signal shipped: Parcel
+
+agent planner { provider: anthropic, model: "claude-haiku-5-5" }
+
+workflow order(id: Text, items: Text) -> Text {
+  spawn pack(id: id, items: items)
+  wait for signal shipped where parcel.order == id timeout 2d -> parcel
+  if parcel == none { return "{id} is late" }
+  return "{id} left: {parcel.code}"
+}
+
+workflow pack(id: Text, items: Text) -> Text {
+  on fail { notify packer "not packed"  abort }
+  task plan -> box: Text {
+    by:   planner
+    goal: "Which of our boxes, S, M or L, holds {items}?"
+    ensure ["S", "M", "L"].contains(box)
+  }
+  ask packer -> code: Text { label: "Packed? Its code"  show: box  timeout 1d then abort }
+  emit shipped(Parcel { order: id, code: code })
+  return code
+}
+
+test "from the cart to the parcel" {
+  run order(id: "A-17", items: "two mugs") as clerk
+  expect waiting
+
+  run begun pack(id: "A-17")
+  task plan returns "S"
+  answer code with provide "DHL-1"
+  expect result == "DHL-1"
+
+  run above order
+  expect result == "A-17 left: DHL-1"
+}
+
+test "nobody packs it" {
+  run order(id: "A-17", items: "two mugs") as clerk
+  run begun pack
+  task plan returns "S"
+  later 1d
+  expect failed "no answer"
+
+  run above order
+  later 1d
+  expect result == "A-17 is late"
+}
+```
+
+```text
+ok    from the cart to the parcel  (16 events)
+ok    nobody packs it  (19 events)
+2 test(s), 0 failed
+```
+
+- **`run begun <workflow>`** plays the first run of it that was begun above and that the test has not played
+  yet. It is the very run that was asked for: with the inputs it was given, as its role, in its place of a
+  `one per`, told of every signal said since it was begun, by whichever run. So it takes no `as`.
+- **`run above <workflow>`** goes on with a run that a line above began and that was left waiting. The
+  `answer`s, the `later`s and the `expect`s below it are about that run again. Its own `task` and `tool` lines may stand
+  there too. One that had ended before the last `run` line is refused: what became of it is said where it was played.
+- **Say which, where there are several**, by what they were given: `run begun one(n: 2)`, `run above order(id: "A-17")`. As many inputs
+  as it takes. `run above` with two that fit is refused; `run begun` takes the one begun first.
+- A run that begins another may itself be one that was begun: a test follows a process as far as it goes.
+- [`--crash`](#killed-at-every-line---crash) ends such a test at each line of each of its runs.
+
+A `task` line for a step of a run that was only begun is told so: ``task `plan` never ran: a run of `pack` was begun, and is
+a run of its own: `run begun pack` plays it``.
+
 ### Going back in a run
 
 `leash fork` [goes back in a run](ch15-01-runs.md#going-back-history-fork-and-trace) and plays it on from there. A
 test does the same with a `fork` line, in the run above it:
 
-*Listing 14-5c: the same draft, with another plan (main.leash)*
+*Listing 14-5d: the same draft, with another plan (main.leash)*
 
 ```leash
 use roles { owner }
@@ -996,7 +1077,7 @@ path in quotes. Leave `before` out and the run goes on from what was changed.
 `fork failed` is `leash fork --failed`: [the run above goes on from what
 failed](ch15-01-runs.md#going-on-from-what-failed---failed), and what ended is kept.
 
-*Listing 14-5d: one text of two is refused (main.leash)*
+*Listing 14-5e: one text of two is refused (main.leash)*
 
 ```leash
 use roles { owner }
