@@ -291,7 +291,10 @@ inserts a value; `\{` and `\}` write a brace.
 opening quotes end and the one the closing quotes stand on are not part of
 it, nor is the margin its lines share: it is indented with the code around
 it and says what it would say at the left edge. A quote alone is part of
-the text; `{name}` inserts a value as in any string.
+the text; `{name}` inserts a value as in any string. Where a text goes on to
+another line, that is `\n`, whether the file ends its lines with `\n` or, as
+git may hand it out on Windows, with `\r\n`; so it is in a text that is
+imported, a skill and a file of knowledge. A program has one plan either way.
 
 ```
 let plan = task """
@@ -15256,7 +15259,8 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
     --keep-alive 5 --rate-limit 50/s
 ```
 
-- **Stopping.** `SIGTERM` or `SIGINT` drains the server. `/ready` answers
+- **Stopping.** `SIGTERM` or `SIGINT` (on Windows Ctrl-C, Ctrl-Break, or the window
+  closed) drains the server. `/ready` answers
   503 `{"status": "draining"}` and `/health` still 200; a call that would
   begin or change something (any method but `GET`, `HEAD`, `OPTIONS`) is
   refused with 503 and `Retry-After: 5`, and what is read is still answered.
@@ -15285,7 +15289,8 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   must arrive within 10 seconds and its body within 60 more, whatever pace
   the bytes come at, or it is answered 408 and closed. A body over 16 MiB
   (1 MiB at an endpoint) is 413, a line over 16 KiB or more than 200
-  headers 431. A body may come in chunks, and `Expect: 100-continue` is
+  headers 431. A caller refused before it has sent everything is given two seconds to read
+  why. A body may come in chunks, and `Expect: 100-continue` is
   answered. An answer the caller does not read within 60 seconds ends its
   connection. `--max-runs` bounds the runs walked at once; the others wait
   their turn. A stream (`/events`, a socket) holds its connection and its
@@ -17410,10 +17415,10 @@ prints the command if it is not; `leash deploy` never stores credentials.
   graphics card, and
   its fallback, were
   played against a stand-in on a machine with no card: no server was
-  built for Metal, CUDA or Vulkan. For macOS and Windows the engine and
-  its tests compile, and nothing was run there:
-  `.github/workflows/ci.yml` plays the suite and the real servers on the
-  three systems when it is let to. A server the engine started ends
+  built for Metal, CUDA or Vulkan. The suite was played as a Windows
+  build under Wine, on Linux; on a real Windows and on a Mac nothing was run
+  (for a Mac, everything compiles): `.github/workflows/ci.yml` plays the suite
+  and the real servers on the three systems when it is let to. A server the engine started ends
   with it, however that ends: on Windows all that a run started does. On a processor a
   large drawing model takes minutes a picture (six for `sd_1_5` on four
   processors): a drawing is waited for an hour, any other model ten

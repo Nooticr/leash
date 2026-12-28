@@ -10858,7 +10858,8 @@ workflow main() -> Text {
     // A link is made on Windows by one who is let to.
     #[cfg(windows)]
     let made = std::os::windows::fs::symlink_dir(&outside, root.join("data"));
-    if cfg!(unix) || made.is_ok() {
+    let there = root.join("data").symlink_metadata();
+    if cfg!(unix) || there.is_ok_and(|m| m.is_symlink()) {
         made.unwrap();
         assert!(write("data/new/x.txt", true).is_err());
     }

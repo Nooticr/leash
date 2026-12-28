@@ -62,6 +62,7 @@ pub mod durable;
 mod each;
 pub mod edits;
 pub mod egress;
+mod endings;
 pub mod endpoint;
 pub mod evaluate;
 pub mod events;
@@ -284,7 +285,7 @@ pub struct Program {
 fn from_folder(file: &str, root: &Path) -> String {
     let real = |p: &Path| p.real().unwrap_or_else(|_| p.to_path_buf());
     let (f, r) = (real(Path::new(file)), real(root));
-    let from = f.strip_prefix(&r).map(|p| p.to_string_lossy().to_string());
+    let from = f.strip_prefix(&r).map(real::shown);
     from.unwrap_or_else(|_| file.trim_start_matches("./").to_string())
 }
 
@@ -938,7 +939,7 @@ fn merge_read(
             (Ok(rel), Some(at)) if p.is_absolute() && !entry.is_absolute() => at.join(rel),
             _ => p.to_path_buf(),
         };
-        shown.to_string_lossy().to_string()
+        real::shown(shown)
     };
     if let Some((file, (line, why))) = too_new {
         return Err(vec![format!("{}:{line}: {why}", shown_of(&file))]);

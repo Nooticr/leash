@@ -275,7 +275,7 @@ fn holds_kept(dir: &Path) -> Option<String> {
             }
             let lines = p.extension().is_some_and(|x| x == "jsonl");
             if crate::files::kept(rel) && (!lines || is_journal(&p)) {
-                return Some(rel.display().to_string());
+                return Some(crate::real::shown(rel));
             }
             if e.file_type().is_ok_and(|t| t.is_dir()) {
                 todo.push(p);
@@ -316,10 +316,10 @@ fn unmake_repositories(dir: &Path, had: bool) -> Vec<String> {
                 }
             } else if !(had && rel == Path::new(".git")) {
                 let _ = match folder {
-                    true => std::fs::remove_dir_all(&p),
+                    true => crate::durable::remove_dir_all(&p),
                     false => std::fs::remove_file(&p),
                 };
-                gone.push(rel.display().to_string());
+                gone.push(crate::real::shown(rel));
             }
         }
     }
@@ -468,7 +468,7 @@ fn run_by(
     let had = folder.is_some_and(|f| f.join(".git").is_dir());
     let out = run_in(lang, &own, folder, code, inputs, start);
     let out = out.map_err(|why| why + &start.way.map(Way::note).unwrap_or_default());
-    let _ = std::fs::remove_dir_all(&own);
+    let _ = crate::durable::remove_dir_all(&own);
     let gone = folder.map_or(vec![], |f| unmake_repositories(f, had));
     if gone.is_empty() {
         return out;
@@ -569,7 +569,7 @@ fn clear_away() {
                         .is_ok_and(|t| t.elapsed().is_ok_and(|d| d > 6 * MOST_TIME))
             };
             if ours && e.metadata().is_ok_and(old) {
-                let _ = std::fs::remove_dir_all(e.path());
+                let _ = crate::durable::remove_dir_all(&e.path());
             }
         }
     });

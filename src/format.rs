@@ -73,6 +73,15 @@ fn width(raw: &str) -> usize {
 }
 
 pub fn format(src: &str) -> Result<String, String> {
+    // A file whose lines end as Windows ends them keeps them so.
+    if src.contains("\r\n") {
+        let out = laid_out(&crate::endings::plain(src.to_string()))?;
+        return Ok(crate::endings::like(src, out));
+    }
+    laid_out(src)
+}
+
+fn laid_out(src: &str) -> Result<String, String> {
     let mut out = String::new();
     // One for each bracket open: how much deeper than the brackets say the
     // line that opened it stands. What it holds stands as much deeper.
@@ -92,7 +101,7 @@ pub fn format(src: &str) -> Result<String, String> {
     for raw in lines {
         if inside != In::Code {
             // Inside a string that spans lines: every character is content,
-            // the spaces at the end and a carriage return included.
+            // the spaces at the end included.
             out.push_str(raw);
             out.push('\n');
             inside = scan(raw, &mut open, more, inside);

@@ -423,6 +423,7 @@ pub fn load(name: &str, dir: &str, from: &Path, root: &Path, at: &str) -> Result
     let mut total = 0usize;
     for (rel, p) in found {
         let bytes = std::fs::read(&p).map_err(|e| wrong(format!("{rel}: {e}")))?;
+        let bytes = crate::endings::plain_bytes(bytes);
         total += bytes.len();
         if total > MAX_BYTES {
             return Err(wrong(format!(

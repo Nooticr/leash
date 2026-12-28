@@ -191,6 +191,7 @@ pub fn load(
             .collect::<Vec<_>>()
             .join("/");
         let bytes = std::fs::read(&canon).map_err(|e| format!("{at}: {}: {e}", p.display()))?;
+        let bytes = crate::endings::plain_bytes(bytes);
         total += bytes.len();
         if total > MAX_BYTES {
             return Err(format!(

@@ -485,6 +485,8 @@ pub struct Fetched {
 
 fn git_cmd(dir: Option<&Path>, args: &[&str]) -> Result<String, String> {
     let mut c = Command::new("git");
+    // The files as they were committed, on every system: their hash is locked.
+    c.args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"]);
     if let Some(d) = dir {
         c.arg("-C").arg(d);
     }
@@ -839,7 +841,7 @@ pub fn fetch(
                                 how = "from the machine's cache";
                                 let dir = cache.join(format!("{}-{c}", d.name));
                                 if dir.exists() {
-                                    std::fs::remove_dir_all(&dir)
+                                    crate::durable::remove_dir_all(&dir)
                                         .map_err(|e| format!("{}: {e}", dir.display()))?;
                                 }
                                 crate::durable::rename(&stage, &dir)
@@ -850,7 +852,7 @@ pub fn fetch(
                                     sha256: sha,
                                 });
                             }
-                            let _ = std::fs::remove_dir_all(&stage);
+                            let _ = crate::durable::remove_dir_all(&stage);
                         }
                     }
                 }
@@ -883,7 +885,7 @@ pub fn fetch(
             let commit = match shallow {
                 Ok(c) if commit.as_deref().is_none_or(|w| w == c) => c,
                 _ => {
-                    let _ = std::fs::remove_dir_all(&clone);
+                    let _ = crate::durable::remove_dir_all(&clone);
                     git_cmd(
                         None,
                         &[
@@ -951,12 +953,13 @@ pub fn fetch(
                     && crate::durable::rename(&part, &shared).is_ok()
                 {
                 } else {
-                    let _ = std::fs::remove_dir_all(&part);
+                    let _ = crate::durable::remove_dir_all(&part);
                 }
             }
             let dir = cache.join(format!("{}-{commit}", d.name));
             if dir.exists() {
-                std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                crate::durable::remove_dir_all(&dir)
+                    .map_err(|e| format!("{}: {e}", dir.display()))?;
             }
             crate::durable::rename(&stage, &dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             Ok(Found {
@@ -965,8 +968,8 @@ pub fn fetch(
                 sha256,
             })
         })();
-        let _ = std::fs::remove_dir_all(&clone);
-        let _ = std::fs::remove_dir_all(&stage);
+        let _ = crate::durable::remove_dir_all(&clone);
+        let _ = crate::durable::remove_dir_all(&stage);
         let f = result?;
         lines.push(format!(
             "{:<16} {} at {}{}  {}  {how}",

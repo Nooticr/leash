@@ -263,7 +263,9 @@ pub fn text(file: &Path) -> Result<String, String> {
         None => format!("{}: {e}", file.display()),
     };
     let Some((address, want)) = held(file, |a, l| (a.to_string(), l.sha256.clone())) else {
-        return std::fs::read_to_string(file).map_err(said);
+        return std::fs::read_to_string(file)
+            .map(crate::endings::plain)
+            .map_err(said);
     };
     let bytes = std::fs::read(file).map_err(said)?;
     let now = sha(&bytes);
@@ -518,7 +520,7 @@ impl<'k> Asks<'k> {
             let Ok(src) = crate::read_source(f) else {
                 continue;
             };
-            let own = real.strip_prefix(root).unwrap_or(f).display().to_string();
+            let own = crate::real::shown(real.strip_prefix(root).unwrap_or(f));
             let read = match crate::parser::parse_whole(&src, 0, None) {
                 Ok(read) => read,
                 Err(errs) => {
@@ -719,7 +721,7 @@ pub fn fetch(
             continue;
         };
         let real = f.real().unwrap_or_else(|_| f.clone());
-        let own = real.strip_prefix(root).unwrap_or(f).display().to_string();
+        let own = crate::real::shown(real.strip_prefix(root).unwrap_or(f));
         let folder = f.parent().unwrap_or(root);
         for (line, kind, path) in names(&src) {
             let by = format!("{own}:{line}");

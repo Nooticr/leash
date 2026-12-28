@@ -255,7 +255,7 @@ leash: a workflow language for agents
                                          --keep-alive-requests on one; --rate-limit 50/s (or /min, /h):
                                          calls of the owner's routes for each token and role (or
                                          address), --rate-burst at once; one more is 429 + Retry-After;
-                                         SIGTERM/SIGINT drain: /ready 503, writes 503, what is under way
+                                         SIGTERM/SIGINT (Ctrl-C) drain: /ready 503, writes 503, what is under way
                                          has --drain-timeout seconds to end, then the process exits
                                          (a run still walking resumes from its journal at the next start);
                                          --says yes: what the runs `say`, in the log too, with the id

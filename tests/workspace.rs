@@ -101,6 +101,7 @@ fn refused(path: &Path, why: &str) -> Vec<String> {
     match leash::workspace::load(&s(path)) {
         Ok(_) => panic!("accepted, but should be refused for: {why}"),
         Err(errs) => {
+            let errs: Vec<String> = errs.iter().map(|e| e.replace('\\', "/")).collect();
             assert!(
                 errs.iter().any(|e| e.contains(why)),
                 "refused, but not for `{why}`:\n{}",
@@ -1125,7 +1126,7 @@ fn leash_within(secs: u64, args: &[&str]) -> (i32, String) {
         "leash-workspace-{}-out-{}",
         std::process::id(),
         args.join("_")
-            .replace(['/', ' '], "_")
+            .replace(['/', '\\', ':', ' '], "_")
             .chars()
             .rev()
             .take(60)
@@ -3637,6 +3638,7 @@ fn a_clash_of_methods_across_members_is_said_where_they_are_written() {
         Ok(_) => panic!("accepted a default beside `a`'s `Price.tag`"),
         Err(e) => e,
     };
+    let errs: Vec<String> = errs.iter().map(|e| e.replace('\\', "/")).collect();
     assert!(
         errs.iter().any(|e| e.contains("b/main.leash:3:")
             && e.contains("`Price` comes with a method `tag` from `a`")

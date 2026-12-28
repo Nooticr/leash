@@ -24,6 +24,18 @@ impl Real for Path {
     }
 }
 
+/// A file as it is shown: in what is said of a program, and in the reports
+/// that other tools read. A name from where one stands is written with `/` on
+/// every system, so what is said there is the same; Windows reads it too.
+pub fn shown(p: impl AsRef<Path>) -> String {
+    let p = p.as_ref();
+    let name = p.to_string_lossy();
+    if cfg!(windows) && (p.is_relative() || name.contains('/')) {
+        return name.replace('\\', "/");
+    }
+    name.to_string()
+}
+
 #[cfg(not(windows))]
 fn plain(p: PathBuf) -> PathBuf {
     p

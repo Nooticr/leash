@@ -151,7 +151,7 @@ fn read(src: &str, out: &mut Vec<Token>) -> Result<(), String> {
                 })
                 .collect();
             if block {
-                raw = without_margin(&raw);
+                raw = without_margin(&crate::endings::plain(raw));
             }
             i += close.len();
             // `r"join(\"-\")"`, `r".a["b"]"`: it was meant to go on.
@@ -311,9 +311,11 @@ fn read(src: &str, out: &mut Vec<Token>) -> Result<(), String> {
                     // a value, and a text inside it is its own.
                     b'{' if value_end(b, i).is_some() => {
                         let end = value_end(b, i).unwrap();
-                        s.push_str(&src[i..end]);
+                        s.push_str(&crate::endings::plain(src[i..end].to_string()));
                         i = end;
                     }
+                    // A line of the file ended as Windows ends it.
+                    b'\r' if b.get(i + 1) == Some(&b'\n') && !crate::endings::kept() => i += 1,
                     _ => {
                         let ch = src[i..].chars().next().unwrap();
                         if ch == '\n' {

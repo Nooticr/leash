@@ -438,13 +438,19 @@ pub fn load(store: &Path, plan: &str, now: &Program) -> Result<Program, String> 
     let manifest = unchanged(store, plan)?;
     let tree = dir.join(TREE);
     let entry = manifest["entry"].as_str().unwrap_or("main.leash");
-    let mut old = Program::load(&tree.join(entry).to_string_lossy()).map_err(|e| {
+    let read = || Program::load(&tree.join(entry).to_string_lossy());
+    let mut old = read().map_err(|e| {
         format!(
             "kept version {} no longer reads: {}",
             &plan[..12.min(plan.len())],
             e.join("; ")
         )
     })?;
+    if old.plan != plan {
+        // Kept by a version that read `\r\n` in a text as it stood.
+        let then = crate::endings::as_it_stands(read);
+        old = then.ok().filter(|p| p.plan == plan).unwrap_or(old);
+    }
     if old.plan != plan {
         return Err(format!(
             "kept version {} reads as another plan ({}) with this engine",

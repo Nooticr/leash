@@ -274,7 +274,7 @@ const USAGE: &str = "leash: a workflow language for agents
                                          --keep-alive-requests on one; --rate-limit 50/s (or /min, /h):
                                          calls of the owner's routes for each token and role (or
                                          address), --rate-burst at once; one more is 429 + Retry-After;
-                                         SIGTERM/SIGINT drain: /ready 503, writes 503, what is under way
+                                         SIGTERM/SIGINT (Ctrl-C) drain: /ready 503, writes 503, what is under way
                                          has --drain-timeout seconds to end, then the process exits
                                          (a run still walking resumes from its journal at the next start);
                                          --says yes: what the runs `say`, in the log too, with the id
@@ -1075,9 +1075,13 @@ fn real_main() -> i32 {
             )
         }),
         Some("tick") if pos.len() == 2 => cmd_tick(&pos[1], &flags),
-        Some("fmt") if pos.len() >= 2 || flags.get("check").is_some_and(|v| v == "-") => {
+        Some("fmt")
+            if pos.len() >= 2
+                || (flags.get("check"))
+                    .is_some_and(|v| !matches!(v.as_str(), "yes" | "true" | "no" | "false")) =>
+        {
             // `--check` takes `yes`; any other word after it is a path, as
-            // in `leash fmt --check -`.
+            // in `leash fmt --check -` or `leash fmt --check main.leash`.
             let mut paths: Vec<String> = pos[1..].to_vec();
             let check = match flags.get("check").map(String::as_str) {
                 None | Some("no" | "false") => false,

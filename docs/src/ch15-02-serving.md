@@ -1498,7 +1498,7 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
 ```
 
 - **Stopping.** `SIGTERM` (what Kubernetes and `docker stop` send) or
-  `SIGINT` drains the server: `/ready` turns 503, every call that would
+  `SIGINT` (Ctrl-C; on Windows Ctrl-Break too) drains the server: `/ready` turns 503, every call that would
   begin or change something is answered 503 with `Retry-After: 5`, reads
   are still answered, and the runs being walked are given
   `--drain-timeout` seconds (25 by default) to reach a question, a `wait` or
@@ -1506,7 +1506,8 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
   sent only to be cut. Then the process exits 0. A run that has more to do, or one
   accepted and still waiting for a place, is picked up from its journal at
   the next start. Where several servers share the folder, another begins it within
-  a minute. A second signal stops it at once.
+  a minute. A second signal stops it at once. On Windows, closing the window or shutting the
+  machine down drains it too, for the few seconds that the system gives a program.
 - **Crashes.** After a `kill -9` the next start resumes every run that was
   under way; a tool call that was sent and not answered is sent again under
   the same idempotency key.

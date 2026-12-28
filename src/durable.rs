@@ -71,6 +71,33 @@ pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Removes a folder with all that is in it. Windows does not everywhere let
+/// go of a file marked as read only, and git marks its own so: the mark is
+/// taken away first.
+pub fn remove_dir_all(dir: &Path) -> std::io::Result<()> {
+    let done = std::fs::remove_dir_all(dir);
+    if cfg!(unix) || done.is_ok() || !dir.exists() {
+        return done;
+    }
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(d) = folders.pop() {
+        for e in std::fs::read_dir(&d)?.flatten() {
+            let Ok(m) = e.path().symlink_metadata() else {
+                continue;
+            };
+            if m.is_dir() {
+                folders.push(e.path());
+            } else if m.permissions().readonly() {
+                let mut may = m.permissions();
+                #[allow(clippy::permissions_set_readonly_false)] // Windows alone comes here.
+                may.set_readonly(false);
+                let _ = std::fs::set_permissions(e.path(), may);
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir)
+}
+
 /// `from` moved to `to`, in place of what was there.
 ///
 /// Windows refuses it while another program (a reader of an older kind, a

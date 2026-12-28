@@ -46,6 +46,7 @@ What stopped the others, and what else a program may meet:
 - *In an `eval`.* A score that calls a function the program does not have, or gives neither a yes or no nor a number, is refused at `leash check`; it was a miss on every case.
 - *In an address.* A password or a key written into a `url:` (`https://ana:word@…`, `?api_key=…`) is refused: keep the address in a variable, or name the key beside it.
 - *In a `parallel`.* Two of its steps that write one note are refused at `leash check`, and a test fails where two of its branches do, as every real run did: use `+=`, a `hold`, or write it after the block.
+- *In a file whose lines end with `\r\n`* (as Git for Windows hands them out). A program with a text over several lines, a skill or a file of knowledge has a new plan, the one it has on Linux. Runs under way finish on the version they began on.
 - *In a text.* `{{name}}` is refused: a value stands in a text between single braces, `{name}`. For a brace of the text itself, write `\{`.
 - *In the tools of an MCP server.* A tool the program names in `use` that the server does not list fails its task, and `leash tools lock` refuses an input whose type is not the server's.
 - *In a loop.* More than `parallel 1000` is refused. `trip 40%` is read as the fifth item ends whether it failed or passed: a loop three of whose first five items failed goes no further, where it went on if the fifth had passed.
@@ -68,8 +69,23 @@ What stopped the others, and what else a program may meet:
   file with a `\` in its name leave the folder of models.
 - *Secrets.* The secret that the ids of a server's runs are made from comes from the system's own source of chance. Where there was no `/dev/urandom`, it came from the clock.
 - *What was not kept.* Which model a tenant chose, and the plan of the shifts, could not be written. A file that another program has open for a moment is replaced a moment later.
+- *One program, one plan.* Git for Windows hands out files whose lines end with `\r\n`. A program with a text over several lines, a skill or a file of knowledge had another plan there than on Linux, and its agents read a `\r` at the end of
+  each line. A line break in a text of the program is `\n` now, on every system; `"\r\n"` is written where it is meant, and what a run reads from a file is given as it stands. `leash fmt` leaves a file the line ends it has. `leash fetch` asks git for
+  the files as they were committed, since their hash is locked.
+- *Names of files.* A file is named with `/` wherever it is said from where one stands (`examples/welcome/main.leash:14`), in reports for other tools too, and a program is given such names. A copy of a package that git marked as read only is
+  removed, where half of it stayed.
 - *Paths.* `C:\work\main.leash`, where `\\?\C:\work\main.leash` was shown, which editors and `leash mcp` could not use. `"C:\Users\ana"` in a program is answered with the two ways to write it. `~` is the user's folder.
+- *Stopping.* Ctrl-C and Ctrl-Break let `leash serve` finish what is under way, a second one stops it at once, and closing its window or shutting the machine down gives it what time the system leaves. They ended it on the spot. `--log json` works there.
+  A run begun in the background goes on when its terminal is closed.
+- *Ports.* A `port:` of a local model that another program holds is said before the server is started. On Windows two programs may hold one port, and Leash asked a stranger's.
 - *On a Mac.* Leash knows what the machine is called, so that two that share a folder of runs do not take each other's.
+
+**A caller turned away can read why.** One whose request was refused before it was read to its end (a head over 16 KiB, a body too large, a server with no connection left) often saw its connection cut and not the `431`, `413` or `503` that
+said why. The server now waits up to two seconds for it to have read the answer.
+
+**`leash fmt --check main.leash`** works, beside `leash fmt main.leash --check yes`.
+
+**`return [..]` in an `fn`** is answered with what to write (an `fn` gives the value it ends with), as `return x` was.
 
 **Security: a caller of an exposed workflow could have any file of the server read.** Where an
 `expose`d workflow had an input of a file type (`Image`, `Audio`, `Video`, `Document`, `Model3D`, `File`),

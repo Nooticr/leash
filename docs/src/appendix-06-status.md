@@ -19,10 +19,12 @@ tells the agent its checks up front and the measured values on a refusal.
 Six independent code reviews found defects that the tests had missed, among
 them a failure that told nobody and a reader that truncated a file it was only
 meant to read. Each fix landed with a test where one could be written. The
-suite is about 3,300 tests, which CI (`.github/workflows/ci.yml`)
-plays on Linux, macOS and Windows, after `cargo fmt --check` and `cargo
+suite is about 3,600 tests, which CI (`.github/workflows/ci.yml`) is written
+to play on Linux, macOS and Windows, after `cargo fmt --check` and `cargo
 clippy --all-targets -- -D warnings`; the same three commands are the bar
-for a change made by hand.
+for a change made by hand. No run of it on GitHub has passed yet (at present
+its jobs are not even started): the suite was played on Linux, and as a
+Windows build under Wine.
 
 ## What it does not do yet
 
@@ -457,10 +459,10 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   graphics card, and
   its fallback, were
   played against a stand-in on a machine with no card: no server was
-  built for Metal, CUDA or Vulkan. For macOS and Windows the engine and
-  its tests compile, and nothing was run there:
-  `.github/workflows/ci.yml` plays the suite and the real servers on the
-  three systems when it is let to. A server the engine started ends
+  built for Metal, CUDA or Vulkan. The suite was played as a Windows
+  build under Wine, on Linux; on a real Windows and on a Mac nothing was run
+  (for a Mac, everything compiles): `.github/workflows/ci.yml` plays the suite
+  and the real servers on the three systems when it is let to. A server the engine started ends
   with it, however that ends: on Windows all that a run started does. On a processor a
   large drawing model takes minutes a picture (six for `sd_1_5` on four
   processors): a drawing is waited for an hour, any other model ten
