@@ -309,7 +309,7 @@ impl<'a> Runtime<'a, '_> {
         drop(forks);
         if !begun.is_empty() {
             let under = format!("{}.tool", turn.a);
-            self.notes_left(|x| x.starts_with(&under));
+            self.notes_left([under.as_str()], |_| true);
         }
         done.into_inner().unwrap_or_else(|e| e.into_inner())
     }

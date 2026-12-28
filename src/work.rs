@@ -9,6 +9,8 @@
 
 use crate::ast::{File, Step, Type, TypeDecl, Workflow};
 use crate::expr;
+use std::collections::{HashMap, HashSet};
+
 use serde_json::{json, Map, Value};
 
 /// The type of `work(task)`, and of each of its `calls`.
@@ -485,7 +487,7 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
     // first.
     let mut open: Vec<(usize, Value)> = vec![];
     let mut log: Vec<String> = vec![];
-    let mut heard = std::collections::HashSet::new();
+    let mut heard = HashSet::new();
     let mut so_far = String::new();
     let mut attempt = 1;
     // How often it was tried, and what the last try fell on.
@@ -500,6 +502,12 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
     let mut failure = Value::Null;
     let mut by = Value::Null;
     let mut conversation = Value::Null;
+    // Attempts a process that died cut short: the next one is the same one,
+    // read back from the record as far as it had come. Nothing of it is told
+    // twice, and a program that asks never knows.
+    let mut cut = 0;
+    let mut made: HashMap<String, usize> = HashMap::new();
+    let mut read_back = HashSet::new();
     let words = |v: &Value| match v {
         Value::String(s) => s.clone(),
         Value::Null => String::new(),
@@ -509,10 +517,12 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
         let whole = crate::journal::as_it_was(e);
         let d = &whole["data"];
         match e["kind"].as_str().unwrap_or("") {
+            "task.attempt_interrupted" if d["failed"] != true => cut += 1,
             // An attempt taken up again goes on where it was.
             "task.started" => {
                 by = named(d);
                 let n = d["attempt"].as_u64().unwrap_or(1);
+                let n = n.saturating_sub(cut).max(1);
                 tried = tried.max(n);
                 if n > attempt {
                     if !passed_on {
@@ -524,6 +534,7 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                     attempt = n;
                 }
             }
+            "agent.turn" if d["replayed"] == true => {}
             "agent.turn" => {
                 turns += 1;
                 let of = |k: &str| d[k].as_u64().unwrap_or(0);
@@ -547,8 +558,14 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
             }
             // Written again as a run that waited in it goes on: one call.
             "tool.called" if open.iter().any(|(_, k)| k.is_string() && *k == d["key"]) => {}
+            "tool.called" if d["replayed"] == true && made.contains_key(&words(&d["key"])) => {
+                let at = made[&words(&d["key"])];
+                open.push((at, d["key"].clone()));
+                read_back.insert(at);
+            }
             "tool.called" => {
                 open.push((calls.len(), d["key"].clone()));
+                made.insert(words(&d["key"]), calls.len());
                 let mut told = d["args"].clone();
                 let own = d["own"].as_array().into_iter().flatten();
                 without(&mut told, own.filter_map(Value::as_str));
@@ -583,6 +600,9 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                         calls.len() - 1
                     }
                 };
+                if read_back.remove(&at) {
+                    continue;
+                }
                 let input = calls[at]["input"].as_str().unwrap_or("");
                 let left = d["stopped"] == true || answer == crate::quiet::LOST;
                 log.push(match left {

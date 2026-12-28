@@ -545,7 +545,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let args = spec["args"].clone();
         let key = spec["key"].as_str().unwrap_or("").to_string();
         if let Some(ev) = self.journal.recorded(a, "approval.decided", 0) {
-            return self.decided_out(&ev["data"]);
+            return self.is_decided(&p, spec, &ev);
         }
         let mut context = json!({"queued": spec["parent"], "task": spec["task"]});
         if spec["untrusted"] == true {
@@ -732,8 +732,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
-    /// What was decided, on record; the call let go of on the board; the
-    /// signal `approval_decided` raised, when the program declares it.
+    /// What was decided, on record.
     fn decide_queued(
         &mut self,
         a: &str,
@@ -754,11 +753,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 data["edited"] = d["changed"].clone();
             }
         }
-        self.emit(a, p, "approval.decided", 0, data.clone());
-        if decision == "refused" {
+        self.emit(a, p, "approval.decided", 0, data);
+        let line = self.journal.recorded(a, "approval.decided", 0);
+        self.is_decided(p, spec, &line.unwrap_or_default())
+    }
+
+    /// What follows: the call let go of on the board; the signal
+    /// `approval_decided` raised, when the program declares it. A run that
+    /// stopped before it was done does it when it goes on.
+    fn is_decided(&mut self, p: &str, spec: &Value, line: &Value) -> R<Value> {
+        let full = spec["tool"].as_str().unwrap_or("");
+        let data = &line["data"];
+        if data["decision"] == "refused" {
             if let Some(board) = self.board.clone() {
                 let call = call_named(full, &spec["args"], spec["account"].as_str());
-                let now = self.clock();
+                let now = line["ts"].as_u64().unwrap_or_else(|| self.clock());
                 let child = spec["child"].clone();
                 let of = |_: &Value| Some(vec![part(&[REFUSED])]);
                 let _ = board.keep_at(&of, &mut |doc| {
@@ -769,8 +778,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if let Some(m) = doc[REFUSED].as_object_mut() {
                         m.retain(|_, v| v["until"].as_u64().is_some_and(|u| u > now));
                     }
-                    doc[REFUSED][&call] =
-                        json!({"child": child, "at": now, "until": now + REFUSED_FOR_MS});
+                    // Refused again since: that one stands.
+                    if doc[REFUSED][&call]["at"]
+                        .as_u64()
+                        .is_none_or(|at| at <= now)
+                    {
+                        doc[REFUSED][&call] =
+                            json!({"child": child, "at": now, "until": now + REFUSED_FOR_MS});
+                    }
                     Ok(Value::Null)
                 });
             }
@@ -792,7 +807,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             });
         }
         if let Some(sig) = self.file.signal("approval_decided") {
-            let v = decided_value(self.file, &sig.ty, &data, &self.run_id);
+            let v = decided_value(self.file, &sig.ty, data, &self.run_id);
             self.send_signal(
                 "1.q.s",
                 p,
@@ -801,7 +816,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 None,
             )?;
         }
-        self.decided_out(&data)
+        self.decided_out(data)
     }
 
     fn decided_out(&self, d: &Value) -> R<Value> {

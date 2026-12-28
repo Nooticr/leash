@@ -166,6 +166,9 @@ pub fn run(m: &mut Map<String, Value>, op: &Lop, now: u64) -> Value {
 /// in line, or comes to stand at its end, and is told who is in its way. That
 /// is what nearly every asking is, where many wait.
 pub fn glance(kept: &Value, op: &Lop, now: u64) -> Option<crate::board::Glance> {
+    if let (Lop::Held { of }, Some(m)) = (op, kept.as_object()) {
+        return Some((held_by(m, of), None));
+    }
     let Lop::Take {
         id,
         run,

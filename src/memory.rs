@@ -87,6 +87,9 @@ pub enum Mop {
         value: Value,
         expect: u64,
         run: String,
+        /// What stood there before is part of the answer (`-> was`): of one
+        /// asked again under its key, too.
+        was: bool,
     },
     /// What one task remembers of several subjects: all of it is written, or
     /// none.
@@ -234,14 +237,19 @@ pub fn apply(m: &mut Map<String, Value>, op: &Mop, now: u64) -> Result<Value, St
             key,
             value,
             run,
+            was,
             ..
         } => {
             let version = may_put(m, op)?;
-            table(m, memory).insert(
+            let before = table(m, memory).insert(
                 key.clone(),
                 json!({"value": value, "version": version + 1, "at": now, "by": run}),
             );
-            Ok(json!({"version": version + 1}))
+            let mut said = json!({"version": version + 1});
+            if *was {
+                said["was"] = before.map_or(Value::Null, |mut b| b["value"].take());
+            }
+            Ok(said)
         }
         Mop::PutAll(all) => {
             // All of them may be written before one of them is.

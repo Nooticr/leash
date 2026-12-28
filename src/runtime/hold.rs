@@ -85,7 +85,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 (_, Some(e)) if e["data"]["failed"].is_string() => {
                     self.read_under(&a, n);
                     let its = crate::race::Places::under(&h.steps, addr, idx);
-                    self.notes_left(|at| its.has(at));
+                    self.notes_left(its.begin(), |at| its.has(at));
                     let why = e["data"]["failed"].as_str().unwrap_or("");
                     return Err(Stop::Failed(why.to_string()));
                 }
@@ -168,33 +168,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                    "round": n, "def": h.def});
                     self.emit(&a, &p, "lock.released", n, d);
                 } else if !matches!(out, Err(Stop::Waiting)) {
-                    let mut next = None;
-                    let gone = match &at {
-                        // What was done under it is done: the run goes on,
-                        // and whoever plays it says so later (`unsaid`).
-                        Some(m) => Ok(m.let_go(&id, || self.clock()).err()),
-                        None => self.lock_op(None, Lop::Go { id: id.clone() }).map(|got| {
-                            next = Some(got["next"].clone());
-                            None
-                        }),
-                    };
-                    if gone.is_ok() {
-                        let next = next.as_ref().and_then(Value::as_array);
-                        let next: Option<Vec<&str>> =
-                            next.map(|n| n.iter().filter_map(Value::as_str).collect());
-                        crate::bell::let_go(&self.house(at.as_ref()), &on, next.as_deref());
+                    // On record first: what was to be done under them is done,
+                    // and is not looked at again under notes that others may
+                    // have written since. A process that dies before the locks
+                    // are let go of does so when it comes back (`done_with`).
+                    let mut d = json!({"locks": slots(&on), "ended": out.is_ok(),
+                                       "round": n, "def": h.def});
+                    if at.is_some() {
+                        d["hold"] = json!(id);
                     }
-                    match gone {
-                        Ok(unsaid) => {
-                            let mut d = json!({"locks": slots(&on), "ended": out.is_ok(),
-                                               "round": n, "def": h.def});
-                            if let Some(why) = unsaid {
-                                (d["unsaid"], d["hold"]) = (json!(why), json!(id));
-                            }
-                            if let Err(Stop::Failed(why)) = &out {
-                                d["failed"] = json!(why);
-                            }
-                            self.emit(&a, &p, "lock.released", n, d);
+                    if let Err(Stop::Failed(why)) = &out {
+                        d["failed"] = json!(why);
+                    }
+                    self.emit(&a, &p, "lock.released", n, d);
+                    match self.lets_go_of(at.as_ref(), &id, &on) {
+                        Ok(()) => {}
+                        // The run goes on, and whoever plays it says so later.
+                        Err(why) if at.is_some() => {
+                            let d = json!({"locks": slots(&on), "hold": id, "unsaid": why,
+                                           "round": n, "def": h.def});
+                            self.emit(&a, &p, "lock.kept", n, d);
                         }
                         Err(m) if out.is_ok() => {
                             self.active.with(|l| l.remove(&id));
@@ -222,6 +215,64 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         self.active.with(|l| l.remove(&id));
         out
+    }
+
+    /// The step of this name has them no more, and whoever waits for one is
+    /// woken.
+    fn lets_go_of(&self, at: Option<&Meet>, id: &str, on: &[Want]) -> Result<(), String> {
+        let next = match at {
+            Some(m) => m.let_go(id, || self.clock()).map(|_| Value::Null)?,
+            None => self.lock_op(None, Lop::Go { id: id.into() })?["next"].take(),
+        };
+        let next = next.as_array();
+        let next: Option<Vec<&str>> = next.map(|n| n.iter().filter_map(Value::as_str).collect());
+        crate::bell::let_go(&self.house(at), on, next.as_deref());
+        Ok(())
+    }
+
+    /// A run that is taken up again lets go of what its record says it was done
+    /// with: the process ended after that line, and before the locks were.
+    pub(super) fn done_with(&self) {
+        if self.file.locks.is_empty() {
+            return;
+        }
+        // How the record leaves each step that had locks of its own.
+        let mut last: HashMap<String, bool> = HashMap::new();
+        let mut shared = false;
+        self.journal.with(|j| {
+            for e in &j.events {
+                let done = match e["kind"].as_str() {
+                    Some("lock.taken") => false,
+                    // (One handed to the run that goes on is that run's.)
+                    Some("lock.released") => e["data"]["goes_on"].is_null(),
+                    _ => continue,
+                };
+                shared |= e["data"]["hold"].is_string();
+                last.insert(e["addr"].as_str().unwrap_or("").to_string(), done);
+            }
+        });
+        if !last.values().any(|done| *done) {
+            return;
+        }
+        for at in [None, self.meet.as_ref().filter(|_| shared)] {
+            if at.is_none() && self.board.is_none() {
+                continue;
+            }
+            let run = self.holder(at);
+            let held = self.lock_op(at, Lop::Held { of: run.clone() });
+            // One that cannot be asked is asked by whoever looks after them.
+            let held = held.unwrap_or_default();
+            for h in held.as_array().into_iter().flatten() {
+                let id = h["id"].as_str().unwrap_or("");
+                let step = id.strip_prefix(&run).and_then(|r| r.strip_prefix(':'));
+                if h["run"] == run.as_str() && step.is_some_and(|a| last.get(a) == Some(&true)) {
+                    let _ = self.lets_go_of(at, id, &[]);
+                }
+            }
+            if self.meet.is_none() {
+                break;
+            }
+        }
     }
 
     /// What its locks belong to, for those of this process that wait for them.

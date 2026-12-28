@@ -15,6 +15,9 @@ pub struct Stopped {
     pub reason: String,
     /// It ends because another goes on in its place (`leash fork --instead`).
     pub next: Option<Next>,
+    /// The step of a run that stopped it, as `RUN STEP` (`cancel order(id)`):
+    /// a process that died before it had that on record finds it here.
+    pub from: Option<String>,
 }
 
 /// The run that goes on in the place of one, from a point of it.
@@ -70,6 +73,9 @@ impl Stopped {
     /// What the journal says of it.
     pub(crate) fn data(&self) -> serde_json::Value {
         let mut d = serde_json::json!({"by": self.by, "reason": self.reason});
+        if let Some(from) = &self.from {
+            d["from"] = from.as_str().into();
+        }
         if let Some(n) = &self.next {
             d["goes_on"] = n.run.as_str().into();
             d["kept"] = n.at.into();
@@ -86,6 +92,7 @@ impl Stopped {
             by: text("by"),
             reason: text("reason"),
             next: Next::read(v),
+            from: v["from"].as_str().map(String::from),
         }
     }
 
@@ -193,6 +200,7 @@ impl Stopper {
                 by: by.to_string(),
                 reason: reason.to_string(),
                 next: None,
+                from: None,
             });
         }
     }

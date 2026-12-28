@@ -9537,6 +9537,9 @@ before it.
 The call is written to the journal first: it leaves at most once per run. A
 handler's error is an event (`handler.failed`).
 
+A process that dies after a line is written and before its hooks are played leaves them to the next: the run that is taken up plays those of the last
+line of each of its branches that nothing on record tells of. A `notify` that was sent is not sent again.
+
 ### Steps around each step of a kind: `around`
 
 A hook holds actions, and changes nothing. What is to be *done* before and after each call, each task, each question is steps, written once:
@@ -11404,7 +11407,7 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
 - *Taken, not shared.* Taking an item is one transaction: two runs side by
   side never take the same one, each takes what the other left. A taken item
   is held by the run; one the run does not close is let go as the run ends
-  (done or cancelled), ready again with the reason on its history, its
+  (done or cancelled; where the process dies just then, as soon as the run or a server of the program is begun again), ready again with the reason on its history, its
   attempts one more. One the run failed on waits first (*Failed*, below). A run parked on a `wait` or a question keeps what it
   took. A run that died without ending holds it until it is resumed, or until
   a person says `leash carried <program> fixes release ID`.
@@ -11831,7 +11834,8 @@ asks for it again, on record, before it plays the rest of the block.
 
 **On record.** `lock.waiting` (which locks, who holds them, until when),
 `lock.taken`, `lock.timeout` and `lock.released` are lines of the journal, at
-the step's own address. A finished run played again asks the board nothing. A
+the step's own address. `lock.released` is written once the block has ended, and the lock is let go of right after: a process that dies between
+the two lets go when the run is taken up, or when a server of the program starts or looks around. A finished run played again asks the board nothing. A
 wait is not a run standing still for nothing: under `leash serve`, a run that
 has waited five seconds is parked, gives its place among the runs played at
 once to another (at once, where another waits for it: `--max-runs`, a quota's
@@ -11880,7 +11884,7 @@ workflow refund(id: Text) -> Text {
   as for a lock that is taken, for as long as its `within` says, and its
   `lock.waiting` says that nobody could be asked. A run that is inside its
   block goes on, since nobody else can come in; if it cannot say at the end
-  that it is done, `lock.released` says so (`unsaid`), the run goes on, and the
+  that it is done, the journal says so (`lock.kept`, with the reason in `unsaid`), the run goes on, and the
   server of its member says it once it is answered. Until then the lock is
   held: too long, and never by two. (The place has to keep what it was told: a
   NATS server that comes back with an empty disk has forgotten who is inside.)
@@ -13082,6 +13086,31 @@ snapshots: 1 checked, 1 new
 
 `leash::build_check` and `leash deploy --check yes` compare the snapshots as
 `leash test` does, and accept none. `examples/triage` keeps one.
+
+### Killed at every line: `leash test --crash`
+
+A run outlives the process that plays it. `leash test --crash` plays each test, then plays it again with that process killed at each line its runs
+put on record, once just before the line is written (what it tells of is done, and nothing says so) and once just after. The run is taken up from
+what is on record, as `leash serve` does at its start, and what the test expects has to hold all the same.
+
+```
+$ leash test shop --crash
+ok    one mug is sold once  (26 crashes)
+sent again, under the same key, after a crash before the answer: shop.charge
+1 test(s), 0 failed
+```
+
+- **A test that does not hold** is said with each crash that broke it, and what no longer holds: `killed before line 5, tool.returned in settle/r:`. The command
+  exits with 1. One that fails with no crash is said to (`with no crash`), and is not played again.
+- **What was answered and is not on record is asked for again**, and the script gives the same answer again: a model's turn, a judge, a tool. What an
+  attempt says again once it is taken up is counted once: `expect called charge 1 times` holds.
+- **What is sent again.** After the tests stand the tools that act and were asked twice, since the process ended between a request and its answer: nobody can say
+  whether the first was done. Both go under one key (`Idempotency-Key`, §3). A service that does not read it does the work twice.
+- **A long test** is killed at 200 of its lines at the most, and at fewer the longer it is (at 40 of 1,000, never under 10): the first of each kind in each place,
+  then others from its first line to its last. It is said so: `(392 crashes, at 196 of its 775 lines)`.
+- With `--filter`, and in a workspace. Not beside `--holes`, `--coverage` or `--snapshots`; an `expect snapshot` is not compared.
+
+What fails here and passes without is a test that counts on a process that never ends (`expect !event once.found`), or a fault of the engine.
 
 ### A run that happened, as a test: `leash test --from`
 
@@ -16318,6 +16347,7 @@ place of the same site, and is otherwise dropped; a picture is written as a link
 | `leash dap` | a step debugger for an editor (the Debug Adapter Protocol, on standard input and output): a test played with its script, or a run on its models, stopped at breakpoints and stepped through, its values read where it stands (below, *Debugging*) |
 | `leash repl [program]` | Leash a line at a time: an expression is printed with its value and its type, `let` names a value for the lines after it, `fn`, `type` and `enum` are kept (declared again, replaced); the program's declarations are there. Nothing reaches a model, a tool or a person (below, *At the prompt*) |
 | `leash test [--holes fail\|off\|ask]` | plays the program's tests, then says which wrong results each task's checks would let through (§9); `ask` puts them to the program's judges, for real |
+| `leash test --crash [--filter TEXT]` | plays each test again with its process killed at each line of its record, before and after it, and its run taken up again: what the test expects must hold all the same; names the tools that act and are sent a second time (§9) |
 | `leash test <program> --from RUN.jsonl [--name NAME] [--into FILE]` | writes the run of that journal as a `test`: what each agent, tool, judge and person answered, and what came of it. It is played before it is given, and one that does not pass is not kept (exit 1). `--into`: added at the end of that file of the program (§9) |
 | `leash test [--snapshots check\|accept]` | `expect snapshot`: compares each with its file of `snapshots/`; a new or changed one fails, and is written beside as `.snap.new`; `accept` writes them for every test that passes otherwise, and removes the files no test keeps (§9, *Snapshots*) |
 | `leash fmt <file-or-dir>... [--check yes]` | one layout for every program; only moves the start of lines. `leash fmt -` lays out its standard input on its standard output (with `--check yes`, prints nothing and ends with 1 if it would change) |

@@ -2300,6 +2300,18 @@ Before, a test could only say what a tool answered, so a query was first tried b
 - `leash analyze` warns of a call in a test that lacks an input of its tool (`incomplete-call`). Such a call is refused, and the test went on as if it had been made.
 - In a test, the question of a remote agent comes with its `choices`, as in a run. The workflow that answers was not reached without them.
 
+**A test with a crash at every line: `leash test --crash`.** Each test is played again with its process killed at each line of its record, just before the line and just after it, and its run taken up again. What the
+test expects must hold all the same, and the crash that breaks it is named with its line. It also names the tools that act and are sent a second time under the same key, since nobody can know whether the first request was
+done. ([Killed at every line](docs/src/ch14-01-tests.md#killed-at-every-line---crash).) Played over 723 programs, those of this repository and of its book, it found the faults below, all mended: each program passes now, whatever the line.
+- *Left held.* A run killed between its last line and what it had still to let go of kept its lock, or its item of a queue, for ever. The run lets go when it is taken up, and a server when it starts or looks around.
+- *Done twice.* A `call` whose answer was on record could be sent again. `work(t).calls` could list a call twice.
+- *Never done.* Killed right after a line, a run went on without what follows it: the hooks of the last line of a branch, what a queued approval does once it is decided, the workflows that `when` and `on change` begin, the line that says a service is left alone.
+- *Forgotten.* A run taken up did not know what its agent's workflows had written to a shared note, nor that it had itself stopped another run, or written a memory, a moment before. A call refused outright lost its kind, so `on fail auth` was passed
+  over. "Yes, and from now on" did not hold for the call it was weighed for. A service that was down could be counted once too often.
+- *With no crash too.* A note that an `undo` put back in a `try` that failed was read as it had been before the `undo`, once the run had waited. In a test, `expect begun` counted a workflow twice that
+  an agent began and that waited.
+- `lock.kept` is a line of its own now: a lock of a workspace that could not be let go of, since nobody answered. It was the `unsaid` of `lock.released`.
+
 **What the twenty-first round's readers found.**
 - *Keys.* A key or a password that opens two services is cut out of what each of them says back, not the first one's only. So is a header of any name whose variable is called `*KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD`.
 - *Sign-ins.* One turned down by the service is a failure of the kind `auth`. `issuer: discover` works in a program with an `egress allow`. The private key of `oauth signs` and `oci` may be the path of its file.

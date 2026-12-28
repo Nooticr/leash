@@ -1644,6 +1644,9 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                 if let Some(l) = it["let_go_of"].as_array_mut() {
                     l.retain(|x| x["run"] != run.as_str());
                 }
+                if it["put_by"].is_null() {
+                    it["put_by"] = it["by"].clone();
+                }
                 it["by"] = json!(by);
                 it["attempts"] = json!(it["attempts"].as_u64().unwrap_or(0) + 1);
                 log(it, now, run, "taken", "");

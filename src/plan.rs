@@ -1058,9 +1058,9 @@ fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
             "follow.started" | "watch.looked" | "follow.looked" | "lock.taken" => "running",
             "undo.ready" | "call.done" | "said" | "signal.emitted" | "signal.sent"
             | "wait.done" | "run.spawned" | "metric.posted" | "note.written" | "follow.done"
-            | "watch.done" | "lock.released" | "lock.timeout" | "until.held" | "until.timeout"
-            | "uuid.made" | "now.read" | "events.counted" | "random.drawn" | "turn.given"
-            | "least.given" | "worked.counted" | "run.named" | "version.read"
+            | "watch.done" | "lock.released" | "lock.kept" | "lock.timeout" | "until.held"
+            | "until.timeout" | "uuid.made" | "now.read" | "events.counted" | "random.drawn"
+            | "turn.given" | "least.given" | "worked.counted" | "run.named" | "version.read"
             | "branch.stopped" | "env.read" | "text.sealed" | "text.unsealed" | "text.signed"
             | "mark.checked" | "run.shown" | "run.looked" | "run.stopped" | "runs.stopped"
             | "run.spoken" => "done",

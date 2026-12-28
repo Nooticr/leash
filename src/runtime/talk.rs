@@ -125,6 +125,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         });
         let Some(value) = said else { return Ok(()) };
         let put = Mop::Put {
+            was: false,
             memory: session.to_string(),
             key: own.to_string(),
             value,
@@ -179,6 +180,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             let value = super::kept::and_said(s, &stored, more);
             let put = Mop::Put {
+                was: false,
                 memory: session.clone(),
                 key: key.clone(),
                 value: value.clone(),

@@ -29,7 +29,7 @@ pub fn stripped(kind: &str, mut data: Value) -> Value {
         "task.started" => (&["goal", "system"], &["fixed"]),
         "agent.turn" => (&["text"], &["reply", "sent"]),
         "tool.called" => (&[], &["args"]),
-        "tool.returned" => (&["result"], &["whole", "answer"]),
+        "tool.returned" => (&["result"], &["whole", "answer", "form"]),
         "turn.dropped" => (&["so_far"], &[]),
         "data.masked" => (&[], &["values"]),
         "gate.blocked" | "once.found" => (&[], &["args"]),

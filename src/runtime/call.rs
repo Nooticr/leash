@@ -204,6 +204,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .file
             .full_tool(&c.tool)
             .unwrap_or_else(|| c.tool.clone());
+        // It answered, and the process ended before this step was done with it:
+        // its answer is on record, and it is not asked again.
+        if let Some(ev) = self.journal.recorded(a, "tool.returned", n) {
+            if let Some(said) = answer_on_record(&as_it_was(&ev)["data"]) {
+                if !(said.is_ok() && self.file.is_once(&full)) {
+                    if let Err(m) = &said {
+                        let since = ev["seq"].as_u64();
+                        let broken = self.journal.with(|j| {
+                            let after = |e: &&Value| e["seq"].as_u64() > since;
+                            let mut all = j.of_kind("tool.broken").rev().take_while(after);
+                            all.any(|e| e["data"]["tool"] == full.as_str())
+                        });
+                        let f = Failure::of_tool(&full, m, &self.fails_of(&full));
+                        if f.kind == FailKind::Unavailable && !broken {
+                            self.tool_gone(a, p, &full, &f);
+                        }
+                    }
+                    return self.what_it_gave(c, &full, (a, p), said);
+                }
+            }
+        }
         let mut args = serde_json::Map::new();
         // What it is given may differ from one try to the next: another
         // address, a longer time.
@@ -566,7 +587,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // The whole answer, for a host that shows what the run did (a tool's
         // card is drawn from its data, which `result` cuts to a line).
         if let Ok(v) = &result {
-            returned["whole"] = json!(whole_answer(v));
+            let whole = whole_answer(v);
+            // Whether it can be read back from there, and as what.
+            if whole.chars().count() < WHOLE_CHARS {
+                returned["form"] = json!(if v.is_string() { "text" } else { "value" });
+            }
+            returned["whole"] = json!(whole);
         }
         // What a tool that does its thing once answered is kept
         // whole: a run cut before its step was done reads it back.
@@ -592,39 +618,76 @@ impl<'a, 'h> Runtime<'a, 'h> {
             };
             returned["once"] = json!({"input": by, "value": value, "version": said});
         }
+        let mut gone = None;
         if let (Err(m), false) = (&result, full.starts_with("leash.")) {
             let f = Failure::of_tool(&full, m, &rules);
             returned["kind"] = f.kind.name().into();
             if let Some(st) = f.status {
                 returned["status"] = st.into();
             }
-            if f.kind == FailKind::Unavailable {
-                self.tool_gone(a, p, &full, &f);
-            }
+            gone = Some(f).filter(|f| f.kind == FailKind::Unavailable);
         }
         self.emit(a, p, "tool.returned", n, returned);
+        // After its answer: a process that ends in between has it on record,
+        // and does not take the call for one that it could not make.
+        if let Some(f) = gone {
+            self.tool_gone(a, p, &full, &f);
+        }
+        self.what_it_gave(c, &full, (a, p), result)
+    }
+
+    /// How the tool says that it failed (`fails:` of its contract).
+    fn fails_of(&self, full: &str) -> Vec<failure::FailRule> {
+        let of = self.file.contract(full);
+        of.map(|k| k.fails.clone()).unwrap_or_default()
+    }
+
+    /// The step's value, from what its tool said; or how it failed.
+    fn what_it_gave(
+        &mut self,
+        c: &'a CallStep,
+        full: &str,
+        (a, p): (&str, &str),
+        result: Result<Value, String>,
+    ) -> R<Result<Value, Failure>> {
+        let rules = self.fails_of(full);
         let answer = match result {
             Ok(v) => v,
             // An address that only its lookup showed to be a private one: no
             // other try would be let through either.
             Err(m) if crate::web::refused(&m).is_some() => {
                 let why = crate::web::refused(&m).unwrap_or_default();
-                return Ok(Err(no_way(&full, why)));
+                return Ok(Err(no_way(full, why)));
             }
-            Err(m) => return Ok(Err(Failure::of_tool(&full, &m, &rules))),
+            Err(m) => return Ok(Err(Failure::of_tool(full, &m, &rules))),
         };
         // A tool answers in text. Held to another type, the
         // text is read as the value it spells.
-        let value = match self.answer_as(&full, &answer, &c.out_type) {
+        let value = match self.answer_as(full, &answer, &c.out_type) {
             Ok(v) => v,
             Err(m) => {
                 let of = expr::a_type(&c.out_type);
                 let m = format!("what it answered is not {of}: {m}");
-                return Ok(Err(misshapen(&full, m)));
+                return Ok(Err(misshapen(full, m)));
             }
         };
         self.emit(a, p, "call.done", 0, json!({"output": value, "def": c.def}));
         Ok(Ok(value))
+    }
+}
+
+/// What a tool said, from the line that says so, where all of it is there.
+fn answer_on_record(d: &Value) -> Option<Result<Value, String>> {
+    if d["unrecorded"] == true {
+        return None;
+    }
+    if d["ok"] == false {
+        return Some(Err(d["result"].as_str()?.to_string()));
+    }
+    let whole = d["whole"].as_str()?;
+    match d["form"].as_str()? {
+        "text" => Some(Ok(Value::from(whole))),
+        _ => serde_json::from_str(whole).ok().map(Ok),
     }
 }
 

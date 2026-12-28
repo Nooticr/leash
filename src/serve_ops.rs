@@ -982,7 +982,7 @@ pub(crate) fn walked(journal: &str, outcome: &str, written: &str, began_ms: Opti
                     *money.entry(c.to_string()).or_default() += m;
                 }
             }
-            Some("tool.called") if d["again"] != true => {
+            Some("tool.called") if d["again"] != true && d["replayed"] != true => {
                 if let Some(t) = d["tool"].as_str() {
                     tools.entry(t.to_string()).or_default().0 += 1;
                 }

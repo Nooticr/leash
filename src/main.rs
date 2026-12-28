@@ -47,6 +47,13 @@ const USAGE: &str = "leash: a workflow language for agents
                                        program's snapshots/ (a new or changed one fails and
                                        is written beside as .snap.new); `accept`: write them
                                        for each test that passes, and remove the unused ones
+  leash test   [program] --crash [--filter TEXT[,TEXT]]
+                                         play each test again and again, its process killed at one
+                                         line of its record after the other, just before the line
+                                         and just after it, and its run taken up again: what the
+                                         test expects must hold all the same. Says at which line
+                                         it does not, and exits 1; and which tools that act are
+                                         sent a second time, under the same key
   leash test   <program> --from RUN.jsonl [--name \"...\"] [--into FILE]
                                          write the run of this journal as a test of the program:
                                          what each agent, tool, judge and person answered, in their
@@ -537,7 +544,7 @@ fn known_flag(name: &str) -> bool {
 }
 
 /// Flags that say yes by being there, and never take the word after them.
-const SWITCHES: [&str; 4] = ["verify", "figures", "list", "failed"];
+const SWITCHES: [&str; 5] = ["verify", "figures", "list", "failed", "crash"];
 
 fn real_main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -1293,6 +1300,15 @@ fn cmd_test_workspace(path: &str, ask: &TestAsk) -> Result<i32, String> {
     for m in &ws.members {
         say!("{}:", m.name);
         all += m.program.file.tests.len();
+        if ask.crash {
+            let (ran, bad) = test_crashed(&m.program, ask, "  ");
+            total.0 += ran;
+            total.1 += bad;
+            if m.program.file.tests.is_empty() {
+                say!("  no test in this member");
+            }
+            continue;
+        }
         let mut reports = m.program.test_where(&|name| ask.keeps(name));
         let snaps = m.program.snapshots(&mut reports, ask.accept);
         if m.program.file.tests.is_empty() {
@@ -2102,6 +2118,7 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
                 by: by.to_string(),
                 reason: reason.unwrap_or(leash::travel::GOES_ON).to_string(),
                 next: Some(leash::travel::next(&new, kept, at)),
+                from: None,
             };
             leash::stop_for(&program, journal, &said)?;
             let s = wind_up_here(&program, path, journal, flags)?;
@@ -4101,6 +4118,8 @@ struct TestAsk {
     min: Option<u32>,
     /// `--snapshots accept`: the snapshots the tests took are kept.
     accept: bool,
+    /// `--crash`: each test ended at every line of its record, and taken up.
+    crash: bool,
 }
 
 impl TestAsk {
@@ -4158,6 +4177,22 @@ impl TestAsk {
                 ))
             }
         };
+        let crash = flags.contains_key("crash");
+        // Each is about the tests as they are; a crash is about the engine and
+        // the program that go on after it.
+        let others = [
+            "holes",
+            "coverage",
+            "coverage-out",
+            "coverage-min",
+            "snapshots",
+        ];
+        let beside = others.iter().find(|f| flags.contains_key(**f));
+        if let (true, Some(f)) = (crash, beside) {
+            return Err(format!(
+                "--crash plays the tests for what a crash does to them, and says nothing for --{f}: run it by itself"
+            ));
+        }
         Ok(TestAsk {
             holes: flags.get("holes").cloned(),
             filter,
@@ -4165,6 +4200,7 @@ impl TestAsk {
             out,
             min,
             accept,
+            crash,
         })
     }
 
@@ -4311,6 +4347,14 @@ fn cmd_test(path: &str, ask: &TestAsk) -> Result<i32, String> {
     );
     let program = load(path)?;
     let all = program.file.tests.len();
+    if ask.crash {
+        let (ran, bad) = test_crashed(&program, ask, "");
+        match all {
+            0 => say!("no test in this program"),
+            _ => say!("{}", tests_said(ran, bad, all)),
+        }
+        return Ok(i32::from(bad > 0));
+    }
     let mut reports = program.test_where(&|name| ask.keeps(name));
     let snaps = program.snapshots(&mut reports, ask.accept);
     if all == 0 {
@@ -4357,6 +4401,52 @@ fn cmd_test(path: &str, ask: &TestAsk) -> Result<i32, String> {
     }
     let under = ask.report(leash::coverage::text(&cov), report, cov.total())?;
     Ok(if under { code.max(1) } else { code })
+}
+
+/// `leash test --crash`.
+/// How many tests were played, and how many did not hold.
+fn test_crashed(program: &leash::Program, ask: &TestAsk, indent: &str) -> (usize, usize) {
+    let (mut ran, mut bad) = (0, 0);
+    let mut again = std::collections::BTreeSet::new();
+    program.crashed(&|name| ask.keeps(name), &mut |c| {
+        ran += 1;
+        match c {
+            Err(r) => {
+                bad += 1;
+                say!("{indent}FAIL  {}  (with no crash)", r.name);
+                let indent = format!("{indent}        ");
+                r.failures.iter().for_each(|f| say_failure(&indent, f));
+            }
+            Ok(c) => {
+                let at = match c.lines > c.ended {
+                    true => format!(", at {} of its {} lines", c.ended, c.lines),
+                    false => String::new(),
+                };
+                again.extend(c.again);
+                let (n, of) = (c.broken.len(), c.played);
+                if n == 0 {
+                    say!("{indent}ok    {}  ({of} crashes{at})", c.name);
+                    return;
+                }
+                bad += 1;
+                say!("{indent}FAIL  {}  ({n} of {of} crashes{at})", c.name);
+                for b in &c.broken {
+                    let when = if b.before { "before" } else { "after" };
+                    say!("{indent}        killed {when} line {}, {}:", b.at, b.line);
+                    let indent = format!("{indent}          ");
+                    b.failures.iter().for_each(|f| say_failure(&indent, f));
+                }
+            }
+        }
+    });
+    if !again.is_empty() {
+        let again: Vec<String> = again.into_iter().collect();
+        say!(
+            "{indent}sent again, under the same key, after a crash before the answer: {}",
+            again.join(", ")
+        );
+    }
+    (ran, bad)
 }
 
 /// What the checks would let through, said after the tests; the code the

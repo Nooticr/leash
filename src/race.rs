@@ -45,6 +45,11 @@ impl Places {
         all
     }
 
+    /// One step, by its own address, and all that is under it.
+    pub fn at(addr: &str) -> Places {
+        Places(vec![addr.to_string()])
+    }
+
     pub fn has(&self, addr: &str) -> bool {
         self.0.iter().any(|p| is_under(p, addr))
     }

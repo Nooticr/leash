@@ -455,6 +455,8 @@ struct Broken {
 }
 
 pub struct Journal {
+    /// The process that plays it ends at one of its lines: see `crash.rs`.
+    pub(crate) crash: Option<std::sync::Arc<crate::crash::Crash>>,
     /// The moment it is, on the clock of a test; that of the machine without.
     pub moment: Option<u64>,
     /// The hash of the last line this process wrote: kept beside the file
@@ -546,6 +548,7 @@ pub struct Journal {
 impl Journal {
     pub fn open(path: Option<&str>, plan: &str, print: bool) -> Result<Journal, String> {
         let mut j = Journal {
+            crash: None,
             moment: None,
             of_a_test: false,
             wrote: None,
@@ -822,6 +825,17 @@ impl Journal {
         sits.iter().map(|i| &self.events[*i])
     }
 
+    /// Those of one kind that stand before this place, oldest first.
+    pub fn of_kind_before(
+        &self,
+        kind: &str,
+        place: usize,
+    ) -> impl DoubleEndedIterator<Item = &Value> {
+        let sits = self.by_kind.get(kind).map_or(&[][..], Vec::as_slice);
+        let sits = &sits[..sits.partition_point(|i| *i < place)];
+        sits.iter().map(|i| &self.events[*i])
+    }
+
     /// The signals this run has taken (`inbox::taken`).
     pub(crate) fn taken(&self) -> std::sync::Arc<HashSet<String>> {
         self.ears.taken()
@@ -1033,6 +1047,11 @@ impl Journal {
         if self.seen.contains(&key) {
             return None;
         }
+        if let Some(c) = &self.crash {
+            if !c.before(&self.events, kind, path, &data) {
+                return None;
+            }
+        }
         self.seq += 1;
         let ts = self.moment.unwrap_or_else(crate::inbox::now_ms);
         // A key is never written down, whoever said it: not the service that
@@ -1081,6 +1100,9 @@ impl Journal {
         self.seen.insert(key);
         self.apply(&ev);
         self.events.push(ev.clone());
+        if let Some(c) = &self.crash {
+            c.after(&self.events);
+        }
         Some(ev)
     }
 
@@ -2473,7 +2495,7 @@ pub fn fmt_event(ev: &Value) -> String {
         "lock.released" if d["lost"] == true => {
             format!("{}: held no more when the run came back", locks(d))
         }
-        "lock.released" if d["unsaid"].is_string() => {
+        "lock.released" | "lock.kept" if d["unsaid"].is_string() => {
             format!(
                 "{}: done with, and held until that can be said: {}",
                 locks(d),

@@ -74,6 +74,7 @@ const IDLE: &[&str] = &[
     "lock.taken",
     "lock.timeout",
     "lock.released",
+    "lock.kept",
 ];
 
 /// One of those that race: a way of a `race`, an item of a loop, or a branch
@@ -320,6 +321,12 @@ impl Place<'_> {
     /// Whether an address is one of `lane`'s.
     pub(super) fn of(&self, lane: usize, addr: &str) -> bool {
         self.lane(addr) == Some(lane)
+    }
+
+    /// What the addresses of a lane begin with.
+    fn begin(&self, lane: usize) -> impl Iterator<Item = String> + '_ {
+        let its = self.steps.begin().map(move |p| format!("{p}{lane}]"));
+        its.chain([format!("{}{}[{lane}]", self.addr, self.idx)])
     }
 
     /// The lane an address is of: a step of it, or a block (an `if`, a
@@ -960,7 +967,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     ahead.extend(lane.checked_sub(1));
                 }
                 if !ahead.is_empty() {
-                    self.notes_left(|a| ahead.iter().any(|j| at.of(*j, a)));
+                    let its: Vec<String> = ahead.iter().flat_map(|j| at.begin(*j)).collect();
+                    let its = its.iter().map(String::as_str);
+                    self.notes_left(its, |a| ahead.iter().any(|j| at.of(*j, a)));
                 }
                 self.steps(steps, at.addr, at.path, &idx)
             }

@@ -2263,7 +2263,10 @@ fn settle_locks(server: &Arc<Server>) {
                 .iter()
                 .rev()
                 .find(|e| over(e) || e["data"]["hold"] == id);
-            let Some(last) = last.filter(|e| over(e) || e["data"]["unsaid"].is_string()) else {
+            let done = |e: &Value| {
+                over(e) || e["kind"] == "lock.released" || e["data"]["unsaid"].is_string()
+            };
+            let Some(last) = last.filter(|e| done(e)) else {
                 continue;
             };
             let (id, at) = (id.to_string(), last["ts"].as_u64().unwrap_or(0));
@@ -3357,13 +3360,14 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
     let sweeper = root.clone();
     std::thread::spawn(move || {
         let mut states: std::collections::HashMap<String, SweepState> = Default::default();
+        let mut heard = 0;
         loop {
             // A lock that a run here lets go of is not left for the next
             // look: the first of the runs parked on it has it at once.
             let next = std::time::Instant::now() + every;
             loop {
                 let left = next.saturating_duration_since(std::time::Instant::now());
-                if left.is_zero() || !crate::bell::freed_within(left) {
+                if left.is_zero() || !crate::bell::freed_within(left, &mut heard) {
                     break;
                 }
                 for server in &looked_after(&sweeper) {
@@ -6534,11 +6538,70 @@ fn goes_on_with(
     }
 }
 
+/// The runs that hold a lock, or an item of a queue.
+fn holders(server: &Server, board: &crate::board::FileBoard) -> HashSet<String> {
+    let file = &server.program.file;
+    let ask = |op| crate::board::kept(board, "", &op, crate::inbox::now_ms()).unwrap_or_default();
+    let mut out = HashSet::new();
+    if (file.queues.is_empty() && file.locks.is_empty()) || !board.0.exists() {
+        return out;
+    }
+    for q in &file.queues {
+        let queue = q.name.clone();
+        let all = ask(crate::keep::Op::Items { queue });
+        let taken = all.as_array().into_iter().flatten();
+        let taken = taken.filter(|i| i["state"] == "taken");
+        out.extend(taken.filter_map(|i| i["taken_by"].as_str().map(String::from)));
+    }
+    let held = ask(crate::keep::Op::Lock(crate::lock::Lop::Held {
+        of: String::new(),
+    }));
+    let held = held.as_array().into_iter().flatten();
+    out.extend(held.filter_map(|h| h["run"].as_str().map(String::from)));
+    out
+}
+
+/// What a run that has ended holds all the same is let go of. A run lets go
+/// before it writes its last line; up to version 2.8.0 it did so after it, and
+/// a process that died in between left an item taken, or a lock held, by a run
+/// nobody would ever play again.
+fn free_of_ended(
+    holders: &HashSet<String>,
+    board: &crate::board::FileBoard,
+    journal: &str,
+    state: &str,
+) {
+    if holders.is_empty() || !matches!(state, "done" | "failed" | "cancelled") {
+        return;
+    }
+    let first = std::fs::File::open(journal).ok().and_then(|f| {
+        let mut line = String::new();
+        std::io::BufReader::new(f).read_line(&mut line).ok()?;
+        serde_json::from_str::<Value>(&line).ok()
+    });
+    let run = first.and_then(|e| e["data"]["id"].as_str().map(String::from));
+    let Some(run) = run.filter(|r| holders.contains(r)) else {
+        return;
+    };
+    let over = crate::keep::Op::Release {
+        run: run.clone(),
+        why: "the run ended without closing it".into(),
+        idle: state == "done",
+        to: None,
+    };
+    match crate::board::kept(board, "", &over, crate::inbox::now_ms()) {
+        Ok(_) => println!("leash: run {run} has ended, and what it still held is let go of"),
+        Err(m) => eprintln!("leash: run {run} has ended, and still holds something: {m}"),
+    }
+}
+
 /// A server that stopped mid-run left runs with no one working on them.
 /// Each is picked up where its journal ends.
 fn resume_unfinished(server: &Arc<Server>) {
     find_unbegun(server);
     begin_unbegun(server);
+    let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+    let holders = holders(server, &board);
     let Ok(dir) = std::fs::read_dir(&server.runs) else {
         return;
     };
@@ -6571,6 +6634,12 @@ fn resume_unfinished(server: &Arc<Server>) {
             println!("leash: run {id} is left to {who}, which plays it");
             continue;
         }
+        free_of_ended(
+            &holders,
+            &board,
+            &journal,
+            s["state"].as_str().unwrap_or(""),
+        );
         // Under way, or told to stop while the server was down: wound up now.
         // One that waits for something and was cut off had an agent at work
         // beside it, maybe.
@@ -6877,6 +6946,7 @@ fn forked(server: &Arc<Server>, from: &str, path: &str, b: &Value) -> Result<Val
                     .unwrap_or(crate::travel::GOES_ON)
                     .to_string(),
                 next: Some(next),
+                from: None,
             };
             wound_up(server, &old, path, &said).inspect_err(|m| {
                 if m.ends_with(ASK_AGAIN) {
@@ -7525,24 +7595,14 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     // run waits for, leaves it: the sweeper comes back to it.
                     .parked_after(5_000)
                     .parked_when(&wanted)
-                    // And a lock let go of is somebody else's at once.
+                    // A lock it is done with and could not say so of is looked
+                    // at again.
                     .on_event(move |ev| {
                         if let Some(id) = says.as_ref().filter(|_| ev["kind"] == "said") {
                             crate::serve_ops::said(id, ev);
                         }
                         if ev["data"]["unsaid"].is_string() {
                             freed.unsaid.store(true, Ordering::SeqCst);
-                        }
-                        if ev["kind"] == "lock.released" {
-                            look_at_locks(&freed);
-                            // One of the workspace may be what a run of
-                            // another member of this process waits for.
-                            if freed.remote.is_none() && freed.meet.is_some() {
-                                let peers = freed.peers.get().into_iter().flatten();
-                                peers
-                                    .filter(|(name, _)| *name != freed.me)
-                                    .for_each(|(_, p)| look_at_locks(p));
-                            }
                         }
                     })
                     .journal(&path)

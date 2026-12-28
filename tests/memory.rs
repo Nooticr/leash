@@ -193,6 +193,7 @@ impl Desk {
             &self.board(),
             "",
             &Op::Memory(Mop::Put {
+                was: false,
                 memory: memory.into(),
                 key: key.into(),
                 value,

@@ -225,16 +225,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// What steps played apart left in the notes: the last that each of them
     /// was written, or read again (under a lock, in a wait until something
-    /// holds), by the steps at these places.
-    pub(super) fn notes_left(&mut self, by: impl Fn(&str) -> bool) {
+    /// holds), by the steps at these places: those whose address begins with
+    /// one of `under`, if `by` says so too.
+    pub(super) fn notes_left<'p>(
+        &mut self,
+        under: impl IntoIterator<Item = &'p str>,
+        by: impl Fn(&str) -> bool,
+    ) {
         if !self.reads_notes() {
             return;
         }
         let left: HashMap<String, (u64, Value)> = self.journal.with(|j| {
-            /// What was read, or the line that wrote it.
+            /// What was read, or the line that wrote it and where it stands.
             enum Last<'e> {
                 Read(&'e Value),
-                Wrote(&'e Value),
+                Wrote(usize, &'e Value),
             }
             let mut left: HashMap<&str, (u64, Last)> = HashMap::new();
             let j: &crate::journal::Journal = j;
@@ -244,25 +249,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     left.insert(name, (version, last));
                 }
             };
-            let its = |e: &&Value| by(e["addr"].as_str().unwrap_or(""));
-            for kind in ["lock.taken", "until.held", "until.timeout"] {
-                for e in j.of_kind(kind).filter(its) {
-                    for (name, n) in e["data"]["notes"].as_object().into_iter().flatten() {
+            for (i, e) in j.beginning(under.into_iter()) {
+                let kind = e["kind"].as_str().unwrap_or("");
+                let reads = matches!(kind, "lock.taken" | "until.held" | "until.timeout");
+                if !(reads || kind == "note.written") || !by(e["addr"].as_str().unwrap_or("")) {
+                    continue;
+                }
+                let d = &e["data"];
+                if reads {
+                    for (name, n) in d["notes"].as_object().into_iter().flatten() {
                         one(name, &n["version"], Last::Read(&n["value"]));
                     }
+                } else {
+                    let name = d["note"].as_str().unwrap_or("");
+                    one(name, &d["version"], Last::Wrote(i, e));
                 }
-            }
-            for e in j.of_kind("note.written").filter(its) {
-                let d = &e["data"];
-                one(
-                    d["note"].as_str().unwrap_or(""),
-                    &d["version"],
-                    Last::Wrote(e),
-                );
             }
             let whole = |last| match last {
                 Last::Read(v) => v.clone(),
-                Last::Wrote(e) => crate::until::became(j.of_kind("note.written").rev(), e),
+                Last::Wrote(i, e) => {
+                    crate::until::became(j.of_kind_before("note.written", i).rev(), e)
+                }
             };
             let left = left.into_iter();
             left.map(|(name, (version, last))| (name.to_string(), (version, whole(last))))
@@ -280,6 +287,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.hold_note(set, name, value);
                 self.version_seen(&full, version);
             }
+        }
+    }
+
+    /// What the workflows that a task's agent called left in the notes. A
+    /// task that is read back, or begun again, plays none of them: each gave
+    /// its answer already.
+    pub(super) fn notes_of_its_tools(&mut self, a: &str) {
+        let any = |j: &mut Journal| j.at(a).any(|e| e["kind"] == "workflow.called");
+        if self.reads_notes() && self.journal.with(any) {
+            let its = crate::race::Places::at(a);
+            self.notes_left(its.begin(), |x| its.has(x));
         }
     }
 

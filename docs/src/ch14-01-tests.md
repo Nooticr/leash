@@ -1312,6 +1312,70 @@ What to know before relying on it:
 - If the program has changed since the run, the test plays it as it is now,
   and says so.
 
+## Killed at every line: `--crash`
+
+A machine restarts, a deployment replaces the server, the memory runs out: the process ends in the middle of a run, and the next one goes on from
+the record. Whether your program comes out the same is a question a test can answer.
+
+*Listing 14-7c: a charge, and what it leaves behind (shop/main.leash)*
+
+```leash
+use roles { owner }
+
+api shop {
+  url: "https://shop.example"
+  tool stock(id: Text) -> Int reads get "/stock/{id}" "How many are left."
+  tool charge(id: Text) -> Text acts post "/charge" "Charges it."
+}
+
+notes till { sold: Int = 0 }
+
+workflow buy(id: Text) -> Text {
+  access { run: [owner] }
+  call stock(id: id) -> left: Int
+  if left == 0 { return "none left" }
+  call charge(id: id) -> receipt: Text
+  note till.sold += 1
+  notify owner "{id} is sold"
+  return "{receipt}, {till.sold} sold"
+}
+
+test "one mug is sold once" {
+  tool stock returns 3
+  tool charge returns "charged"
+  run buy(id: "mug") as owner
+  expect result == "charged, 1 sold"
+  expect called charge 1 times
+  expect notified owner "mug is sold" 1 times
+}
+```
+
+```text
+$ leash test shop --crash
+ok    one mug is sold once  (26 crashes)
+sent again, under the same key, after a crash before the answer: shop.charge
+1 test(s), 0 failed
+```
+
+The test is played once as it is. Then it is played again for each line its run writes on record, twice: with the process killed just before the line, when
+what it tells of is done and nothing says so, and just after. Each time a new process takes the run up from what is there, and all the `expect`s are
+looked at. The mug is sold once, the note goes up by one and the owner is told once, wherever the end came.
+
+- **`sent again`** names the tools that act and were asked a second time: the request had left, and the process ended before the answer came. Nobody can know
+  whether it was done. Leash sends it again under the same `Idempotency-Key`, so a service that reads the key does the work once.
+  Go through the list, and ask of each service whether it does. For one that does not, there is what to do in [Done once, across attempts and across runs](ch08-01-declaring.md#done-once-across-attempts-and-across-runs).
+- **A test that a crash breaks** fails, with the place and what no longer holds. Of another program:
+
+  ```text
+  FAIL  paid, and never found paid  (3 of 16 crashes)
+          killed before line 5, tool.returned in settle/r:
+            main.leash:12: `once.found` happened once
+  ```
+
+  This one said `expect !event once.found`: it counted on a process that never ends. If your test counts on no such thing, the fault is Leash's: tell us.
+- **A long test** is killed at 200 of its lines at the most: the first of each kind in each place, then some from the first to the last. The line says so.
+- `--filter` chooses among the tests, and a workspace is played member by member. `--holes`, `--coverage` and `--snapshots` are for a run of their own.
+
 ## Tests in a build
 
 `leash test` exits with 0 when every test passed and with 1 otherwise, so it

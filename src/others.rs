@@ -287,6 +287,13 @@ fn as_told(s: &Value, id: &str, shown: Value) -> Value {
     })
 }
 
+/// Whether the run of this id was stopped by this step (`Reach::step`).
+pub fn stopped_by(dir: &Path, id: &str, step: &str) -> bool {
+    an_id(id)
+        && crate::status(&journal_of(dir, id).to_string_lossy())
+            .is_ok_and(|s| s["cancelled"]["from"] == step)
+}
+
 /// The same of a run whose journal is held in memory (a test's).
 pub(crate) fn stand_in_memory(j: &crate::journal::Journal, id: &str) -> Option<Value> {
     let mut s = crate::standing(j, "").ok()?;
@@ -726,6 +733,15 @@ pub struct Reach {
     pub role: String,
     /// The run that asks.
     pub from: String,
+    /// The step of it that does, by its address.
+    pub at: String,
+}
+
+impl Reach {
+    /// Who asks, as the run that is stopped keeps it.
+    pub fn step(&self) -> String {
+        format!("{} {}", self.from, self.at)
+    }
 }
 
 /// Says it to the run of that id in the folder, and answers whether there was
@@ -743,7 +759,13 @@ pub fn reach(program: &crate::Program, dir: &Path, ask: &Reach) -> Result<bool, 
             "" => format!("run `{}` asked for it", ask.from),
             r => r.to_string(),
         };
-        return match crate::cancel(program, &path, &ask.role, &reason) {
+        let said = crate::host::Stopped {
+            by: ask.role.clone(),
+            reason,
+            next: None,
+            from: Some(ask.step()),
+        };
+        return match crate::stop(program, &path, &said) {
             Ok(_) => Ok(true),
             // It ended a moment ago, by itself.
             Err(_) if over() => Ok(false),

@@ -218,6 +218,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let from = turns.len().saturating_sub(window);
             let value = json!({"turns": turns[from..].to_vec()});
             let op = crate::keep::Op::Memory(Mop::Put {
+                was: false,
                 memory: store.to_string(),
                 key: key.to_string(),
                 value: value.clone(),

@@ -31,6 +31,7 @@ mod learn;
 mod lent;
 mod listen;
 mod looks;
+mod loose;
 mod moves;
 mod nap;
 mod stages;
@@ -1285,7 +1286,7 @@ pub struct Runtime<'a, 'h> {
     /// What the task being played was given of its knowledge: the source,
     /// the passages, and whether they came from outside.
     know: Vec<Known>,
-    run_id: String,
+    pub(crate) run_id: String,
     /// The run whose name a step asks its tools under, where it is not this
     /// one's: it was tried there, and may have done its work (`fork --failed`).
     asked_as: Arc<HashMap<String, String>>,
@@ -1406,6 +1407,11 @@ pub struct Runtime<'a, 'h> {
     in_hook: bool,
     /// What tells apart the events a hook writes: the event that set it off.
     trigger: u32,
+    /// The last lines of a run that goes on: what follows them may not have
+    /// been done.
+    loose: Option<Arc<Mutex<loose::Loose>>>,
+    /// The hooks on one of them are played.
+    again: bool,
     /// Tool calls made by `check` in the `ensure` being evaluated.
     checks: Vec<(String, Value, Result<String, String>, bool)>,
     /// What the last tool asked by a `check` answered, or why it did not.
@@ -1596,6 +1602,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             yields: vec![],
             in_hook: false,
             trigger: 0,
+            loose: None,
+            again: false,
             checks: vec![],
             check_said: None,
             early: HashMap::new(),
@@ -2050,6 +2058,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             yields: vec![],
             in_hook: false,
             trigger: 0,
+            loose: self.loose.clone(),
+            again: false,
             checks: vec![],
             check_said: None,
             early: HashMap::new(),
@@ -2098,18 +2108,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.say_paused(wf, false);
         }
         self.uncount_withdrawn(!matches!(out, Outcome::Waiting));
-        // A run that is over lets go of the work it took and did not close:
-        // the next run finds it ready, one attempt older. A run played again
-        // from a journal that has ended holds nothing, and writes nothing.
-        let why = match &out {
+        self.lets_go(&out);
+        out
+    }
+
+    /// A run that is over lets go of the work it took and did not close: the
+    /// next run finds it ready, one attempt older. A run played again from a
+    /// journal that has ended holds nothing, and writes nothing.
+    ///
+    /// Done before the run's last line is written, and looked at once more
+    /// after it: nobody plays a run that has ended, so what a process that
+    /// died in between had left to let go of would be held for good. Asked
+    /// twice, the second finds nothing.
+    fn lets_go(&self, out: &Outcome) {
+        let why = match out {
             Outcome::Done(_) => Some("the run ended without closing it"),
             Outcome::Failed(_) => Some("the run failed with it open"),
             Outcome::Cancelled(_) => Some("the run was cancelled with it open"),
             Outcome::Waiting => None,
         };
         if let (Some(why), Some(board), false) = (why, &self.board, self.run_id.is_empty()) {
-            if let (Some(items), false) = (self.failed_on(&out), self.file.queues.is_empty()) {
-                let mut said = match &out {
+            if let (Some(items), false) = (self.failed_on(out), self.file.queues.is_empty()) {
+                let mut said = match out {
                     Outcome::Failed(m) => json!(expr::short(&json!(expr::one_line(m)), 300)),
                     _ => json!("it failed in a loop that went on without it"),
                 };
@@ -2134,7 +2154,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             self.meet_over();
         }
-        out
     }
 
     /// The items a run that is over failed on. It failed: those it had begun
@@ -2722,6 +2741,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 })
             })
             .unwrap_or_default();
+        if !self.fresh {
+            self.done_with();
+            self.left_undone(wf);
+        }
         self.asked_as = Arc::new(self.journal.with(|j| {
             j.of_kind("run.forked")
                 .filter_map(|e| e["data"]["keys"].as_object())
@@ -2805,6 +2828,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.trigger ^ key_of(&["released", &at.to_string()]),
                 json!({"released": true}),
             );
+        }
+        if !self.fresh {
+            self.tells_of_it();
         }
         // Where everything stands before the plan is walked: a run told to
         // stop is walked once more from here.
@@ -2896,6 +2922,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Ok((v, steps)) => {
                 let out = Outcome::Done(v);
                 self.say_set_aside(wf, &out);
+                self.lets_go(&out);
                 let Outcome::Done(v) = out else {
                     unreachable!()
                 };
@@ -2916,8 +2943,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Err(Stop::Waiting) => Outcome::Waiting,
             Err(Stop::Cancelled) => {
                 let who = self.halted().unwrap_or_default();
+                let out = Outcome::Cancelled(who.clone());
+                self.lets_go(&out);
                 self.emit("1", &wf.name, "run.cancelled", 0, who.data());
-                Outcome::Cancelled(who)
+                out
             }
             Err(Stop::Failed(m)) => {
                 // No failure is silent: if no hook or question reached a
@@ -2938,6 +2967,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let out = Outcome::Failed(m.clone());
                 self.say_set_aside(wf, &out);
                 let d = self.failed_with(&m);
+                self.lets_go(&out);
                 self.emit("1", &wf.name, "run.failed", 0, d);
                 out
             }
@@ -4787,26 +4817,34 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let (Some(d), Some(ev)) = (self.debug.clone(), &event) {
             d.event(&self.here(addr, path, ""), ev);
         }
-        if new && !self.in_hook {
-            let key = event.as_ref().and_then(|e| e["k"].as_str()).unwrap_or("");
-            let was = std::mem::replace(&mut self.trigger, key_of(&[key]));
-            for (i, h) in self.hooks.clone().into_iter().enumerate() {
-                if let Hook::OnEvent(k, acts) = h {
-                    if k == kind {
-                        // What was just made or written is told by the event:
-                        // no name has it yet.
-                        let data = event.as_ref().map_or(Value::Null, |e| e["data"].clone());
-                        let of = json!({
-                            "output": data["output"],
-                            "event": {"kind": kind, "path": path, "data": data},
-                        });
-                        self.actions(acts, addr, path, &format!("on event {k}"), &of, Some(i));
-                    }
-                }
-            }
-            self.trigger = was;
+        match &event {
+            _ if self.in_hook => {}
+            Some(ev) => self.hooks_on(ev),
+            None => self.line_again(addr, kind, n),
         }
         new
+    }
+
+    /// The `on event` hooks that hold here, on this line of the record.
+    fn hooks_on(&mut self, ev: &Value) {
+        let of = |k: &str| ev[k].as_str().unwrap_or("");
+        let (addr, path, kind) = (of("addr"), of("path"), of("kind"));
+        let was = std::mem::replace(&mut self.trigger, key_of(&[of("k")]));
+        for (i, h) in self.hooks.clone().into_iter().enumerate() {
+            if let Hook::OnEvent(k, acts) = h {
+                if k == kind {
+                    // What was just made or written is told by the event:
+                    // no name has it yet.
+                    let data = &ev["data"];
+                    let of = json!({
+                        "output": data["output"],
+                        "event": {"kind": kind, "path": path, "data": data},
+                    });
+                    self.actions(acts, addr, path, &format!("on event {k}"), &of, Some(i));
+                }
+            }
+        }
+        self.trigger = was;
     }
 
     /// What the message of a hook at the end of a workflow reads of it.
@@ -4999,6 +5037,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     fn note(&mut self, addr: &str, path: &str, to: &str, message: &str) {
+        if self.again && self.said_already(addr, to) {
+            return;
+        }
         self.emit(
             addr,
             path,
@@ -5566,7 +5607,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let parted = &rest[i..=i];
                 let out = self.steps_walked(parted, addr, path, idx);
                 let places = crate::race::Places::under(parted, addr, idx);
-                self.notes_left(|a| places.has(a));
+                self.notes_left(places.begin(), |a| places.has(a));
                 match out? {
                     Flow::Next => {}
                     flow => return Ok(flow),
@@ -5600,6 +5641,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // What ran beside this branch may have posted since.
             self.refresh_figures();
             self.figures_read(s, addr, path, idx);
+            self.hooks_again(s, addr, idx);
             match s {
                 Step::Keep(k) => self.keep_step(k, addr, path, idx)?,
                 Step::Made(u) => self.made_step(u, addr, path, idx)?,
@@ -8272,15 +8314,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         let a = format!("{addr}.{}{idx}", t.num);
         let p = format!("{path}/{}{idx}", t.name);
+        self.notes_of_its_tools(&a);
         if t.kept.is_empty() {
+            let ended = self.ended_there(&a);
             self.task_run(t, addr, path, idx)?;
+            if ended {
+                self.once_more(|me| me.after_task(t, &a, &p));
+            }
             return self.said_by_task(t, &a, &p);
         }
         // Done already: what it proposed to write is on its line, and is
         // written if the run stopped before it was.
         if self.journal.done(&a).is_some() {
+            let ended = self.ended_there(&a);
             self.task_run(t, addr, path, idx)?;
             self.kept_finish(&a, &p)?;
+            if ended {
+                self.once_more(|me| me.after_task(t, &a, &p));
+            }
             return self.said_by_task(t, &a, &p);
         }
         self.stop_task(t, &a, &p)?;
@@ -9186,9 +9237,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return;
         };
         if said["began"] == true {
-            let data = json!({"service": set, "failures": said["n"], "until": said["until"], "reason": f.reason});
-            let nth = crate::journal::key_of(&[set, &said["until"].to_string()]);
-            self.emit(a, &path, "service.rests", nth, data);
+            let kept = json!({"n": said["n"], "until": said["until"], "why": f.reason});
+            self.rests(a, &path, "service", set, 0, &kept);
         }
     }
 
@@ -9219,8 +9269,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 };
                 let said = self.keeps_rest(&step, op)?;
                 if said["began"] == true {
-                    let data = json!({"agent": name, "failures": said["n"], "until": said["until"], "reason": f.reason});
-                    self.emit(a, p, "agent.rests", attempt, data);
+                    let kept = json!({"n": said["n"], "until": said["until"], "why": f.reason});
+                    self.rests(a, p, "agent", &name, attempt, &kept);
                 }
             }
             // Refused, for what it wrote: it wrote something.
@@ -9350,6 +9400,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
     ) -> Result<(), Fault> {
         let ms = self.host.takes((p, &t.name), attempt, scope);
         let at = format!("{a}#answer{attempt}");
+        // An answer that was under way as the process ended (`--crash`) is
+        // there when it was to be.
+        let before = attempt.checked_sub(1).filter(|k| {
+            let cut =
+                |e: &Value| e["kind"] == "task.attempt_interrupted" && e["data"]["attempt"] == *k;
+            self.journal.with(|j| j.at(a).any(cut))
+        });
+        let begun = before.and_then(|k| {
+            self.journal
+                .recorded(&format!("{a}#answer{k}"), "wait.started", 0)
+        });
+        let ms = match begun.and_then(|e| e["data"]["until"].as_u64()) {
+            Some(until) => ms.min(until.saturating_sub(self.clock())),
+            None => ms,
+        };
         // What it has written by then, for a program that reads it.
         let so_far = match ms > 0 && self.file.asked.contains(&t.name) {
             true => self.host.so_far((p, &t.name), attempt, scope),
@@ -9361,6 +9426,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.emit(a, p, "turn.dropped", attempt, d);
         }
         there
+    }
+
+    /// Whether the answer to this turn is on record: it is not waited for.
+    fn had_turn(&self, a: &str, key: &str) -> bool {
+        self.journal.with(|j| {
+            j.at(a)
+                .any(|e| e["kind"] == "agent.turn" && e["data"]["key"] == key)
+        })
     }
 
     /// The same, for whatever answers at `at`; `so_far` is what it has
@@ -10960,24 +11033,34 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Err((answered, why)) => {
                         // What it said stays on record, for people. Neither
                         // the agent nor a later attempt is told it.
-                        self.emit(
-                            a,
-                            p,
-                            "tool.returned",
-                            attempt,
-                            json!({"tool": full, "ok": false, "result": "not shown", "contract": why, "again": true, "doubt": true}),
+                        let mut d = json!({"tool": full, "ok": false, "result": "not shown", "contract": why, "again": true, "doubt": true});
+                        // How it failed is known all the same: which tool,
+                        // and what kind of failure it was.
+                        let rules = self.file.contract(&full).map(|c| c.fails.clone());
+                        let failed = (!answered)
+                            .then(|| Failure::of_tool(&full, &why, &rules.unwrap_or_default()));
+                        if let Some(f) = &failed {
+                            d["kind"] = f.kind.name().into();
+                            if let Some(st) = f.status {
+                                d["status"] = st.into();
+                            }
+                        }
+                        self.emit(a, p, "tool.returned", attempt, d);
+                        let said = format!(
+                            "`{short}` was sent for this task and its answer was not had; asked again as it was, it {}. Nothing else is tried: another call could do the work twice",
+                            if answered {
+                                "answered something its contract does not allow"
+                            } else {
+                                "failed"
+                            }
                         );
-                        return Err(Fault::Attempt(
-                            format!(
-                                "`{short}` was sent for this task and its answer was not had; asked again as it was, it {}. Nothing else is tried: another call could do the work twice",
-                                if answered {
-                                    "answered something its contract does not allow"
-                                } else {
-                                    "failed"
-                                }
-                            ),
-                            0,
-                        ));
+                        if let Some(mut f) = failed {
+                            if self.sectioned(&f, 0)? {
+                                f.reason = said;
+                                return Err(Fault::Kinded(f, 0));
+                            }
+                        }
+                        return Err(Fault::Attempt(said, 0));
                     }
                 }
             }
@@ -11116,7 +11199,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // conversation so far): what the model answered is in the
             // journal, and is not paid for twice.
             let key = format!("{turn_key}:{turn}");
-            if turn == 0 && self.no_sleep {
+            if turn == 0 && self.no_sleep && !self.had_turn(a, &key) {
                 self.answer_takes(t, a, p, attempt, &scope)?;
             }
             // What people said to it before this turn, read at its place.
@@ -12795,15 +12878,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if self.scoped {
                         called["agent"] = json!(agent.name);
                     }
+                    let on_record = self.journal.with(|j| {
+                        let its = |e: &&Value| {
+                            e["kind"] == "tool.called" && e["data"]["key"] == key.as_str()
+                        };
+                        j.at(a).any(|e| its(&e))
+                    });
+                    // Of a turn read back from the record, one that was made
+                    // before the process ended is no other call.
+                    if replayed.is_some() && on_record {
+                        called["replayed"] = json!(true);
+                    }
                     // Not twice for a call a test has take its time.
                     let there = format!("{a}#answer.{key}");
-                    let told = self.journal.recorded(&there, "wait.started", 0).is_some()
-                        && self.journal.with(|j| {
-                            let its = |e: &&Value| {
-                                e["kind"] == "tool.called" && e["data"]["key"] == key.as_str()
-                            };
-                            j.at(a).any(|e| its(&e))
-                        });
+                    let told =
+                        on_record && (self.journal.recorded(&there, "wait.started", 0)).is_some();
                     if !told {
                         self.emit(a, p, "tool.called", attempt, called);
                     }
@@ -14493,12 +14582,39 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return None;
         }
         let n = key_of(&[key, "rule"]);
-        if let Some(ev) = self.journal.recorded(a, "rule.applied", n) {
-            return Some(ev["data"].clone());
+        let anew = key_of(&[key, "rule", "again"]);
+        let on_record = |n| self.journal.recorded(a, "rule.applied", n);
+        if let Some(ev) = on_record(anew).or_else(|| on_record(n)) {
+            let d = ev["data"].clone();
+            // Nobody was asked yet: the process ended first. What was said of
+            // another call `from now on` since then holds for this one too.
+            let asks = |d: &Value| d["level"].as_str().is_some_and(|l| l.starts_with("ask"));
+            if !asks(&d) || self.was_asked(a, key) {
+                return Some(d);
+            }
+            let now = self.rule_weighed(key, full, args, agent, line);
+            return match now.filter(|now| now["level"] != d["level"]) {
+                Some(now) => {
+                    self.emit(a, p, "rule.applied", anew, now.clone());
+                    Some(now)
+                }
+                None => Some(d),
+            };
         }
         let data = self.rule_weighed(key, full, args, agent, line)?;
         self.emit(a, p, "rule.applied", n, data.clone());
         Some(data)
+    }
+
+    /// Whether somebody was asked about the call of this key.
+    fn was_asked(&self, a: &str, key: &str) -> bool {
+        let id = format!("{a}!{}", &key[..8.min(key.len())]);
+        let its = |e: &Value| {
+            let of = e["data"]["id"].as_str().and_then(|i| i.strip_prefix(&id));
+            e["kind"] == "ask.waiting"
+                && of.is_some_and(|r| r.is_empty() || r.starts_with(['~', '#']))
+        };
+        self.journal.with(|j| j.at(a).any(its))
     }
 
     /// The same, as it stands now, with nothing written down.
@@ -16369,12 +16485,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         self.bind(&t.out_name, v);
         self.kept_apply(a, p, &remembers)?;
+        self.task_over(t, a, p, level);
+        Ok(())
+    }
+
+    /// What is done once the result of a task is written, and what it
+    /// proposed to write.
+    fn task_over(&mut self, t: &'a Task, a: &str, p: &str, level: Autonomy) {
         self.around(false, Target::Task, a, p);
         if level == Autonomy::Notify {
             let label = t.label.clone().unwrap_or_else(|| t.name.clone());
             self.note_deciders(a, p, &format!("\"{label}\" is done"));
         }
-        Ok(())
+    }
+
+    /// The same, for a task that this run finds done.
+    fn after_task(&mut self, t: &'a Task, a: &str, p: &str) {
+        let Some(e) = self.journal.done_event(a) else {
+            return;
+        };
+        let level = t.autonomy.unwrap_or(*self.autonomy.last().unwrap());
+        match e["data"]["skipped"].is_null() {
+            true => self.task_over(t, a, p, level),
+            false => self.around(false, Target::Task, a, p),
+        }
     }
 
     /// Whether the policy in force for the task being played has a section

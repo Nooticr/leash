@@ -30,6 +30,9 @@ pub struct Given {
     pub begun: bool,
     /// Whether an agent is at work in it, who hears a word.
     pub at_work: bool,
+    /// The id a step began it under, which is not always the one the test
+    /// gives it.
+    pub asked_as: String,
 }
 
 /// How long a run told to stop is waited for by the one that takes its place,
@@ -87,6 +90,7 @@ pub fn goes_by(
         after: None,
         begun: true,
         at_work: !crate::tell::at_work(&j.events).is_empty(),
+        asked_as: id.to_string(),
     });
 }
 
@@ -110,7 +114,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Tells the runs beside this one, kept in memory as it is, how it stands
     /// now that it has been played as far as it goes.
     pub fn stands_now(&self) {
-        let id = self.own_id();
+        // One that had ended already was not played again, and has its id from
+        // its first line.
+        let first = |j: &crate::Journal| j.events.first()?["data"]["id"].as_str().map(String::from);
+        let id = Some(self.own_id()).filter(|id| !id.is_empty());
+        let Some(id) = id.or_else(|| self.journal.with(|j| first(j))) else {
+            return;
+        };
         let mut all = self.others.lock().unwrap_or_else(|e| e.into_inner());
         let own = |g: &&mut Given| g.begun && g.stands["run"] == id.as_str();
         let Some(one) = all.runs.iter_mut().rev().find(own) else {
@@ -139,6 +149,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         one.map(|g| g.at(self.clock()))
     }
 
+    /// The run a step has begun under this id already, in a process that ended
+    /// before it said so on record: it is the same run, as it is on disk.
+    fn begun_as(&self, wf: &Workflow, id: &str) -> Option<String> {
+        let all = self.others.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = all.runs.iter();
+        let one = all.find(|g| g.workflow == wf.name && g.asked_as == id)?;
+        one.stands["run"].as_str().map(String::from)
+    }
+
     /// A run kept in memory only begins another: which one that is for a
     /// test, the next it speaks of, or one of its own.
     fn in_memory(&self, wf: &Workflow, of: Option<Value>, id: &str) -> String {
@@ -152,6 +171,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             })
             .and_then(|g| {
                 g.begun = true;
+                g.asked_as = id.to_string();
                 // What comes of one that takes another's place is counted
                 // from when it does.
                 if let Some(ms) = g.after {
@@ -173,6 +193,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             after: None,
             begun: true,
             at_work: true,
+            asked_as: id.to_string(),
         });
         id.to_string()
     }
@@ -180,6 +201,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Whether a run of `wf` with these inputs may begin as `id`, or one
     /// lives already for what it is `one per` of.
     pub(super) fn one_of(&self, wf: &Workflow, inputs: &Value, id: &str) -> Result<Of, String> {
+        if let (None, false) = (self.folder(), id.is_empty()) {
+            if let Some(run) = self.begun_as(wf, id) {
+                return Ok(Of::New(run));
+            }
+        }
         let Some(of) = others::subject(self.file, wf, inputs)? else {
             return Ok(match self.folder() {
                 Some(_) => Of::Free(None),
@@ -295,6 +321,38 @@ impl<'a, 'h> Runtime<'a, 'h> {
         out
     }
 
+    /// The runs of `workflow` that this step had stopped when the process
+    /// died, before it had that on record.
+    fn stopped_from(&self, workflow: &str, step: &str) -> Vec<String> {
+        if self.journal.with(|j| j.loaded == 0) {
+            return vec![];
+        }
+        let all = self.others.lock().unwrap_or_else(|e| e.into_inner());
+        let given = (all.runs.iter())
+            .filter(|g| g.workflow == workflow && g.stands["stopped_from"] == step)
+            .filter_map(|g| g.stands["run"].as_str().map(String::from));
+        let mut out: Vec<String> = given.collect();
+        drop(all);
+        if let Some(dir) = self.folder() {
+            for path in crate::runs::stopped_by(&dir, workflow, step) {
+                out.extend(path.file_stem().and_then(|s| s.to_str()).map(String::from));
+            }
+        }
+        out
+    }
+
+    /// Whether this step has stopped that run already (the same, of one).
+    fn stopped_it(&self, run: &str, step: &str) -> bool {
+        if self.journal.with(|j| j.loaded == 0) {
+            return false;
+        }
+        let all = self.others.lock().unwrap_or_else(|e| e.into_inner());
+        let given =
+            (all.runs.iter()).any(|g| g.stands["run"] == run && g.stands["stopped_from"] == step);
+        drop(all);
+        given || (self.folder()).is_some_and(|dir| others::stopped_by(&dir, run, step))
+    }
+
     /// What a program calls this run of `workflow`: what it is `one per` of,
     /// or its id.
     fn of_what(&self, workflow: &str, run: &str) -> Value {
@@ -404,7 +462,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     told.extend(ev["data"]["run"].as_str().map(String::from));
                     n += 1;
                 }
-                for run in self.living(workflow) {
+                let from = format!("{} {a}", self.own_id());
+                let before = self.stopped_from(workflow, &from);
+                for run in before.iter().cloned().chain(self.living(workflow)) {
                     if told.contains(&run) {
                         continue;
                     }
@@ -415,9 +475,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         reason: why.clone(),
                         role: self.role.clone(),
                         from: self.own_id(),
+                        at: a.to_string(),
                     };
                     // One that ended a moment ago was not stopped.
-                    if !reach(&ask).map_err(fail)? {
+                    if !before.contains(&run) && !reach(&ask).map_err(fail)? {
                         continue;
                     }
                     let which = self.of_what(workflow, &run);
@@ -469,11 +530,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         reason: reason.clone(),
                         role: self.role.clone(),
                         from: self.own_id(),
+                        at: a.to_string(),
                     };
                     heard = match &self.reacher {
                         Some(f) => f(&ask).map_err(fail)?,
                         None => return Err(fail("nothing here can reach another run".into())),
                     };
+                } else if tell.is_none() {
+                    heard = self.stopped_it(&run, &format!("{} {a}", self.own_id()));
                 }
                 let mut data = json!({"workflow": workflow, "which": which, "run": run, "heard": heard,
                     "def": k.def});

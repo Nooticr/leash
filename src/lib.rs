@@ -46,6 +46,7 @@ pub mod contained;
 pub mod container;
 pub mod costs;
 pub mod coverage;
+pub mod crash;
 pub mod dap;
 pub mod data_policy;
 pub mod dates;
@@ -2858,6 +2859,32 @@ impl Program {
             .collect()
     }
 
+    /// Plays each test again, its process ended at one line after the other:
+    /// `leash test --crash`. A test that does not hold whole is an `Err`.
+    pub fn crashed(
+        &self,
+        keep: &dyn Fn(&str) -> bool,
+        each: &mut dyn FnMut(Result<crash::Crashed, Box<TestReport>>),
+    ) {
+        for t in self.file.tests.iter().filter(|t| keep(&t.name)) {
+            let said = |all: &mut Vec<String>| {
+                for f in all {
+                    *f = locate(f, &self.files);
+                }
+            };
+            each(match crash::each_line(&self.file, &self.plan, t) {
+                Ok(mut c) => {
+                    c.broken.iter_mut().for_each(|b| said(&mut b.failures));
+                    Ok(c)
+                }
+                Err(mut r) => {
+                    said(&mut r.failures);
+                    Err(r)
+                }
+            });
+        }
+    }
+
     /// Compares what the tests' `expect snapshot` took with the files of
     /// the program's `snapshots/`, and writes them under `accept`: what
     /// differs is put in the reports' failures.
@@ -3780,6 +3807,7 @@ pub fn cancel(program: &Program, journal: &str, role: &str, reason: &str) -> Res
         by: role.to_string(),
         reason: reason.to_string(),
         next: None,
+        from: None,
     };
     stop(program, journal, &said)
 }
@@ -4074,6 +4102,18 @@ pub fn wind_up_by(
                 let name = first["workflow"].as_str().unwrap_or("");
                 j.emit("1", name, "run.cancelled", 0, said);
                 let run = first["id"].as_str().unwrap_or("");
+                // Nor does anybody play it to its end: what it took from the
+                // queues, and the locks it held, are let go of here.
+                let board = board::FileBoard(beside_run(journal).join("board.json"));
+                let over = keep::Op::Release {
+                    run: run.to_string(),
+                    why: "the run was cancelled with it open".into(),
+                    idle: false,
+                    to: stop_word(journal).and_then(|s| s.next).map(Box::new),
+                };
+                if !run.is_empty() && board.0.exists() {
+                    board::kept(&board, "", &over, inbox::now_ms())?;
+                }
                 contained::over(
                     &program.file,
                     run,
@@ -4228,6 +4268,9 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
                 run = "cancelled";
                 reason = ev["data"]["reason"].clone();
                 cancelled = json!({"by": ev["data"]["by"], "reason": ev["data"]["reason"]});
+                if ev["data"]["from"].is_string() {
+                    cancelled["from"] = ev["data"]["from"].clone();
+                }
                 continue;
             }
             "workflow.cancelled" => "cancelled",
@@ -4518,6 +4561,7 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
             .events
             .iter()
             .filter(|e| e["kind"] == "tool.called" && e["data"]["again"] != true)
+            .filter(|e| e["data"]["replayed"] != true)
             .count(),
         "attempts_refused": count("task.attempt_failed"),
         // The same, by the kind of failure (SPEC section 7).

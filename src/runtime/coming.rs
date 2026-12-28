@@ -256,7 +256,7 @@ impl<'a> Runtime<'a, '_> {
         drop((asked, early));
         drop((one, two));
         let places = Places::under(task, addr, idx);
-        self.notes_left(|a| places.has(a));
+        self.notes_left(places.begin(), |a| places.has(a));
         // An item that failed is why the task was stopped, not the reverse.
         if let Err(Stop::Failed(why)) = begun {
             if self.halted().is_none() && !matches!(r, Err(Stop::Failed(_))) {

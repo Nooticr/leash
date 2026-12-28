@@ -249,6 +249,7 @@ fn what_is_erased_is_gone_from_the_disk() {
     let dir = folder("erased");
     let board = large(&dir, 1700);
     let put = Op::Memory(Mop::Put {
+        was: false,
         memory: "clients".into(),
         key: "ana".into(),
         value: json!({"iban": "FR7612345"}),

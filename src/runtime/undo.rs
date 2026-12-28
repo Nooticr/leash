@@ -32,6 +32,16 @@ fn find(steps: &[Step], num: usize) -> Option<&Undo> {
     })
 }
 
+/// The numbers of them all.
+fn numbers(steps: &[Step], out: &mut Vec<usize>) {
+    for s in steps {
+        if let Step::Undo(u) = s {
+            out.push(u.num);
+        }
+        s.blocks().into_iter().for_each(|b| numbers(b, out));
+    }
+}
+
 fn any(steps: &[Step]) -> bool {
     steps
         .iter()
@@ -102,6 +112,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let around = self.aside_for.replace(why.clone());
             let r = self.steps(&f.steps, addr, path, idx);
             self.aside_for = around;
+            self.notes_put_back(&f.steps, addr, idx);
             return match r {
                 Err(Stop::Cancelled) => r,
                 _ => Err(Stop::Failed(why)),
@@ -148,8 +159,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let (Some(next), true) = (&halted.next, stopped) {
             left.retain(|l| !next.keeps.contains(&l.addr));
         }
-        if left.is_empty() && self.journal.recorded(&at, "undo.begun", 0).is_none() {
-            return result;
+        match self.journal.recorded(&at, "undo.begun", 0) {
+            // Those that were played before: the notes are as they left them.
+            Some(_) => self.notes_put_back(steps, addr, idx),
+            None if left.is_empty() => return result,
+            None => {}
         }
         self.emit(
             &at,
@@ -242,6 +256,36 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Stop::Failed(why) => Stop::Failed(format!("{why}{after}")),
             e => e,
         })
+    }
+
+    fn notes_put_back(&mut self, steps: &'a [Step], addr: &str, idx: &str) {
+        let mut undos = vec![];
+        numbers(steps, &mut undos);
+        let undos: Vec<String> = (undos.iter().map(|n| format!("{addr}.{n}{idx}"))).collect();
+        let over: Vec<(String, usize, String)> = self.journal.with(|j| {
+            let all = j.beginning(undos.iter().map(String::as_str)).into_iter();
+            let over = |e: &Value| e["kind"] == "undo.done" || e["kind"] == "undo.failed";
+            let all = all.filter(|(_, e)| over(e)).filter_map(|(_, e)| {
+                let a = e["addr"].as_str()?;
+                let (num, at) = own(a, addr, idx)?;
+                Some((a.to_string(), num, at.to_string()))
+            });
+            all.collect()
+        });
+        let places: Vec<crate::race::Places> = over
+            .iter()
+            .filter_map(|(a, num, at)| {
+                let u = find(steps, *num)?;
+                Some(match u.back.is_empty() {
+                    true => crate::race::Places::under(&u.steps, addr, at),
+                    false => crate::race::Places::at(a),
+                })
+            })
+            .collect();
+        if !places.is_empty() {
+            let its = places.iter().flat_map(|p| p.begin());
+            self.notes_left(its, |x| places.iter().any(|p| p.has(x)));
+        }
     }
 
     /// One of them, with the values it was written down with.
