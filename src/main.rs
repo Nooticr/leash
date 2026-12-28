@@ -1903,6 +1903,9 @@ fn cmd_tools_add_openapi(
         w.tools.len(),
         w.tools.join(", ")
     );
+    for (name, at) in &w.others {
+        println!("Some of them are at another address, by the document: `api {name}` at {at}, with the same key.");
+    }
     for l in &w.left_out {
         println!("not written: {l}");
     }

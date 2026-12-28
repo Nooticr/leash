@@ -162,7 +162,8 @@ fn a_document_is_an_api_of_the_program() {
             "-> OrdersListAnswer\n",
             "tool post_photos(file: File, note: Text? = none) -> Text\n    post \"/photos\" as parts \"POST /photos\"",
             "tool note(body: Text) -> Json\n    post \"/notes\" as form",
-            "type Status = \"open\" | \"on hold\" | \"closed\"\n",
+            // The service may have one more tomorrow.
+            "type Status = \"open\" | \"on hold\" | \"closed\" | Text\n",
             // A shape may hold itself, and one under the name of a type of
             // the language is the program's own.
             "  parts: List<Order>?,\n",
@@ -602,5 +603,198 @@ paths:
             "tool ask_rows(q: Text) -> Json\n    method \"QUERY\" \"/rows\"",
             "tool purge_rows() -> Json\n    method \"PURGE\" \"/rows\"",
         ],
+    );
+}
+
+/// As a payment service writes its own: lists and ranges in brackets, a field
+/// that an empty text clears, a request at a server of its own.
+const PAY: &str = r##"
+openapi: 3.0.0
+info: { title: Pay, version: "1" }
+servers: [{ url: "https://api.pay.example/" }]
+security: [{ key: [] }]
+paths:
+  /charges:
+    get:
+      operationId: listCharges
+      parameters:
+        - { name: created, in: query, style: deepObject, explode: true, description: "When", schema: { anyOf: [{ type: object, properties: { gte: { type: integer }, lt: { type: integer } } }, { type: integer }] } }
+        - { name: expand, in: query, style: deepObject, explode: true, schema: { type: array, items: { type: string } } }
+        - { name: moved, in: query, style: deepObject, explode: true, schema: { type: object, properties: { paid_at: { type: object, properties: { gt: { type: integer } } }, way: { type: string, enum: [in, out] } } } }
+      responses: { "200": { content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Charge" } } } } } }
+    post:
+      operationId: charge
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            encoding: { expand: { style: deepObject, explode: true }, lines: { style: deepObject, explode: true } }
+            schema:
+              type: object
+              required: [cents, way]
+              properties:
+                cents: { type: integer }
+                way: { type: string, enum: [card, bank] }
+                expand: { type: array, items: { type: string } }
+                lines: { type: array, items: { type: object, required: [sku], properties: { sku: { type: string } } } }
+                note: { anyOf: [{ type: string }, { type: string, enum: [""] }] }
+                ship: { anyOf: [{ $ref: "#/components/schemas/Ship" }, { type: string, enum: [""] }] }
+      responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Charge" } } } } }
+  /files:
+    post:
+      operationId: upload
+      servers: [{ url: "https://files.pay.example/" }]
+      requestBody:
+        content:
+          multipart/form-data:
+            encoding: { expand: { style: deepObject, explode: true } }
+            schema: { type: object, required: [file], properties: { file: { type: string, format: binary }, expand: { type: array, items: { type: string } } } }
+      responses: { "200": { content: { application/json: { schema: { type: object, required: [id], properties: { id: { type: string } } } } } } }
+components:
+  securitySchemes: { key: { type: http, scheme: bearer } }
+  schemas:
+    Ship: { type: object, required: [city], properties: { city: { type: string }, by: { anyOf: [{ type: integer }, { type: string, enum: [""] }] } } }
+    Charge:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [paid, open] }
+        ship: { $ref: "#/components/schemas/Ship" }
+"##;
+
+#[test]
+fn a_payment_service_is_written_as_it_reads_its_requests() {
+    let w = written(PAY, &[]);
+    passes(&w.text);
+    assert_eq!(
+        w.others,
+        [("pay_files".into(), "https://files.pay.example".into())]
+    );
+    assert_eq!(w.tools, ["list_charges", "charge", "upload"]);
+    assert_eq!(w.keys, ["PAY_KEY"]);
+    has(
+        &w.text,
+        &[
+            // One of two: the moment itself, or from when to when.
+            "/// When\n    created: Int? = none,\n",
+            "created_gte: Int? as \"created[gte]\" = none,\n    created_lt: Int? as \"created[lt]\" = none,",
+            "expand: List<Text>? as \"expand[]\" = none,\n",
+            "moved_paid_at_gt: Int? as \"moved[paid_at][gt]\" = none,",
+            "as \"moved[way]\" = none,",
+            "post \"/charges\" as form[] ",
+            "    note: Text? = none,\n",
+            "    ship: ShipInput? = none,\n",
+            "// Where the service also takes an empty text, to clear a value",
+            // What it says is open, what it is told is not.
+            "type ChargeStatus = \"paid\" | \"open\" | Text\n",
+            "\"card\" | \"bank\"\n",
+            "\"in\" | \"out\"\n",
+            "api pay {\n  url: \"https://api.pay.example\"\n  key: PAY_KEY\n",
+            "api pay_files {\n  url: \"https://files.pay.example\"\n  key: PAY_KEY\n",
+            "post \"/files\" as form[] ",
+        ],
+    );
+    // One address, though the request says it again: one `api`.
+    let same = PAY.replace("https://files.pay.example/", "https://api.pay.example");
+    let w = written(&same, &[]);
+    assert!(
+        w.others.is_empty() && w.text.matches("\napi ").count() == 1,
+        "{}",
+        w.text
+    );
+    let only = written(PAY, &["upload"]);
+    has(
+        &only.text,
+        &["api pay {\n  url: \"https://files.pay.example\"\n"],
+    );
+    assert!(only.others.is_empty());
+}
+
+/// A word that the service has since, and a card it will not take.
+#[test]
+fn a_new_word_of_the_service_is_an_answer() {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+    let asked: Arc<Mutex<Vec<String>>> = Default::default();
+    let keep = asked.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let mut s = s.unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let (mut first, mut long) = (String::new(), 0);
+            r.read_line(&mut first).unwrap();
+            loop {
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    long = n.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0; long];
+            r.read_exact(&mut body).unwrap();
+            let body = String::from_utf8(body).unwrap();
+            let body: String = url::form_urlencoded::parse(body.as_bytes())
+                .map(|(k, v)| format!("{k}={v} "))
+                .collect();
+            keep.lock()
+                .unwrap()
+                .push(format!("{} {body}", first.trim()));
+            let (code, says) = match body.contains("cents=13") {
+                true => (
+                    402,
+                    json!({"error": {"type": "card_error", "code": "card_declined", "message": "Your card was declined."}}),
+                ),
+                false => (200, json!({"id": "c1", "status": "awaiting_bank"})),
+            };
+            let says = says.to_string();
+            write!(
+                s,
+                "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{says}",
+                says.len()
+            )
+            .unwrap();
+        }
+    });
+    let w = written(PAY, &["charge"]);
+    let text = (w.text.replace("https://api.pay.example", &at)).replace("  key: PAY_KEY\n", "");
+    let src = format!(
+        r#"use roles {{ owner }}
+{text}
+main(cents: Int) -> Text {{
+  got = try {{
+    call charge(cents: cents, way: "card", expand: ["who", "tax"], lines: [ChargeLine {{ sku: "a" }}, ChargeLine {{ sku: "b" }}]) -> c: Charge
+    yield c
+  }} on fail quota {{ wait 1h  retry 1 }} on fail validation {{ skip }}
+  if got == none {{ return "another card" }}
+  return match got.status {{ "paid" => "thanks"  "open" => "wait"  _ => "it says {{got.status}}" }}
+}}
+"#
+    );
+    let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}\n{src}", e.join("\n")));
+    for (nth, (cents, says)) in [(12, "it says awaiting_bank"), (13, "another card")]
+        .into_iter()
+        .enumerate()
+    {
+        let j = std::env::temp_dir().join(format!("leash-pay-{}-{nth}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&j);
+        let done = Engine::live(&p)
+            .journal(&j.to_string_lossy())
+            .run(None, &json!({ "cents": cents }), &json!({}), "owner")
+            .unwrap();
+        let _ = std::fs::remove_file(&j);
+        assert!(
+            matches!(&done.outcome, Outcome::Done(v) if v == says),
+            "{cents}: {:?}",
+            done.outcome
+        );
+    }
+    let asked = asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(
+        asked[0].contains("expand[]=who expand[]=tax lines[0][sku]=a lines[1][sku]=b"),
+        "{asked:?}"
     );
 }

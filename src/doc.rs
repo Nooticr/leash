@@ -328,6 +328,12 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                 named_in(is, &mut it.uses);
                 it.facts.push(("is".into(), crate::expr::type_name(is)));
             }
+            if !t.held.known.is_empty() {
+                let all = t.held.known.iter().map(|c| format!("\"{c}\" | "));
+                let all = all.collect::<String>();
+                it.facts
+                    .push(("one of".into(), format!("{all}any other text")));
+            }
             for g in &t.guards {
                 it.parts.push(Part {
                     head: format!("require {}", g.src),

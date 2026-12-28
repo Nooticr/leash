@@ -63,6 +63,13 @@ struct Typer<'a> {
     few: Option<(Type, Vec<String>)>,
     /// What the arms of the `match` typed last give, each its own.
     arms_give: Vec<Ty>,
+    /// `type Status = "open" | "closed" | Text`: the words that each such type
+    /// expects.
+    opens: HashMap<String, Vec<String>>,
+    /// The expressions (by address) whose value is of such a type, and which:
+    /// they are worked with as texts. A name that a `let` gave one is marked
+    /// in its scope (`known_key`).
+    expects: HashMap<usize, String>,
     /// Lists and `+`s (by address) that hold two kinds of choice: texts
     /// wherever texts will do, refused where one kind is wanted. A name
     /// bound to one is marked in its own scope (`mixed_key`), so that it
@@ -159,6 +166,12 @@ fn mixed_key(name: &str) -> String {
 /// or `{"parts": [...]}` for a tuple.
 fn texts_key(name: &str) -> String {
     format!("\u{0}texts:{name}")
+}
+
+/// The key, beside a name that a `let` gave, that says of which type its value
+/// is, where that is a text that some words are expected of.
+fn known_key(name: &str) -> String {
+    format!("\u{0}known:{name}")
 }
 
 /// The text an expression spells, when it spells one with nothing worked
@@ -525,6 +538,11 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         sends: false,
         lit: None,
         few_ways: HashMap::new(),
+        opens: (f.types.iter())
+            .filter(|t| !t.held.known.is_empty())
+            .map(|t| (t.name.clone(), t.held.known.clone()))
+            .collect(),
+        expects: HashMap::new(),
         few: None,
         arms_give: vec![],
         mixed: HashMap::new(),
@@ -3144,7 +3162,69 @@ impl<'a> Typer<'a> {
                     ),
                 );
             }
+        } else if let Some(n) = self.open_name(t) {
+            self.unexpected(Some(s.clone()), &n, line);
         }
+    }
+
+    /// Notes of which type this is, where that is a text that some words are
+    /// expected of.
+    fn expect_of(&mut self, e: &Expr, own: &Ty, scopes: &Scopes, locals: &[(String, Ty)]) {
+        if self.opens.is_empty() {
+            return;
+        }
+        let its = match (own.as_ref().map(Type::solid), e) {
+            (Some(Type::Named(n)), _) if self.opens.contains_key(n) => Some(n.clone()),
+            (_, Expr::Var(n)) if !locals.iter().any(|(l, _)| l == n) => {
+                let scope = scopes.iter().rev().find(|s| s.contains_key(n));
+                match scope.and_then(|s| s.get(&known_key(n))) {
+                    Some(Some(Type::Named(t))) => Some(t.clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let at = e as *const Expr as usize;
+        match its {
+            Some(t) => self.expects.insert(at, t),
+            None => self.expects.remove(&at),
+        };
+    }
+
+    /// The type that a name is given by such a value: its own, not only `Text`.
+    fn as_expected(&self, t: Ty, its: Option<&String>) -> Ty {
+        let Some(its) = its else { return t };
+        let own = Type::Named(its.clone());
+        match t {
+            Some(Type::Text) => Some(own),
+            Some(Type::Optional(of)) if *of == Type::Text => Some(Type::Optional(Box::new(own))),
+            t => t,
+        }
+    }
+
+    /// The name of a type that is a text some words are expected of.
+    fn open_name(&self, t: &Type) -> Option<String> {
+        match t {
+            Type::Named(n) if self.opens.contains_key(n) => Some(n.clone()),
+            _ => None,
+        }
+    }
+
+    /// A word written out where one of these is expected, and is none of them:
+    /// misspelt, most often, and never true. A test may give any.
+    fn unexpected(&mut self, word: Option<String>, of: &str, line: usize) {
+        let (Some(word), Some(known)) = (word, self.opens.get(of)) else {
+            return;
+        };
+        if self.tests || known.contains(&word) {
+            return;
+        }
+        let near = crate::check::near(&word, known.iter().map(String::as_str));
+        let m = format!(
+            "{word:?} is no word that `{of}` lists{near}: it has {}. Where it may be that too, add it to the type",
+            crate::expr::one_of(known)
+        );
+        self.err(line, m);
     }
 
     fn boolean(&mut self, got: &Ty, line: usize, what: &str) {
@@ -3279,7 +3359,9 @@ impl<'a> Typer<'a> {
                 let Some(Type::Optional(inner)) = was else {
                     return vec![];
                 };
-                let mut all = vec![(key.clone(), Some(*inner))];
+                let its = self.expects.get(&(asked.as_ref() as *const Expr as usize));
+                let there = self.as_expected(Some(*inner), its);
+                let mut all = vec![(key.clone(), there)];
                 if let Expr::Var(n) = asked.as_ref() {
                     // Where the signal came, so did what came with it.
                     let with = crate::attributes::key(n);
@@ -4359,7 +4441,9 @@ impl<'a> Typer<'a> {
         line: usize,
     ) -> Ty {
         let before = self.errs.len();
-        let mut t = self.typed(e, scopes, locals, line).map(|t| bare(&t));
+        let own = self.typed(e, scopes, locals, line);
+        self.expect_of(e, &own, scopes, locals);
+        let mut t = own.map(|t| bare(&t));
         for said in self.errs.iter().skip(before) {
             crate::about::note(said, e);
         }
@@ -5791,6 +5875,12 @@ impl<'a> Typer<'a> {
                 if let Some(t) = &b {
                     self.written_in(l, t, scopes, locals, line);
                 }
+                for (word, of) in [(r, l), (l, r)] {
+                    let of = of.as_ref() as *const Expr as usize;
+                    if let Some(of) = self.expects.get(&of).cloned() {
+                        self.unexpected(spelled(word), &of, line);
+                    }
+                }
                 if let (Some(x), Some(y)) = (&a, &b) {
                     // Through lists too: a list of one is never a
                     // list of the other.
@@ -6077,6 +6167,8 @@ impl<'a> Typer<'a> {
             let t = self.apart(name, t, line);
             let two = self.mixed_in(e, scopes, locals);
             let texts = self.texts_mark(e, scopes, locals);
+            let its = self.expects.get(&(e as *const Expr as usize));
+            let t = self.as_expected(t, its);
             locals.push((name.clone(), t));
             if let Some(why) = two {
                 locals.push((mixed_key(name), Some(Type::Named(why))));
@@ -6295,8 +6387,11 @@ impl<'a> Typer<'a> {
                                     ),
                                 );
                             }
+                        } else if let Some(n) = self.open_name(solid) {
+                            // Inside what an arm takes apart.
+                            self.unexpected(Some(s.clone()), &n, line);
                         } else if !matches!(
-                            plain(solid),
+                            plain(&bare(solid)),
                             Type::Text
                                 | Type::Url
                                 | Type::Audio
@@ -6508,9 +6603,15 @@ impl<'a> Typer<'a> {
                 _ => vec![],
             }
         };
+        let expects = self.expects.get(&(of as *const Expr as usize)).cloned();
         for (i, arm) in arms.iter().enumerate() {
             let at = if arm.line > 0 { arm.line } else { line };
             let said = i >= skip;
+            for p in arm.pats.iter().filter(|_| said) {
+                if let (Pattern::Lit(v), Some(its)) = (p, &expects) {
+                    self.unexpected(v.as_str().map(String::from), its, at);
+                }
+            }
             let before_errs = self.errs.len();
             if said && ruled.is_none() {
                 let spent = |p: &Pattern| match p {
@@ -6534,7 +6635,11 @@ impl<'a> Typer<'a> {
             let mut binds = vec![];
             for (k, p) in arm.pats.iter().enumerate() {
                 let mut names = vec![];
+                let from = names.len();
                 self.pattern(p, &left, at, &mut names);
+                if let (Pattern::Bind(_), Some((_, t))) = (p, names.get_mut(from)) {
+                    *t = self.as_expected(t.take(), expects.as_ref());
+                }
                 // A part an arm above took as `none` is there.
                 for (key, sub) in parts_of(p) {
                     if let (true, Pattern::Bind(x)) = (none_taken.contains(&key), &sub) {
@@ -6630,6 +6735,8 @@ impl<'a> Typer<'a> {
                                 missing.push(format!("`{b}`"));
                             }
                         }
+                    } else if let Some(its) = &expects {
+                        missing.push(format!("any text that `{its}` does not list"));
                     } else if !t.is_nothing() {
                         missing.push(format!("every other {}", type_name(solid)));
                     }
@@ -8595,6 +8702,9 @@ impl<'a> Typer<'a> {
                     self.as_it_runs = true;
                     self.fields_for(e, t, *line);
                     self.as_it_runs = false;
+                    if let Some(n) = self.open_name(t.solid()) {
+                        self.unexpected(spelled(e), &n, *line);
+                    }
                 }
                 let (two, texts) = if ty.is_none() {
                     let texts = self.texts_mark(e, scopes, &[]);
@@ -8671,6 +8781,10 @@ impl<'a> Typer<'a> {
                 bind(scopes, name, got, two);
                 if let (Some(scope), true) = (scopes.last_mut(), texts.is_some()) {
                     scope.insert(texts_key(name), texts);
+                }
+                let its = self.expects.get(&(e as *const Expr as usize));
+                if let (Some(scope), Some(its), None) = (scopes.last_mut(), its, ty) {
+                    scope.insert(known_key(name), Some(Type::Named(its.clone())));
                 }
             }
             Step::Say(say) => self.parts(&say.text, scopes, say.line),
@@ -9427,6 +9541,7 @@ fn bind(scopes: &mut Scopes, name: &str, ty: Ty, mixed: Option<String>) {
         scope.remove(&mixed_key(name));
     }
     scope.remove(&texts_key(name));
+    scope.remove(&known_key(name));
 }
 
 /// Whether a value of this type can say which run is meant: written the same

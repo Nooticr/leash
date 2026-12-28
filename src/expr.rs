@@ -3240,6 +3240,15 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Within) -> Value {
                 Some(decl) if decl.held.is.is_some() => {
                     let is = decl.held.is.as_ref().unwrap_or(&Type::Json);
                     let mut shape = schema_in(is, f, full, inside);
+                    if !decl.held.known.is_empty() {
+                        let all: Vec<String> =
+                            decl.held.known.iter().map(|w| format!("\"{w}\"")).collect();
+                        let said = format!(
+                            "One of {}, or another text where none of these is right.",
+                            all.join(", ")
+                        );
+                        describe(&mut shape, &said);
+                    }
                     let says: Vec<String> = (decl.guards.iter())
                         .map(|g| format!("\"{}\"", g.says))
                         .collect();

@@ -232,6 +232,34 @@ fn a_duration_of_a_message_is_one_of_the_language() {
     assert!(odd.unwrap_err().contains("shop.v1.Order"));
 }
 
+/// A service whose `.proto` is newer has a state that this one has no name
+/// for: it is a text as the others are, and goes back as it came.
+#[test]
+fn a_word_the_file_has_no_name_for_is_its_number() {
+    let program = one(r#"tool order(id: Text) -> Order rpc "shop.v1.Orders/GetOrder" "x""#);
+    let f = Folder::new("newer", &program);
+    let order = f.read().method("shop.v1.Orders/GetOrder").unwrap().output();
+    // `state`, by its number in the message, said to be 7.
+    let state = order.get_field_by_name("state").unwrap().number();
+    let bytes = [(state << 3) as u8, 7];
+    let got = proto::decoded(&order, &bytes).unwrap();
+    assert_eq!(got["state"], "7");
+    let back = proto::encoded(&order, &json!({"state": "7"})).unwrap();
+    assert_eq!(back, bytes);
+    let paid = proto::encoded(&order, &json!({"state": "STATE_PAID"})).unwrap();
+    assert_eq!(paid, [(state << 3) as u8, 2]);
+    // Its words are held to the file, whether or not others may come.
+    let open = program.replace("\"STATE_PAID\"", "\"STATE_PAID\" | Text");
+    f.put("main.leash", &open);
+    f.load().unwrap();
+    f.put("main.leash", &open.replace("STATE_PAID\"", "PAID\""));
+    let said = f.refused();
+    assert!(
+        said.contains("\"PAID\" is no word of `shop.v1.State`"),
+        "{said}"
+    );
+}
+
 #[test]
 fn a_word_that_is_none_of_the_enum_is_refused() {
     let program = one(r#"tool order(id: Text) -> Order rpc "shop.v1.Orders/GetOrder" "x""#);
@@ -417,7 +445,7 @@ fn an_api_is_written_from_the_file_and_checks() {
         "  tool reset()\n    rpc \"shop.v1.Orders/Reset\" \"Reset.\"\n",
         "  /// The shop's stamp. In base64.\n  seal: Text,\n",
         "  discount_cents: Int?,\n  extra: Json?,\n",
-        "type State = \"STATE_UNSPECIFIED\" | \"STATE_OPEN\" | \"STATE_PAID\"\n",
+        "type State = \"STATE_UNSPECIFIED\" | \"STATE_OPEN\" | \"STATE_PAID\" | Text\n",
         "/// Where something is sent.\ntype Address {\n",
         "type OrderLine {\n  sku: Text,\n  count: Int,\n  price_cents: Int,\n}\n",
     ] {

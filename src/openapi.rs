@@ -6,6 +6,7 @@
 //! its tools and the types they take and give, for a person to read, trim and
 //! keep. Nothing is read from the service when a program runs.
 
+use crate::ast::Type;
 use crate::real::Real as _;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -32,6 +33,9 @@ pub struct Written {
     pub text: String,
     /// The tools, in the order they are written.
     pub tools: Vec<String>,
+    /// The `api`s beside it, and their addresses: of requests that the
+    /// document has at a server of their own.
+    pub others: Vec<(String, String)>,
     /// What the document has and the file does not, and why.
     pub left_out: Vec<String>,
     /// The variables that hold what the service is given to let it in.
@@ -508,6 +512,8 @@ struct Writer<'a> {
     named: HashMap<String, String>,
     /// The types of few words that have a name, by their words.
     choices: HashMap<String, String>,
+    /// Whether a field is met that takes an empty text beside its own type.
+    cleared: bool,
     types: BTreeMap<usize, String>,
     next: usize,
     /// Whether what is written now is sent to the service: a field that only
@@ -643,6 +649,7 @@ impl<'a> Writer<'a> {
             Value::Object(all) => {
                 all.get("readOnly") == Some(&json!(true))
                     || all.get("writeOnly") == Some(&json!(true))
+                    || (!self.all && all.get("enum") == Some(&json!([""])))
                     || (all.iter())
                         .filter(|(k, _)| !matches!(k.as_str(), "example" | "examples" | "default"))
                         .any(|(_, v)| self.goes_one_way(v, seen))
@@ -698,7 +705,15 @@ impl<'a> Writer<'a> {
             };
             let is_null = |v: &&Value| v["type"] == json!("null");
             null |= k != "allOf" && all.iter().any(|v| is_null(&v));
-            let real: Vec<&Value> = all.iter().filter(|v| !is_null(v)).collect();
+            let mut real: Vec<&Value> = all.iter().filter(|v| !is_null(v)).collect();
+            // What a form clears a field with: `""`, or a value of its type.
+            if k != "allOf" && self.sending && !self.all && !self.held {
+                let is_empty = |v: &&Value| v["enum"] == json!([""]) || v["const"] == json!("");
+                if real.iter().filter(|v| !is_empty(v)).count() == 1 && real.len() > 1 {
+                    real.retain(|v| !is_empty(v));
+                    self.cleared = true;
+                }
+            }
             let shapes: Vec<&&Value> = (real.iter())
                 .filter(|v| {
                     k != "allOf"
@@ -943,6 +958,52 @@ impl<'a> Writer<'a> {
         out.push_str("}\n");
         self.types.insert(place, out);
         name
+    }
+
+    /// Lets any other text stand where these tools answer one of a few. Gives
+    /// whether there is one.
+    fn open(&mut self, tools: &[(Option<String>, Vec<Tool>)]) -> bool {
+        // Read back, for a shape that is sent and answered is written once.
+        let mut text = format!("api {} {{\n  url: \"https://service.example\"\n", self.set);
+        for t in tools.iter().flat_map(|(_, all)| all) {
+            text.push_str(&t.lines);
+        }
+        text.push_str("}\n");
+        for t in self.types.values() {
+            text.push_str(t);
+        }
+        let Ok(f) = crate::parser::parse_whole(&text, 0, None) else {
+            return false;
+        };
+        fn reach(f: &crate::ast::File, t: &Type, seen: &mut HashSet<String>) {
+            match t {
+                Type::List(t) | Type::Map(t) | Type::Optional(t) => reach(f, t, seen),
+                Type::Named(n) if seen.insert(n.clone()) => {
+                    for (_, t) in f.type_decl(n).into_iter().flat_map(|d| &d.fields) {
+                        reach(f, t, seen);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut seen = HashSet::new();
+        let apis = f.tools.iter().flat_map(|e| &e.apis);
+        for t in apis.filter_map(|t| t.output.as_ref()) {
+            reach(&f, t, &mut seen);
+        }
+        let words = f.types.iter().filter(|t| !t.choices.is_empty());
+        let named: HashSet<&str> = (words.map(|t| t.name.as_str()))
+            .filter(|n| seen.contains(*n))
+            .collect();
+        for line in self.types.values_mut() {
+            let own = line.strip_prefix("type ").and_then(|l| l.split(' ').next());
+            if own.is_some_and(|n| named.contains(n)) {
+                let apart = line.contains("\n  | ");
+                let end = line.trim_end().len();
+                line.insert_str(end, if apart { "\n  | Text" } else { " | Text" });
+            }
+        }
+        !named.is_empty()
     }
 
     /// The type of one that stands in a path, a query or a header, where a
@@ -1371,6 +1432,27 @@ impl Writer<'_> {
             Value::Bool(b) => *b,
             _ => style == "form",
         };
+        // A value, or a range of them: `created=…`, or `created[gte]=…`.
+        let ways = (whole["anyOf"].as_array().or(whole["oneOf"].as_array()))
+            .filter(|_| style == "deepObject" && !self.all);
+        if let Some(ways) = ways {
+            let ways: Vec<Value> = (ways.iter())
+                .filter_map(|w| follow(self.doc, w).map(|(v, _)| self.joined(v, 0)))
+                .collect();
+            let (of_fields, plain): (Vec<Value>, Vec<Value>) =
+                (ways.into_iter()).partition(|w| w["properties"].is_object());
+            if of_fields.len() == 1 && plain.len() < 2 {
+                for shape in plain.into_iter().chain(of_fields) {
+                    let one = json!({"style": style, "explode": p["explode"], "schema": shape});
+                    let says = match shape["properties"].is_object() {
+                        true => String::new(),
+                        false => says.clone(),
+                    };
+                    self.asked(o, &one, name, false, says, inputs);
+                }
+                return;
+            }
+        }
         if let Some(fields) = whole["properties"].as_object().filter(|f| !f.is_empty()) {
             // `filter[name]=…`, or its fields by their own names.
             let needed = required(&whole);
@@ -1380,6 +1462,17 @@ impl Writer<'_> {
                     _ => k.clone(),
                 };
                 let must = must && needed.contains(k.as_str());
+                // One inside another: `transitions[paid_at][gte]=…`.
+                let own = follow(self.doc, v).map_or(v, |(v, _)| v);
+                let deeper = own["properties"].is_object()
+                    || own["type"] == json!("array")
+                    || own["anyOf"].is_array()
+                    || own["oneOf"].is_array();
+                if deeper && style == "deepObject" && !self.all && called.len() < 200 {
+                    let one = json!({"style": style, "explode": true, "schema": own});
+                    self.asked(o, &one, &called, must, said_of(v, own, 160), inputs);
+                    continue;
+                }
                 let (ty, null) = self.in_a_line(v, &format!("{near} {k}"));
                 let long = format!("{name} {k}");
                 let its = free(
@@ -1401,7 +1494,7 @@ impl Writer<'_> {
         }
         let its = free(inputs, name, "query", self.door);
         let (ty, null, says) = match several {
-            true if apart => {
+            true if apart || style == "deepObject" => {
                 let (ty, _) = self.in_a_line(&whole["items"], &one_of(&near));
                 (format!("List<{ty}>"), false, says)
             }
@@ -1428,13 +1521,33 @@ impl Writer<'_> {
                 (ty, null, says)
             }
         };
+        // (Which name each of a list has there, the style of an object says.)
+        let called = match several && style == "deepObject" {
+            true => format!("{name}[]"),
+            false => name.to_string(),
+        };
         inputs.push(Input {
-            sent: sent(&its, name),
+            sent: sent(&its, &called),
             name: its,
             ty: mark(ty, null || !must),
             may_miss: !must,
             says,
         });
+    }
+
+    /// Whether a list stands anywhere in this.
+    fn lists(&self, v: &Value, deep: usize) -> bool {
+        let Some((v, _)) = follow(self.doc, v).filter(|_| deep < 12) else {
+            return false;
+        };
+        let of = |k: &str| (v[k].as_array().into_iter().flatten()).any(|v| self.lists(v, deep + 1));
+        v["type"] == json!("array")
+            || v["items"].is_object()
+            || (v["properties"].as_object().into_iter().flatten())
+                .any(|(_, v)| self.lists(v, deep + 1))
+            || of("anyOf")
+            || of("oneOf")
+            || of("allOf")
     }
 
     /// The body of a request: its fields as inputs, or one input that is the
@@ -1533,8 +1646,16 @@ impl Writer<'_> {
                     says: said_of(v, of, 160),
                 });
             }
+            // `items[]=a&items[]=b`, where it says that a list goes so.
+            let brackets = json_one.is_none()
+                && fields.iter().any(|(k, v)| {
+                    held["encoding"][k]["style"] == json!("deepObject") && self.lists(v, 0)
+                });
+            let a_file = inputs.iter().any(|i| i.ty == "File" && !i.may_miss);
             Ok(match (in_parts, json_one.is_none()) {
+                (true, _) if brackets && a_file => " as form[]".into(),
                 (true, _) => " as parts".into(),
+                (_, true) if brackets => " as form[]".into(),
                 (_, true) => " as form".into(),
                 _ => String::new(),
             })
@@ -2146,6 +2267,7 @@ fn written(
         names,
         named: HashMap::new(),
         choices: HashMap::new(),
+        cleared: false,
         types: BTreeMap::new(),
         next: 0,
         sending: false,
@@ -2162,13 +2284,24 @@ fn written(
         met: Default::default(),
         read: Default::default(),
     };
-    let mut tools = vec![];
+    // By where each is asked: one that has a server of its own is there.
+    let mut tools: Vec<(Option<String>, Vec<Tool>)> = vec![(None, vec![])];
     for o in &ops {
+        let own = [o.op, o.item]
+            .into_iter()
+            .find(|v| v["servers"][0].is_object());
+        let own = own
+            .and_then(|v| address(v, from))
+            .filter(|a| at.as_ref() != Some(a));
         match w.tool(o) {
-            Ok(t) => tools.push(t),
+            Ok(t) => match tools.iter_mut().find(|(a, _)| *a == own) {
+                Some((_, all)) => all.push(t),
+                None => tools.push((own, vec![t])),
+            },
             Err(why) => w.left_out.push(format!("{} {}: {why}", o.method, o.path)),
         }
     }
+    tools.retain(|(_, all)| !all.is_empty());
     if tools.is_empty() {
         return Err(format!(
             "none of its requests can be a tool:\n  {}",
@@ -2184,6 +2317,18 @@ fn written(
         if doc[RPC] == json!(true) { "call" } else { "`post`" }
     )
     .replace("  ", " ");
+    // Which words an answer may hold is for the service to say, and it may
+    // have more of them tomorrow.
+    let opened = match all_fields {
+        true => false,
+        false => w.open(&tools),
+    };
+    if opened {
+        text.push_str("// A type that ends in `| Text` is of what the service answers: the day it has a new word, the\n// call is done all the same, and the program reads that word.\n");
+    }
+    if w.cleared {
+        text.push_str("// Where the service also takes an empty text, to clear a value, the input is of the value's\n// type: write `Json` in its place to send one.\n");
+    }
     if !w.left_out.is_empty() {
         text.push_str("// Not written:\n");
         for l in &w.left_out {
@@ -2194,26 +2339,44 @@ fn written(
         }
     }
     let mut keys = door.keys.clone();
-    let url = match &at {
-        Some(url) => quoted(url),
-        None => {
-            let var = format!("{}_URL", set.to_ascii_uppercase());
-            keys.insert(0, var.clone());
-            var
+    let mut others: Vec<(String, String)> = vec![];
+    for (i, (own, its)) in tools.iter().enumerate() {
+        let url = match own.as_ref().or(at.as_ref()) {
+            Some(url) => quoted(url),
+            None => {
+                let var = format!("{}_URL", set.to_ascii_uppercase());
+                keys.insert(0, var.clone());
+                var
+            }
+        };
+        let name = match own.as_ref().filter(|_| i > 0) {
+            Some(at) => {
+                // `files.stripe.com`: `stripe_files`.
+                let host = (url::Url::parse(at).ok()).and_then(|u| u.host_str().map(String::from));
+                let first = snake(host.unwrap_or_default().split('.').next().unwrap_or(""));
+                let taken = |n: &String| *n == set || others.iter().any(|(o, _)| o == n);
+                let name = (std::iter::once(format!("{set}_{first}")))
+                    .chain((2..).map(|n| format!("{set}_{n}")))
+                    .find(|n| is_a_name(n) && !taken(n));
+                let name = name.unwrap_or_else(|| set.clone());
+                others.push((name.clone(), at.clone()));
+                name
+            }
+            None => set.clone(),
+        };
+        text.push_str(&format!("\napi {name} {{\n  url: {url}\n"));
+        if doc[RPC] == json!(true) {
+            text.push_str(&format!("  proto: {}\n", quoted(from)));
         }
-    };
-    text.push_str(&format!("\napi {set} {{\n  url: {url}\n"));
-    if doc[RPC] == json!(true) {
-        text.push_str(&format!("  proto: {}\n", quoted(from)));
+        for l in &door.lines {
+            text.push_str(&format!("  {l}\n"));
+        }
+        for t in its {
+            text.push('\n');
+            text.push_str(&t.lines);
+        }
+        text.push_str("}\n");
     }
-    for l in &door.lines {
-        text.push_str(&format!("  {l}\n"));
-    }
-    for t in &tools {
-        text.push('\n');
-        text.push_str(&t.lines);
-    }
-    text.push_str("}\n");
     for t in w.types.values() {
         text.push('\n');
         text.push_str(t);
@@ -2223,7 +2386,10 @@ fn written(
     Ok(Written {
         set,
         text,
-        tools: tools.into_iter().map(|t| t.name).collect(),
+        tools: (tools.into_iter())
+            .flat_map(|(_, all)| all.into_iter().map(|t| t.name))
+            .collect(),
+        others,
         left_out: w.left_out,
         keys,
     })

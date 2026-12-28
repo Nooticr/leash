@@ -977,6 +977,7 @@ fn as_it_was(said: String) -> String {
         "from: None, ",
         ", kept: None",
         ", doc: None",
+        ", known: []",
     ]
     .iter()
     .fold(said, |said, new| said.replace(new, ""))

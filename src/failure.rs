@@ -667,6 +667,10 @@ pub fn classify(msg: &str, rules: &[FailRule]) -> (FailKind, Option<u16>) {
     if msg.contains("asks to be paid") {
         return (FailKind::Validation, status);
     }
+    // Nor is a card its bank will not take: there is no more room later.
+    if status == Some(402) && has(&msg.to_lowercase(), DECLINED_CARD) {
+        return (FailKind::Validation, status);
+    }
     // Not asked at all, whatever its service said when it last was.
     if crate::rest::said(msg) {
         return (FailKind::Unavailable, None);
@@ -721,6 +725,18 @@ pub fn classify(msg: &str, rules: &[FailRule]) -> (FailKind, Option<u16>) {
     }
     (by_words(msg), status)
 }
+
+/// What a payment service says with a `402` of the card, and not of what its
+/// caller has left.
+const DECLINED_CARD: &[&str] = &[
+    "card_declined",
+    "card_error",
+    "expired_card",
+    "incorrect_cvc",
+    "incorrect_number",
+    "do_not_honor",
+    "declined",
+];
 
 const UNCONNECTED: &[&str] = &[
     "not connected",

@@ -548,7 +548,7 @@ pub fn check(f: &File) -> Vec<String> {
         c.err(line, m);
     }
     for t in &f.types {
-        if t.held.is.is_some() && !t.asks() && t.from.is_none() {
+        if t.held.is.is_some() && !t.asks() && t.from.is_none() && t.held.known.is_empty() {
             let is = t
                 .held
                 .is
@@ -577,7 +577,7 @@ pub fn check(f: &File) -> Vec<String> {
         }
         // A type that is one of a few texts: each said once, none of them empty.
         let mut said = HashSet::new();
-        for choice in &t.choices {
+        for choice in t.choices.iter().chain(&t.held.known) {
             if choice.trim().is_empty() {
                 c.err(
                     t.line,

@@ -1431,6 +1431,11 @@ fn what_the_eighteenth_readers_wrote() {
             "agent a { provider: http url: \"http://a.invalid\" }\nmain() -> Text { before task { §let§ x = 1 }  task t -> y: Text { by: a goal: \"g\" ensure y.len > 0 }  return y }\n",
             "`let` is a step, and here stand actions: `log`, `notify`",
         ),
+        (
+            "something-said-among-actions",
+            "agent a { provider: http url: \"http://a.invalid\" }\nmain() -> Text { task t -> y: Text { by: a goal: \"g\" ensure y.len > 0  on fail { §say§ \"oh\"  skip } }  return y }\n",
+            "`say` is a step, and here stand actions: a person is told with `notify owner \"...\"`",
+        ),
     ] {
         points(name, src, why);
     }

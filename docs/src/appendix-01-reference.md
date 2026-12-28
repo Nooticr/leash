@@ -1267,6 +1267,7 @@ main {
 
 ```leash,fragment
 type <Name> = "<word>" | "<word>" | ...
+type <Name> = "<word>" | "<word>" | ... | Text      // or any other text
 ```
 
 **Meaning.** A text that is one of a few words and nothing else. A model's
@@ -1275,6 +1276,11 @@ reads as a text everywhere (`kind.upper`). The compiler knows the choices:
 `kind == "bugg"` is refused. Any other text becomes one of the choices only
 through a task, an `ask`, a tool contract, an input, or a `let` that says the
 type, which fails the run there if the text is none of them.
+
+With `| Text` at the end, any other text is of the type too: for the words of a
+service, which may have a new one. A `match` then ends with `_ => ...`, and it is a
+`Text` in every other way. A word that the program writes and the type does not list
+is still refused, except in a test.
 
 **Example.**
 

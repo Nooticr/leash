@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **A choice may have words you do not know yet:** `type Status = "open" | "closed" | Text`. Any text is of the type, so an answer with a status that a service added last week is an answer, and not a failed call after the
+  payment was made. The words the program writes are still held to those listed (`order.status == "opne"` is refused before anything runs), a `match` ends with `_ => ...`, an agent is told the words, and a test may answer with any. Such a value
+  is a `Text` for every rule on untrusted text.
+- **Behaviour change: a declined card is of the kind `validation`, not `quota`.** A `402` whose answer says so (`card_declined`, `card_error`, `expired_card`) fails the same way when it is asked again, and `on fail quota { wait 1h  retry 1 }` asked
+  for the same card once more. If you handle it under `on fail quota`, move it to `on fail validation`. Other `402`s stay `quota`.
+- **`leash tools add` from an OpenAPI document, tried on Stripe's own test server** (612 requests, all of which now compile). What the file you added earlier says does not change; add the document again to have these:
+  - The words of what a service *answers* end in `| Text`; those it is sent do not.
+  - Lists that the document sends in brackets (`style: deepObject`) are sent so: `expand[]=customer`, in a query, a form and a form with a file. The server refused them before.
+  - A query that takes a value or a range of them is an input for each: `created`, `created_gte`, `created_lt`. It was one `Text` that could not say a range.
+  - A field that also takes an empty text, to clear it, has the type of its value. It was `Json`.
+  - A request that the document has at a server of its own (Stripe's uploads) is a tool of a second `api` at that address. It was sent to the main one.
+- **gRPC: a word that the `.proto` has no name for**, because the service's own is newer, comes as its number in a text (`"7"`) and goes back as it came. It failed the call, unless the field was `Json`: there it was the number 7 and is now that text.
+- **`say` in an `on fail`** is answered with what tells a person there, `notify owner "..."`.
 - **Three messages of the compiler say where, and why.** A wait with no `timeout` on a line that holds more is pointed at itself, and not at the `parallel` before it. Two questions, tasks or workflows of one name are told why each has its own.
   And `parallel { money { ... } other { ... } }`, or the same in a `race`, is answered with the form Leash has: `parallel money { ... } and other { ... }`.
 

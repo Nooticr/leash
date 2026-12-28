@@ -390,6 +390,15 @@ a change of the service changes nothing until you add it once more under another
 name. (An `api` can also [name the document](#held-to-an-openapi-document) and be held to it.) Read what was written before you run it:
 
 - The descriptions are the service's words, and an agent reads them.
+- The words of an answer end in `| Text` (`type Status = "open" | "closed" | Text`): the
+  service [may have a new one](ch03-02-types.md#words-that-may-be-joined-by-others) one
+  day, and a call that did its work should not fail for it. Of each answer, keep the
+  fields your program reads: one that the service drops or changes later fails the call
+  too.
+- An input that takes a value or a range is several inputs: `created`, and
+  `created_gte` and `created_lt` for the ends of a range.
+- A request that the document has at another address, as uploads often are, stands in a
+  second `api` (`shop_files` beside `shop`), with the same key. The command names it.
 - Say `untrusted` of a tool that answers with what others wrote: a document does
   not tell.
 - Say `reads` of a `post` that changes nothing (a search).

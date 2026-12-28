@@ -9225,6 +9225,11 @@ impl<'s> Parser<'s> {
                         "a record is written with no `=`: `type {name} {{ ... }}`"
                     ))
                 }
+                Tok::Ident(t) if t == "Text" && matches!(self.peek_n(1), Tok::Sym("|")) => {
+                    return self.stop(&format!(
+                        "the words come first, and `Text` after them for any other: `type {name} = \"a\" | \"b\" | Text`"
+                    ))
+                }
                 Tok::Ident(other) if matches!(self.peek_n(1), Tok::Sym("|" | "(")) => {
                     return self.stop(&format!(
                         "one of several shapes is an `enum`: `enum {name} {{ {other}(...)  ... }}`, and one of a few texts has them in quotes, `type {name} = \"a\" | \"b\"`"
@@ -9249,11 +9254,38 @@ impl<'s> Parser<'s> {
                 _ => {}
             }
             let mut choices = vec![self.string()?];
-            while self.eat_sym("|") {
-                choices.push(self.string()?);
+            let mut open = false;
+            while !open && self.eat_sym("|") {
+                match self.peek() {
+                    Tok::Ident(t) if t == "Text" => {
+                        self.bump();
+                        open = true;
+                    }
+                    Tok::Str(_) => choices.push(self.string()?),
+                    _ => return self.stop("after `|` stands another of the words, in quotes, or `Text` where any other may come"),
+                }
             }
+            if open && self.is_sym("|") {
+                return self.stop("`Text` is any other word: it comes last");
+            }
+            if open && self.is_sym("{") {
+                let mut t = self.narrowed(name, Type::Text, line)?;
+                t.held.known = choices;
+                return Ok(t);
+            }
+            let (held, choices) = match open {
+                true => {
+                    let held = Held {
+                        is: Some(Type::Text),
+                        known: choices,
+                        ..Default::default()
+                    };
+                    (held, vec![])
+                }
+                false => (Held::default(), choices),
+            };
             return Ok(TypeDecl {
-                held: Default::default(),
+                held,
                 guards: vec![],
                 from: None,
                 name,
@@ -14320,6 +14352,11 @@ impl<'s> Parser<'s> {
                 v.push(Action::Call(tool));
             } else if matches!(self.peek(), Tok::Ident(w) if habits::STEPS.contains(&w.as_str())) {
                 let w = self.written().to_string();
+                if w == "say" {
+                    return self.stop(
+                        "`say` is a step, and here stand actions: a person is told with `notify owner \"...\"`, and why something failed is on record by itself. To say it, let the policy go on and look at what came of it: `done = try { ...  yield \"done\" } on fail { skip }`, then `if done == none { say \"...\" }`",
+                    );
+                }
                 return self.stop(&format!(
                     "`{w}` is a step, and here stand actions: `log`, `notify`, `emit`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask`, `skip` or `abort`. What is to be done step by step is written in the workflow, before or after the task; before or after each step of a kind, once, in an `around`: `{AROUND}`. For steps when others fail, let the policy go on and look at what came of it: `done = try {{ ...  yield \"done\" }} on fail {{ skip }}`, then `if done == none {{ {w} ... }}`"
                 ));

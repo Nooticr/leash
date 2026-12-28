@@ -2545,6 +2545,8 @@ the place of `get "/path"`, and all that a tool of an `api` has goes with it: `k
 - **Types.** `string` is `Text`; `bytes` a `Text` in base64, or an input that is a file, sent itself; `bool` `Bool`; every whole number `Int`; `float` and `double` `Number`; an `enum` its
   words, a `Text` or a type of them; a message a record; `repeated` a `List`; `map` a `Map<Text, …>`. `google.protobuf`'s `Duration` is a `Duration` (or a `Text`); its `Timestamp` and `FieldMask` are the `Text` JSON has for them (`"2026-05-01T09:00:00Z"`,
   `"1.5s"`, `"name,address"`), its wrappers (`Int64Value`) the value or none, `Struct`, `Value` and `Any` are `Json`, and `Empty` is nothing: `tool reset() rpc "…"`. `Json` fits anything.
+- **A word of an `enum` that the file has no name for** (the service's own is newer) comes as its number, a text like the others: `"7"`. It goes back as it came. A type of the program that lists the words takes it where it ends in `| Text`,
+  as the types that `leash tools add` writes for answers do.
 - **What was not sent** comes as its usual value, as every reader of gRPC has it: `0`, `""`, `false`, an empty list, the first word of an `enum`. A field that says it may be missing (`optional`, a message, one of a `oneof`)
   is none, and is `T?`. An input that is none is not sent.
 - **Several, one after another.** A call that answers a `stream` gives a `List` of them, once it has ended. One that is given a `stream` takes an input that is a list, sent whole with `body NAME`; without a stream, `body order` sends an
@@ -4388,7 +4390,9 @@ Swagger 2.0, in JSON or YAML. Each request is a tool, under its `operationId`; i
 name the program cannot say or a place that is not its own said with `as`; the shapes it names are types, a field the service fills in
 (`readOnly`) left out of what is sent and one it never shows (`writeOnly`) out of what is read; what the document says of each is its
 description; how a caller is let in is the `key`, `header`, `query`, `cookie`, `headers` or `oauth` of the `api`. A shape that is one of several is
-`Json`. A body that is XML goes `as xml`, its attributes and names said with `as`; where the document nests what an input cannot say (an attribute inside a list, a namespace), it is one `Text`, and its
+`Json`; a query that takes a value or a range of them (`style: deepObject`) is an input for each: `created`, `created_gte as "created[gte]"`. Where a list goes in brackets (`expand[]=a`), it is written so. A field that also takes an
+empty text, to clear it, has the type of its value, and the file says so once. The words of what the service *answers* end in [`| Text`](#4-workflow-and-task), for it may have a new one; those it is sent do not. A request that the document
+has at a server of its own is a tool of a second `api`, `shop_files` beside `shop`, with the same key. A body that is XML goes `as xml`, its attributes and names said with `as`; where the document nests what an input cannot say (an attribute inside a list, a namespace), it is one `Text`, and its
 description shows how it is written. A request no tool makes (a body of another kind) is left out and said, in the file and by the command. `--only` chooses: a tag, a
 path and all below it, `GET /pets/{id}`, an operation's id, or `all`, which a document of more than 60 requests asks for. Nothing reads
 the document again: the file is the program's. (An `api` can also be [held to the document](#a-service-held-to-its-openapi-document-openapi) itself.)
@@ -5355,6 +5359,19 @@ so, which holds it to the type when the run gets there:
 ```
 let kind: Kind = row.category      // fails the run there if it is not one
 ```
+
+**`| Text` after the words** says that another may come. A service has a new word one day, and what it did is done all the same:
+
+```
+type Status = "open" | "closed" | Text
+```
+
+A value of it is any text (it `is` a `Text`, §5, and may have a `require` body like one), and an answer with a word that is not listed is
+of the type. A `match` on it ends with `_ => ...`. What the program writes out is still held to the words, so that a slip is told before
+anything runs: a comparison (`order.status == "opne"`), an arm, an input or a field given such a word, a `let` of the type. In a test any word may be
+written, for a test says what a service would answer. An agent that hands one in is told the words, and that another text will do. No text is
+safer for being of such a type: one from an [untrusted](#3-tools-and-the-applications-code) source stays so, and where the words decide what is done, a choice without `| Text` is what holds them.
+`Text` comes last.
 
 A record's type may be left out where the program says which it is: `run sort({ id: "T-1", kind: "bug", urgent: true })` for an
 input that is a `Ticket`, a field of a record, an item of a list, a tool's input. `leash check` holds it to that type: every
@@ -9351,7 +9368,7 @@ on fail { retry 2  notify owner "…"  abort }          // every other failure, 
 |---|---|---|
 | `transient` | passing: asked again later it works | 408, 425, any 5xx; a timeout, a dropped or reset connection, a model's answer that broke off before its end, "try again", "overloaded"; what went `quiet`, or was not done `within` its time (§3) |
 | `auth` | the credential is missing, expired or refused | 401, 403, 407; "unauthorized", "forbidden", "invalid api key", "token expired", "reconnect"; a sign-in answered with `invalid_client`, `invalid_grant`, `unauthorized_client` or `access_denied` |
-| `quota` | a limit is reached; there is room later, not now | 402, 429; "rate limit", "quota", "too many requests", "payment required". A 402 that names a price (x402) is `validation` |
+| `quota` | a limit is reached; there is room later, not now | 402, 429; "rate limit", "quota", "too many requests", "payment required". A 402 that names a price (x402), or says that a card was declined (`card_declined`, `card_error`, `expired_card`), is `validation` |
 | `validation` | the call was malformed: the same call fails the same way | 400, 409, 413, 415, 422; "invalid argument", "missing required", "bad request" |
 | `capability` | the tool cannot do this | 404, 405, 410, 501; "not supported", "not implemented", "unknown tool" |
 | `unavailable` | the tool is not connected, or its server is not there | "not connected", "disconnected", a connection refused, a host name not found |

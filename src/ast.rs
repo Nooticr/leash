@@ -6158,6 +6158,9 @@ pub struct Held {
     pub defaults: Vec<(String, Expr)>,
     /// The same, worked out (`crate::usual`).
     pub usual: Vec<(String, serde_json::Value)>,
+    /// `type Status = "open" | "closed" | Text`: the words that a text of it is
+    /// expected to be, where any other may come. (It `is` a `Text`.)
+    pub known: Vec<String>,
 }
 
 impl Held {
