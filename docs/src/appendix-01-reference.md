@@ -2589,7 +2589,9 @@ api <name> {
              [scopes: ["<scope>", ...]] [audience: "<service>" | ["<service>", ...]] [resource: "<address>"]
              [renew: "<address>" | <VARIABLE>] [body: json] [issued_by: ["<address>", ...]] }
    | oauth { account: per person  issuer: "<address>" | issuer: discover | token: "<sign-in address>" authorize: "<address>" [revoke: "<address>"] [renew: "<address>"]
-             client: <VARIABLE> | register [register: "<address>"]  [secret: <VARIABLE>] [scopes: ["<scope>", ...]] [pkce: required] }]
+             client: <VARIABLE> | register [register: "<address>"]  [secret: <VARIABLE> [secret_in: header | form | signature] | signs: <VARIABLE> [kid: "<name>"] | assertion: <VARIABLE>]
+             [scopes: ["<scope>", ...]] [audience: "<service>" | ["<service>", ...]] [resource: "<address>"] [body: json] [issued_by: ["<address>", ...]]
+             [redirect: "/<path>"] [pkce: required] }]
   [x402 { wallet: <VARIABLE> network: "<network>" asset: "<token>" currency: <CODE> }]
   [header: "<header name>" | query: "<name>" | cookie: "<name>"]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]

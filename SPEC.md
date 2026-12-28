@@ -15435,8 +15435,9 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   (1 MiB at an endpoint) is 413, a line over 16 KiB or more than 200
   headers 431. A caller refused before it has sent everything is given two seconds to read
   why. A body may come in chunks, and `Expect: 100-continue` is
-  answered. An answer the caller does not read within 60 seconds ends its
-  connection. `--max-runs` bounds the runs walked at once; the others wait
+  answered. An answer of which a caller takes nothing for 60 seconds ends its
+  connection; a long one within about three minutes, since the system holds
+  some megabytes of it for whoever does not read. `--max-runs` bounds the runs walked at once; the others wait
   their turn. A stream (`/events`, a socket) holds its connection and its
   thread until the run ends or the reader leaves: count them in
   `--max-connections`.

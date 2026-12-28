@@ -177,11 +177,13 @@ fn the_server_answers_over_tls_and_not_in_the_clear() {
     );
 
     // A caller that stops reading a large answer: once the handshake is
-    // done, a write still waits no longer than the server's limit (two
-    // seconds here, a minute by default), and the connection is closed;
-    // read later, the answer stops short.
+    // done, a write still waits no longer than the server's limit (half a
+    // second here, a minute by default), and the connection is closed;
+    // read later, the answer stops short. The system holds some megabytes
+    // for whoever does not read, and takes a little more once or twice when
+    // it seemed full: it is closed after about three times the limit.
     // The limit is the process's: put back when this test ends, passed or
-    // not, so no other test in this binary inherits two seconds.
+    // not, so no other test in this binary inherits it.
     struct Restore;
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -189,7 +191,7 @@ fn the_server_answers_over_tls_and_not_in_the_clear() {
         }
     }
     let _restore = Restore;
-    leash::serve_ops::set_write_within(Duration::from_secs(2));
+    leash::serve_ops::set_write_within(Duration::from_millis(500));
     let (code, v) = https(
         port,
         "POST",
@@ -210,8 +212,18 @@ fn the_server_answers_over_tls_and_not_in_the_clear() {
     )
     .unwrap();
     tls.flush().unwrap();
+    // It reads no further than the first words of the answer: on a busy
+    // machine these alone may take the server a while.
+    tls.sock
+        .set_read_timeout(Some(Duration::from_secs(120)))
+        .unwrap();
+    let mut first = [0; 64];
+    let n = tls.read(&mut first).unwrap();
+    let mut raw = first[..n].to_vec();
+    tls.sock
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
     std::thread::sleep(Duration::from_secs(8));
-    let mut raw = Vec::new();
     let _ = tls.read_to_end(&mut raw);
     let text = String::from_utf8_lossy(&raw);
     assert!(

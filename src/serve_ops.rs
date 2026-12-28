@@ -501,8 +501,9 @@ fn admit(stream: TcpStream, serve: &Arc<dyn Fn(Conn) + Send + Sync>) {
     }
     // Answers go out as they are written, not held for the next one (a
     // connection kept open would otherwise wait on the peer's delayed
-    // acknowledgement); a caller that stops reading what it is sent holds
-    // its thread no longer than a minute.
+    // acknowledgement); a caller that stops reading what it is sent does not
+    // hold its thread: a minute in which the system takes nothing more for
+    // it ends the connection (it may take a little once or twice first).
     let _ = stream.set_nodelay(true);
     let _ = stream.set_write_timeout(Some(settings().write_within));
     let conn = Connection;
