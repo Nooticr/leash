@@ -516,22 +516,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let (Some(of), Of::Branches(list, _)) = (&c.stops, &c.of) else {
             return;
         };
-        let mut steps = list[lane].steps.iter().rev();
-        let last = steps.find(|s| !matches!(s, Step::Undo(_)));
-        let num = match last {
-            Some(Step::Run(r)) if !r.background => r.num,
-            Some(Step::Workflow(w)) => w.num,
-            _ => return,
-        };
-        if list[lane].stopped {
-            self.closes = Some((format!("{}.{num}{idx}", at.addr), of.clone(), lane));
+        let ends = crate::ast::ends_with(&list[lane].steps);
+        if list[lane].stopped && !ends.is_empty() {
+            let its = |num| format!("{}.{num}{idx}", at.addr);
+            self.closes = Some((ends.into_iter().map(its).collect(), of.clone(), lane));
         }
     }
 
     /// A workflow has come to its end. Whether it stands: where it is the end
     /// of a branch, that one had not been stopped.
     pub(super) fn closes_branch(&mut self, addr: &str) -> bool {
-        match self.closes.clone().filter(|(its, ..)| its == addr) {
+        match self
+            .closes
+            .clone()
+            .filter(|(its, ..)| its.iter().any(|a| a == addr))
+        {
             Some((_, of, lane)) => self.ended(&of, lane, true),
             None => true,
         }

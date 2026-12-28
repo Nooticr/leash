@@ -143,6 +143,18 @@ fn one_that_a_stop_ends_puts_right_what_it_did() {
   return "{found ?? "none"} hold/9""#,
             "none hold/9",
         ),
+        // The same, where an `if` ends the branch.
+        (
+            r#"parallel a {
+    run stands(n: 9, ms: 0) -> before
+    if before.len > 1 { run place(n: 1, ms: 700) }
+  } and {
+    call ask(n: 7, ms: 200)
+    stop a
+  }
+  return "none hold/9""#,
+            "none hold/9",
+        ),
         // From another way of a race, which goes on without it.
         (
             r#"got = race {

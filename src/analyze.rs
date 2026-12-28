@@ -1976,14 +1976,14 @@ fn lints(f: &ast::File, report: &mut Report) {
         f: &ast::File,
         steps: &'a [Step],
         late: Option<&'static str>,
-        out: &mut Vec<(usize, &'a str, &'static str)>,
+        out: &mut Vec<(usize, &'a str, &'static str, usize)>,
     ) {
         for s in steps {
             match s {
                 Step::Run(r) => {
                     if let (Some(late), false, false) = (late, r.undone, r.background) {
                         if undoes(f, &r.target, &mut vec![]) {
-                            out.push((r.line, &r.target, late));
+                            out.push((r.line, &r.target, late, r.num));
                         }
                     }
                 }
@@ -2004,15 +2004,15 @@ fn lints(f: &ast::File, report: &mut Report) {
                 }
                 Step::Branches(b) => {
                     for one in &b.list {
-                        // The end of a branch is that of its last step.
-                        let rest = match one.steps.as_slice() {
-                            [rest @ .., Step::Run(_)] => rest,
-                            all => all,
-                        };
-                        match one.stopped {
-                            true => given_up(f, rest, Some("the branch is stopped"), out),
-                            false => given_up(f, &one.steps, late, out),
+                        if !one.stopped {
+                            given_up(f, &one.steps, late, out);
+                            continue;
                         }
+                        // The end of a branch is that of its last step.
+                        let ends = ast::ends_with(&one.steps);
+                        let mut its = vec![];
+                        given_up(f, &one.steps, Some("the branch is stopped"), &mut its);
+                        out.extend(its.into_iter().filter(|(.., num)| !ends.contains(num)));
                     }
                 }
                 s => s
@@ -2028,7 +2028,7 @@ fn lints(f: &ast::File, report: &mut Report) {
     }
     late.sort();
     late.dedup();
-    for (line, name, when) in late {
+    for (line, name, when, _) in late {
         out.push((
             line,
             None,

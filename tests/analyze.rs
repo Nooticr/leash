@@ -437,8 +437,10 @@ main() -> Text {
     say b
   } and last {
     run place(key: "9") -> c
+  } and choice {
+    if all.len > 1 { run place(key: "10") } else { say "one" }
   } and {
-    stop early, last
+    stop early, last, choice
   }
   return "{got} {some.len} {all.len} {c ?? "none"}"
 }

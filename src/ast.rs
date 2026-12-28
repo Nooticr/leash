@@ -5959,6 +5959,18 @@ impl Step {
     }
 }
 
+/// The workflows that these steps may end with, by their numbers: the last
+/// step, where it is one, or that of the way an `if` takes.
+pub fn ends_with(steps: &[Step]) -> Vec<usize> {
+    let mut steps = steps.iter().rev();
+    match steps.find(|s| !matches!(s, Step::Undo(_))) {
+        Some(Step::Run(r)) if !r.background => vec![r.num],
+        Some(Step::Workflow(w)) => vec![w.num],
+        Some(Step::If(i)) => [ends_with(&i.then), ends_with(&i.els)].concat(),
+        _ => vec![],
+    }
+}
+
 impl Step {
     /// An `if`, a `race` or a `hold` with no name of its own: what its steps
     /// yield is handed on to the block around it.

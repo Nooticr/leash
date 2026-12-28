@@ -1248,9 +1248,9 @@ pub struct Runtime<'a, 'h> {
     levels: Vec<Level<'a>>,
     /// The blocks around whose branches a `stop` may name, the innermost last.
     stops: Vec<Arc<stops::Stops>>,
-    /// The workflow whose end is that of the branch played here, by its
-    /// address: which of its block it is.
-    closes: Option<(String, Arc<stops::Stops>, usize)>,
+    /// The workflows whose end is that of the branch played here, by their
+    /// addresses: which of its block it is.
+    closes: Option<(Vec<String>, Arc<stops::Stops>, usize)>,
     /// An `undo` stands after the step that plays the next workflow.
     undone_next: bool,
     autonomy: Vec<Autonomy>,
