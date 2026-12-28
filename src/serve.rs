@@ -5351,6 +5351,15 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             if let Err(m) = crate::staff::says(file, role, b["who"].as_str().unwrap_or("")) {
                 return respond(&stream, 403, &json!({"error": m}));
             }
+            // An answer nothing can act on is not taken: written down and said to be
+            // recorded, it left its giver waiting for what would never be done.
+            if let Some(why) = crate::versions::stuck(&server.program, &path) {
+                return respond(
+                    &stream,
+                    410,
+                    &json!({"error": format!("this run can no longer go on, so the answer was not taken: {why}")}),
+                );
+            }
             // What is done with a question besides answering it.
             if crate::people::HANDS.contains(&answer) {
                 let me = crate::people::Person::new(role, b["who"].as_str());

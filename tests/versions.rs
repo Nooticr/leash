@@ -919,4 +919,20 @@ fn a_version_this_engine_refuses_is_read_once_and_the_server_answers() {
     assert_eq!(code, 201, "{started}");
     let (_, s) = call("GET", &format!("{base}/runs/r0"), None);
     assert_eq!(s["state"], "waiting", "{s}");
+    // An answer that no run would take up is not said to be recorded: neither
+    // on a version refused, nor on one that is gone.
+    let ask = &s["pending"][0];
+    let answer = json!({"ask": ask["id"], "n": ask["n"], "answer": "approve", "as": "owner"});
+    let before = std::fs::read_to_string(at.journal("r0")).unwrap();
+    let url = format!("{base}/runs/r0/answers");
+    let (code, said) = call("POST", &url, Some(answer.clone()));
+    assert_eq!(code, 410, "{said}");
+    assert!(said
+        .to_string()
+        .contains("no longer reads with this engine"));
+    std::fs::remove_dir_all(at.runs.join(".versions").join(&p1.plan)).unwrap();
+    let (code, said) = call("POST", &url, Some(answer));
+    assert_eq!(code, 410, "{said}");
+    assert!(said.to_string().contains("was not kept"), "{said}");
+    assert_eq!(std::fs::read_to_string(at.journal("r0")).unwrap(), before);
 }

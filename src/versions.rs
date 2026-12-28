@@ -614,6 +614,24 @@ pub fn on_shared(now: &Program, journal: &str) -> Result<Option<Arc<Program>>, S
     program.map(Some)
 }
 
+/// Why the run of this journal can no longer go on: the version it is on was
+/// not kept, or no longer reads with this engine. `None` for one that can.
+pub fn stuck(now: &Program, journal: &str) -> Option<String> {
+    let text = std::fs::read_to_string(journal).ok()?;
+    if ended(&text) {
+        return None;
+    }
+    let plan = plan_of(&text)?;
+    match on_shared(now, journal) {
+        Err(e) => Some(e),
+        Ok(None) if plan != now.plan => Some(format!(
+            "version {} of the program, which this run is on, was not kept",
+            &plan[..12.min(plan.len())]
+        )),
+        Ok(_) => None,
+    }
+}
+
 /// How often this version is held in memory, read or refused.
 pub fn held(plan: &str) -> usize {
     let held = HELD.lock().unwrap_or_else(|e| e.into_inner());

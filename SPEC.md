@@ -15014,7 +15014,9 @@ POST /runs/{id}/answers         {ask, answer, value, reason, as, always, when, n
                                 `always`: true, or "run" for the rest of this one: §8, Rules the
                                 owner can adjust);
                                 the same answer sent again is 200 `again: true`, another one 409; `n`: the
-                                asking it answers, as `pending` lists it (one not waiting is 409)
+                                asking it answers, as `pending` lists it (one not waiting is 409);
+                                410: the run can no longer go on (its version was not kept, or
+                                does not read with this engine), and the answer was not taken
 GET  /rules                     the policy's rules: the code, what is set now, the history
 POST /rules/{name}              {level, when, as, reason} or {reset: true, as}
 POST /runs/{id}/migrate         {as, dry_run}   carry a parked run to the newest version (§11)
