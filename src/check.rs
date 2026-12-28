@@ -6997,7 +6997,9 @@ impl<'a> Checker<'a> {
                                     let hint = near(workflow, self.f.workflows.iter().map(|w| w.name.as_str()));
                                     self.err(*line, format!("test \"{}\": `{workflow}` is no workflow{hint}", t.name));
                                 }
-                                self.names(which, &vec![HashSet::new()], &mut vec![], *line);
+                                if let Some(which) = which {
+                                    self.names(which, &vec![HashSet::new()], &mut vec![], *line);
+                                }
                             }
                             Expectation::Rule(name, _) => {
                                 if let Err(m) = crate::autonomy::rule(self.f, name) {

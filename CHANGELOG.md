@@ -45,6 +45,9 @@ What stopped the others, and what else a program may meet:
   A test's clock stands still but for its waits and what it says (`later`, `clock`), where a test of one run went by the machine's: what it finds of a limit over time, or of `now()`, was a matter of milliseconds.
 - *In an `eval`.* A score that calls a function the program does not have, or gives neither a yes or no nor a number, is refused at `leash check`; it was a miss on every case.
 - *In an address.* A password or a key written into a `url:` (`https://ana:word@…`, `?api_key=…`) is refused: keep the address in a variable, or name the key beside it.
+- *In an `on fail` for several kinds.* `on fail transient, quota { retry 2 }` tries twice more in all, where it was twice for each kind. So does a section with a `when`. Write a section for each kind where each should have
+  its own.
+- *In a date.* `.formatted("D MMMM HH:mm")` of a day fails, where it gave `5 March HH:mm`. The hour of a moment is its `.time_in(zone)`.
 - *In a `parallel`.* Two of its steps that write one note are refused at `leash check`, and a test fails where two of its branches do, as every real run did: use `+=`, a `hold`, or write it after the block.
 - *In a file whose lines end with `\r\n`* (as Git for Windows hands them out). A program with a text over several lines, a skill or a file of knowledge has a new plan, the one it has on Linux. Runs under way finish on the version they began on.
 - *In a text.* `{{name}}` is refused: a value stands in a text between single braces, `{name}`. For a brace of the text itself, write `\{`.
@@ -127,6 +130,8 @@ what it does about it (a choice type, `.vouch("…")`, an approval).
 - A service that says in its answer what it was sent gave the program its own key back, and with it the model and the terminal (in 2.8.0 too). What opened a tool's
   own service is cut out of its answer now, `[secret:SHOP_KEY]`, before the program has it: its `key:`, its password, the tokens of its sign-in, a header that holds a key and
   a secret given to the run.
+- A key was looked for as it is, and not as an address, JSON or a page writes it (in 2.8.0 too): one with a `+`, a `/` or a `"` in it, that a service said back as `%2B`, `\/` or `&quot;`, stood
+  readable in the run's record and in what the model was shown. It is found however it is written.
 - A trace carried the words of a failure and of a question about a call without being asked for them (in 2.8.0 too): the name and the address of a customer could stand in either. Without `--trace-words yes` they
   are a kind, a status, a code and a tool's name; with it, what the policy masks for an agent is masked in the whole of the trace.
 - `egress allow ["https://api.crm.example/orders/"]` holds an address that comes with a call to a part of a service: its scheme, host, port and the beginning of its path, as a server reads it.
@@ -2342,11 +2347,18 @@ done. ([Killed at every line](docs/src/ch14-01-tests.md#killed-at-every-line---c
   an agent began and that waited.
 - `lock.kept` is a line of its own now: a lock of a workspace that could not be let go of, since nobody answered. It was the `unsaid` of `lock.released`.
 
+**A `remote` agent may have a `quiet`: `agent desk { provider: remote  url: DESK_URL  timeout: 1h  quiet: 20s }`.** One request that hung used up the whole hour. Each has that long to be
+answered now; how the work stands is asked three times before the agent is said to have gone quiet, and the work is not given anew for one question that got lost. That holds for another Leash program too.
+
+**What an outside reader of this version found, mended.** In a form on a page, an empty list or text could not be sent where one was filled in. A run cancelled before a test came to play it was played. `leash test --orders` left branches with
+names in the order written. `tool x fails "503" then …`, `.formatted` of a moment, `"18.505 USD"` read as money and `oauth { token: SHOP_TOKEN }` were answered in words that sent the reader the wrong way. ([The report](compare/published/README.md).)
+
 **A test in every order: `leash test --orders`.** `leash test` plays what is side by side one after the other, so it cannot see what goes wrong when one branch comes in between two steps of another. With `--orders` each
 test is played again with one switch from one to another at each line, then with several, and what it expects must hold in all of those orders. The switch that breaks it is named: ``after `lock.taken in main/book[0]/desk`
 came `notes.read in main/book[1]` ``. ([In every order](docs/src/ch14-01-tests.md#in-every-order---orders).)
 - It finds, for one, a lock that is let go of between looking and writing: `leash test` says `ok` to such a program, and a run sells the last room twice.
-- `ok` says that none of the orders played breaks the test. What takes several switches at the right places may be missed. The ways of a `race`, `first n` loops, the calls of one turn and runs beside each other are not turned around.
+- `ok` says that none of the orders played breaks the test. What takes several switches at the right places may be missed. The ways of a `race`, `first n` loops, the calls of one turn and runs beside each other are not turned around,
+  nor are the branches of a `parallel` where who is first decides something (a `stop`, a `once`, a `return`, `after 2 of`).
 - Played over the 222 programs of this repository (3,321 orders of the 87 tests that have anything side by side) and over the book's listings, it found no fault of the engine, and one test of the book that said who came
   first where nothing decides it. That test is mended.
 
@@ -2360,7 +2372,7 @@ budget of `credits` or `time` now says which: *budget exceeded: the workflow's t
 
 **A person corrects a value instead of typing it again: `ask clerk -> after: Customer { draft: before }`.** A question could `show` an agent's letter or a customer's record, and whoever wanted
 one word of it changed wrote the whole of it anew, in a page's empty boxes or as JSON. `draft` is what the answer starts as: the boxes of both pages are filled in, `--value '{"phone": "2"}'` or the same over HTTP says what is another, what is
-left out stays, and Enter alone (or `provide` with no value) takes it as it is. A misspelled field is refused, and asked again, the question starts from what the person had written.
+left out stays (in a record inside it too), and Enter alone (or `provide` with no value) takes it as it is. A misspelled field is refused, and asked again, the question starts from what the person had written.
 An untrusted draft gives an untrusted answer. ([An answer that starts from what is there](docs/src/ch09-01-ask.md#an-answer-that-starts-from-what-is-there-draft);
 [correcting what is remembered](docs/src/ch12-01-memory.md#a-person-corrects-what-is-kept).)
 - The operators' page fills its box with what somebody wrote so far of an answer (`leash answer RUN ID draft …`), which only `leash worklist` showed.
@@ -2378,6 +2390,7 @@ each that did not pass. ([When not every candidate passes](docs/src/ch06-01-task
 
 **A test follows a whole process: `run begun` and `run above`.** A run that another begins (`spawn`, a signal, `when`, `on change`, `begin again`) was put on record in a test and never played: what the two did together was tried by nobody
 before a real run. `run begun pack(id: "A-17")` plays it, with what it was given, as whom it was begun, told of all that was said since; `run above order` then goes back to the run that waited for it.
+`expect cancelled pack "no need"` holds if any run of `pack` was stopped, whose id only `spawn` knows.
 ([A whole process](docs/src/ch14-01-tests.md#a-whole-process-the-runs-that-a-run-begins).)
 - A `task` or an `answer` line for a step of a run that was only begun says so, and which line plays it.
 - *Found by it.* In a test of several runs, one that waited (`wait 1h`) while a later one was played woke too late, by as long as had gone by between the two: begun at 9:00, it went on at 10:15 where the next was begun at 9:15.

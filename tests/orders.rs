@@ -417,3 +417,99 @@ fn a_workspace_is_played_member_by_member() {
         assert!(said.contains(part), "no `{part}` in\n{said}");
     }
 }
+
+/// Branches with a name, those that begin after others, and those under an
+/// `if`: a parallel is one however it is written.
+#[test]
+fn branches_that_have_names() {
+    let src = r#"
+use roles { owner }
+notes hotel { rooms: Int = 1, log: List<Text> = [] }
+lock desk guards hotel
+signal ready: Text
+workflow book(who: Text) -> Text {
+  free = hold desk { yield hotel.rooms }
+  if free == 0 { return "none" }
+  hold desk { note hotel.rooms -= 1 }
+  return "a room"
+}
+main() -> List<Text> {
+  parallel ana { run book("ana") -> a } and bo { run book("bo") -> b }
+  return [a, b]
+}
+workflow later_on(tidy: Bool) -> Text {
+  access { run: [owner] }
+  parallel one { hold desk { note hotel.log += "one" } }
+  and two { wait for signal ready timeout 1h -> r }
+  and three after one { hold desk { note hotel.log += "three" }  emit ready("soup") }
+  and four after one, two if tidy { hold desk { note hotel.log += "four" }  let done = "tidy" }
+  and five after four { hold desk { note hotel.log += "five" } }
+  return done ?? "as it was"
+}
+workflow within() -> Int {
+  access { run: [owner] }
+  parallel x {
+    parallel p { hold desk { note hotel.rooms += 1 } } and q { hold desk { note hotel.rooms += 1 } }
+  } and y after x { hold desk { note hotel.rooms += 1 } }
+  and z { hold desk { note hotel.rooms += 1 } }
+  left = hold desk { yield hotel.rooms }
+  return left
+}
+workflow stays() -> Text {
+  access { run: [owner] }
+  parallel x { ask owner -> a: Text { label: "One?" } } and y { say "y" }
+  and z after x { say "z" }
+  return a
+}
+"#;
+    let tests = [
+        (
+            r#"test "one room" { run main() as owner  expect hotel.rooms == 0 }"#,
+            false,
+        ),
+        (
+            r#"test "in turn" {
+  run later_on(tidy: true) as owner
+  expect result == "tidy"
+  expect hotel.log.len == 4
+  expect hotel.log.first == "one"
+  expect hotel.log.last == "five"
+}
+test "one left out" {
+  run later_on(tidy: false) as owner
+  expect result == "as it was"
+  expect hotel.log.len == 3
+}
+test "one within another" { run within() as owner  expect result == 5 }
+test "it waits, and so does the one after it" { run stays() as owner  expect waiting }
+test "and goes on" { run stays() as owner  answer a with provide "yes"  expect result == "yes" }"#,
+            true,
+        ),
+        (
+            r#"test "who is first is not said" {
+  run later_on(tidy: true) as owner
+  expect hotel.log == ["one", "three", "four", "five"]
+}
+test "who is" { run within() as owner  expect result == 5 }"#,
+            true,
+        ),
+    ];
+    for (tests, hold) in tests {
+        for o in ordered(&format!("{src}{tests}")) {
+            assert!(o.played > 3, "{}: {}", o.name, o.played);
+            assert_eq!(o.broken.is_empty(), hold, "{}: {:?}", o.name, o.broken);
+        }
+    }
+    // The first that fails ends the others.
+    let fails = r#"
+use roles { owner }
+notes n { a: Int = 0 }
+workflow w(good: Bool) -> Int {
+  access { run: [owner] }
+  parallel x { say "1"  say "2"  if !good { fail "no good" } } and y { say "3"  say "4"  note n.a = 1 } and z after y { say "5" }
+  return n.a
+}
+test "it fails" { run w(good: false) as owner  expect failed "no good" }
+"#;
+    assert!(holds(fails)[0] > 5);
+}

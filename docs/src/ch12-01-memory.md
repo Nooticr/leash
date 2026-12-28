@@ -530,7 +530,8 @@ test "a new number, and the rest stays" {
 ```
 
 The record stays free while the person thinks. If another run writes one of these fields meanwhile, the
-`remember` fails and says so, and neither is lost; `hold` a [lock](ch12-04-locks.md) around the three where nobody
+`remember` fails and says so: nothing is written over. That is so where two people corrected different fields, since all three are written here,
+and the second run fails with that person's answer on its record; `hold` a [lock](ch12-04-locks.md) around the three where nobody
 else should write it for that long. [More on `draft`](ch09-01-ask.md#an-answer-that-starts-from-what-is-there-draft).
 
 ### A memory used as a value

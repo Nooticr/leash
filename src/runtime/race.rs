@@ -982,6 +982,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// The contest itself: nothing is decided yet.
     fn played_out(&mut self, c: &Contest<'_, 'a>, at: &Place) -> Board {
+        // Which of two came first is asked only where it matters.
+        let ordered = c.order_counts() || c.steps().iter().any(|s| crate::ast::leaves(s));
+        if let (Some(o), false, false) = (self.orders.clone(), ordered, c.racing) {
+            if matches!(c.of, Of::Branches(..)) && c.count() > 1 {
+                return self.turned_round(c, at, &o);
+            }
+        }
         let host = std::mem::replace(&mut self.host, nobody());
         // Side by side for real where the host can be in several places at
         // once. In a test one after the other, in the order written: the
@@ -1004,8 +1011,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
         }
-        // Which of two came first is asked only where it matters.
-        let ordered = c.order_counts() || c.steps().iter().any(|s| crate::ast::leaves(s));
         let mut due = match ordered {
             true => self.due(at),
             false => HashMap::new(),
@@ -1055,17 +1060,58 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if forks.is_empty() {
             drop(forks);
             let seed = self.worker(nobody());
-            seed.compete(host, c, at, &board, &bell, &over, false);
+            seed.compete(host, c, at, &board, &bell, &over, false, None);
         } else {
             let seeds: Vec<Runtime> = forks.iter().map(|_| self.worker(nobody())).collect();
             std::thread::scope(|sc| {
                 for (seed, fork) in seeds.into_iter().zip(forks.iter_mut()) {
                     let (board, bell, over) = (&board, &bell, &over);
-                    sc.spawn(move || seed.compete(&mut **fork, c, at, board, bell, over, true));
+                    sc.spawn(move || {
+                        seed.compete(&mut **fork, c, at, board, bell, over, true, None)
+                    });
                 }
             });
             drop(forks);
         }
+        self.host = host;
+        board.into_inner().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// In `--orders`, branches of which it does not matter who is first: side
+    /// by side, and one of them at work at a time (`src/orders.rs`).
+    fn turned_round(
+        &mut self,
+        c: &Contest<'_, 'a>,
+        at: &Place,
+        o: &crate::orders::Orders,
+    ) -> Board {
+        let host = std::mem::replace(&mut self.host, nobody());
+        let mut b = Board {
+            begun: self.begun_lanes(at),
+            ..Board::default()
+        };
+        let waits = |l: &usize| matches!(&c.of, Of::Branches(list, _) if list[*l].waits());
+        b.held = (0..c.count()).filter(waits).collect();
+        b.ready = (0..c.count()).filter(|l| !waits(l)).collect();
+        self.let_begin(host, c, at, &mut b);
+        let mut forks: Vec<_> = (0..c.count()).map_while(|_| host.fork()).collect();
+        let held = |l: usize| b.held.contains(&l) && b.end.is_none();
+        let g = o.open_but(forks.len(), self.skew_ms, false, held);
+        let (board, bell) = (Mutex::new(b), Condvar::new());
+        let over = crate::host::Finish::default();
+        let seeds: Vec<Runtime> = forks.iter().map(|_| self.worker(nobody())).collect();
+        std::thread::scope(|sc| {
+            for (i, (seed, fork)) in seeds.into_iter().zip(forks.iter_mut()).enumerate() {
+                let (board, bell, over) = (&board, &bell, &over);
+                sc.spawn(move || {
+                    let _word = o.enter(g, i);
+                    let turn = Some((o, g, i));
+                    seed.compete(&mut **fork, c, at, board, bell, over, false, turn);
+                });
+            }
+        });
+        o.close();
+        drop(forks);
         self.host = host;
         board.into_inner().unwrap_or_else(|e| e.into_inner())
     }
@@ -1236,7 +1282,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// One worker: takes a lane that may be played, plays it as far as it
     /// goes, and takes the next, until it is decided and wound up. `self` is
     /// how the run stood when the contest began: each look at a lane starts
-    /// from there.
+    /// from there. `turn`: it is there for one branch, and has the word.
     #[allow(clippy::too_many_arguments)]
     fn compete(
         self,
@@ -1247,10 +1293,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         bell: &Condvar,
         over: &crate::host::Finish,
         beside: bool,
+        turn: Option<(&crate::orders::Orders, crate::orders::Group, usize)>,
     ) {
         // A worker that panics is heard once the others have let go.
         let _unwinding = Panicked(board, bell);
         loop {
+            // What is written with the board in hand is one gesture.
+            let whole = crate::orders::meanwhile(turn.map(|t| t.0));
             let mut b = board.lock().unwrap_or_else(|e| e.into_inner());
             let (lane, pause) = loop {
                 if b.end.is_none() {
@@ -1263,6 +1312,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     if b.end.is_some() || b.ready.len() > had {
                         bell.notify_all();
+                    }
+                }
+                if let Some((o, g, own)) = turn {
+                    let waits = |l: &usize| b.held.contains(l) && b.end.is_none();
+                    let starts: Vec<u64> = c.all().iter().map(|l| l.starts).collect();
+                    for (l, starts) in starts.into_iter().enumerate().filter(|(l, _)| !waits(l)) {
+                        o.begins(g, l, starts);
+                    }
+                    // Its own, once. The others have theirs yet to play, or
+                    // are at it: the last sees to what comes of them all.
+                    let mine = b.ready.iter().position(|l| *l == own);
+                    match mine.filter(|_| b.end.is_none()) {
+                        Some(i) => {
+                            b.ready.remove(i);
+                            break (own, 0);
+                        }
+                        None if b.end.is_none() && !(b.ready.is_empty() && b.running == 0) => {
+                            return;
+                        }
+                        None => {}
                     }
                 }
                 let now = Instant::now();
@@ -1300,6 +1369,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     } else {
                         End::Waiting
                     });
+                    // Those that will not begin have their turn, to leave.
+                    if let Some((o, g, _)) = turn {
+                        (0..c.count()).for_each(|l| o.begins(g, l, 0));
+                    }
                     bell.notify_all();
                     return;
                 }
@@ -1357,6 +1430,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             b.seen.insert(lane);
             b.news.insert(lane, news);
             drop(b);
+            drop(whole);
 
             // It is walked from its beginning, meeting what it did.
             if again {
@@ -1376,6 +1450,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 _ => None,
             };
 
+            let _whole = crate::orders::meanwhile(turn.map(|t| t.0));
             let mut b = board.lock().unwrap_or_else(|e| e.into_inner());
             let decides = c.order_counts() || matches!(r, Ok(Flow::Return(_)));
             if r.is_ok() && decides && b.end.is_none() && c.count() > 1 && beside {

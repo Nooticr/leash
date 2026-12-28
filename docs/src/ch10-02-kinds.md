@@ -75,8 +75,9 @@ a task, in any order. Its parts:
 - `<kind>[, <kind>]`: one kind, or several that share the section
   (`on fail transient, quota { … }`). A kind has at most one section per
   level.
-- `retry <N>`: that many more attempts, counted for this kind alone. Three
-  transient failures do not use up the retries of the plain `on fail`.
+- `retry <N>`: that many more attempts, counted for this section alone. Three
+  transient failures do not use up the retries of the plain `on fail`. A section for several kinds
+  counts them together: with `on fail transient, quota { retry 2 }`, the third failure of the two is the last.
 - `backoff <duration>`: a pause before each retry, doubled each time:
   `backoff 2s` waits 2s, then 4s, then 8s, and never more than an hour, or than you say:
   `backoff 2s up to 30s` stops growing at 30 seconds. After
@@ -676,7 +677,7 @@ there; it calls no tool. `failure_status` is text, since there may be none.
   any kind.
 - At one level, the sections with a condition are asked first, in the order
   they are written, then the one without.
-- Each section counts its own retries.
+- Each section counts its own retries, whatever the kinds of the failures it takes charge of.
 
 None of the first three sections says how it ends, so each leaves that to the
 plain one: the owner is told, and the run goes on without the item.

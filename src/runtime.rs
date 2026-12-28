@@ -811,19 +811,27 @@ struct Charge<'a> {
     acts: &'a [Action],
     /// Whether the policy is an agent's own.
     agent_owned: bool,
-    /// The kind of the failure, whose retries are counted apart.
+    /// The kind of the failure.
     kind: FailKind,
-    /// Which level, and which of its sections, where a condition chose it.
-    at: Option<(usize, usize)>,
+    /// Which level, and which of its sections.
+    at: (usize, usize),
+    /// Whether a condition chose it.
+    chosen: bool,
 }
 
 impl Charge<'_> {
-    /// What its retries, its message and its question are counted under.
+    /// What its question is known by, which stands in the journal.
     fn key(&self) -> String {
-        match self.at {
-            None => self.kind.name().to_string(),
-            Some((level, nth)) => format!("{}#{level}.{nth}", self.kind.name()),
+        match (self.chosen, self.at) {
+            (false, _) => self.kind.name().to_string(),
+            (true, (level, nth)) => format!("{}#{level}.{nth}", self.kind.name()),
         }
+    }
+
+    /// What its retries are counted under, and its message: one count for the
+    /// section, of however many kinds its failures are.
+    fn counted(&self) -> String {
+        format!("{}.{}", self.at.0, self.at.1)
     }
 }
 
@@ -8806,14 +8814,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         failed_plain += 1;
                     }
                     Some(c) => {
-                        let n = counts.entry(c.key()).or_default();
+                        let n = counts.entry(c.counted()).or_default();
                         *n += 1;
                         let r = self.retries(c.acts, f)?;
                         let nth = failed.saturating_sub((fell.len() - i - 1) as u32);
                         let waits = r.waits_ms(f, *n, &format!("{}/{a}", self.run_id));
                         let over = self.too_late(&a, nth, r.limit, waits, i + 1 == fell.len());
                         if over {
-                            *late.entry(c.key()).or_default() += 1;
+                            *late.entry(c.counted()).or_default() += 1;
                         }
                         if failure::hands_on(c.acts) && (over || *n > r.count) {
                             handed = true;
@@ -8932,7 +8940,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut spent: Spent<'a> = None;
             match section {
                 Some(c) => {
-                    let key = c.key();
+                    let key = c.counted();
                     let n = counts.get(&key).copied().unwrap_or(0);
                     let r = self.retries(c.acts, &last)?;
                     let more = granted_kind.get(&key).copied().unwrap_or(0);
@@ -8959,7 +8967,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
             if let Some((xpolicy, xtold, charge)) = spent {
-                let key = charge.map_or("plain".to_string(), |c| c.key());
+                let key = charge.map_or("plain".to_string(), |c| c.counted());
                 // The failure says what it was, to whoever is told of it.
                 let mut told = xtold.unwrap_or_default();
                 let hook = self.hook_of(xpolicy);
@@ -9013,10 +9021,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // One question for a source that is down for several: a
                 // credential that lapsed is asked after once, not once a task.
                 let source = last["source"].as_str().unwrap_or("");
-                let id = if charge.is_some() && !source.is_empty() {
-                    format!("fail:{key}:{source}")
-                } else {
-                    a.clone()
+                let id = match charge {
+                    Some(c) if !source.is_empty() => format!("fail:{}:{source}", c.key()),
+                    _ => a.clone(),
                 };
                 let ans = self.ask(
                     &id,
@@ -16700,7 +16707,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     acts: sect.acts,
                     agent_owned: l.agent_owned,
                     kind,
-                    at: sect.when.map(|_| (nth, i)),
+                    at: (nth, i),
+                    chosen: sect.when.is_some(),
                 }));
             }
             if plain_level(Some(l.acts)).is_some() {
@@ -17557,23 +17565,36 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// A question starts from this draft: a record field by field.
     fn starts_from(&self, context: &mut Value, draft: Value, wants: &Type) {
         context["draft"] = draft;
-        if let Some(fields) = self.its_fields(wants) {
-            context["in_parts"] = json!(fields);
+        let mut names = vec![];
+        self.its_fields(wants, "", &mut vec![], &mut names);
+        if !names.is_empty() {
+            context["in_parts"] = json!(names);
         }
     }
 
-    /// The names of what a value of this type has, where it is a record.
-    fn its_fields(&self, t: &Type) -> Option<Vec<&'a str>> {
+    /// The names of what a value of this type has, where it is a record, and
+    /// of what a record inside it has: `address`, `address.zip`. One that
+    /// holds itself is a field like any other the second time.
+    fn its_fields(&self, t: &Type, at: &str, of: &mut Vec<&'a str>, names: &mut Vec<String>) {
         let plain = match t {
             Type::Optional(t) => t,
             t => t,
         };
         let Type::Named(n) = self.file.under(plain) else {
-            return None;
+            return;
         };
-        let of = self.file.type_decl(n)?;
-        let plain = of.choices.is_empty() && of.variants.is_empty() && !of.fields.is_empty();
-        plain.then(|| of.fields.iter().map(|(n, _)| n.as_str()).collect())
+        let Some(d) = self.file.type_decl(n) else {
+            return;
+        };
+        if !d.choices.is_empty() || !d.variants.is_empty() || of.contains(&d.name.as_str()) {
+            return;
+        }
+        of.push(&d.name);
+        for (name, t) in &d.fields {
+            names.push(format!("{at}{name}"));
+            self.its_fields(t, &format!("{at}{name}."), of, names);
+        }
+        of.pop();
     }
 
     fn ask_step(&mut self, s: &'a AskStep, addr: &str, path: &str, idx: &str) -> R<()> {

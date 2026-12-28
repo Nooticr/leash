@@ -387,8 +387,10 @@ recorded: clerk answered `provide` to 1.1. Run again with the same journal to co
 
 On a page, the boxes are filled in with it; at a terminal, Enter alone takes it.
 
-- It is of the type that is asked for. A record is corrected field by field; a list, a text or a number is the draft's or a new
-  one. A field that may be none is taken out with `none` (`null` over HTTP).
+- It is of the type that is asked for. A record is corrected field by field, and so is a record inside it: `{"address": {"zip": "2"}}` leaves
+  the street. A list, a map, a text or a number is the draft's or a new one, whole. A field that may be none is taken out with `none` (`null` over HTTP).
+- Half an answer that was kept (`leash answer run.jsonl 1.1 draft '{…}'`) is read the same way: a name that is no field is refused, and a second half answer takes
+  the place of the first.
 - An answer that its `ensure` does not hold for is asked for again, and starts from what the person had written.
 - Where it may be `none` (`draft: before`, of a `Customer?`), nothing is filled in when it is.
 - What nobody corrected is nobody's new words. A draft made of untrusted text gives an untrusted answer; with `show`, what the

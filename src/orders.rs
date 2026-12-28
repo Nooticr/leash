@@ -76,6 +76,8 @@ struct Lane {
     waits: bool,
     /// It has yet to take what it plays, an item of a list.
     empty: bool,
+    /// It begins after others have ended: not yet (`begins`).
+    held: bool,
     /// Its place in the order drawn: the highest goes first.
     rank: i64,
 }
@@ -131,13 +133,32 @@ impl<T> Gesture<'_, T> {
 impl<T> Drop for Gesture<'_, T> {
     fn drop(&mut self) {
         self.held.take();
-        WITHIN.set(WITHIN.get() - 1);
-        if WITHIN.get() > 0 || !WROTE.take() || std::thread::panicking() {
-            return;
-        }
-        if let (Some(o), Some(me)) = (&self.orders, ME.get()) {
-            o.give(o.state(), me);
-        }
+        made(self.orders.as_deref());
+    }
+}
+
+/// A gesture has been made: its lines may give the word to another.
+fn made(orders: Option<&Orders>) {
+    WITHIN.set(WITHIN.get() - 1);
+    if WITHIN.get() > 0 || !WROTE.take() || std::thread::panicking() {
+        return;
+    }
+    if let (Some(o), Some(me)) = (orders, ME.get()) {
+        o.give(o.state(), me);
+    }
+}
+
+/// A gesture under a lock of its own kind: let go of that one first.
+pub(crate) struct Meanwhile<'o>(Option<&'o Orders>);
+
+pub(crate) fn meanwhile(orders: Option<&Orders>) -> Meanwhile<'_> {
+    WITHIN.set(WITHIN.get() + 1);
+    Meanwhile(orders)
+}
+
+impl Drop for Meanwhile<'_> {
+    fn drop(&mut self) {
+        made(self.0);
     }
 }
 
@@ -177,7 +198,7 @@ impl Orders {
     /// The next to go on: whoever has the word, if they can, or the first in
     /// the order written; or another, where the plan says so.
     fn choose(&self, s: &mut State, me: Option<usize>) -> Option<usize> {
-        let able = |l: &&Lane| !l.waits && !l.stuck && !l.empty;
+        let able = |l: &&Lane| !l.waits && !l.stuck && !l.empty && !l.held;
         let soonest = s.lanes.iter().filter(able).map(|l| l.clock).min()?;
         let mut able: Vec<&Lane> = (s.lanes.iter().filter(able))
             .filter(|l| l.clock == soonest)
@@ -232,6 +253,17 @@ impl Orders {
     /// `n` are about to play side by side, their clocks where this one is.
     /// `takes`: each takes items of a list, one after the other (`took`).
     pub(crate) fn open(&self, n: usize, clock: u64, takes: bool) -> Group {
+        self.open_but(n, clock, takes, |_| false)
+    }
+
+    /// And those that begin later than the others.
+    pub(crate) fn open_but(
+        &self,
+        n: usize,
+        clock: u64,
+        takes: bool,
+        held: impl Fn(usize) -> bool,
+    ) -> Group {
         let mut s = self.state();
         let me = ME.get();
         let mut key = vec![];
@@ -253,6 +285,7 @@ impl Orders {
                 stuck: false,
                 waits: false,
                 empty: takes,
+                held: held(i),
                 rank,
             });
         }
@@ -288,6 +321,15 @@ impl Orders {
         }
         self.next(&mut s, within);
         self.wait(s, me);
+    }
+
+    /// Number `i` of them, held until now, may begin: its clock is there.
+    pub(crate) fn begins(&self, g: Group, i: usize, clock: u64) {
+        let mut s = self.state();
+        let its = |l: &&mut Lane| l.id == g.0 + i && l.held;
+        for l in s.lanes.iter_mut().filter(its) {
+            (l.held, l.clock) = (false, l.clock.max(clock));
+        }
     }
 
     /// Number `i` of them begins, on this thread, once it has the word.

@@ -190,25 +190,141 @@ fn taken_from(v: &mut Value, at: &mut String, keys: &[(String, String)], places:
                 below(x, &k.replace('~', "~0").replace('/', "~1"));
             }
         }
-        Value::String(s) if keys.iter().any(|(_, k)| s.contains(k.as_str())) => {
+        Value::String(s) if keys.iter().any(|(_, k)| stands_in(s, k).is_some()) => {
             let mut out = String::with_capacity(s.len());
             let mut rest = s.as_str();
             // The first to come, and of two that begin at one place the longer.
-            while let Some((i, (name, key))) = keys
+            while let Some(((i, end), (name, key))) = keys
                 .iter()
-                .filter_map(|k| Some((rest.find(k.1.as_str())?, k)))
-                .min_by_key(|(i, _)| *i)
+                .filter_map(|k| Some((stands_in(rest, &k.1)?, k)))
+                .min_by_key(|((i, _), _)| *i)
             {
                 out.push_str(&rest[..i]);
-                places.push(serde_json::json!([at.as_str(), out.len(), name]));
+                let place = serde_json::json!([at.as_str(), out.len(), name]);
+                // Of one that was written otherwise, how. In a way of its
+                // own, it is not put back: the mark stays.
+                match &rest[i..end] {
+                    its if its == key => places.push(place),
+                    its => {
+                        if let Some(way) = WAYS.iter().find(|w| written(key, w) == its) {
+                            let mut place = place;
+                            place.as_array_mut().unwrap().push((*way).into());
+                            places.push(place);
+                        }
+                    }
+                }
                 out.push_str(&mark(name));
-                rest = &rest[i + key.len()..];
+                rest = &rest[end..];
             }
             out.push_str(rest);
             *s = out;
         }
         _ => {}
     }
+}
+
+/// The ways a key is written where it cannot stand as it is: in the query of
+/// an address (a blank is `+`), in one of its parts (`%20`), in a path whose
+/// `/` is let stand, and within a text of JSON.
+const WAYS: [&str; 4] = ["query", "part", "path", "json"];
+
+fn written(key: &str, way: &str) -> String {
+    match way {
+        "query" => url::form_urlencoded::byte_serialize(key.as_bytes()).collect(),
+        "part" => crate::live::encoded(key),
+        "path" => crate::live::encoded(key).replace("%2F", "/"),
+        _ => {
+            let whole = Value::String(key.into()).to_string();
+            whole[1..whole.len() - 1].to_string()
+        }
+    }
+}
+
+/// Where a key first stands in a text, from and to (in bytes): as it is, or
+/// as a service that says its address back writes it (`%2B`), a text of JSON
+/// (`\\/`, `\\u002b`) or a page (`&#43;`).
+fn stands_in(s: &str, key: &str) -> Option<(usize, usize)> {
+    let plain = s.find(key).map(|i| (i, i + key.len()));
+    if !s.contains(['%', '\\', '&', '+']) {
+        return plain;
+    }
+    // Letters and digits are written as they are everywhere: where the
+    // longest row of them is not, the key is not.
+    let rows = key.split(|c: char| !c.is_ascii_alphanumeric());
+    let row = rows.max_by_key(|r| r.len()).unwrap_or("");
+    if row.len() == key.len() || !s.contains(row) {
+        return plain;
+    }
+    let (text, until) = (s.as_bytes(), plain.map_or(s.len(), |p| p.0));
+    let at = s.char_indices().map(|(i, _)| i).take_while(|i| *i < until);
+    at.filter_map(|i| Some((i, i + begins_with(&text[i..], key.as_bytes())?)))
+        .next()
+        .or(plain)
+}
+
+/// How much of a text is this key, written in whatever way, where it begins
+/// with it. (`%2541` may be `%41` written once, or `A` written twice: each
+/// reading is followed until one of them ends.)
+fn begins_with(text: &[u8], key: &[u8]) -> Option<usize> {
+    let mut ends = vec![0];
+    for b in key {
+        let mut next = vec![];
+        for i in ends {
+            let rest = text.get(i..).unwrap_or_default();
+            let itself = rest.first() == Some(b) || (*b == b' ' && rest.first() == Some(&b'+'));
+            let other = written_here(rest).into_iter().flatten();
+            let ways = other.filter(|(c, _)| c == b).map(|(_, long)| long);
+            next.extend(itself.then_some(1).into_iter().chain(ways).map(|n| i + n));
+        }
+        next.sort_unstable();
+        next.dedup();
+        if next.is_empty() {
+            return None;
+        }
+        ends = next;
+    }
+    ends.pop()
+}
+
+/// The byte that is written here in another way than as itself, and how long
+/// that is.
+fn written_here(text: &[u8]) -> [Option<(u8, usize)>; 2] {
+    let number = |from: usize, to: usize, base: u32| -> Option<u8> {
+        let digits = std::str::from_utf8(text.get(from..to)?).ok()?;
+        let all = digits.bytes().all(|d| d.is_ascii_hexdigit());
+        all.then(|| u8::from_str_radix(digits, base).ok())?
+    };
+    let once = || match text.first()? {
+        b'%' => Some((number(1, 3, 16)?, 3)),
+        b'\\' => match text.get(1)? {
+            c @ (b'"' | b'\\' | b'/') => Some((*c, 2)),
+            b'n' => Some((b'\n', 2)),
+            b'r' => Some((b'\r', 2)),
+            b't' => Some((b'\t', 2)),
+            b'u' if text.get(2..4)? == b"00" => {
+                Some((number(4, 6, 16)?, 6)).filter(|(c, _)| c.is_ascii())
+            }
+            _ => None,
+        },
+        b'&' => {
+            let end = text.iter().take(8).position(|c| *c == b';')?;
+            let c = match &text[1..end] {
+                b"amp" => b'&',
+                b"lt" => b'<',
+                b"gt" => b'>',
+                b"quot" => b'"',
+                b"apos" => b'\'',
+                [b'#', b'x' | b'X', ..] => number(3, end, 16)?,
+                [b'#', ..] => number(2, end, 10)?,
+                _ => return None,
+            };
+            Some((c, end + 1)).filter(|(c, _)| c.is_ascii())
+        }
+        _ => None,
+    };
+    // An address within an address: `%252B`.
+    let twice = || Some((number(3, 5, 16).filter(|_| text.starts_with(b"%25"))?, 5));
+    [once(), twice()]
 }
 
 fn mark(name: &str) -> String {
@@ -242,7 +358,11 @@ pub fn put_back(v: &mut Value, places: &[Value]) {
             continue;
         }
         match key_named(name) {
-            Some(key) => s.replace_range(from..from + mark.len(), &key),
+            Some(key) => {
+                let way = place[3].as_str();
+                let its = way.map_or(key.clone(), |way| written(&key, way));
+                s.replace_range(from..from + mark.len(), &its);
+            }
             // The token of a sign-in is no variable, and lives for an hour.
             None if name.trim_end_matches(OF_TENANT).contains(' ') => {}
             None => Theirs::now().with(|t| t.lacks = Some(name.to_string())),
@@ -278,8 +398,11 @@ pub fn text(s: &str) -> String {
 pub(crate) fn text_with(s: &str, keys: &[(String, String)]) -> String {
     let mut out = s.to_string();
     for (name, value) in keys {
-        if out.contains(value.as_str()) {
-            out = out.replace(value.as_str(), &mark(name));
+        let mut from = 0;
+        while let Some((i, end)) = stands_in(&out[from..], value) {
+            let mark = mark(name);
+            out.replace_range(from + i..from + end, &mark);
+            from += i + mark.len();
         }
     }
     out
@@ -682,6 +805,42 @@ mod tests {
         assert_eq!(v["a"][0], "x [secret:REDACT_TEST_API_KEY]");
         assert_eq!(v["k"]["b"], "ok");
         assert_eq!(v["n"], 3);
+    }
+
+    /// A service that says back the address it was asked at, or a page that
+    /// quotes it, writes a key otherwise than it was given.
+    #[test]
+    fn a_key_is_found_in_whatever_way_it_is_written() {
+        let key = "a+b/c d=0123é&x";
+        std::env::set_var("WRITTEN_API_KEY", key);
+        let is = "[secret:WRITTEN_API_KEY]";
+        for way in [
+            "a+b/c d=0123é&x",
+            "a%2Bb%2Fc+d%3D0123%C3%A9%26x",
+            "a%2bb%2fc%20d%3d0123%c3%a9%26x",
+            "a%2Bb/c%20d=0123%C3%A9&x",
+            "a%252Bb%252Fc%2520d%253D0123%25C3%25A9%2526x",
+            "a+b\\/c d=0123é\\u0026x",
+            "a&#43;b&#x2F;c d=0123é&amp;x",
+        ] {
+            let s = format!("GET /page?key={way}&n=1, é");
+            assert_eq!(text(&s), format!("GET /page?key={is}&n=1, é"), "{way}");
+            let mut v = serde_json::json!({ "said": [s] });
+            let was = v.clone();
+            let places = take_out(&mut v);
+            assert!(!v.to_string().contains("0123"), "{v}");
+            // Put back as it was written, where that is one of the usual ways.
+            put_back(&mut v, &places);
+            assert_eq!(places.is_empty(), v != was, "{way}: {v}");
+        }
+        for other in ["a%2Bb%2Fc+d%3D0123%C3%A9", "0123 100% \\ & +", "a+b%2"] {
+            assert_eq!(text(other), other);
+        }
+        // What is written so in the key itself.
+        std::env::set_var("WRITTEN_ODD_TOKEN", "100%41-abcd%25");
+        let its = "x [secret:WRITTEN_ODD_TOKEN] y";
+        assert_eq!(text("x 100%41-abcd%25 y"), its);
+        assert_eq!(text("x 100%2541-abcd%2525 y"), its);
     }
 
     #[test]

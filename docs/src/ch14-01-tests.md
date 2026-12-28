@@ -1025,6 +1025,8 @@ ok    nobody packs it  (19 events)
 - **`run above <workflow>`** goes on with a run that a line above began and that was left waiting. The
   `answer`s, the `later`s and the `expect`s below it are about that run again. Its own `task` and `tool` lines may stand
   there too. One that had ended before the last `run` line is refused: what became of it is said where it was played.
+- **A run that was cancelled** before the test plays it does nothing: `run begun pack` and then `expect cancelled`.
+- **A wait of an hour or less goes on at once**, so what a run began cannot be played during it. For that, say how the other goes: `given pack(...) done after 5m`.
 - **Say which, where there are several**, by what they were given: `run begun one(n: 2)`, `run above order(id: "A-17")`. As many inputs
   as it takes. `run above` with two that fit is refused; `run begun` takes the one begun first.
 - A run that begins another may itself be one that was begun: a test follows a process as far as it goes.
@@ -1442,6 +1444,7 @@ The test is played once as it is. Then it is played again for each line its run 
 what it tells of is done and nothing says so, and just after. Each time a new process takes the run up from what is there, and all the `expect`s are
 looked at. The mug is sold once, the note goes up by one and the owner is told once, wherever the end came.
 
+- **What is sent a second time is answered as the first was.** A service that refuses the second request is not something a test can say here.
 - **`sent again`** names the tools that act and were asked a second time: the request had left, and the process ended before the answer came. Nobody can know
   whether it was done. Leash sends it again under the same `Idempotency-Key`, so a service that reads the key does the work once.
   Go through the list, and ask of each service whether it does. For one that does not, there is what to do in [Done once, across attempts and across runs](ch08-01-declaring.md#done-once-across-attempts-and-across-runs).
@@ -1537,7 +1540,8 @@ What to know:
 - **A long test** is played in 200 of the orders with one switch at the most, from its first line to its last. The line says so:
   `(221 orders, 200 of the 288 with one switch)`.
 - **What it does not turn around:** the ways of a `race`, the items of a loop that takes the `first n`, the tool calls of one turn of a model, and two runs
-  beside each other. They are played as `leash test` plays them.
+  beside each other. Nor the branches of a `parallel` where who is first decides something: one of them has a `stop`, a `once` or a `return`, or begins `after 2 of`
+  the others. They are played as `leash test` plays them.
 - `--filter` chooses among the tests, and a workspace is played member by member. `--crash`, `--holes`, `--coverage` and `--snapshots` are for a run of
   their own.
 

@@ -816,9 +816,11 @@ impl Journal {
             }
             "draft" => {
                 let value = with.value.filter(|v| !v.is_null());
-                data["value"] = value
-                    .ok_or("`draft` keeps what there is of the answer: `value`")?
-                    .clone();
+                let value = value.ok_or("`draft` keeps what there is of the answer: `value`")?;
+                // A name that is no field of it would be left out later on,
+                // and nobody told.
+                crate::journal::on_the_draft(d, d, Some(value))?;
+                data["value"] = value.clone();
             }
             "suspend" if moves => {
                 if d["suspended"].is_u64() && d["at_will"] == true {

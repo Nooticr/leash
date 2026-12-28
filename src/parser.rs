@@ -5657,7 +5657,7 @@ impl<'s> Parser<'s> {
                     return address(p).map(Told::Text);
                 };
                 if key == "token" && crate::net::names_a_secret(&v) {
-                    return p.stop("`token` is the address of the sign-in service: `token: \"https://auth.example.com/oauth/token\"`, or a variable that holds that address (`token: SIGN_IN_URL`). A token you already hold is a key: `key: THE_VARIABLE`, and no `oauth`");
+                    return p.stop(&format!("`token` is the address of the sign-in service: `token: \"https://auth.example.com/oauth/token\"`, or a variable that holds that address (`token: SIGN_IN_URL`). `{v}` has the name of a secret, by its end: if it holds the address, name it otherwise. A token you already hold is a key: `key: {v}`, and no `oauth`"));
                 }
                 let var = p.key_name()?;
                 Ok(match p.per_tenant() {
@@ -7241,6 +7241,19 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// Whether the name of a workflow stands behind the word that is `at`
+    /// so many from here, `cancelled job`: on its line, and not the first
+    /// word of what the test says next (`expect cancelled expect said "x"`).
+    fn names_one_after(&self, at: usize) -> bool {
+        const NEXT: [&str; 13] = [
+            "expect", "run", "fork", "answer", "later", "signal", "webhook", "cancel", "clock",
+            "tool", "task", "take", "close",
+        ];
+        let line = |n: usize| self.toks.get(self.pos + n).map(|t| t.line);
+        matches!(self.peek_n(at + 1), Tok::Ident(w) if !NEXT.contains(&w.as_str()))
+            && line(at) == line(at + 1)
+    }
+
     /// `event lock.waiting in pay`, `begun reminder(id: 7)`, `emitted paid`,
     /// `notified owner "not charged"`: in a test, at least one; `2 times`
     /// after it, so many; `!` before it, none.
@@ -7257,10 +7270,14 @@ impl<'s> Parser<'s> {
         let named = matches!(self.peek_n(at + 1), Tok::Ident(_)) && there(at) == there(at + 1);
         // `cancelled account("ana")`, `told account("ana") "..."`: another run.
         let to_run = matches!(self.peek_n(at + 2), Tok::Sym("("));
+        // `cancelled job "no need"`: whichever run of `job`, where the test
+        // does not know the id that `spawn` gave.
+        let some_run = self.is_kw_at(at, "cancelled") && self.names_one_after(at);
         let of = ["event", "begun", "emitted", "notified", "loaded", "asked"]
             .into_iter()
             .chain(["read"].into_iter().filter(|_| text(2)))
-            .chain(["cancelled", "told"].into_iter().filter(|_| to_run))
+            .chain(["cancelled"].into_iter().filter(|_| to_run || some_run))
+            .chain(["told"].into_iter().filter(|_| to_run))
             .find(|w| named && self.is_kw_at(at, w))
             .or(said.then_some("said"))
             .or(told.then_some("told"));
@@ -7301,7 +7318,10 @@ impl<'s> Parser<'s> {
             }
             "cancelled" | "told" => {
                 let workflow = self.ident()?;
-                let which = self.which_run(&format!("expect {of} {workflow}"))?;
+                let which = match to_run {
+                    true => Some(self.which_run(&format!("expect {of} {workflow}"))?),
+                    false => None,
+                };
                 let text = match self.peek() {
                     Tok::Str(_) => Some(self.string()?),
                     _ if of == "told" && !none => {
@@ -8298,7 +8318,7 @@ impl<'s> Parser<'s> {
                     && (self.is_kw("done")
                         || self.is_kw("failed")
                         || self.is_kw("waiting")
-                        || (self.is_kw("cancelled") && !matches!(self.peek_n(2), Tok::Sym("(")))
+                        || (self.is_kw("cancelled") && !self.names_one_after(0))
                         || self.is_kw("refused"))
                 {
                     let state = self.ident()?;

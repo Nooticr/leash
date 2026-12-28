@@ -589,3 +589,99 @@ test "t" {
 "#,
     );
 }
+
+const JOB: &str = r#"
+use roles { owner, clerk }
+api s { url: S  tool send(id: Text) -> Text once post "/pay" "Sends." }
+workflow job(id: Text) -> Text {
+  on cancel { notify owner "stopped: {id}" }
+  ask clerk -> ok: Approval { label: "Send it?" }
+  call send(id: id) -> r: Text
+  return r
+}
+workflow stops(id: Text, late: Bool = false) -> Text {
+  spawn job(id: id) -> j
+  if late { ask clerk -> go: Approval { label: "Stop it?" } }
+  cancel job(j) "no need"
+  let s = job.status(j)
+  return "{s.state}"
+}
+"#;
+
+/// Stopped by the one that began it before the test came to play it, it
+/// does nothing, as in a real run; and so where it is stopped later on.
+#[test]
+fn one_that_was_stopped_before_it_was_played() {
+    plays(&format!(
+        r#"{JOB}
+test "at once" {{
+  run stops(id: "a") as owner
+  expect result == "cancelled"
+  run begun job
+  expect !called send
+  expect cancelled
+}}
+test "at its question" {{
+  run stops(id: "a", late: true) as owner
+  run begun job
+  run above stops
+  answer go with approve
+  run above job
+  expect !called send
+  expect cancelled
+}}
+"#
+    ));
+    fails(
+        &format!(
+            r#"{JOB}
+test "it is not played to its end" {{
+  run stops(id: "a") as owner
+  run begun job
+  answer ok with approve
+  tool send returns "sent"
+  expect called send 1 times
+}}
+"#
+        ),
+        "send",
+    );
+}
+
+/// A test that does not know the id of what was begun names its workflow.
+#[test]
+fn a_run_of_a_workflow_was_cancelled() {
+    plays(&format!(
+        r#"{JOB}
+test "with its reason, or without" {{
+  run stops(id: "a") as owner
+  expect cancelled job "no need"
+  expect cancelled job
+}}
+"#
+    ));
+    fails(
+        &format!(
+            r#"{JOB}
+test "for another reason" {{
+  run stops(id: "a") as owner
+  expect cancelled job "too late"
+}}
+"#
+        ),
+        "too late",
+    );
+    fails(
+        &format!(
+            r#"{JOB}
+test "nobody stopped it" {{
+  run job(id: "a") as owner
+  answer ok with approve
+  tool send returns "sent"
+  expect cancelled job
+}}
+"#
+        ),
+        "job",
+    );
+}

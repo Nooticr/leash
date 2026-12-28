@@ -232,6 +232,39 @@ workflow main() -> Bool {
 }
 
 #[test]
+fn a_moment_is_no_day() {
+    for (e, why) in [
+        (
+            r#""2027-03-05T21:30:00Z".formatted("D MMMM")"#,
+            r#"which is a moment: ask it for the day it is somewhere first, `.day_in("Europe/Paris").formatted(...)`"#,
+        ),
+        (
+            r#""2027-03-05".formatted("D MMMM HH:mm")"#,
+            "a date has no hour. The hour of a moment is its `.time_in(",
+        ),
+    ] {
+        let p = accepted(&format!(
+            "use roles {{ owner }}\nmain() -> Text {{ return {e} }}\n"
+        ));
+        let r = leash::Engine::live(&p)
+            .run(
+                None,
+                &serde_json::json!({}),
+                &serde_json::json!({}),
+                "owner",
+            )
+            .unwrap();
+        assert!(
+            format!("{:?}", r.outcome)
+                .replace("\\\"", "\"")
+                .contains(why),
+            "{:?}",
+            r.outcome
+        );
+    }
+}
+
+#[test]
 fn dates_by_months_working_days_and_moments_in_a_zone() {
     plays(
         r#"

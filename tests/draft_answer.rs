@@ -461,3 +461,114 @@ fn a_caller_is_told_what_the_answer_starts_as() {
     let v = s.until(&at, |v| v["state"] == "done");
     assert_eq!(v["result"], "Cy: Thank you. x1", "{v}");
 }
+
+const PLACES: &str = r#"
+use roles { clerk }
+type Address { street: Text, zip: Text, floor: Int?, by: Address? }
+type Customer { id: Text, name: Text, address: Address, other: Address?, tags: List<Text>, limits: Map<Text, Int> }
+fn ana() -> Customer = Customer {
+  id: "c1", name: "Ana", address: Address { street: "Main 1", zip: "100", floor: 2, by: none }, other: none, tags: ["vip"], limits: Map { "day": 5, "week": 9 }
+}
+workflow correct(id: Text) -> Customer {
+  ask clerk -> after: Customer {
+    label: "Is this still right?"
+    draft: ana()
+    ensure after.id == id else "the id stays {id}"
+    ensure after.address.zip.len == 3 else "a zip has three digits"
+  }
+  return after
+}
+"#;
+
+/// A record inside a record is corrected field by field too; a list and a map
+/// are given whole.
+#[test]
+fn a_record_inside_a_record() {
+    all_pass(&format!(
+        r#"{PLACES}
+test "one field of it, and the rest of it" {{
+  run correct(id: "c1") as clerk
+  answer after with provide {{ address: {{ zip: "999" }}, limits: {{ "day": 1 }}, tags: [] }}
+  expect result.address == Address {{ street: "Main 1", zip: "999", floor: 2, by: none }}
+  expect result.limits == Map {{ "day": 1 }}
+  expect result.tags == []
+  expect result.name == "Ana"
+}}
+test "taken out" {{
+  run correct(id: "c1") as clerk
+  answer after with provide {{ address: {{ floor: none }} }}
+  expect result.address.floor == none
+  expect result.address.street == "Main 1"
+}}
+test "where none was, it is a whole one" {{
+  run correct(id: "c1") as clerk
+  answer after with provide {{ other: {{ zip: "999" }} }}
+  answer after with provide {{ other: {{ street: "Side 2", zip: "999" }} }}
+  expect result.other?.street == "Side 2"
+  expect event output.rejected 1 times
+}}
+test "a name that is none of its fields" {{
+  run correct(id: "c1") as clerk
+  answer after with provide {{ address: {{ zp: "999" }} }} refused "`zp` is no field of `address`, which has street, zip, floor, by"
+  answer after with draft {{ address: {{ zp: "999" }} }} as clerk who ana refused "`zp` is no field of `address`"
+  answer after with provide
+  expect result.address.zip == "100"
+}}
+test "half an answer of it, and the rest by another" {{
+  run correct(id: "c1") as clerk
+  answer after with draft {{ address: {{ zip: "999" }} }} as clerk who ana
+  answer after with pass "bo" as clerk who ana
+  answer after with provide {{ address: {{ floor: 7 }} }} as clerk who bo
+  expect result.address == Address {{ street: "Main 1", zip: "999", floor: 7, by: none }}
+}}
+test "refused, and on from there" {{
+  run correct(id: "c1") as clerk
+  answer after with provide {{ name: "Anna", address: {{ zip: "12" }} }}
+  answer after with provide {{ address: {{ zip: "222" }} }}
+  expect result.name == "Anna"
+  expect result.address == Address {{ street: "Main 1", zip: "222", floor: 2, by: none }}
+}}
+"#
+    ));
+}
+
+/// Asked again, a question is open: what is wrong with an answer is said, and
+/// not that there was one before it.
+#[test]
+fn asked_again_over_http() {
+    let d = folder("again", PLACES);
+    let s = serve(&d);
+    let body = json!({"workflow": "correct", "inputs": {"id": "c1"}, "as": "clerk"});
+    let (_, v) = s.post("/runs", body);
+    let run = format!("/runs/{}", v["id"].as_str().unwrap());
+    let asked = |n: u64| {
+        let what = format!("{run}?as=clerk");
+        s.until(&what, |v| v["pending"][0]["n"] == n)["pending"][0]["id"].clone()
+    };
+    let ask = asked(0);
+    let give = |value: Value| {
+        let body = json!({"ask": ask, "answer": "provide", "value": value, "as": "clerk"});
+        s.post(&format!("{run}/answers"), body)
+    };
+    let wrong = || {
+        for (value, why) in [
+            (json!([]), "the question wants Customer"),
+            (json!({"nam": 1}), "`nam` is no field of the answer"),
+            (json!({"address": {"zip": 1}}), "zip"),
+        ] {
+            let (code, v) = give(value);
+            assert_eq!(code, 400, "{v}");
+            assert!(v["error"].as_str().unwrap().contains(why), "{v}");
+        }
+    };
+    wrong();
+    assert_eq!(give(json!({"address": {"zip": "12"}})).0, 200);
+    asked(1);
+    wrong();
+    let last = json!({"address": {"zip": "123"}});
+    assert_eq!(give(last.clone()).0, 200);
+    s.until(&format!("{run}?as=clerk"), |v| v["state"] == "done");
+    let (code, v) = give(last);
+    assert_eq!((code, &v["again"]), (200, &json!(true)), "{v}");
+    assert_eq!(give(json!({"name": "Bo"})).0, 409);
+}

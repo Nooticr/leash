@@ -62,7 +62,15 @@ const MONTHS: [&str; 12] = [
 
 fn date(t: &str, name: &str) -> Result<NaiveDate, String> {
     NaiveDate::parse_from_str(t.trim(), "%Y-%m-%d")
-        .map_err(|_| format!("`.{name}` is asked of a date written YYYY-MM-DD, not \"{t}\""))
+        .map_err(|_| {
+            let day = match DateTime::parse_from_rfc3339(t.trim()) {
+                Ok(_) => format!(
+                    ", which is a moment: ask it for the day it is somewhere first, `.day_in(\"Europe/Paris\").{name}(...)`, and for the hour, `.time_in(\"Europe/Paris\")`"
+                ),
+                Err(_) => String::new(),
+            };
+            format!("`.{name}` is asked of a date written YYYY-MM-DD, not \"{t}\"{day}")
+        })
 }
 
 fn moment(t: &str, name: &str) -> Result<DateTime<Utc>, String> {
@@ -257,7 +265,18 @@ pub fn call(name: &str, t: &str, args: &[Value]) -> Result<Value, String> {
         "month_of" => Value::from(date(t, name)?.month()),
         "day_of" => Value::from(date(t, name)?.day()),
         "iso_week" => Value::from(date(t, name)?.iso_week().week()),
-        "formatted" => Value::String(formatted(date(t, name)?, text(0)?)),
+        "formatted" => {
+            let (d, pattern) = (date(t, name)?, text(0)?);
+            if ["HH", "hh:", ":mm", ":ss"]
+                .iter()
+                .any(|p| pattern.contains(p))
+            {
+                return Err(format!(
+                    "`.formatted(\"{pattern}\")`: a date has no hour. The hour of a moment is its `.time_in(\"Europe/Paris\")`"
+                ));
+            }
+            Value::String(formatted(d, pattern))
+        }
         "is_moment" => Value::Bool(DateTime::parse_from_rfc3339(t.trim()).is_ok()),
         "add_ms" | "add_seconds" => {
             let n = int(0)?;

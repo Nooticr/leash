@@ -1731,7 +1731,7 @@ main(name: Text = "Ana") {
 | `key:` | a VARIABLE | the name of the variable that holds the key |
 | `headers { … }` | `"X-Team": "growth"`, or a VARIABLE | said in every request to the model or to the `remote` agent, beside the key; those of the agent it starts `from` too |
 | `timeout:` | a duration, 1s to 24h | how long one whole answer of the model may take; past it, the turn is given up, a `transient` failure. For a `remote` agent, how long its run is waited for (10m if unset): past it, the run is told to stop, a `transient` failure too. Not on one that `does:` |
-| `quiet:` | a duration, 1s to 24h | how long the model may say nothing at all; past it, the turn is given up, a `transient` failure ([a step that has stopped](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)). Not on a `remote` agent, nor one that `does:` |
+| `quiet:` | a duration, 1s to 24h | how long the model may say nothing at all; past it, the turn is given up, a `transient` failure ([a step that has stopped](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)). Of a `remote` agent it is each request to it: how its work stands is asked three times before that is a failure. Not on one that `does:` |
 | `poll:` | a duration, 100ms to 1h | how long a `remote` agent that is no Leash program is left alone between two looks at its task (unset: a quarter of a second at first, 5s in the end). Less than its `timeout` |
 | `does:` | `speech_to_text`, `text_to_speech`, `text_to_image` | a model that hears, speaks or draws |
 | `serve:` | `"cmd … {model} … {port}"` | the command that serves a `local` model |
@@ -9117,6 +9117,7 @@ never asked for.
 | `expect begun <workflow>[(<input>: <value>, ...)]` | a `spawn`, a signal or a `begin again` began that workflow, with these inputs |
 | `expect told <task> "text"`, `expect !told <task> "text"` | the agent of that task was sent this text in its first message (what it is shown of `lessons`, a rubric's criteria), or when a result it handed in was not taken, or was not |
 | `expect cancelled <workflow>(<which>) ["<why>"]`, `expect told <workflow>(<which>) "<text>"` | the run stopped that other one, or said this to its agents; `!` and `<N> times` as for a call |
+| `expect cancelled <workflow> ["<why>"]` | the run stopped a run of it, whichever: for one whose id a `spawn` gave |
 | `expect asked <agent> [in <task>] [<N> times]`, `expect !asked <agent>` | an attempt of a task, of that one when it is named, was that agent's, or it was asked as a judge; so many times, or not at all |
 | `expect loaded <skill> [<N> times]`, `expect !loaded <skill>` | the run loaded that skill (`load_skill`), so many times, or not at all |
 | `expect read <skill> "<path>" [<N> times]`, `expect !read …` | the run read that file of the skill (`read_skill_file`), or did not |

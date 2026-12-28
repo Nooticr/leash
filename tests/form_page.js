@@ -29,14 +29,14 @@ type Address { street: Text  city: Text  country: Text? }
 enum Way { Post(to: Text)  Mail(address: Text, copies: Int)  Nothing }
 type Report { title: Text  points: List<Text>  sources: List<Source>  cost: Money  page: Url  way: Way  kinds: List<Kind>  notes: Map<Text, Text>  limit: Money?  near: Address? }
 type State { round: Int  of: Int }
-type Card { to: Text  body: Text  copies: Int  note: Text?  kind: Kind }
+type Card { to: Text  body: Text  copies: Int  note: Text?  kind: Kind  home: Address  tags: List<Text>  ps: Text  sizes: Map<Text, Text> }
 
 workflow card(to: Text) -> Text {
   expose "/card" as client { open: yes  page: yes }
-  ask client -> sent: Card { draft: Card { to: to, body: "Thank you.", copies: 1, note: "by hand", kind: "science" }  label: "Send this?" }
+  ask client -> sent: Card { draft: Card { to: to, body: "Thank you.", copies: 1, note: "by hand", kind: "science", home: Address { street: "Main 1", city: "Rome", country: "Italy" }, tags: ["old"], ps: "", sizes: Map {} }  label: "Send this?" }
   ask client -> kind: Kind { draft: sent.kind  label: "Of this kind?" }
   ask client -> last: Text { draft: "Bye, {sent.to}"  label: "And the last word?" }
-  return "{sent.to}: {sent.body} x{sent.copies}, {sent.note ?? "no note"}, {sent.kind}, {kind}. {last}"
+  return "{sent.to}: {sent.body} x{sent.copies}, {sent.note ?? "no note"}, {sent.kind}, {kind}. {last}. {sent.home.street}, {sent.home.city}, {sent.home.country ?? "no country"}. {sent.tags.len} tags, {sent.ps.len} letters, {sent.sizes.len} sizes"
 }
 
 workflow research(
@@ -617,6 +617,12 @@ async function main() {
     await shot(card, "starts-as");
     await of("Copies").fill("3");
     await of("Note").fill("");
+    assert.equal(await of("Street").inputValue(), "Main 1");
+    await of("City").fill("Pisa");
+    await of("Country").fill("");
+    // The last of a list is taken away, and what was empty is sent as it is.
+    assert.equal(await of("Tags").inputValue(), "old");
+    await of("Tags").fill("");
     await card.locator(".ask").getByRole("button", { name: "Send" }).click();
     await card.getByRole("heading", { name: "Of this kind?" }).waitFor();
     assert.match(await card.getByRole("button", { name: "science" }).getAttribute("class"), /main/);
@@ -624,7 +630,7 @@ async function main() {
     await card.getByRole("heading", { name: "And the last word?" }).waitFor();
     assert.equal(await of("Your answer").inputValue(), "Bye, Bo");
     await card.locator(".ask").getByRole("button", { name: "Send" }).click();
-    await card.getByText("Bo: Thank you. x3, no note, science, history. Bye, Bo").waitFor();
+    await card.getByText("Bo: Thank you. x3, no note, science, history. Bye, Bo. Main 1, Pisa, no country. 0 tags, 0 letters, 0 sizes").waitFor();
 
     const next = await locked.context().newPage();
     await next.goto(`${base}/hello`);

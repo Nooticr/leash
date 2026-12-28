@@ -5943,16 +5943,7 @@ fn asking_mismatch(
     edits: &Value,
     (role, who): (&str, Option<&str>),
 ) -> Option<(u16, Value)> {
-    let open = crate::pending(journal)
-        .ok()?
-        .into_iter()
-        .map(|p| match p["data"].is_object() {
-            true => p["data"].clone(),
-            false => p,
-        })
-        .find(|d| d["id"] == ask)
-        .map(|d| d["n"].as_u64().unwrap_or(0));
-    if open == Some(n) {
+    if open_asking(journal, ask)? == Some(n) {
         return None;
     }
     let text = std::fs::read_to_string(journal).ok()?;
@@ -5992,6 +5983,14 @@ fn its_values(answered: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// Which asking of this question waits for an answer now, if one does. None
+/// where the journal cannot be read.
+fn open_asking(journal: &str, ask: &str) -> Option<Option<u64>> {
+    let open = crate::pending(journal).ok()?;
+    let its = open.iter().find(|p| p["data"]["id"] == ask);
+    Some(its.map(|p| p["data"]["n"].as_u64().unwrap_or(0)))
+}
+
 /// The last answer recorded to a question no longer open.
 struct Before {
     answer: String,
@@ -6010,11 +6009,7 @@ fn same_person(on_record: &Value, role: &str, who: Option<&str>) -> bool {
 }
 
 fn answered_before(journal: &str, ask: &str) -> Option<Before> {
-    if ask.is_empty() {
-        return None;
-    }
-    let open = crate::pending(journal).ok()?.iter().any(|p| p["id"] == ask);
-    if open {
+    if ask.is_empty() || open_asking(journal, ask)?.is_some() {
         return None;
     }
     let text = std::fs::read_to_string(journal).ok()?;

@@ -736,6 +736,7 @@ goes on. What `look` spends is spent of the budget of `main` too, and once that 
 - Every agent it may ask needs a `price`, in the budget's currency: `leash check` refuses the program otherwise, since what is not counted cannot be
   limited.
 - Side by side, several turns may be under way when the limit is reached, and a run goes past it by what they cost.
+- A turn whose answer never came is not counted: the process was killed while it waited, or another way of a `race` was first. The provider may charge for it.
 
 In a test no model is asked and nothing is paid. `task summary costs 0.02 USD returns …` says what its turn costs, so that a test can reach
 the limit, a policy's `limit money` too.

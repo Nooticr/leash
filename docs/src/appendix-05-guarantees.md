@@ -117,7 +117,8 @@ and the processes they start have only the environment they are given.
 model server are created for their owner alone (`0600` in a folder `0700`)
 where the system has such things; a file that exists keeps its mode. No key
 is ever written to a journal: the values of the keys of the machine, as
-above, are replaced by `[secret:NAME]` in every event before it is written, and
+above, are replaced by `[secret:NAME]` in every event before it is written, however they are written there (as an address writes them, `%2B` for a `+`,
+as JSON or HTML does), and
 in what a person writes beside it (a word to an agent, the reason of a stop).
 Where each stood is written with the event (`keys`), so a run that goes on from
 its journal has the value it had, with the key this machine has now: the words

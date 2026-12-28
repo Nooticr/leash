@@ -321,7 +321,8 @@ not is played. In detail:
   `_meta.leash`, so it can charge the call to the run that made it.
 
 A `budget` holds across pauses and crashes, since what a run spent is
-counted from its journal.
+counted from its journal. What is not on it is not counted: a turn that was under way when the
+process ended, and one that a `race` no longer waited for. The provider may charge for these, so set a cap there too.
 
 ## Stopping a run: `leash cancel`
 

@@ -424,6 +424,25 @@ function one(id) {
     return el("div", null, open, sure);
   }
 
+  /// What is written of an answer, laid over what stands there: a record field
+  /// by field, and one inside it. `parts`: the names of its fields (`a.b`).
+  const hasParts = (parts, at) => parts.some((n) => n.startsWith(at));
+  const plain = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+  function laid(was, over, parts, at = "") {
+    if (!plain(was) || !plain(over) || !hasParts(parts, at)) return over;
+    const all = { ...was };
+    for (const [k, v] of Object.entries(over)) all[k] = laid(was[k], v, parts, `${at}${k}.`);
+    return all;
+  }
+  /// What was taken out of a draft is said to be none: what is not said stays.
+  function emptied(got, was, parts, at = "") {
+    if (!plain(was) || !plain(got) || !hasParts(parts, at)) return got;
+    for (const k of Object.keys(was)) {
+      if (got[k] === undefined) { if (was[k] !== null) got[k] = null; } else emptied(got[k], was[k], parts, `${at}${k}.`);
+    }
+    return got;
+  }
+
   function card(q) {
     const c = q.context || {}, bad = el("p", { class: "wrong", role: "alert", hidden: true });
     // What only says how to ask is left out; what this page does not know of
@@ -470,14 +489,12 @@ function one(id) {
         } else {
           const box = el("textarea", { "aria-label": q.message });
           // What somebody wrote of it so far, or what the question starts as.
-          const kept = q.draft && q.draft.value, was = c.in_parts && kept && typeof kept === "object" ? { ...c.draft, ...kept } : kept === undefined || kept === null ? c.draft : kept;
+          const kept = q.draft && q.draft.value, was = kept === undefined || kept === null ? c.draft : c.in_parts ? laid(c.draft, kept, c.in_parts) : kept;
           if (was !== undefined && was !== null) box.value = typeof was === "string" && (c.text || /^Text\??$/.test(c.wants || "")) ? was : JSON.stringify(was, null, 2);
           const give = () => {
             try {
               const got = read(c.text ? "Text" : c.wants || "", box.value);
-              // A line taken out of a draft is one that is empty now.
-              if (c.in_parts && got && typeof got === "object") for (const k of Object.keys(c.draft)) if (got[k] === undefined && c.draft[k] !== null) got[k] = null;
-              return send("provide", got);
+              return send("provide", c.in_parts ? emptied(got, was, c.in_parts) : got);
             } catch (e) {
               bad.textContent = e.message;
               bad.hidden = false;

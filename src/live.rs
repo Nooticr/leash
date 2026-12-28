@@ -3675,10 +3675,20 @@ impl LiveHost {
                 .saturating_sub(began.elapsed())
                 .as_secs()
                 .clamp(1, hold);
-            let (code, next) = self.get_json(
-                &format!("{url}/runs/{id}?wait={left}"),
-                &headers,
-                Duration::from_secs(left + 30),
+            // (It holds the question so long itself: a silence is counted
+            // from there.)
+            let more = crate::quiet::limit().map_or(30_000, |q| q.as_millis() as u64);
+            let (code, next) = crate::quiet::looked(
+                began + limit,
+                || {
+                    self.get_json(
+                        &format!("{url}/runs/{id}?wait={left}"),
+                        &headers,
+                        Duration::from_millis(left * 1000 + more),
+                    )
+                },
+                // No answer at all: one that says no is heard.
+                |_| true,
             )?;
             if next["state"].is_null() {
                 return Err(format!(

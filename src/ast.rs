@@ -7808,10 +7808,10 @@ pub enum Expectation {
     /// sent, as its first message, holds this text.
     Told(String, String),
     /// `expect cancelled account("ana")`, `expect told account("ana") "..."`:
-    /// what the run said to another.
+    /// what the run said to another. `None`: to one of that workflow.
     Reached {
         workflow: String,
-        which: Expr,
+        which: Option<Expr>,
         text: Option<String>,
         /// It was told to stop, and not only told.
         stopped: bool,
@@ -8994,13 +8994,9 @@ impl AgentDecl {
     }
 
     /// Why no silence of it can be told from work, if none can: its answer
-    /// does not come in pieces.
+    /// does not come in pieces. (Of a `remote` agent it is each request to it,
+    /// that hands the work over or asks how it stands.)
     pub fn answers_whole(&self) -> Option<String> {
-        if self.provider == "remote" {
-            return Some(
-                "a `remote` agent's run is waited for as long as its `timeout` says".into(),
-            );
-        }
         let kind = self.does?;
         Some(format!("it {}, and answers whole", kind.says()))
     }

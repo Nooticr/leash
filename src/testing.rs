@@ -2719,10 +2719,12 @@ struct With<'a, 'f> {
 fn told_to_stop(
     runs: &crate::runtime::others::Runs,
     journal: &Journal,
+    named: &str,
 ) -> Option<(String, String)> {
-    let id = &journal.events.first()?["data"]["id"];
+    let began = journal.events.first();
+    let id = began.map_or(json!(named), |e| e["data"]["id"].clone());
     let all = runs.lock().unwrap_or_else(|e| e.into_inner());
-    let one = all.runs.iter().rev().find(|g| g.stands["run"] == *id)?;
+    let one = all.runs.iter().rev().find(|g| g.stands["run"] == id)?;
     let (by, why) = (&one.stands["stopped_by"], &one.stands["error"]);
     Some((by.as_str()?.into(), why.as_str().unwrap_or("").into()))
 }
@@ -2750,7 +2752,7 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
         }
         let hears = crate::inbox::to_hear(&one.journal.events, &*one.inbox, now);
         let stands = data_stands([&one.journal], (&*with.board, &with.runs), now);
-        let told = told_to_stop(&with.runs, &one.journal);
+        let told = told_to_stop(&with.runs, &one.journal, "");
         let news =
             !hears.is_empty() && hears != one.looked_at.0 || stands != one.stood || told.is_some();
         if !news && one.looked_at.1 == now {
@@ -4026,6 +4028,10 @@ fn play_run<'f>(
             }
         }
         begun.at(start + skew, &own_inbox);
+        // Another run of the test told it to stop, before its first step too.
+        if let Some((by, why)) = told_to_stop(&runs, &journal, &named) {
+            stopper.stop(&by, &why);
+        }
         if journal.events.is_empty() {
             journal.asked = asked_at;
         }
@@ -4996,7 +5002,7 @@ fn play_run<'f>(
             {
                 let got = reached(i).unwrap_or(0) + 1;
                 report.failures.push(format!(
-                    "`tool {n}` has {} answers in turn (`then`), and {} never asked for: no call was made {} with the same inputs (to show that it is not, count them: `expect called {n} {}`)",
+                    "`tool {n}` has {} answers in turn (`then`), and {} never asked for: no call was made {} with the same inputs (to show that it is not, count them: `expect called {n} {}`{})",
                     says.len(),
                     match says.len() - got {
                         1 => "the last was".to_string(),
@@ -5009,6 +5015,11 @@ fn play_run<'f>(
                     match got {
                         1 => "1 time".to_string(),
                         k => format!("{k} times"),
+                    },
+                    // Each try of a call that failed took one of the answers.
+                    match says.iter().any(|s| s.fails().is_some()) {
+                        true => ", less those made again after they failed, which are one call",
+                        false => "",
                     },
                 ))
             }
@@ -5320,9 +5331,10 @@ fn play_run<'f>(
                 which,
                 text,
                 stopped,
-            } => match eval_in(file, which, &scope_now()) {
-                Err(m) => Some(m),
-                Ok(of) => {
+            } => match which.as_ref().map(|w| eval_in(file, w, &scope_now())) {
+                Some(Err(m)) => Some(m),
+                of => {
+                    let of = of.and_then(Result::ok);
                     let (kind, says, did) = match stopped {
                         true => ("run.stopped", "reason", "cancelled"),
                         false => ("run.spoken", "text", "told"),
@@ -5330,7 +5342,9 @@ fn play_run<'f>(
                     let to = |ev: &Value| {
                         ev["kind"] == kind
                             && ev["data"]["workflow"] == workflow.as_str()
-                            && (ev["data"]["which"] == of || ev["data"]["run"] == of)
+                            && of.as_ref().is_none_or(|of| {
+                                ev["data"]["which"] == *of || ev["data"]["run"] == *of
+                            })
                     };
                     let holds = |ev: &Value| {
                         let said = ev["data"][says].as_str().unwrap_or("");
@@ -5340,7 +5354,10 @@ fn play_run<'f>(
                         Some(t) => format!("{did} \"{t}\""),
                         None => did.to_string(),
                     };
-                    let who = format!("`{workflow}({})` was", crate::expr::short(&of, 60));
+                    let who = match &of {
+                        Some(of) => format!("`{workflow}({})` was", crate::expr::short(of, 60)),
+                        None => format!("a run of `{workflow}` was"),
+                    };
                     counted(&who, &did, &|ev| {
                         to(ev) && holds(ev) && ev["data"]["heard"] == true
                     })

@@ -672,8 +672,9 @@ pub(crate) fn hand_over(
     let began = Instant::now();
     let look = |id: &str| {
         let how = ("GetTask", "tasks/get");
-        line.ask(how, json!({"id": id}), Duration::from_secs(30), 4)
-            .map(|v| read(&v))
+        let ask = || line.ask(how, json!({"id": id}), Duration::from_secs(30), 4);
+        let unheard = |why: &str| why.contains("went quiet");
+        crate::quiet::looked(began + limit, ask, unheard).map(|v| read(&v))
     };
     let streams = card["capabilities"]["streaming"] == true && host.in_pieces(req);
     // Sent once: whether an agent knows a message it was already sent is its

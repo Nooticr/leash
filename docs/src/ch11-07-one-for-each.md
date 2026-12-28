@@ -278,6 +278,10 @@ test "each claim that goes on is stopped" {
 It stops each run of that workflow that has not ended, as `cancel` does, and gives how many there were. Those are the runs of this
 program, and of this tenant. From outside, `leash cancel . --workflow claim --as owner` does the same.
 
+A run is told to stop, and is over a moment later, once it has let go of what it held. Until then its `status` says what it said before.
+
+Where the other workflow is `one per` nothing, a test does not know the id that `spawn` gave: `expect cancelled report "too long"` is any run of it.
+
 The tests say how the other run goes, and play nothing of it: `given report("r1") done after 15m returns
 "..."` runs for a quarter of an hour of the test's time, then has given that. Each `spawn report` takes the next
 `given report(...)`, in the order they are written. A second one with the same words in the brackets is the run that is begun once the

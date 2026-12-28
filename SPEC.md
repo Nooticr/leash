@@ -1563,7 +1563,7 @@ Oracle's Generative AI service has a form of its own for a chat, at `/20231130/a
 
 - **`headers { "opc-compartment-id": … }`** says whose request it is, and has to be there.
 - **How a request is written follows from the model**: Llama, Grok, Gemini and GPT take one form (`GENERIC`), Cohere's models an older one (`COHERE`), and one of Cohere's that sees pictures, or is sent one, a newer
-  (`COHEREV2`). `parameters: { apiFormat: "COHEREV2" }` says it where the name of the model does not.
+  (`COHEREV2`). `parameters: { apiFormat: "COHEREV2" }` says it where the name of the model does not, as that of a cluster of your own: one that serves a model of Cohere's needs `"COHERE"` or `"COHEREV2"`.
 - A name that begins with `ocid1.generativeaiendpoint` is a cluster that serves one model for this client alone (`DEDICATED`).
 - `thinking` is `off`, `low`, `medium` or `high`; a model of Cohere's takes it in the newer form alone. `parameters` are the service's own (`topK`, `frequencyPenalty`); what the engine writes itself, or a setting of the agent says, is refused.
 - Tools, shapes of an answer, pictures and answers read as they come are as with any other model.
@@ -4907,8 +4907,9 @@ call render(scene: s.id) -> file: Url { within: s.seconds * 20s  quiet: 15s  on 
   `notifications/progress` among them (the engine asks for them when there is such a limit); a
   line that a program of `tools cli` prints. An answer that takes an hour and never rests is waited for. With
   the limit, a model is always asked for its answer in pieces, whoever watches. A program that
-  went quiet is stopped with everything it started. Not on a `remote` agent, whose runs are asked
-  after, nor on an agent that answers with a sound or a picture (`does`).
+  went quiet is stopped with everything it started. On a `remote` agent it is each request to it: how its
+  work stands is asked again where no answer came, three times in all, and the work is not given anew for that. Not on an agent that
+  answers with a sound or a picture (`does`).
 - **On a step**, `quiet` stands in the place of what its agent and its tools say: a task that thinks
   long may have more, one item of a loop its own (`quiet: item.pages * 10s`), and every `call` of a
   workflow the same (`calls { quiet: 20s }`).
@@ -5125,7 +5126,8 @@ and the processes they start have only the environment they are given.
 model server are created for their owner alone (`0600` in a folder `0700`)
 where the system has such things; a file that exists keeps its mode. No key
 is ever written to a journal: the values of the keys of the machine, as
-above, are replaced by `[secret:NAME]` in every event before it is written, and
+above, are replaced by `[secret:NAME]` in every event before it is written, however they are written there (as an address writes them, `%2B` for a `+`,
+as JSON or HTML does), and
 in what a person writes beside it (a word to an agent, the reason of a stop).
 Where each stood is written with the event (`keys`), so a run that goes on from
 its journal has the value it had, with the key this machine has now: the words
@@ -5555,6 +5557,7 @@ task draft -> text: Text? {
 - *One that does not pass* is set aside, as an item of an `isolated` loop is (`item.failed`), and nobody is told of it: it is one candidate less. The pick
   is among those that passed, which `text_candidates` holds; `text_dropped` is a `List<(Int, Text)>`, the number and the reason of each that did not.
 - *One left* is the one kept: there is nothing to pick from, and no agent is asked.
+- *A pick that fails* (its agent cannot be reached, or names no candidate) fails the task as any failure of it does: `at least 1` is said of the candidates.
 - *Too few* fail the task, once, of the kind `output` (*none of the 3 candidates passed the task's checks (candidate 1: …)*, *one of the 3 candidates passed the task's checks,
   and 2 must (…)*). Its `on fail` is then played without its retries, which each candidate has had: who it notifies is told, and `skip` goes on without it. No model is asked.
 - An `ask` in the task's own `on fail` is refused: there is no candidate left to try again. `skip`, and an `ask` in a step after it, is how a person is asked for one. In the `on fail`
@@ -8656,7 +8659,8 @@ workflow support(user: Text) -> Text {
   What a run shows or gives that comes from outside is untrusted where it is read, as in the run that
   showed it (§3).
 - **`cancel account(which) "why" -> stopped`** stops it as `leash cancel` does (§11): its `undo`s are
-  played. `stopped` is `false` when nothing was going on. Reason and name may be left out.
+  played. `stopped` is `false` when nothing was going on. Reason and name may be left out. It is told to stop, and is over once it has
+  done so: until then its `status` says what it said before. (In a test it is `cancelled` at once.)
 - **`cancel every claim "why" -> n`** stops every run of that workflow which has not ended, of this program and this tenant,
   whatever began it, and gives how many. The workflow need not be `one per` anything. The run that says so, and those it is itself
   part of, are not among them.
@@ -9410,9 +9414,10 @@ The program has the type once it has such a tool, or a route. A tool may be a `h
 - **`retry for 10m`** goes on trying for ten minutes, however many tries that makes; `retry 5 for 10m` is at most five.
   The time counts from the first failure that was held (its `wait.started`). A try that would begin once it is over is
   not waited for: the retries are spent, and the policy goes on with what follows. Like `wait`, it is for a section for a kind, and for a `call` and a `try`.
-- The retries of a section are those of its kind: `on fail transient { retry
+- The retries of a section are its own: `on fail transient { retry
   3 }` is three more tries after transient failures, however many other
-  failures the task has had. The plain `on fail` counts the failures that no
+  failures the task has had. One for several kinds (`on fail transient, validation { retry 2 }`) counts
+  them together, and its waits grow with each. The plain `on fail` counts the failures that no
   section took charge of.
 
 **A section can be for the failures a condition holds for.** The kind says what a failure is in
@@ -9700,11 +9705,13 @@ remember customers(id) { name: after.name  phone: after.phone }
 ```
 
 - *Its type* is the answer's. One that is `none` starts nothing (a `Customer?` for a `Customer`). An `Approval` has none, nor has a type that holds a file: refused by the compiler.
-- *What is given.* Of a record (a type with fields, no `enum`), the fields that are given replace those of the draft, each whole, and the others stay; `null` takes out one that may be none, and a name that is
+- *What is given.* Of a record (a type with fields, no `enum`), the fields that are given replace those of the draft and the others stay, and so in a record that is a field of it (`{"address": {"zip": "2"}}` leaves its street);
+  a list, a map and a value of any other type are given whole. `null` takes out a field that may be none, and a name that is
   no field of it is refused (`400`). Any other answer is the draft's or a new one. `provide` with no value is the draft as it stands. Where the answer may be none, a `null` that is given is an answer, `none`.
-- *Half an answer* that somebody kept with the question (`draft` as an answer, *In whose hands*) stands over the draft of the question; what is given stands over both.
+- *Half an answer* that somebody kept with the question (`draft` as an answer, *In whose hands*) stands over the draft of the question; what is given stands over both. Its names are looked at too, and a second one
+  takes the place of the first.
 - *Asked again* (its `ensure` does not hold), the question starts from the answer that was not taken.
-- *On record.* `ask.waiting` has it in its context (`draft`; for a record also `in_parts`, the names of its fields); `ask.answered` has the whole answer (`value`), and what was given where it is less (`given`). The same
+- *On record.* `ask.waiting` has it in its context (`draft`; for a record also `in_parts`, the names of its fields, `address.zip` for one of a record inside); `ask.answered` has the whole answer (`value`), and what was given where it is less (`given`). The same
   given again is the same answer (200, `again`).
 - *Where it is seen.* Filled in on the pages, in an MCP client's form and in the `schema` a caller of an `expose` is given (`default`); at a terminal Enter alone takes it. With no `show`, it is what the question is about:
   `leash worklist` orders by it, and `teaches` keeps it as what was corrected.
@@ -12754,7 +12761,8 @@ that a `spawn` begins once the first is over or was cancelled. A run the test's 
 loop that waits for its end by `wait`s ends the test after 10,000 of them, saying which line is missing. What is said of no run
 finds none (`"none"`), and one the test's own run spawned runs. `expect cancelled account("ana") "why"` and
 `expect told account("ana") "text"` hold if it was stopped, or told, with that in the words; `!` and `2
-times` go with them.
+times` go with them. `expect cancelled account "why"` is any run of it: for a workflow that is `one per` nothing, whose id a
+`spawn` gave. A run that was cancelled before `run begun` plays it does nothing, as in a real run.
 `given refund_order("A-17") = "refunded"` says that a tool done `once by` an
 input was done for that value before the run, with that answer (§3, *Done
 once*): the run is given it and sends nothing.
@@ -13215,8 +13223,8 @@ FAIL  one room, two guests  (3 of 11 orders)
 1 test(s), 1 failed
 ```
 
-- **What is put in another order**: the branches of a `parallel` and the items of a `for ... parallel`, one within another too, with the workflows
-  they run. One of them has the word at a time, and gives it to another only where its run writes a line on record, or where it has to wait: for a
+- **What is put in another order**: the branches of a `parallel`, with names or without, and the items of a `for ... parallel`, one within another too, with the workflows
+  they run. A branch with an `after` begins once what it waits for is over. One of them has the word at a time, and gives it to another only where its run writes a line on record, or where it has to wait: for a
   lock, a signal, a note another writes, an answer, a time that is later than where the others stand.
 - **Which orders.** One switch from one to another at each line, to each of those that could go on. Then, where all of these hold, twenty with several:
   the last first; each a line in turn; and eighteen drawn, the same each time the test is played. So what takes one switch to go wrong is found, in a
@@ -13226,8 +13234,8 @@ FAIL  one room, two guests  (3 of 11 orders)
 - **A line of the script that nobody asks for** in one of these orders is no mistake there: the first that fails ends the others, which had not all begun.
 - **A long test** is played in 200 of the orders with one switch at the most, and in fewer the longer it is, never under 10: spread from its first line to its last. It is said so: `(221 orders, 200 of the
   288 with one switch)`.
-- **Not in another order**: the ways of a `race`, the items of a loop that stops at the `first n`, the calls of one turn of a model, and runs beside
-  one another. These are played as `leash test` plays them.
+- **Not in another order**: the ways of a `race`, the branches of a `parallel` where who is first decides something (one of them has a `stop`, a `once` or a `return`, or begins `after 2 of` others), the items of a loop that stops at
+  the `first n`, the calls of one turn of a model, and runs beside one another. These are played as `leash test` plays them.
 - With `--filter`, and in a workspace. Not beside `--crash`, `--holes`, `--coverage` or `--snapshots`; an `expect snapshot` is not compared.
 
 What fails here and passes without is a program that has to hold something for longer (a lock let go between looking and writing), a test that says who was
@@ -14468,7 +14476,8 @@ workflow's own turns, its judges' and pickers', and those of the workflows it ru
 one around them; a run that it `spawn`s has a budget of its own. What a turn costs is known when it is over, so the budget is looked at before
 each turn: one begun is not cut, the next is not taken, and a run can go past by the turns under way. The task that asked for it then fails,
 of kind `limit_reached`: *budget exceeded: the workflow's budget of 0.50 USD is spent*. What was spent is on the journal, so it is spent
-still when the run goes on. Money that is not counted cannot be limited: every agent the workflow may ask needs a `price` in the currency of its
+still when the run goes on. A turn whose answer never came is not on it, and is not counted, though the provider may have charged for it: the
+process ended while it was waited for, or another way of a `race` was first. Money that is not counted cannot be limited: every agent the workflow may ask needs a `price` in the currency of its
 budget. That is looked at before a run, and again before the turn of an agent that the run was handed.
 
 A passing error from

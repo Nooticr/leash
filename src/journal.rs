@@ -103,43 +103,86 @@ pub(crate) fn on_the_draft(
     if draft.is_null() {
         return Ok(None);
     }
-    let fields = context["in_parts"].as_array();
-    // Laid over what stands there: sent back as it was shown, it is what it was.
+    let names = context["in_parts"].as_array();
+    let names: Option<Vec<&str>> = names.map(|n| n.iter().filter_map(Value::as_str).collect());
     let over = |all: &Value, v: &Value| -> Result<Value, String> {
-        if v == shown {
-            return Ok(draft.clone());
-        }
         // A record may be written as the text of one.
-        let read = (v.as_str().filter(|_| fields.is_some()))
+        let read = (v.as_str().filter(|_| names.is_some()))
             .and_then(|t| serde_json::from_str::<Value>(t).ok());
         let v = read.as_ref().unwrap_or(v);
-        let parts = (all.as_object(), v.as_object());
-        let (Some(all), Some(of), Some(fields)) = (parts.0, parts.1, fields) else {
-            return Ok(v.clone());
-        };
-        if let Some(k) = of.keys().find(|k| !fields.iter().any(|f| f == *k)) {
-            return Err(format!(
-                "`{k}` is no field of the answer, which has {}",
-                list(&context["in_parts"]).replace(" | ", ", ")
-            ));
-        }
-        let mut all = all.clone();
-        for (k, one) in of {
-            let one = if *one == shown[k] { &draft[k] } else { one };
-            all.insert(k.clone(), one.clone());
-        }
-        Ok(Value::Object(all))
+        laid_over(all, v, (shown, draft), names.as_deref(), "")
     };
     let so_far = &was["draft"]["value"];
     let stands = match so_far.is_null() {
         true => draft.clone(),
         // (Half an answer is of any shape: what is no part of one is left.)
-        false => over(draft, so_far).unwrap_or_else(|_| draft.clone()),
+        false => (over(draft, so_far).ok())
+            .filter(|v| names.is_none() || v.is_object())
+            .unwrap_or_else(|| draft.clone()),
     };
     // (`null` is an answer where there may be none.)
     match given.filter(|v| !v.is_null() || context["optional"] == true) {
         Some(v) => over(&stands, v).map(Some),
         None => Ok(Some(stands)),
+    }
+}
+
+/// What was given, laid over what stands there: a record field by field, and
+/// one that is a field of it too. `names`: those of the fields, one of a
+/// record inside as `address.zip`; `at`: the record this is (`address.`), all
+/// of it where it is empty. Sent back as it was shown, it is what it was.
+fn laid_over(
+    all: &Value,
+    v: &Value,
+    (shown, draft): (&Value, &Value),
+    names: Option<&[&str]>,
+    at: &str,
+) -> Result<Value, String> {
+    if v == shown {
+        return Ok(draft.clone());
+    }
+    let (Some(all), Some(of), Some(names)) = (all.as_object(), v.as_object(), names) else {
+        return Ok(v.clone());
+    };
+    let its = || names.iter().filter_map(|n| n.strip_prefix(at));
+    if its().next().is_none() {
+        return Ok(v.clone());
+    }
+    if let Some(k) = of.keys().find(|k| !its().any(|n| n == **k)) {
+        let whose = match at.strip_suffix('.') {
+            Some(record) => format!("`{record}`"),
+            None => "the answer".into(),
+        };
+        let has: Vec<&str> = its().filter(|n| !n.contains('.')).collect();
+        return Err(format!(
+            "`{k}` is no field of {whose}, which has {}",
+            has.join(", ")
+        ));
+    }
+    let mut all = all.clone();
+    for (k, one) in of {
+        let was = all.get(k).unwrap_or(&Value::Null);
+        let of = (&shown[k], &draft[k]);
+        let one = laid_over(was, one, of, Some(names), &format!("{at}{k}."))?;
+        all.insert(k.clone(), one);
+    }
+    Ok(Value::Object(all))
+}
+
+/// Of an answer that was laid over a draft and read as its type, what was
+/// given: `of`, as it was written.
+pub(crate) fn only_given(all: &mut Value, of: &Value, draft: &Value, names: &Value, at: &str) {
+    let inside = |at: &str| {
+        let mut names = names.as_array().into_iter().flatten();
+        names.any(|n| n.as_str().is_some_and(|n| n.starts_with(at)))
+    };
+    if let (Value::Object(all), Some(of), true, true) =
+        (all, of.as_object(), draft.is_object(), inside(at))
+    {
+        all.retain(|k, _| of.contains_key(k));
+        for (k, one) in all.iter_mut() {
+            only_given(one, &of[k], &draft[k], names, &format!("{at}{k}."));
+        }
     }
 }
 

@@ -554,7 +554,7 @@ ok    none is good  (40 events)
 
 Each candidate has the retries of the task's `on fail`. One that still does not pass is one candidate less, and nobody hears of it; the pick is among those that
 passed. If too few do, the task has failed: the owner is told once, with what each was refused for, and here the run goes on without the line (`skip`, which is
-why the type is `Text?`). `line_candidates` holds those that passed, and `line_dropped` the number and the reason of each that did not.
+why the type is `Text?`). `line_candidates` holds those that passed, and `line_dropped` the number and the reason of each that did not, as two parts: `line_dropped.map(d => "{d.0}: {d.1}")`. The pick has to succeed whatever `at least` says: if its agent cannot be reached, the task has failed.
 
 Every task in this section ended with a few `ensure` lines. The
 [next section](ch06-02-ensure.md) is about what those lines can say, and what

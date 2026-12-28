@@ -104,7 +104,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let kind = f["kind"].as_str().and_then(FailKind::parse);
             let kind = kind.unwrap_or(FailKind::Other);
             let (sect, of) = match self.in_charge(&levels, &f)? {
-                Some(c) => (c.acts, c.key()),
+                Some(c) => (c.acts, c.counted()),
                 None => (failure::plain(policy), "plain".to_string()),
             };
             let plain = of == "plain";

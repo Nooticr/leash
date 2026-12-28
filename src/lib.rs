@@ -3776,8 +3776,8 @@ pub fn answer_to(
                 }
                 // What they gave stays what they gave: the rest is laid
                 // under it as the answer is recorded.
-                if let (Some(Value::Object(all)), Some(of)) = (&mut given, v.as_object()) {
-                    all.retain(|k, _| whole.is_none() || of.contains_key(k));
+                if let (Some(all), true) = (&mut given, whole.is_some()) {
+                    journal::only_given(all, v, &context["draft"], &context["in_parts"], "");
                 }
             }
         }
