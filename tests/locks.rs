@@ -904,6 +904,32 @@ fn what_would_wait_for_ever_or_hold_nothing_is_refused() {
             "hold prices { run inner() -> k }",
             "`account` is taken by `inner`, played here",
         ),
+        // An `undo` may be played while what is around it is held.
+        (
+            "hold prices { say \"x\" undo { hold account(id) { say \"y\" } } }",
+            "`account` is taken by an `undo`, played where the work stops in here, while `prices` is held",
+        ),
+        (
+            "hold prices { say \"x\" undo { run inner() -> k } }",
+            "`account` is taken by `inner`, which an `undo` plays where the work stops in here, while `prices` is held",
+        ),
+        (
+            "hold account(id) { say \"x\" undo { hold account(\"b\") { say \"y\" } } }",
+            "`hold account(a), account(b) { ... }`",
+        ),
+        (
+            "hold account(id) { say \"x\" undo { hold prices { say \"y\" } } }",
+            "nothing",
+        ),
+        // What is held around it, it has.
+        (
+            "hold prices { say \"x\" undo { hold prices { say \"y\" } } }",
+            "nothing",
+        ),
+        (
+            "hold account(id) { say \"x\" undo { hold account(id) { say \"y\" } } }",
+            "nothing",
+        ),
         (
             "hold account(id) { hold account(\"b\") { say \"x\" } }",
             "`hold account(a), account(b) { ... }`",

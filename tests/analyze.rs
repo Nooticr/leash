@@ -1352,3 +1352,54 @@ fn an_endpoint_says_that_it_is_on_its_way_out() {
     let said = program("/// Counts.\n");
     assert!(said["paths"]["/n"]["post"]["deprecated"].is_null());
 }
+
+/// A `stop` that names a call ends that call alone, and an `undo` ahead of it
+/// is of what is around them.
+#[test]
+fn a_stop_of_a_call_whose_undo_is_ahead_of_it() {
+    let src = r#"use roles { owner }
+tools t {
+  url: "http://127.0.0.1:1"
+  tool book(key: Text) -> Text once "Books."
+  tool cancel(key: Text) -> Text once "Cancels by the key."
+}
+
+main() {
+  parallel {
+    let key = uuid()
+    undo { call cancel(key: key) }
+    call book(key: key) -> booked: Text
+    say "booked: {booked ?? "nothing"}"
+  } and {
+    ask owner -> no: Text { show: "Stop?" }
+    stop booked
+  }
+  parallel {
+    parallel trip { let other = uuid()  undo { call cancel(key: other) }  call book(key: other) -> second: Text }
+    call book(key: "a") -> third: Text
+    undo { call cancel(key: "a") }
+    call book(key: "b") -> fourth: Text
+    undo { call cancel(key: "b") }
+  } and {
+    ask owner -> off: Text { show: "Stop?" }
+    stop trip
+    stop fourth
+  }
+}
+
+test "it plays" {
+  run main() as owner
+  tool book returns "B"
+  answer no with provide "x"
+  answer off with provide "x"
+  expect called book 4 times
+}
+"#;
+    let all = said(&program("stop-ahead", src));
+    let late: Vec<_> = all.iter().filter(|a| a.contains("late-undo")).collect();
+    assert_eq!(late.len(), 1, "{all:#?}");
+    has(
+        &all,
+        "hint late-undo 12:10 `stop booked` ends this call alone, and the `undo` ahead of it belongs to what is around them",
+    );
+}

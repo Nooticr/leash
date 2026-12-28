@@ -145,6 +145,10 @@ An `undo` written ahead may also be played though its call was never made: the r
 told to stop just before it. So let it call only what does no harm when there is nothing
 to take back, as a cancel by key does.
 
+And mark a call that acts `once` where its service knows a call by its key. If the machine dies with the call out, and the run is then stopped,
+such a call is [asked again](ch15-01-runs.md#stopping-a-run-leash-cancel) what it did, so that an `undo` *after* it can be played. Of any other, nobody knows:
+the `undo` after it is not played, and those who decide are told.
+
 ## What Leash keeps, it puts back: `undo` alone
 
 You say what takes a booking back, for only you know the hotel. A [note](ch12-03-notes.md), a
@@ -307,7 +311,9 @@ booked, and nobody wants it. So its answer is waited for, and its `undo` is play
 - One thing is not waited for: a call whose own time is over, by a `within` on it or a `try within` around it. An `undo` below that call is not
   reached. Write it [ahead](#when-the-answer-never-came) there. `leash analyze` shows you where (`late-undo`).
 - A workflow that a way `run`s puts right what it did if it is stopped in the middle, in its last step too. If it came to its end a moment before the race was
-  over, it has nothing left to undo. Write an `undo` right after the `run`: it is played then, and never together with the workflow's own.
+  over, it has nothing left to undo. Write an `undo` right after the `run`: it is played then, in place of the workflow's own, never beside it.
+- An `undo` in a `hold` may be played while the lock is still held, where the work stops there. So a lock it takes, itself or in a workflow it `run`s, is held to
+  the [order of locks](ch12-04-locks.md) as the steps around it are; the lock that is held already it has.
   `leash analyze` shows you where one is missing (`run-undo`).
 
 `undo` is refused in a `follow` and in a `watch`, which play their steps again at each look. Put the steps, with their `undo`,

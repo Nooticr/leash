@@ -278,7 +278,9 @@ impl Parser<'_> {
                 let (seq, line) = (self.next_block(), s.line());
                 let undone = steps[i + 1..].iter();
                 let undone = undone.take_while(|s| matches!(s, Step::Undo(_))).count();
-                let its: Vec<Step> = steps.drain(i..=i + undone).collect();
+                // What a loop took from a queue before its first item is its.
+                let from = i - usize::from(i > 0 && takes_for(&steps[i - 1], &steps[i]));
+                let its: Vec<Step> = steps.drain(from..=i + undone).collect();
                 let one = Branch {
                     name: Some(name.to_string()),
                     after: After::Start,
@@ -300,7 +302,7 @@ impl Parser<'_> {
                     lone: true,
                     deep: false,
                 });
-                steps.insert(i, lone);
+                steps.insert(from, lone);
                 of.push(Deep {
                     within,
                     seq,
@@ -649,6 +651,16 @@ pub(crate) fn has(steps: &[Step], name: &str) -> bool {
         Step::Branches(b) if b.list.iter().any(|b| b.name.as_deref() == Some(name)) => true,
         s => s.stops_as() == Some(name) || s.blocks().into_iter().any(|b| has(b, name)),
     })
+}
+
+/// Whether the step before takes from a queue what this loop goes through.
+fn takes_for(before: &Step, step: &Step) -> bool {
+    match (before, step) {
+        (Step::Keep(k), Step::For(f)) => {
+            matches!((&k.op, &f.iter), (KeepOp::Take { bind, .. }, Expr::Var(v)) if v == bind)
+        }
+        _ => false,
+    }
 }
 
 /// Which branches each one reads, and which may come to be left out.

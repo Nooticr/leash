@@ -1,0 +1,13 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+main() {
+  parallel lp { r = for n in [1,2,3] parallel 3 { ask clerk -> y: Text { show: "y{n}" } yield y } once 2 { say "two are in" } say "loop: {r.len}" } and { ask owner -> o: Text { show: "o" } if o == "stop" { stop lp } }
+  return "ok"
+}
+test "the branch is stoppable" { run main() as owner answer y with provide "Y" answer y with provide "Y" answer y with provide "Y" answer o with provide "go" expect result == "ok" expect said "loop: 3" expect said "two are in" }

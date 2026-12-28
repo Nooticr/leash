@@ -1,0 +1,14 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+workflow sub() -> Text { on cancel { notify owner "sub cancelled" } call act(w: "s") -> x: Text undo { call und(w: "s callee") } call act(w: "s2") -> x2: Text undo { call und(w: "s2 callee") } return x }
+main() {
+  r = race { run sub() -> a ask clerk -> y: Text { show: "y" } yield y } or { wait 2m yield "time" }
+  return r
+}
+test "sub in its last step" { run main() as owner tool act when w == "s" returns "ok" tool act when w == "s2" takes 1h returns "ok" tool und returns "u" later 3h expect result == "time" expect called und(w: "s callee") 1 times expect called und(w: "s2 callee") 1 times expect notified owner "sub cancelled" 1 times }

@@ -1,0 +1,12 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+main() {
+  r = for n in [1,2,3] parallel 3 { ask clerk -> y: Text { show: "y{n}" } call act(w: "i{n}") undo { call und(w: "i{n}") } yield y } once 1 { say "one is in" stop r }
+  return "ok"
+}
+test "t" { run main() as owner tool act returns "ok" tool und returns "u" answer y when n == 2 with provide "Y" expect said "one is in" }

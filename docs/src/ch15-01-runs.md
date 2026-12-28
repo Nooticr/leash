@@ -372,6 +372,7 @@ the same disk. What it does:
   read it. A tool that was called is let finish, because a call that left cannot
   be unmade. If the process died with the call out, and is told to stop before it goes on, a tool marked `once` is asked again under its key, to know what
   it did. Of any other nobody knows, and those who decide are told.
+  (`leash cancel` plays such a run itself, to its end: a `leash run` beside it is told that another process is playing it.)
 - **Every workflow under way plays its `on cancel`**, then its `on
   finalize`, innermost first. The refund's `on cancel` told the owner; the
   journal ends with `workflow.cancelled`, `notify.sent` and `run.cancelled`.

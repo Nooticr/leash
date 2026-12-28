@@ -9138,12 +9138,15 @@ impl<'a> Typer<'a> {
                     } = &one.after
                     {
                         let all = made.last().into_iter().flatten();
-                        let of = b.list[0].steps.iter().find_map(|s| match s {
-                            Step::For(f) => f.bind.as_ref(),
-                            _ => None,
-                        });
+                        let of = crate::ast::counted_loop(&b.list[0].steps);
+                        let of = of.and_then(|(f, _)| f.bind.as_ref());
                         let ty = all.clone().find(|(n, _)| Some(n) == of);
-                        let ty = ty.and_then(|(_, t)| t.clone());
+                        // The loop may be stopped, and is none then; what
+                        // came in by then is there.
+                        let ty = ty.and_then(|(_, t)| t.clone()).map(|t| match t {
+                            Type::Optional(t) => *t,
+                            t => t,
+                        });
                         alone.last_mut().unwrap().insert(name.clone(), ty);
                     }
                     if let After::Items {

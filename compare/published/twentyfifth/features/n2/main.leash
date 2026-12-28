@@ -1,0 +1,21 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+main() {
+  r = for a in ["A","B"] parallel 2 {
+    ask owner -> o: Text { show: "{a}" }
+    if o == "stop" { stop p, q }
+    q = for b in [1,2] parallel 2 {
+      ask clerk -> p: Text { show: "{a}{b}" }
+      yield p ?? "none"
+    }
+    yield (q ?? ["q none"]).join(",")
+  }
+  return r.join("|")
+}
+test "others" { run main() as owner answer o when a == "B" with provide "go" answer o when a == "A" with provide "stop" answer p when a == "A" with provide "k" expect result == "k,k|q none" }

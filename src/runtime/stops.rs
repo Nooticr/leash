@@ -48,6 +48,9 @@ pub(super) struct Stops {
     /// The fingerprints of the heads of its branches.
     defs: Vec<u32>,
     deep: Mutex<Under>,
+    /// Held by whoever says a `stop`, of the block furthest out: they are said
+    /// one after the other, and one that was stopped by then says none.
+    saying: Mutex<()>,
 }
 
 /// Who said it: the item of the loop it stands in, and the step.
@@ -126,6 +129,7 @@ impl Stops {
             path: path.to_string(),
             defs: vec![],
             deep: Mutex::default(),
+            saying: Mutex::default(),
         }
     }
 
@@ -206,6 +210,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.stop_here()?;
         let orders = self.orders.clone();
         let _whole = crate::orders::meanwhile(orders.as_deref());
+        let outer = self.stops.first().cloned();
+        let _saying = (outer.as_ref()).map(|o| o.saying.lock().unwrap_or_else(|e| e.into_inner()));
+        // Two branches that stop each other: the first that says it goes on.
+        self.stop_here()?;
         // Whoever holds more than one has them from the outside in, and what
         // is under a block before how its branches stand.
         let mut blocks: Vec<Arc<Stops>> = deep.iter().map(|(b, _)| b.clone()).collect();

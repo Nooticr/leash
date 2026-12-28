@@ -277,3 +277,23 @@ main() -> Text {{
         assert_eq!(said.count(), told, "{hook}:\n{record}");
     }
 }
+
+/// Two branches that stop each other at the same moment: the first to say it
+/// goes on, and the other does nothing more.
+#[test]
+fn of_two_that_stop_each_other_one_goes_on() {
+    for _ in 0..60 {
+        let (v, asked) = play(
+            r#"main() -> Text {
+  parallel a { wait 60ms  stop b  call hold(n: 1, ms: 0)  let va = "a" }
+  and b { wait 60ms  stop a  call hold(n: 2, ms: 0)  let vb = "b" }
+  return "{va ?? "-"}{vb ?? "-"}"
+}"#,
+        );
+        match v.as_str().unwrap() {
+            "a-" => assert_eq!(asked, list(&["hold 1"])),
+            "-b" => assert_eq!(asked, list(&["hold 2"])),
+            both => panic!("{both}: {asked:?}"),
+        }
+    }
+}

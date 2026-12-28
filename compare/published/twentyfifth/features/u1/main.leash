@@ -1,0 +1,18 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+// inner winner in an outer loser
+main() {
+  r = race {
+    i = race { call act(w: "in1") -> a: Text undo { call und(w: "in1") } yield a } or { wait 2d yield "x" }
+    ask clerk -> y: Text { show: "y" }
+    yield "{i}{y}"
+  } or { ask owner -> o: Text { show: "o" } yield o }
+  return r
+}
+test "inner winner undone when the outer way loses" { run main() as owner tool act returns "ok" tool und returns "u" answer o with provide "k" expect result == "k" expect called und(w: "in1") 1 times }

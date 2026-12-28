@@ -90,7 +90,7 @@ ended with no word: its `on cancel` was not played, nor the `undo` that this ver
 - A run that was killed after a call had been sent, and then stopped or cancelled, did not know what that call had done, and did not put it right. It is asked for again under its key, or read from the record, and its `undo` is played.
 - That holds for a tool marked `once`. A call of any other is not sent twice: those who decide are told that it may have been done, and `leash test --crash` names the call and the two ways to be sure.
 
-**Work that is given up is put right, and what it only heard is not lost.** ([Undoing what came too late](docs/src/ch10-03-undo.md#undoing-what-came-too-late).) An outside reader looked at how work ends early, and found eight faults. None is in 2.8.0, which has no
+**Work that is given up is put right, and what it only heard is not lost.** ([Undoing what came too late](docs/src/ch10-03-undo.md#undoing-what-came-too-late).) Two outside readers looked at how work ends early, and found eleven faults; a program of theirs showed a twelfth. None is in 2.8.0, which has no
 `race`, no `stop` and no `undo`.
 - *`undo` may stand in a way of a `race`, in a loop with `first`, and beside a `return`.* It was refused there. What a way that lost had booked is let go of before the steps after the race begin. An `undo` straight in a branch that a `stop` or a `while` ended was not played: it is.
 - *An `undo` is let take its time.* One that needed a pause, another try or a lock was given up at once when its workflow had been stopped, or when the time of a `try within` was over. In a test it made the test hang.
@@ -100,6 +100,11 @@ ended with no word: its `on cancel` was not played, nor the `undo` that this ver
 - *A signal that was heard for nothing.* ([When it counts as used](docs/src/ch11-05-side-by-side.md#a-signal-that-was-heard-for-nothing).) It came back when a way of a race had taken it in its own steps. Now it does wherever the wait stood
   (in a workflow that was `run`, a loop, a `try`), and however the work was given up: by a `stop`, a time that was over, a `return`, or one beside it that failed.
 - *A call that is out* when its way has lost is waited for if an `undo` stands next to it, whatever the tool says of itself. A tool that said neither `acts` nor `once` was taken for one that only reads: it was let go of, and what it had booked stayed booked.
+- *Two branches that stop each other at the same moment.* Both could be stopped, and one of them still sent its order: 40 of 400 trial runs. The first to say it goes on now, and the other does nothing more: no fault in 600.
+- *A loop that a `stop` names, with a `once` after it.* The `once` was left out without a word, and what it is given had lost its `untrusted` mark. It is played, the mark stays, and `stop r` ends the loop and what its `once` had begun.
+- *A loop over a queue that a `stop` names* kept what it had taken until the run ended. It goes back to the queue at once.
+- *An `undo` that takes a lock, inside a `hold`,* is held to the order of locks like the steps around it. Two runs could wait for each other for ever.
+- *A call that a `stop` names, its `undo` written ahead of it.* `leash analyze` says that this `undo` is not played then, and what to write in its place.
 - *`on error`* of a workflow that was stopped was played each time the run was taken up again. It is not played: that workflow did not fail.
 - *A loop with `and each signal`* wrote that it waits again every half second for as long as it did, and `leash status` went on showing the wait once the loop had lost its race.
 - *`leash analyze`* gives a hint, `late-undo`, where a time limit can cut off a call before its `undo` is reached.

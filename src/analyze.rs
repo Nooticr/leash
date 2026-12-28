@@ -1954,6 +1954,39 @@ fn lints(f: &ast::File, report: &mut Report) {
         ));
     }
 
+    // A call that another branch stops by its name, its `undo` ahead of it:
+    // that belongs to the block around the two, and is not played.
+    fn alone<'a>(steps: &'a [Step], out: &mut Vec<(usize, &'a str, &'a str)>) {
+        // What an `undo` can stand behind: a value made is nothing to undo.
+        let does = |s: &&Step| !matches!(s, Step::Let(..) | Step::Made(_) | Step::Say(_));
+        for (i, s) in steps.iter().enumerate() {
+            s.blocks().into_iter().for_each(|b| alone(b, out));
+            let Step::Branches(b) = s else { continue };
+            let [Step::Call(c)] = b.list[0].steps.as_slice() else {
+                continue;
+            };
+            let mut above = steps[..i].iter().rev().filter(does);
+            let ahead = matches!(above.next(), Some(Step::Undo(_)));
+            // (Right after another step, it is that one's.)
+            if b.lone && ahead && above.next().is_none() {
+                out.push((c.line, last(&c.tool), &c.out_name));
+            }
+        }
+    }
+    let mut left = vec![];
+    for w in &f.workflows {
+        alone(&w.body.steps, &mut left);
+    }
+    for (line, tool, name) in left {
+        out.push((
+            line,
+            None,
+            Severity::Hint,
+            "late-undo",
+            format!("`stop {name}` ends this call alone, and the `undo` ahead of it belongs to what is around them: it is not played then, and what `{tool}` did stands. Give the two a name, and stop that: `parallel booking {{ undo {{ ... }} call {tool}(...) ... }}`"),
+        ));
+    }
+
     // A workflow that came to its end has nothing left to undo, though the
     // race it is in is lost a moment later: an `undo` after the `run` is
     // played in both cases.

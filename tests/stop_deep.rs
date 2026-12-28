@@ -703,3 +703,120 @@ fn a_loop_that_trips_has_no_stop_between_its_items() {
         "a loop with `trip` counts the items that fail",
     );
 }
+
+/// A loop that a `stop` names, and what its `once` begins, are one statement:
+/// what is counted comes in as in any other loop, and both end together.
+#[test]
+fn a_loop_with_a_once_is_named_by_a_stop() {
+    holds(
+        r#"
+workflow round(cut: Bool) -> Text {
+  parallel {
+    r = for n in [1, 2, 3] parallel 3 { ask clerk -> y: Int { show: "{n}" }  yield y * n } once 2 as early {
+      say "early {early.sum} of {early.len}"
+      ask owner -> z: Text { show: "What now?" }
+      say "after {z}"
+    }
+    say "loop {r ?? []}"
+  } and { ask buyer -> o: Bool { show: "Stop?" }  if o { stop r } }
+  return "over"
+}
+test "nobody stops it" {
+  answer y when n == 1 with provide 10 as clerk
+  answer y when n == 3 with provide 10 as clerk  later 1h
+  answer y when n == 2 with provide 10 as clerk  later 2h
+  answer z with provide "go" as owner  later 3h
+  answer o with provide false as buyer
+  run round(cut: false) as owner
+  expect result == "over"
+  expect said "early 40 of 2"
+  expect said "after go"
+  expect said "loop [10,20,30]"
+}
+test "stopped, the loop and what it had begun" {
+  answer y when n == 1 with provide 10 as clerk
+  answer y when n == 3 with provide 10 as clerk  later 1h
+  answer o with provide true as buyer  later 2h
+  run round(cut: true) as owner
+  expect result == "over"
+  expect said "early 40 of 2"
+  expect said "loop []"
+}
+workflow until_some(first: List<Order>) -> Text {
+  parallel {
+    r = for o in first and each signal cancelled until once parallel 5 { ask clerk -> y: Text { show: "{o.id}" }  yield y } once 2 as early {
+      say "enough: {early.join("")}"
+    }
+    say "loop {r?.join("") ?? "-"}"
+  } and { ask buyer -> x: Bool { show: "Stop?" }  if x { stop r } }
+  return "over"
+}
+test "none is taken once enough are in" {
+  answer y when o.id == "a" with provide "A" as clerk
+  answer y when o.id == "b" with provide "B" as clerk  later 1h
+  signal cancelled({ id: "c" }) later 5h
+  answer x with provide false as buyer  later 1h
+  run until_some(first: [{ id: "a" }, { id: "b" }]) as owner
+  expect result == "over"
+  expect said "enough: AB"
+  expect said "loop AB"
+}
+"#,
+    );
+}
+
+/// What came in from outside is from outside for the `once` too.
+#[test]
+fn what_a_once_is_given_keeps_its_mark() {
+    let src = |stop: &str| {
+        format!(
+            r#"
+tools web {{ url: "http://127.0.0.1:1"  tool read(n: Int) -> Text untrusted reads "Reads a page." }}
+main() {{
+  parallel {{
+    r = for n in [1, 2] parallel 2 {{ call read(n: n) -> t: Text  yield t }} once 1 as early {{ call pay(id: early.join("")) }}
+  }} and {{ ask owner -> o: Text {{ show: "?" }}  {stop} }}
+}}
+"#
+        )
+    };
+    let why = |src: &str| match Program::parse(&format!("{HEAD}{src}")) {
+        Ok(_) => panic!("accepted:\n{src}"),
+        Err(e) => e.join("\n"),
+    };
+    let (plain, named) = (why(&src("say o")), why(&src("stop r")));
+    assert!(
+        plain.contains("its input `id` is untrusted text"),
+        "{plain}"
+    );
+    let words = |e: &str| e.lines().next().unwrap_or("").to_string();
+    assert_eq!(words(&plain), words(&named));
+}
+
+/// What a loop took from a queue before its first item goes back with it.
+#[test]
+fn a_loop_over_a_queue_gives_back_what_it_had_taken() {
+    holds(
+        r#"
+type Job { id: Text }
+queue jobs: Job by id
+workflow each(how: Text) -> Text {
+  for i in ["1", "2", "3"] { add jobs Job { id: i } }
+  parallel {
+    q = for j in jobs.ready limit 3 { ask clerk -> y: Text { show: "{j.id}" }  close jobs j done  yield j.id }
+    say "loop {q ?? []}"
+  } and { ask owner -> o: Text { show: "Stop?" }  if how == "stop" { stop q } }
+  let f = jobs.figures()
+  rest = for j in jobs.ready limit 5 { close jobs j done  yield j.id }
+  return "{f.ready} ready, {f.taken} taken: {rest.join(",")}"
+}
+test "stopped in the second" {
+  answer y when j.id == "1" with provide "a" as clerk
+  answer o with provide "now" as owner
+  run each(how: "stop") as owner
+  expect result == "2 ready, 0 taken: 2,3"
+  expect said "loop []"
+}
+"#,
+    );
+}

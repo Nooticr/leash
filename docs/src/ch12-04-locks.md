@@ -297,7 +297,7 @@ The reason is another run that transfers the other way at the same moment: each
 would hold one account and wait for the other, and neither would ever go on.
 That is a *deadlock*. The compiler rules it out for every lock: a `hold` inside
 another may only take locks **declared after** those it is inside of, and this is
-checked through the workflows it runs, starts, or gives an agent as a tool.
+checked through the workflows it runs, starts, or gives an agent as a tool, and in an `undo` written inside the block.
 
 ### A workflow that takes its own lock
 

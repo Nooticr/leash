@@ -1,0 +1,21 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+main() {
+  r = race {
+    call act(w: "1") -> booked: Text
+    undo { call und(w: booked) }
+    yield "1 {booked ?? "none"}"
+  } or {
+    call act(w: "2") -> booked: Text
+    undo { call und(w: booked) }
+    yield "2 {booked ?? "none"}"
+  } or { wait for signal go timeout 9d -> g  stop booked  wait 3d yield "3" }
+  return r
+}
+test "t" { run main() as owner tool act takes 1h returns "x" tool und returns "u" signal go("x") later 2h expect result == "1 none" expect called und 2 times }

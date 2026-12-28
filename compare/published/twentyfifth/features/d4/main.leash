@@ -1,0 +1,20 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+notes n { x: Int = 0 }
+lock nl guards n
+main() {
+  hold nl {
+    parallel a { note n.x += 1 undo ask clerk -> y: Text { show: "y" } }
+    and { ask owner -> o: Text { show: "o" } stop a }
+    and c after a { note n.x += 10 }
+    let v = n.x
+  }
+  return "{y ?? "none"} {v}"
+}
+test "t" { run main() as owner answer o with provide "k" expect result == "none 10" }

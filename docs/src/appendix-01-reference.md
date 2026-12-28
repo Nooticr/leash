@@ -5295,7 +5295,7 @@ there once the block ends, by its name.
 - In a way of a `race` it ends a step in another way so, and in a loop with `parallel` the step of that name in all the other items, those that begin later too.
   Not inside a workflow that is `run`. Refused in a loop with `trip`.
 - `parallel pause { wait 3d }`, a single branch with a name, gives a stretch of steps a name for a `stop` elsewhere; it is refused where none names it.
-- `and watch while price, witness { … }`: this branch is stopped once those have all ended, unless it stopped one of them itself.
+- `and watch while price, witness { … }`: this branch is stopped once those, written above it, have all ended, unless it stopped one of them itself.
 - A wait in a branch that another one stops, or that goes on `while` others do, needs no `timeout`.
 - Journal: `branch.begun`, `branch.skipped`, `stop.said`, `branch.stopped`, `branch.settled`, `branch.ended`, `block.left`.
 - When a branch fails, the workflow fails, and the others are stopped: a wait, a question or a model's answer ends there, a call under way is let finish, a workflow that waits plays its `undo` and `on cancel`, and no later step of theirs begins.

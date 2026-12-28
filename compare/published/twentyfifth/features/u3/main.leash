@@ -1,0 +1,17 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+// a task whose agent has acted, and is stopped in its next turn
+agent wri { provider: anthropic model: "claude-haiku-5-5" on fail { retry 1 notify owner "f" abort } }
+main() {
+  agent: wri
+  parallel { task w1 -> t1: Text { goal: "g" tools: [act] ensure t1.exists } undo { call und(w: "task") } say "after {t1 ?? "none"}" }
+  and { ask owner -> o: Text { show: "o" } stop w1 }
+  return "{t1 ?? "none"}"
+}
+test "t" { run main() as owner tool und returns "u" tool act returns "ok" task w1 calls act(w: "1") then takes 1h returns "never" later 1m answer o with provide "x" expect result == "none" }

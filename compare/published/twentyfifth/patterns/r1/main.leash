@@ -1,0 +1,107 @@
+use roles { owner, doctor, clerk }
+
+type Claim { id: Text }
+signal taken_back: Claim
+
+agent writer { provider: anthropic  model: "claude-haiku-5-5"  on fail { retry 1  notify owner "failed"  abort } }
+
+tools lab {
+  url: "https://lab.example"
+  tool order_blood(claim: Text) -> Text once "Orders a blood test."
+  tool scan(claim: Text, part: Text) -> Text once "Orders a scan."
+  tool file(claim: Text, exam: Text) -> Text once "Files what the doctor found."
+  tool look(what: Text) -> Text reads "Looks."
+  tool stamp(what: Text) -> Text once "Stamps."
+}
+
+// Region: exam, blood, letter, looked, scanned, offer, inner (a branch deep inside), seen
+// Not in it: filed, stamped, spare, the rest
+main(claim: Text = "C-7", big: Bool = true) {
+  agent: writer
+  parallel {
+    ask doctor -> exam: Text { show: "The exam of {claim}" }
+    call order_blood(claim: claim) -> blood: Text
+    if big {
+      task letter -> words: Text { goal: "A letter on {claim}"  ensure words.words <= 40 }
+      call stamp(what: "letter {words ?? "none"}") -> stamped: Text
+    }
+    call file(claim: claim, exam: exam ?? "not examined") -> filed: Text
+  } and {
+    for part in ["door", "hood"] {
+      ask clerk -> looked: Text { show: "Look at the {part}" }
+      call scan(claim: claim, part: part) -> scanned: Text
+      call stamp(what: "{part} {looked ?? "-"} {scanned ?? "-"}")
+    }
+  } and {
+    got = race {
+      ask clerk -> offer: Text { show: "An offer for {claim}" }
+      ask owner -> spare: Text { show: "Another for {claim}, {offer ?? "-"}" }
+      yield "way 1 {offer ?? "-"} {spare}"
+    } or {
+      wait 30d
+      yield "way 2"
+    }
+  } and {
+    sums = for n in [1, 2, 3] parallel 5 {
+      parallel inner {
+        ask clerk -> seen: Text { show: "Item {n}" }
+      } and other {
+        call look(what: "{n}") -> l: Text
+      }
+      yield "{n}:{seen ?? "-"}:{l}"
+    }
+  } and {
+    wait for signal taken_back where t.id == claim timeout 20d -> t
+    if t != none { stop exam, blood, letter, looked, scanned, offer, seen }
+    call stamp(what: "canceller goes on")
+  }
+  return "{filed}; {got}; {sums.join(" ")}; {blood ?? "no blood"}"
+}
+
+test "taken back at once" {
+  run main() as owner
+  tool file returns "filed"
+  tool look returns "L"
+  tool stamp returns "S"
+  signal taken_back(Claim { id: "C-7" })
+  answer spare with provide "sp"
+  expect called file(exam: "not examined")
+  expect called order_blood 0 times
+  expect called scan 0 times
+  expect called stamp 4 times
+  expect result == "filed; way 1 - sp; 1:-:L 2:-:L 3:-:L; no blood"
+}
+
+test "taken back while the letter is written" {
+  run main() as owner
+  tool file returns "filed"
+  tool look returns "L"
+  tool stamp returns "S"
+  tool order_blood returns "B"
+  answer exam with provide "ok"
+  task letter takes 1h returns "never"
+  later 10m
+  signal taken_back(Claim { id: "C-7" })
+  answer spare with provide "sp"
+  expect called file(exam: "ok")
+  expect called stamp(what: "letter none")
+  expect called scan 0 times
+  expect result == "filed; way 1 - sp; 1:-:L 2:-:L 3:-:L; B"
+}
+
+test "taken back while the blood test is ordered" {
+  run main() as owner
+  tool file returns "filed"
+  tool look returns "L"
+  tool stamp returns "S"
+  tool order_blood takes 1h returns "B"
+  answer exam with provide "ok"
+  later 10m
+  signal taken_back(Claim { id: "C-7" })
+  answer spare with provide "sp"
+  later 1h
+  expect called file(exam: "ok")
+  expect called scan 0 times
+  expect called order_blood 1 times
+  expect result == "filed; way 1 - sp; 1:-:L 2:-:L 3:-:L; no blood"
+}

@@ -1,0 +1,14 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+main() {
+  t = try within 1h { wait for signal go timeout 9d -> g ask clerk -> y: Text { show: "y" } yield y } on fail { notify owner "x" skip }
+  wait for signal go timeout 1d -> h
+  return "{t ?? "none"} {h ?? "lost"}"
+}
+test "time" { run main() as owner signal go("one") later 2h expect result == "none one" }

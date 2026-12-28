@@ -518,7 +518,8 @@ impl<'f> Walk<'f> {
                         ..
                     }] = b.list.as_slice()
                     {
-                        if let Some(Step::For(For { bind: Some(of), .. })) = steps.first() {
+                        let of = crate::ast::counted_loop(steps);
+                        if let Some(of) = of.and_then(|(f, _)| f.bind.as_ref()) {
                             let from = self.from(&Expr::Var(of.clone()), top, *line);
                             self.give(node(name), from);
                         }

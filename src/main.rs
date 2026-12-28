@@ -4532,7 +4532,7 @@ fn test_ordered(program: &leash::Program, ask: &TestAsk, indent: &str) -> (usize
         }
         if o.played == 0 {
             let why = match o.kept {
-                true => "played as written: a `race`, a `first` or a `stop` decides by who comes first",
+                true => "not tried in another order: a `race`, a `first` or a `stop` decides by who comes first",
                 false => "nothing side by side",
             };
             say!("{indent}ok    {}  ({why})", o.name);

@@ -1,0 +1,15 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+main() {
+  parallel x { ask clerk -> a: Text { show: "x" } }
+  and y after x { ask clerk -> b: Text { show: "y" } }
+  and { wait for signal go timeout 9d -> g if g != none { stop x, y } }
+  return "{a ?? "-"}{b ?? "-"}"
+}
+test "t" { run main() as owner signal go("x") expect result == "--" }

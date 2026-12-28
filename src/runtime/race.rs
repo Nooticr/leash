@@ -1206,7 +1206,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         self.scopes.push(scope);
         self.yields.push(vec![]);
-        if let Of::Branches(list, counts) = c.of {
+        // One step that a `stop` elsewhere names stands in a block of its own:
+        // who counts its items is outside of that.
+        if let (Of::Branches(list, counts), true) = (&c.of, c.count() > 1) {
             let next = list.get(lane + 1);
             let next = next.filter(|b| matches!(b.after, After::Items { .. }));
             self.counter = next.map(|b| (b, counts[lane + 1].unwrap_or(usize::MAX)));

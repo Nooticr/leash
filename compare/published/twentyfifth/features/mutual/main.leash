@@ -1,0 +1,21 @@
+use roles { owner }
+
+main() -> Text {
+  parallel a {
+    wait 300ms
+    stop b
+    say "a goes on"
+    let va = "a"
+  } and b {
+    wait 300ms
+    stop a
+    say "b goes on"
+    let vb = "b"
+  }
+  return "{va ?? "-"}{vb ?? "-"}"
+}
+
+test "one of the two is left" {
+  run main() as owner
+  expect result == "a-" || result == "-b"
+}

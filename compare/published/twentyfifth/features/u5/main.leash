@@ -1,0 +1,21 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+// named loop with once, stopped while the once block is playing; the named try stopped in its backoff
+main() {
+  parallel {
+    r = for n in [1,2,3] parallel 3 { ask clerk -> y: Text { show: "y{n}" } call act(w: "i{n}") undo { call und(w: "i{n}") } yield y } once 1 { call act(w: "once") undo { call und(w: "once") } ask clerk -> z: Text { show: "z" } call act(w: "late") }
+    say "r {r?.len ?? -1}"
+  } and {
+    t = try { call act(w: "t") undo { call und(w: "t") } call look(w: "bad") -> l: Text yield l } on fail { retry 3 backoff 2h notify owner "x" skip }
+    say "t {t ?? "none"}"
+  } and { ask owner -> o: Text { show: "o" } stop r, t }
+  return "ok"
+}
+test "t" { run main() as owner tool act returns "ok" tool und returns "u" tool look fails "503 busy" answer y when n == 2 with provide "Y" later 1h answer o with provide "x" expect result == "ok" expect said "r -1" expect said "t none"
+  expect called und(w: "i2") 1 times expect called und(w: "once") 1 times expect called act(w: "late") 0 times expect called und(w: "t") 1 times }

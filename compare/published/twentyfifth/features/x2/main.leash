@@ -1,0 +1,18 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+main() {
+  r = for n in [1,2,3] parallel 3 isolated as lost {
+    ask clerk -> y: Text { show: "y{n}" }
+    call act(w: "i{n}") -> k: Text undo { call und(w: "i{n}") }
+    if n == 1 { stop y }
+    if y == none { fail "nothing for {n}" }
+    yield n
+  }
+  return "{r} {lost.len}"
+}
+test "t" { run main() as owner tool act returns "ok" tool und returns "u" answer y when n == 1 with provide "Y" expect result == "[1] 2" expect called und(w: "i2") 1 times expect called und(w: "i3") 1 times expect called und(w: "i1") 0 times }

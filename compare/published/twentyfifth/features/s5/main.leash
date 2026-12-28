@@ -1,0 +1,19 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+workflow w() -> Text {
+  parallel { wait for signal go timeout 9d -> g ask clerk -> y: Text { show: "y" } } and { ask owner -> o: Text { show: "o" } if o == "ret" { return "r" } if o == "fail" { fail "f" } }
+  return "end"
+}
+main() {
+  run w() -> r { on fail { notify owner "x" skip } }
+  wait for signal go timeout 1d -> h
+  return "{r ?? "none"} {h ?? "lost"}"
+}
+test "ret" { run main() as owner signal go("one") answer o with provide "ret" later 2d expect result == "r one" }
+test "fail" { run main() as owner signal go("one") answer o with provide "fail" later 2d expect result == "none one" }

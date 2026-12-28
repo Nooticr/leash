@@ -8482,13 +8482,17 @@ and watch while price, witness {
   with `none` for what it would have given. For a task, the name is the task's own (`stop write`), not that of what it gives.
 - **It ends a stretch of steps** that was given a name: `parallel pause { wait 3d }`, `parallel booking { call … ask … }`. One branch alone is
   written for this only, and refused where no `stop` names it. So a loop, or a wait that gives nothing, has a name.
+- **Two that stop each other**: the `stop`s of a block are said one after the other. The first goes on; the branch it stopped says none, and begins nothing more, also where
+  both came to theirs at one moment.
+- **A loop with a `once`** is one statement: `stop r` ends the loop `r = for …` and what its `once` had begun. What the `once` counts, and is given, is as in any other loop.
 - **In a loop with `parallel`** it ends the step of that name in all the other items, those that begin later too. That of its own item has ended, or is still to come and is
   played. Which items is not said. A loop with `trip` has no such `stop`: it is refused.
 - **What it does not reach**: a step inside a workflow that is `run`
   (stop the `run`), and what comes after it in its own line (`if`).
 - **A step that is stopped stays so** until the `parallel`, the `race` or the loop around the `stop` has ended: one that had not begun never does, in a later
   round of its loop neither. One that had ended stands. An `undo` right after the step goes with it, and is played only where the
-  step was done.
+  step was done. One ahead of the step belongs to the block around the two, and is not played when the step alone is stopped (`leash analyze`: `late-undo`):
+  `parallel booking { undo { … } call … }` gives the two one name.
 - **What a stopped branch leaves.** It begins nothing new: a question is withdrawn, a wait ends, a model that writes is cut off, a lock is
   let go of, a call that acts and was sent is waited for. A workflow under way in it is cancelled, with its `undo` and `on cancel`, in the middle of its last step too. A
   signal it had taken in a wait and done nothing with is there for the next. What it would have made is `none`, whole, and its type says so (`Int?`).
@@ -11907,8 +11911,9 @@ workflow transfer(from: Text, to: Text, cents: Int) -> Text {
 
 **Nobody waits for ever for each other.** A `hold` inside another takes only
 locks declared after those held around it, and the compiler says so,
-through what the block `run`s, `start`s, nests or offers an agent as a tool
-too:
+through what the block `run`s, `start`s, nests or offers an agent as a tool,
+and in an `undo` inside it, which is played before the lock is let go of
+where the work stops there (one it takes again there, by the same key, it has), too:
 
 ```
 lock account(id: Text)
@@ -16710,7 +16715,7 @@ characters of the line it is about.
 | warning | `incomplete-call` | in a test, `task look calls stock()` where `stock` needs an `item`: the call is refused as in a run, and the test goes on as if it had been made |
 | hint | `undescribed` | an endpoint with no `describe`, `///` lines or `label` |
 | hint | `untested` | a workflow no test plays, alone or through another; a program with no test |
-| hint | `late-undo` | a `call` with a time limit, on it or around it (`try within`), and an `undo` below it: cut off, it may have been done, and the `undo` is not reached. Write it ahead of the call (§11) |
+| hint | `late-undo` | a `call` with a time limit, on it or around it (`try within`), and an `undo` below it: cut off, it may have been done, and the `undo` is not reached: write it ahead of the call. Or a `call` that a `stop` names, its `undo` ahead of it: that is of the block around them, and is not played (§11) |
 | hint | `run-undo` | a `run`, in a way of a `race`, a loop with `first` or a branch that a `stop` ends, of a workflow with an `undo`, and none after the `run`: where that workflow has ended just before, what it did stands (§11) |
 | hint | `unsaid-rounds` | a task in a `repeat` that is told the rounds by the engine, where its goal could say so with `{rounds}` (§11) |
 | hint | `unbounded` | a `repeat until` with no `up to`, or `stages` that can come back to one another with no `at most`, that calls a model, a tool or a person, where the program says no `limit rounds`, `limit turns` or `limit money` (§6) |

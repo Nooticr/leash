@@ -42,17 +42,6 @@ fn numbers(v: &Value) -> Option<Vec<usize>> {
     all.map(|n| n.as_u64().map(|n| n as usize)).collect()
 }
 
-/// The loop whose items a branch counts: the only step of the one before it.
-fn counted(list: &[Branch], lane: usize) -> Option<&For> {
-    list[lane.checked_sub(1)?]
-        .steps
-        .iter()
-        .find_map(|s| match s {
-            Step::For(f) => Some(f),
-            _ => None,
-        })
-}
-
 impl<'a, 'h> Runtime<'a, 'h> {
     #[inline(never)]
     pub(super) fn branches_step(
@@ -464,10 +453,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         at: &Place,
         read: impl Fn(&Tally) -> T,
     ) -> T {
-        let Some(f) = counted(list, lane) else {
+        // It is the only step of the branch before.
+        let before = lane.checked_sub(1).and_then(|l| list.get(l));
+        let Some((f, deep)) = before.and_then(|b| crate::ast::counted_loop(&b.steps)) else {
             return T::default();
         };
-        let key = (format!("{}[{}]", at.own(), lane - 1), f.seq);
+        let within = "[0]".repeat(deep);
+        let key = (format!("{}[{}]{within}", at.own(), lane - 1), f.seq);
         self.tally().get(&key).map(read).unwrap_or_default()
     }
 

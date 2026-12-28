@@ -5810,6 +5810,14 @@ impl Step {
             Step::Hold(h) if !h.whole => h.bind.as_ref(),
             Step::Listen(l) => l.bind.as_ref(),
             Step::Stages(g) => g.bind.as_ref(),
+            // A loop, and what its `once` begins, are one statement.
+            Step::Branches(b) => match b.list.as_slice() {
+                [first, Branch {
+                    after: After::Items { .. },
+                    ..
+                }] => counted_loop(&first.steps).and_then(|(f, _)| f.bind.as_ref()),
+                _ => None,
+            },
             _ => None,
         };
         name.map(String::as_str)
@@ -5957,6 +5965,18 @@ impl Step {
             Step::Seq(_) => "steps".into(),
         }
     }
+}
+
+/// The loop whose items a `once` after these steps counts, and how many blocks
+/// of one step (`Branches::lone`) it stands in: a `stop` elsewhere may name it.
+pub fn counted_loop(steps: &[Step]) -> Option<(&For, usize)> {
+    steps.iter().find_map(|s| match s {
+        Step::For(f) => Some((f, 0)),
+        Step::Branches(b) if b.lone => {
+            counted_loop(&b.list.first()?.steps).map(|(f, deep)| (f, deep + 1))
+        }
+        _ => None,
+    })
 }
 
 /// The workflows that these steps may end with, by their numbers: the last

@@ -1,15 +1,15 @@
 # Published workflows, written by readers of the book
 
 The other pages of this folder were written by whoever knows Leash best. This one asks what
-somebody else can do with it. In twenty-four rounds, AI agents that had never seen Leash were given the book, the
+somebody else can do with it. In twenty-five rounds, AI agents that had never seen Leash were given the book, the
 compiler and the pages where other projects show their workflows, and told to read nothing
 of this repository. What they found missing or broken was then repaired, and the next round began with others.
-Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 931 in which forty-seven others wrote the patterns of published catalogues and tried what is new.
+Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 1,011 in which forty-eight others wrote the patterns of published catalogues and tried what is new.
 
 **In short.** All 170 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
 somebody outside can notice, the last round found 89% the same or as good as the same, on pages nobody had tried and after a second reader
 of six of the twelve, and called one thing in 279 not possible. For the six that were read twice it is 82%, and that is the figure to go by.
-Of the 152 patterns of the Workflow Patterns Initiative, the last to rate each found 149 with direct support and 3 with partial support. Of the 52 that Google Cloud, Microsoft, AWS and Camunda
+Of the 152 patterns of the Workflow Patterns Initiative, the last to rate each found 150 with direct support and 2 with partial support. Of the 52 that Google Cloud, Microsoft, AWS and Camunda
 publish, 51 and 1; all 55 of the Enterprise Integration Patterns have it. None of these is without any. **What other languages of this kind have is another matter:** of the 39 things in the
 Open Workflow Specification, the last to rate each found every one met in full, and so with the 31 in the Amazon States Language; of the 35 in the Open Agent Specification, 31 are in full and 4 in part. None is missing altogether.
 Some of it was added since, and that has not been rated by anybody.
@@ -765,13 +765,25 @@ heard it. They are mended, and the [changelog](../../CHANGELOG.md) has each. So 
 
 Its own programs were played again after that, the ones with a service too. Of those left out, nothing that still fails is a fault to us, and [the book](../../docs/src/ch11-05-side-by-side.md#what-becomes-of-the-others) says of each what happens. Nobody from outside has looked at it since.
 
+### The twenty-fifth: the same pattern, and the same trouble
+
+One reader, who had the book and the compiler alone, and was not told what had been said of either. `stop` had come to reach a step in another way of a `race`, and in the other items of a loop. It rated *Cancel Region* (25) once more, and then tried to break what ends work early, first of all the new reach.
+Five of its programs it ran against a slow service on the same machine, more than 600 times in all, most of them killed or told to stop in the middle.
+
+**The pattern is `+`.** One `stop` ended seven steps of different kinds, in a sequence, an `if`, a loop, a `race` and a nested `parallel`, and the rest went on. So it is 150 and 2 of the 152. What `stop` does not name it weighed too, a step inside a `run` and what comes later in its own line, and did not count it against the pattern.
+
+[Its words](twentyfifth/RATINGS.md) stand beside the 80 programs that pass today, also with the run killed at each line. Seven of these it had written and not played; we did.
+
+**It found three faults, and three places where the book left somebody wrong.** Two branches that stopped each other at the same moment could both be stopped, and one of them still sent its order. A `once` was left out where a `stop` named its loop, and what it is given had lost the mark of text from outside. An `undo` could take locks
+in an order in which two runs wait for each other for ever. One of the programs it had not played showed a fourth: a loop over a queue, stopped by its name, kept what it had taken. All are mended, each with a test. The twelve programs it left for what falls due at one moment were played 40 times each, and all held.
+Where an `undo` stands ahead of a call that is stopped by its name, `leash analyze` says now that it is not played. Nobody from outside has looked at any of this since.
+
 ## What is still not whole
 
 What the last reader of each called partly met, all rounds together, and why it stands so. None is missing altogether.
 
 | What | From | Why it stands |
 |---|---|---|
-| A step is stopped by its name wherever it stands | pattern 25 | `stop exam` ends a step in another branch of a `parallel`, and what reads it says what it does without. When it was rated it did not reach another way of the same `race`, nor the other items of a loop: it does since. One in the same line or inside a workflow that is `run` it does not reach: the compiler could not say there what is still to come |
 | A branch goes back to a place in another, in any shape of loops | pattern 38 | A program is made of blocks, and that is what lets the compiler say what is held, undone and paid at each line. A net can be written, with signals, as the reader did |
 | Any step takes a copy of a source and gives it back at its end | data pattern 29 | It is so for a memory and a task. For a database or a service the program writes the two halves, for only it knows what to do when somebody else wrote between them |
 | Sound that comes and goes while it is made | AWS, speech | No model is asked over a line that stays open both ways |

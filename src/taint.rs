@@ -2397,10 +2397,8 @@ impl<'f> Taint<'f> {
                             name: Some(name), ..
                         } = &one.after
                         {
-                            let of = b.list[0].steps.iter().find_map(|s| match s {
-                                Step::For(f) => f.bind.clone(),
-                                _ => None,
-                            });
+                            let of = crate::ast::counted_loop(&b.list[0].steps);
+                            let of = of.and_then(|(f, _)| f.bind.clone());
                             let v = of.and_then(|n| self.vars.get(&n).cloned());
                             self.bind(name, v.unwrap_or_default());
                         }

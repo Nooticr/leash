@@ -1,0 +1,20 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+main() {
+  parallel a {
+    hold desk { ask clerk -> y: Text { show: "y" } }
+  } and b {
+    wait 1s
+    hold desk within 3d { call act(w: "b1") -> q: Text }
+    call act(w: "b2")
+  } and { ask owner -> o: Text { show: "o" } stop b }
+  hold desk within 0s { say "free" }
+  return "{y} {q ?? "none"}"
+}
+test "waiter" { run main() as owner tool act returns "ok" later 2s answer o with provide "x" expect waiting answer y with provide "Y" expect result == "Y none" expect called act 0 times }

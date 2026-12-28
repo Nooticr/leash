@@ -1,0 +1,14 @@
+use roles { owner, clerk }
+signal go: Text
+lock desk
+tools t { url: "https://t.example"
+  tool act(w: Text) -> Text once "Acts."
+  tool und(w: Text) -> Text once "Undoes."
+  tool look(w: Text) -> Text reads "Looks." }
+
+main() {
+  parallel { r = for n in [1,2,3] parallel 3 { ask clerk -> y: Text { show: "y{n}" } yield y } once 2 { say "two are in" } say "loop: {r?.len ?? 0}" } and { ask owner -> o: Text { show: "o" } if o == "stop" { stop r } }
+  return "ok"
+}
+test "all answer, nothing is stopped" { run main() as owner answer y with provide "Y" answer y with provide "Y" answer y with provide "Y" answer o with provide "go" expect result == "ok" expect said "loop: 3" expect said "two are in" }
+test "two answer, the third is awaited" { run main() as owner answer y when n == 2 with provide "Y" answer y when n == 1 with provide "Y" expect waiting expect said "two are in" }

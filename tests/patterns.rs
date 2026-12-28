@@ -50,7 +50,7 @@ fn every_pattern_does_what_it_says() {
 }
 
 /// The book has a row for each, and counts them right: so many as described,
-/// one in part, so many another way.
+/// so many another way.
 #[test]
 fn the_book_names_every_pattern() {
     let page = std::fs::read_to_string("docs/src/appendix-07-patterns.md").unwrap();
@@ -65,11 +65,9 @@ fn the_book_names_every_pattern() {
         assert_eq!(cells.len(), 6, "{row}");
         *fits.entry(cells[3].to_string()).or_insert(0) += 1;
     }
-    assert_eq!(fits.len(), 3, "each is one of three: {fits:?}");
-    assert_eq!(fits["in part"], 1, "{fits:?}");
+    assert_eq!(fits.len(), 2, "each is one of two: {fits:?}");
     for (how, said) in [
         ("yes", "{} of the forty-three are called *yes*"),
-        ("in part", "one *in part*"),
         ("another way", "and {} *another way*"),
     ] {
         let said = said.replace("{}", &fits[how].to_string());

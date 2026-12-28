@@ -320,7 +320,10 @@ A loop is stopped with all its items in the same way: `parallel asked { for … 
 The step may stand anywhere inside another branch, in an `if`, a loop or a `parallel` of its own. A branch that had ended
 by then stands as it is, with what it made.
 
-**`and watch while price, witness`** is a branch that goes on for as long as those others do. Once they
+Two branches may each stop the other: `parallel ana { … stop bo … } and bo { … stop ana … }`. The first to say it goes on,
+and the other does nothing more, also where both come to their `stop` at the same moment.
+
+**`and watch while price, witness`** is a branch that goes on for as long as those others do, which are written above it. Once they
 have all ended it is stopped, and nobody waits for a customer who has no reason to call. It needs no `timeout`
 for the same reason: something else ends it. If it has stopped one of them itself, it is let
 come to its own end, so it may still say so, or put something right, in the steps after its `stop`.
@@ -393,8 +396,11 @@ begun, never is, and the file says so.
 - **It stays stopped** until the `parallel` (or the loop, or the `race`) has ended. `looked` is not asked for the door, nor for the hood.
 - A step that had ended stands, with what it gave.
 - An `undo` right after a step goes with the step: it is played where the step was done, and not where it never began.
-- A task is stopped by its own name, `stop write`, and not by the name of what it gives.
-- A block that has a name is stopped whole, with what it had begun inside: a loop, a `try`, a `race`, and an `if` too, `e = if big { … yield … } else { … }`.
+  One written *ahead* of a call belongs to what is around them, so it is not played when the call alone is stopped, and what the call booked stands.
+  Give the two a name and stop that: `parallel booking { undo { … } call … }`, `stop booking`. `leash analyze` shows you where (`late-undo`).
+- A task is stopped by its own name, `stop write`, and not by the name of what it gives. What its agent had done with its tools by then stands, for the task was
+  not done: an `undo` ahead of it, the two in a branch with a name, takes that back.
+- A block that has a name is stopped whole, with what it had begun inside: a loop with what its `once` begins, a `try`, a `race`, and an `if` too, `e = if big { … yield … } else { … }`.
 - A branch of a `parallel` inside another branch is stopped by its name in the same way.
 - A name is looked for among the branches around the `stop` first, and then inside the others.
 - A workflow that is stopped in the middle of its last step has not ended: its `undo`s and its `on cancel` are played.
@@ -980,10 +986,10 @@ A way of a race takes the signal `claim_changed`, asks a clerk what to make of i
 with that signal, so it is not lost: it is the run's again, and the next `wait for signal claim_changed` has it at once. So it is wherever
 work is given up: by a `stop`, by the end of a `try within`, by a `return`, or because one beside it failed.
 
-It counts as used once a step after the wait has done something: called a tool, begun a task, written a note, said
+It counts as used once a step after the wait has done something: called a tool (one that only reads, too), begun a task, written a note, said
 or sent something. These are no use of it:
 
-- a question put to a person, answered or not, and what the program only reads or works out;
+- a question put to a person, answered or not, and what the program works out by itself;
 - what another branch did beside it;
 - what an `on cancel` or an `undo` did as the work was given up.
 
