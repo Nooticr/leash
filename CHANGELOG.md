@@ -82,6 +82,9 @@ not begun again until the `parallel` has ended. A wait that another branch ends 
 ended with no word: its `on cancel` was not played, nor the `undo` that this version adds. What it had booked stayed booked. It is cancelled now, for the reason "one beside it failed". So is one beside a loop that reads an answer as it comes.
 - A run that was killed after a call had been sent, and then stopped or cancelled, did not know what that call had done, and did not put it right. It is asked for again under its key, or read from the record, and its `undo` is played.
 
+**Fixed: a run that was to be judged could pass unjudged.** With `judge by expert "…" sample every 10`, a run killed after it was chosen and before the judge had answered counted as judged, and was
+taken up as one of the nine that are not. It is judged now. ([Sampling](docs/src/ch06-03-judges.md#sampling).)
+
 **A tool that some tenants do not have.** `optional: all`, or `optional: [open_issue]`, in a set of an MCP server's tools: one the
 server does not list is left out of what the agent is offered, where the task would fail. For a server that lists a service's tools
 only to the tenants who connected it.

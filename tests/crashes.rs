@@ -170,6 +170,65 @@ test "each charge is audited, and made once" {
     );
 }
 
+/// Several judges asked one after the other, each with its answer; and a run
+/// whose turn it is to be judged, which is judged also when it died before the
+/// judge had answered.
+#[test]
+fn a_judge_is_asked_again() {
+    survives(
+        r#"
+use roles { owner }
+agent writer { provider: anthropic  model: "claude-haiku-5-5" }
+agent strict { provider: anthropic  model: "claude-haiku-5-5" }
+agent kind { provider: anthropic  model: "claude-haiku-5-5" }
+main() -> Text {
+  task line -> words: Text {
+    by: writer
+    goal: "One line."
+    ensure words.len <= 60
+    ensure judge by [strict, kind] quorum 2 "claims nothing it cannot show"
+    on fail { retry 2  notify owner "it is not written" }
+  }
+  return words
+}
+test "the first is refused by one of them" {
+  run main() as owner
+  task line returns "The best." then returns "Made by hand."
+  judge line by strict returns true
+  judge line by kind returns false "it says the best"
+  judge line by strict returns true
+  judge line by kind returns true
+  expect result == "Made by hand."
+}
+"#,
+    );
+    survives(
+        r#"
+use roles { owner }
+agent writer { provider: anthropic  model: "claude-haiku-5-5" }
+agent strict { provider: anthropic  model: "claude-haiku-5-5" }
+main() -> Text {
+  task line -> words: Text {
+    by: writer
+    goal: "One line."
+    ensure words.len <= 60
+    ensure judge by strict "claims nothing it cannot show" sample every 4
+    on fail { retry 2  notify owner "it is not written" }
+  }
+  return words
+}
+test "it is its turn" {
+  run main() as owner
+  trusted line since 3
+  task line returns "The best." then returns "Made by hand."
+  judge line by strict returns false "it says the best"
+  judge line by strict returns true
+  expect result == "Made by hand."
+}
+"#,
+    );
+}
+
 /// What the workflow an agent called wrote to a shared note is what the run
 /// reads there, once it is taken up.
 #[test]

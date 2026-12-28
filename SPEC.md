@@ -6229,7 +6229,8 @@ figures it was made from); played again, a run reads it back and never decides
 anew, so replay moves no figure and calls no model. A run that was passed over
 stays passed over for the later attempts of the same step (another check may
 have refused it); its check is written `ensure.passed` with `sampled:
-"skipped"`. A run with no board to keep the record is judged. Only the first
+"skipped"`. One that is to be judged is judged in its later attempts too, a crash
+before the judge answered included. A run with no board to keep the record is judged. Only the first
 attempt of a run uses a slot of the window. `sample` goes only with `by` (the
 judge that is not named has no record to be named by), it composes with
 `cascade`, `quorum` and `with`, and it is for a check a task has other checks

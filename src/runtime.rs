@@ -8383,6 +8383,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 false,
                 "not judged for this run in an earlier attempt".to_string(),
             ),
+            // What it wrote to the record then counts this run as judged: it
+            // would be the next one's turn.
+            (Some(_), _) => (true, "judged in an earlier attempt of this run".to_string()),
             _ => crate::sampling::decide(s, &rec, &self.run_id, &format!("{a}:{src}")),
         };
         let p = self.picking.path.clone();

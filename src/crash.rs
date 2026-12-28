@@ -121,6 +121,10 @@ impl Crash {
                 return self.leave(events);
             }
         }
+        // That somebody is asked tells of no answer.
+        if kind == "turn.asked" {
+            return true;
+        }
         let me = std::thread::current().id();
         let judge = data["agent"].as_str().filter(|_| data["judge"] == true);
         let mut all = self.unsaid();
