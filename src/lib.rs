@@ -2598,16 +2598,23 @@ impl Program {
 
     /// A file, or a directory holding a `main.leash`, with everything it imports.
     pub fn load(path: &str) -> Result<Program, Vec<String>> {
-        Program::load_with(path, false)
+        Program::load_with(path, false, false)
+    }
+
+    /// An earlier version, for the runs that are on it. Its tests are of no
+    /// use to a run: one this engine refuses, being stricter than the engine
+    /// it was written for, does not leave the runs with no program.
+    pub(crate) fn load_earlier(path: &str) -> Result<Program, Vec<String>> {
+        Program::load(path).or_else(|_| Program::load_with(path, false, true))
     }
 
     /// The same, for writing `tools.lock`: `tools verified only` does not
     /// ask for the lock that is about to be written.
     pub fn load_locking(path: &str) -> Result<Program, Vec<String>> {
-        Program::load_with(path, true)
+        Program::load_with(path, true, false)
     }
 
-    fn load_with(path: &str, locking: bool) -> Result<Program, Vec<String>> {
+    fn load_with(path: &str, locking: bool, untested: bool) -> Result<Program, Vec<String>> {
         let Merged {
             file: mut merged,
             files,
@@ -2616,6 +2623,10 @@ impl Program {
             root,
             ..
         } = merge(path, locking)?;
+        if untested {
+            merged.tests.clear();
+            merged.evals.clear();
+        }
         let base = made::asked(&merged).then(|| std::sync::Arc::new(merged.clone()));
         let errs = verify(&mut merged);
         if !errs.is_empty() {

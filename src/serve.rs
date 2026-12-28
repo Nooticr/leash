@@ -7560,7 +7560,14 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 let program = match on_version(&server, &path) {
                     Ok(p) => p,
                     Err(m) => {
-                        eprintln!("leash: run {id}: {m}");
+                        // Said once: it is looked at again and again.
+                        static SAID: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
+                        let mut said = lock(&SAID);
+                        let this = (path.clone(), m.clone());
+                        if !said.contains(&this) {
+                            said.push(this);
+                            eprintln!("leash: run {id} stays where it is: {m}");
+                        }
                         break;
                     }
                 };

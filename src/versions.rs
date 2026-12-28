@@ -438,12 +438,16 @@ pub fn load(store: &Path, plan: &str, now: &Program) -> Result<Program, String> 
     let manifest = unchanged(store, plan)?;
     let tree = dir.join(TREE);
     let entry = manifest["entry"].as_str().unwrap_or("main.leash");
-    let read = || Program::load(&tree.join(entry).to_string_lossy());
+    let read = || Program::load_earlier(&tree.join(entry).to_string_lossy());
     let mut old = read().map_err(|e| {
+        let more = match e.len() {
+            0..=3 => String::new(),
+            n => format!("; and {} more", n - 3),
+        };
         format!(
-            "kept version {} no longer reads: {}",
+            "kept version {} no longer reads with this engine: {}{more}",
             &plan[..12.min(plan.len())],
-            e.join("; ")
+            e[..e.len().min(3)].join("; ")
         )
     })?;
     if old.plan != plan {
@@ -522,7 +526,12 @@ pub fn on(now: &Program, journal: &str) -> Result<Option<Program>, String> {
 
 /// An earlier version held in memory, and what it was read from.
 struct Held {
-    program: Arc<Program>,
+    plan: String,
+    root: PathBuf,
+    /// Or why it does not read: kept as the program is, so that a version
+    /// this engine refuses is read once, and not for each of its runs at each
+    /// look at it.
+    program: Result<Arc<Program>, String>,
     /// What its copy holds (`holds`), and that copy's store: its locks are
     /// read from there while it plays.
     holds: String,
@@ -535,11 +544,38 @@ struct Held {
 /// The earlier versions this process holds: see `on_shared`.
 static HELD: Mutex<Vec<Held>> = Mutex::new(vec![]);
 
+/// How long a copy found as it was kept is taken to be so still: a list of a
+/// thousand runs that are on one version checks its files once.
+const CHECKED_FOR: Duration = Duration::from_secs(5);
+
+/// A copy whose files were checked: its store, its plan, what it holds, when.
+type Checked = (PathBuf, String, String, Instant);
+
+/// What the copy of this version holds, its files as they were kept.
+fn checked(store: &Path, plan: &str) -> Result<String, String> {
+    static CHECKED: Mutex<Vec<Checked>> = Mutex::new(vec![]);
+    let mut known = CHECKED.lock().unwrap_or_else(|e| e.into_inner());
+    known.retain(|(_, _, _, at)| at.elapsed() < CHECKED_FOR);
+    if let Some((_, _, holds, _)) = known.iter().find(|(s, p, _, _)| s == store && p == plan) {
+        return Ok(holds.clone());
+    }
+    drop(known);
+    let holds = holds(&unchanged(store, plan)?);
+    let mut known = CHECKED.lock().unwrap_or_else(|e| e.into_inner());
+    known.push((
+        store.to_path_buf(),
+        plan.to_string(),
+        holds.clone(),
+        Instant::now(),
+    ));
+    Ok(holds)
+}
+
 /// The same as `on`, the program shared by everything that asks for it: a
 /// server that starts on a new version has, for each of its tenants, runs
 /// that wait on the one before, and asks for it at each look at each of
 /// them. It is read once for every copy that holds the same files and the
-/// same locks; each copy is still held to its checksums each time.
+/// same locks; each copy is still held to its checksums (`checked`).
 pub fn on_shared(now: &Program, journal: &str) -> Result<Option<Arc<Program>>, String> {
     let Ok(text) = std::fs::read_to_string(journal) else {
         return Ok(None);
@@ -552,40 +588,50 @@ pub fn on_shared(now: &Program, journal: &str) -> Result<Option<Arc<Program>>, S
         return Ok(None);
     }
     let store = store_of(journal);
-    let holds = holds(&unchanged(&store, &plan)?);
+    let holds = checked(&store, &plan)?;
     let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
     // From this very copy, or from one still there and still the same.
     let found = held.iter_mut().find(|h| {
-        h.program.plan == plan
+        h.plan == plan
             && h.holds == holds
-            && h.program.root == now.root
+            && h.root == now.root
             && h.on_model == now.on_model
             && (h.store == store
                 || unchanged(&h.store, &plan).is_ok_and(|m| self::holds(&m) == holds))
     });
     if let Some(h) = found {
         h.used = Instant::now();
-        return Ok(Some(h.program.clone()));
+        return h.program.clone().map(Some);
     }
-    let mut program = load(&store, &plan, now)?;
-    crate::footprint::slim(&mut program);
-    let program = Arc::new(program);
+    let program = load(&store, &plan, now).map(|mut p| {
+        crate::footprint::slim(&mut p);
+        Arc::new(p)
+    });
     held.push(Held {
+        plan,
+        root: now.root.clone(),
         program: program.clone(),
         holds,
         store,
         on_model: now.on_model.clone(),
         used: Instant::now(),
     });
-    Ok(Some(program))
+    program.map(Some)
+}
+
+/// How often this version is held in memory, read or refused.
+pub fn held(plan: &str) -> usize {
+    let held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    held.iter().filter(|h| h.plan == plan).count()
 }
 
 /// Lets go of the earlier versions nothing has asked for since `idle`, but
 /// for those a run is being played on.
 pub fn let_go(idle: Duration) {
-    HELD.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .retain(|h| Arc::strong_count(&h.program) > 1 || h.used.elapsed() < idle);
+    HELD.lock().unwrap_or_else(|e| e.into_inner()).retain(|h| {
+        let playing = (h.program.as_ref()).is_ok_and(|p| Arc::strong_count(p) > 1);
+        playing || h.used.elapsed() < idle
+    });
 }
 
 /// A kept version, and the runs beside it that are on it.
