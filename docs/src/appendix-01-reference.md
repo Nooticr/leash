@@ -2426,6 +2426,7 @@ tools <name> {
   [reads: all | [<tool>, ...]]
   [untrusted: all | [<tool>, ...]]
   [once: all | [<tool> [by <input>], ...]]
+  [optional: all | [<tool>, ...]]
   [timeout: <duration>]
   [quiet: <duration>]
   [tries: <N>]

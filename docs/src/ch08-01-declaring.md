@@ -2180,6 +2180,19 @@ docs.search   the program gives it `limit` as a whole number (`integer`), and th
 A tool named in `use` that its server no longer lists is offered to no agent: the task fails, as
 `capability`, before a model is asked. The next attempt asks the server for its list again.
 
+A server that serves many tenants may list a service's tools only to those who connected it. Say so in the set,
+and an agent is offered what is there, and the task goes on without the rest:
+
+```leash,fragment
+tools github {
+  url: PLATFORM_URL
+  key: PLATFORM_TOKEN per tenant
+  use: ["github__open_issue" as open_issue, "github__get_issue" as get_issue]
+  reads: [get_issue]
+  optional: all            // or the tools that may be missing: [open_issue]
+}
+```
+
 `tools verified only` in the policy goes further: every tool needs a
 contract with `describe` and `output`, a test that calls it, and, on an MCP
 server, a lock entry, or the program is refused.

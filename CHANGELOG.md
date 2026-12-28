@@ -63,6 +63,10 @@ What stopped the others, and what else a program may meet:
 
 ### What is new
 
+**A tool that some tenants do not have.** `optional: all`, or `optional: [open_issue]`, in a set of an MCP server's tools: one the
+server does not list is left out of what the agent is offered, where the task would fail. For a server that lists a service's tools
+only to the tenants who connected it.
+
 **Leash on Windows.** The whole suite had only been compiled for Windows; it was played as a Windows build, under Wine on Linux, and what it found is mended. It has not been played on a real Windows, nor on a Mac.
 - *Two processes, one run.* A process asks the system itself whether another that plays a run is still there, and knows it by when it began. On Windows every other process was taken for dead: two could play one run, and `leash cancel` said that it had
   stopped a run which went on. On a machine whose process numbers come round again, a run is no longer held by a stranger that has the number.

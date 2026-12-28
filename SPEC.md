@@ -4862,6 +4862,13 @@ give `weather`: it lists no tool of that name`. A server that gives no list fail
 what went wrong. The next attempt asks for the list again, so `on fail capability, transient, unavailable
 { retry 3 backoff 1s }` waits for a server that is being put in place.
 
+**`optional: all`**, or `optional: [open_issue]`, in a set says which of its tools the server may
+not have: one that serves many tenants lists a service's tools only to those who connected it. A tool
+it names and the server does not list is left out of what the agent is offered, and the task goes on
+without it (`not_connected` on its `task.started`). A server that gives no list still fails the
+task: it has not said what it has. A `call` of the program's to such a tool is made, and fails as the
+server answers. A policy holds for the tool as before, wherever it is there.
+
 A program with a lock asks each server again before a run begins or is picked
 up, and what an agent is then told of a tool is that very answer: the server
 is not asked a second time. If a tool is no longer what was locked, or was

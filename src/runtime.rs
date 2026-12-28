@@ -460,6 +460,9 @@ impl Host for Guard<'_> {
     fn tool_spec(&mut self, full: &str) -> ToolSpec {
         self.inner.tool_spec(full)
     }
+    fn lacks(&mut self, full: &str) -> bool {
+        self.inner.lacks(full)
+    }
     fn not_listed(&mut self, full: &str) -> Option<String> {
         self.inner.not_listed(full)
     }
@@ -10124,7 +10127,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if !left_out.is_empty() {
                 said["without"] = json!(left_out);
             }
-            let gone = self.not_connected(&task_tools);
+            let gone = self.goes_without(&task_tools);
             if !gone.is_empty() {
                 said["not_connected"] = json!(gone);
             }
@@ -10287,7 +10290,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some(e) => (e["data"]["not_connected"].as_array().into_iter().flatten())
                 .filter_map(|n| n.as_str().map(String::from))
                 .collect(),
-            None => self.not_connected(&task_tools),
+            None => self.goes_without(&task_tools),
         };
         for short in &task_tools {
             let full = self.file.full_tool(short).unwrap_or_else(|| short.clone());
@@ -14280,13 +14283,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
         broken.or_else(|| self.service_out(full))
     }
 
-    /// Those of a task's tools that are left alone at this moment.
-    fn not_connected(&self, tools: &[String]) -> Vec<String> {
-        let out = |n: &&String| {
-            let full = self.file.full_tool(n).unwrap_or_else(|| n.to_string());
-            self.tool_out(&full).is_some()
-        };
-        tools.iter().filter(out).cloned().collect()
+    /// Those of a task's tools that it does without: the ones left alone at
+    /// this moment, and the ones that may be missing (`optional:`) and that
+    /// their server does not list.
+    fn goes_without(&mut self, tools: &[String]) -> Vec<String> {
+        let mut out = vec![];
+        for n in tools {
+            let full = self.file.full_tool(n).unwrap_or_else(|| n.clone());
+            let missing = self.file.may_lack(&full)
+                && self.host.live()
+                && !self.host.answers_for(&full)
+                && self.host.lacks(&full);
+            if missing || self.tool_out(&full).is_some() {
+                out.push(n.clone());
+            }
+        }
+        out
     }
 
     /// A tool said that it is not connected: it is left alone for a while,

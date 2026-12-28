@@ -7155,6 +7155,10 @@ pub struct Endpoint {
     /// input joins it instead of being queued too. Unlike `once by`, nothing
     /// is kept once the call is decided: a later call is a call of its own.
     pub pending: Vec<(String, String)>,
+    /// `optional: all`, `optional: [open_issue]`: the tools of the set that
+    /// its server may not have for this tenant. One it does not list is left
+    /// out of what an agent is offered, where the task would fail.
+    pub optional: Vec<String>,
     /// The set the compiler makes of the workflows offered to agents as
     /// tools (`tools: [workflows::design::make_banner]`), named `workflow`:
     /// one contract for each, built from its inputs and its result. `remote`
@@ -8886,6 +8890,14 @@ impl File {
             .find(|e| e.names.iter().any(|n| n == short))
             .map(|e| format!("{}.{short}", e.name))
             .or_else(|| (short == "calc").then(|| "leash.calc".to_string()))
+    }
+    /// Whether the server of this tool may not have it (`optional:` in its
+    /// set).
+    pub fn may_lack(&self, full: &str) -> bool {
+        let (set, name) = full.split_once('.').unwrap_or(("", full));
+        let its = self.tools.iter().filter(|e| e.name == set);
+        its.flat_map(|e| &e.optional)
+            .any(|n| n == name || n == EVERY)
     }
     /// Whether a tool does a thing once, by its full or short name: `once`
     /// in its contract, or named in its set's `once:`. `Some(by)` when it
