@@ -410,3 +410,145 @@ fn a_failure_that_is_caught_leaves_no_question_open() {
     let open: Vec<&str> = open.iter().filter_map(|e| e["path"].as_str()).collect();
     assert_eq!(open, ["caught/last"], "{lines:#?}");
 }
+
+/// A `return`, a first one that is enough, a call that failed, a check that
+/// does not hold, a no: whatever ends the block.
+#[test]
+fn however_the_block_is_left() {
+    holds(
+        r#"
+tools look_up {
+  url: "http://127.0.0.1:1"
+  tool look(id: Text) -> Text "Looks."
+}
+workflow kept(id: Text) -> Text {
+  say "paid {id}"
+  undo { say "given back {id}" }
+  ask clerk -> fine: Text { show: "fine?" }
+  return fine
+  on cancel { notify owner "order {id} let go of" }
+}
+workflow returns(id: Text) -> Text {
+  parallel { run kept(id: id) -> got } and {
+    wait 1h
+    if id == "o" { return "early" }
+  }
+  return got
+}
+workflow loop_returns(id: Text) -> Text {
+  for i in ["1", "2", "3"] parallel 3 {
+    if i == "3" { wait 1h  return "early" }
+    run kept(id: i) -> got
+  }
+  return "x"
+}
+workflow set_aside(id: Text) -> Text {
+  oks = for i in ["1", "2"] parallel 2 isolated as lost {
+    parallel { run kept(id: i) -> got } and {
+      wait 1h
+      if i == "1" { fail "one" }
+    }
+    yield got
+  }
+  return "{oks.len} {lost.len}"
+}
+workflow first_one(id: Text) -> Text {
+  oks = for i in ["1", "2"] parallel 2 first 1 {
+    if i == "1" { run kept(id: i) -> got  yield got }
+    else { wait 1h  yield "2" }
+  }
+  return oks.join(",")
+}
+workflow tool_fails(id: Text) -> Text {
+  parallel { run kept(id: id) -> got } and { call look(id: id) -> l: Text }
+  return "{got} {l}"
+}
+workflow ensures(id: Text) -> Text {
+  parallel { run kept(id: id) -> got } and { wait 1h  ensure id != "o" else "not o" }
+  return got
+}
+workflow rejected(id: Text) -> Text {
+  parallel { run kept(id: id) -> got } and { ask owner -> y: Bool { show: "ok?" } }
+  return got
+}
+workflow outer(id: Text) -> Text {
+  parallel { run ensures(id: id) -> a } and { run kept(id: "z") -> b }
+  return "{a}{b}"
+}
+test "returns" { run returns(id: "o") as owner  later 2h  expect result == "early"  expect said "given back o"  expect notified owner "order o let go of"  expect event undo.done 1 times }
+test "loop returns" { run loop_returns(id: "o") as owner  later 2h  expect result == "early"  expect event undo.done 2 times  expect event workflow.cancelled 2 times }
+test "set aside" { run set_aside(id: "o") as owner  later 2h  answer fine with provide "y" as clerk  expect result == "1 1"  expect event undo.done 1 times  expect said "given back 1" }
+test "first one" { run first_one(id: "o") as owner  later 2h  expect result == "2"  expect event undo.done 1 times }
+test "tool fails" { run tool_fails(id: "o") as owner  tool look fails "404 none"  expect failed "404"  expect event undo.done 1 times  expect notified owner "order o let go of" }
+test "rejected" { run rejected(id: "o") as owner  answer y with reject  expect failed "y"  expect event undo.done 1 times  expect notified owner "order o let go of" }
+test "ensures" { run ensures(id: "o") as owner  later 2h  expect failed "not o"  expect event undo.done 1 times  expect notified owner "order o let go of" }
+test "outer" { run outer(id: "o") as owner  later 2h  expect failed "not o"  expect event undo.done 2 times  expect notified owner "order z let go of" }
+"#,
+    );
+}
+
+#[test]
+fn a_time_that_is_over_lets_go_of_all_that_waits() {
+    holds(
+        r#"
+workflow kept(id: Text) -> Text {
+  say "paid {id}"
+  undo { say "given back {id}" }
+  ask clerk -> fine: Text { show: "fine?" }
+  return fine
+  on cancel { notify owner "order {id} let go of" }
+}
+workflow alone(id: Text) -> Text {
+  x = try within 1h { run kept(id: id) -> got  yield got } on fail { skip }
+  say "after"
+  return x ?? "late"
+}
+workflow beside(id: Text) -> Text {
+  x = try within 1h {
+    parallel { run kept(id: id) -> got } and { ask owner -> w: Text { show: "w?" } }
+    yield got
+  } on fail { skip }
+  say "after"
+  return x ?? "late"
+}
+workflow named(id: Text) -> Text {
+  x = try within 1h {
+    parallel a_one { run kept(id: id) -> got } and b_one { ask owner -> w: Text { show: "w?" } } and after a_one, b_one { say "both" }
+    yield got
+  } on fail { skip }
+  say "after"
+  return x ?? "late"
+}
+workflow items(id: Text) -> Text {
+  x = try within 1h {
+    for i in ["1", "2"] parallel 2 { run kept(id: i) -> got }
+    yield "ok"
+  } on fail { skip }
+  say "after"
+  return x ?? "late"
+}
+workflow raced(id: Text) -> Text {
+  x = try within 1h {
+    got = race { run kept(id: id) -> r  yield r } or { ask owner -> w: Text { show: "w?" }  yield w }
+    yield got
+  } on fail { skip }
+  say "after"
+  return x ?? "late"
+}
+workflow held_run(id: Text) -> Text {
+  run beside2(id: id) -> r { within: 1h  on fail { skip } }
+  return r ?? "late"
+}
+workflow beside2(id: Text) -> Text {
+  parallel { run kept(id: id) -> got } and { ask owner -> w: Text { show: "w?" } }
+  return got
+}
+test "alone" { run alone(id: "o") as owner  later 2h  expect result == "late"  expect said "given back o"  expect notified owner "order o let go of"  expect event undo.done 1 times }
+test "beside" { run beside(id: "o") as owner  later 2h  expect result == "late"  expect said "given back o"  expect notified owner "order o let go of"  expect event undo.done 1 times }
+test "named" { run named(id: "o") as owner  later 2h  expect result == "late"  expect said "given back o"  expect notified owner "order o let go of"  expect event undo.done 1 times }
+test "items" { run items(id: "o") as owner  later 2h  expect result == "late"  expect said "given back 1"  expect said "given back 2"  expect event undo.done 2 times }
+test "raced" { run raced(id: "o") as owner  later 2h  expect result == "late"  expect said "given back o"  expect notified owner "order o let go of"  expect event undo.done 1 times }
+test "held_run" { run held_run(id: "o") as owner  later 2h  expect result == "late"  expect said "given back o"  expect notified owner "order o let go of"  expect event undo.done 1 times }
+"#,
+    );
+}
