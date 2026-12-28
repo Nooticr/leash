@@ -3,7 +3,8 @@
 //! is played. What it was asked of when it held is what the run goes on with.
 //!
 //! `connect calendar for user timeout 2d` is one of them: what it waits for is
-//! that a person is signed in at a service (`src/accounts.rs`).
+//! that a person is signed in at a service (`src/accounts.rs`). So is `wait
+//! until !archive.status(id).alive timeout 1d`: another run (`others.rs`).
 
 use super::*;
 use crate::ast::WaitHeld;
@@ -88,6 +89,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let of = json!({ q.by.clone(): self.eval(key)? });
                     Some(crate::keep::identity(&of, &q.by)?)
                 }
+                (Some(which), None) if self.is_run(&l.queue) => Some(self.eval(which)?.to_string()),
                 (Some(key), None) => Some(crate::memory::key_of(&self.eval(key)?)?),
                 (None, _) => None,
             };
@@ -99,16 +101,47 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok(out)
     }
 
+    /// Whether what a condition looks at is a run of this workflow.
+    fn is_run(&self, name: &str) -> bool {
+        self.file.workflow(name).is_some() && self.file.memory(name).is_none()
+    }
+
+    /// The runs its condition reads, and what it reads of each.
+    fn runs_read(&self, w: &WaitHeld, looks: &[(String, Option<String>)]) -> Vec<Value> {
+        let runs = w.looks.iter().zip(looks);
+        let runs = runs.filter(|(l, _)| w.connect.is_none() && self.is_run(&l.queue));
+        runs.map(|(l, (workflow, which))| {
+            let which: Value =
+                serde_json::from_str(which.as_deref().unwrap_or("null")).unwrap_or_default();
+            json!({"workflow": workflow, "which": which, "one_per": self.is_one_per(workflow),
+                   "fields": crate::expr::fields_read(&w.cond, &l.bind)})
+        })
+        .collect()
+    }
+
     /// How each of them stands now, under the name the condition has for it.
+    /// Of the runs among them, what is written down of that.
     fn queues_now(
         &mut self,
         w: &WaitHeld,
         looks: &[(String, Option<String>)],
-    ) -> Result<(), String> {
+    ) -> Result<Vec<Value>, String> {
+        let mut runs = vec![];
         for (l, (queue, id)) in w.looks.iter().zip(looks) {
             if w.connect.is_some() {
                 let is = self.is_connected(queue, id.as_deref().unwrap_or(""));
                 self.bind(&l.bind, is.into());
+                continue;
+            }
+            if self.is_run(queue) {
+                let which = id.as_deref().unwrap_or("null");
+                let which: Value = serde_json::from_str(which).unwrap_or_default();
+                let stands = self.stands(queue, &which)?;
+                runs.push(
+                    json!({"workflow": queue, "which": which, "run": stands["run"],
+                                 "state": stands["state"], "alive": stands["alive"]}),
+                );
+                self.bind(&l.bind, stands);
                 continue;
             }
             let board = self
@@ -125,7 +158,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             };
             self.bind(&l.bind, stands);
         }
-        Ok(())
+        Ok(runs)
     }
 
     fn ask_board(&mut self, w: &'a WaitHeld, a: &str, p: &str) -> R<bool> {
@@ -138,10 +171,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some(_) => None,
             None => {
                 let holder = self.holder.clone();
-                let reads = match &w.connect {
+                let mut reads = match &w.connect {
                     Some(_) => json!({"figures": [], "notes": [], "accounts": looks}),
                     None => crate::until::reads(self.file, &w.cond, &looks, &self.kept_wf, &holder),
                 };
+                let runs = self.runs_read(w, &looks);
+                if !runs.is_empty() {
+                    reads["runs"] = json!(runs);
+                }
                 let now = self
                     .journal
                     .with(|j| crate::until::now_of(&j.events, &reads));
@@ -150,10 +187,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Some((reads, stood))
             }
         };
+        let mut runs = vec![];
         let (holds, anew) = self
             .on_live_notes(|now| {
                 let holds = match now.queues_now(w, &looks) {
-                    Ok(()) => now.ev(&w.cond),
+                    Ok(seen) => {
+                        runs = seen;
+                        now.ev(&w.cond)
+                    }
                     Err(m) => Err(fail(m)),
                 };
                 for l in &w.looks {
@@ -173,6 +214,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         if !anew.is_empty() {
             d["notes"] = Value::Object(anew);
+        }
+        if !runs.is_empty() {
+            d["runs"] = json!(runs);
         }
         if !held {
             if let Some((reads, stood)) = begins {

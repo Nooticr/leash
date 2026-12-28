@@ -4584,7 +4584,8 @@ and goes on; `<id>` is the child's run id, a `Text`. The id is the same each
 time that step is played, so a run played again begins no second child. The
 child is given what this run was given with `use context`. A
 workflow that spawns itself, directly or not, says how many may begin one another, `depth: 6`;
-one that goes on in a fresh run ends with [begin again](#begin-again).
+one that goes on in a fresh run ends with [begin again](#begin-again). To wait for its end,
+`wait until !archive.status(child).alive timeout 1d` ([wait until](#wait-until--timeout)).
 
 **Example.**
 
@@ -5492,7 +5493,7 @@ wait until <condition> timeout <duration> [-> <name>]
 
 **Meaning.** The run is parked until the condition holds, or until the timeout (1 second to 10
 years; it may be worked out). The condition reads something that other runs may change: a note, a record of a [memory](#memory) (`claims(id)?.state == "paid"`), a figure of
-the team, `<queue>.status(<key>)` or `<queue>.figures()`, and whatever else the run has. `<name>` is `true`, or
+the team, `<queue>.status(<key>)` or `<queue>.figures()`, how another run stands (`!<workflow>.status(<id>).alive`: it is over, however it ended), and whatever else the run has. `<name>` is `true`, or
 `false` when the time ran out; with no name, the step fails then. In a way of a `race`, or a branch that another one stops, `timeout` may be left out.
 What a run does once it holds, another run may do as well: take a [lock](#lock) and look again.
 

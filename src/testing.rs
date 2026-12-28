@@ -2749,7 +2749,7 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
             continue;
         }
         let hears = crate::inbox::to_hear(&one.journal.events, &*one.inbox, now);
-        let stands = data_stands([&one.journal], &*with.board, now);
+        let stands = data_stands([&one.journal], (&*with.board, &with.runs), now);
         let told = told_to_stop(&with.runs, &one.journal);
         let news =
             !hears.is_empty() && hears != one.looked_at.0 || stands != one.stood || told.is_some();
@@ -2877,7 +2877,7 @@ const MOST_BY_THEMSELVES: usize = 2_000;
 /// (`wait until`), if any of them does.
 fn data_stands<'j>(
     runs: impl IntoIterator<Item = &'j Journal>,
-    board: &dyn crate::board::Board,
+    (board, beside): (&dyn crate::board::Board, &crate::runtime::others::Runs),
     now: u64,
 ) -> Option<Value> {
     let waits = runs.into_iter();
@@ -2886,8 +2886,43 @@ fn data_stands<'j>(
         .collect();
     (!waits.is_empty()).then(|| {
         let reads: Vec<&Value> = waits.iter().map(|w| &w["reads"]).collect();
-        crate::until::stands(board, reads, now)
+        let mut stands = crate::until::stands(board, reads.clone(), now);
+        for r in crate::until::runs_read(reads) {
+            let (name, is) = crate::until::run_seen(r, Ok(beside_it(beside, r, now).0));
+            stands[name] = is;
+        }
+        stands
     })
+}
+
+/// How a run that a wait reads stands, of those the test speaks of or has
+/// begun, and when it comes to what the test says of it.
+fn beside_it(
+    beside: &crate::runtime::others::Runs,
+    read: &Value,
+    now: u64,
+) -> (Value, Option<u64>) {
+    let workflow = read["workflow"].as_str().unwrap_or("");
+    crate::runtime::others::given(beside, workflow, &read["which"], now)
+        .unwrap_or_else(|| (crate::others::none(), None))
+}
+
+/// How long until one of the runs that these wait for has come to what the
+/// test says of it (`given archive("r-1") done "kept" after 2h`).
+fn next_of_those_beside<'j>(
+    runs: impl IntoIterator<Item = &'j Journal>,
+    beside: &crate::runtime::others::Runs,
+    now: u64,
+) -> Option<u64> {
+    let waits = runs
+        .into_iter()
+        .flat_map(|j| crate::until::open_waits(&j.events));
+    let at = |w: Value| {
+        let runs =
+            crate::until::runs_read([&w["reads"]]).filter_map(|r| beside_it(beside, r, now).1);
+        runs.min()
+    };
+    waits.filter_map(at).min().map(|at| at - now)
 }
 
 /// How long until the next moment a run waits for: a `wait`, an answer that
@@ -4195,7 +4230,7 @@ fn play_run<'f>(
         // So with a note or a figure that a `wait until` reads.
         let now = start + skew;
         let own = std::iter::once(&journal).chain(children.iter().map(|c| &c.1));
-        let stands = data_stands(own, &*board, now);
+        let stands = data_stands(own, (&*board, &runs), now);
         if stands.is_some() && stood != stands {
             stood = stands;
             journal.rewind();
@@ -4213,6 +4248,8 @@ fn play_run<'f>(
             all.extend(children.iter().map(|c| next_moment(&c.1, now)));
             let asleep = world.asleep.iter();
             all.extend(asleep.map(|a| next_moment(&a.journal, now)));
+            let own = std::iter::once(&journal).chain(children.iter().map(|c| &c.1));
+            all.push(next_of_those_beside(own, &runs, now));
             if has_terms {
                 let term = crate::keep::next_term_of(&*board, now);
                 all.push(term.map(|at| at.saturating_sub(now)));

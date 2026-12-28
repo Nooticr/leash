@@ -245,6 +245,7 @@ ok    and one that does not end is stopped  (14 events)
 - To put a new run in the place of one that lives, cancel it and spawn: `cancel account(user) "newer" -> _`, then `spawn
   account(user) -> id`. The new one waits until the old one has wound up, a minute at most.
 - `report.status(id)` with the id that `spawn` gave is that very run, also once another has taken its place.
+- To go on the moment it ends, rather than after ten minutes: [`wait until !report.status(id).alive timeout 10m -> over`](ch11-02-waiting.md#waiting-for-another-run).
 
 Where it is not one run but all of them, `cancel every` needs no id:
 

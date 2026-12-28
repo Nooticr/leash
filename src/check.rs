@@ -9,6 +9,14 @@ use crate::ast::*;
 use crate::parser::habits;
 use std::collections::{HashMap, HashSet};
 
+/// What one run has to do with another.
+#[derive(Clone, Copy)]
+enum Reach {
+    See,
+    Tell,
+    Stop,
+}
+
 #[derive(Clone)]
 struct Inherited<'a> {
     has_agent: bool,
@@ -7720,6 +7728,12 @@ impl<'a> Checker<'a> {
         if l.memory(self.f).is_some() {
             return;
         }
+        let run = |q: &&crate::ast::QueueRead| self.f.workflow(&q.queue).is_some();
+        if let Some(q) = l.looks.iter().find(run) {
+            let w = &q.queue;
+            self.err(l.line, format!("{said}: how a run of `{w}` stands begins no other run. One that is there waits for it (`wait until !{w}.status(id).alive timeout 1d`), and what `{w}` says as it ends begins one: `emit` a signal, and `on signal`"));
+            return;
+        }
         let mut reads = vec![];
         crate::expr::reads(&l.on, &mut vec![], &mut reads);
         let mut kept = l.looks.iter().map(|q| &q.queue).chain(&reads);
@@ -9630,6 +9644,14 @@ impl<'a> Checker<'a> {
                         }
                         continue;
                     }
+                    for l in w
+                        .looks
+                        .iter()
+                        .filter(|l| self.f.workflow(&l.queue).is_some())
+                    {
+                        let what = format!("status {}", l.queue);
+                        self.reaches((w.line, &what), Reach::See, &l.queue, inh);
+                    }
                     let mut inner = w.looks.iter().map(|l| l.bind.clone()).collect();
                     self.names(&w.cond, scopes, &mut inner, w.line);
                     let mut reads = vec![];
@@ -9646,7 +9668,7 @@ impl<'a> Checker<'a> {
                                 "`wait until {}`: a day or a moment is waited for by naming it, with no `timeout`: `wait until f.day`, `wait until f.day.add_days(-2)`",
                                 w.cond_src
                             ) } else { format!(
-                                "`wait until {}`: nothing it reads changes while the run waits. What does: the team's figures (`margin`), a note (`desk.free`), a queue (`fixes.status(id).state`), a record of a memory (`plans(id)?.state == \"ready\"`). What a branch beside it makes is told with a note (`note desk.sum += x`). `follow get_loan(id: id) -> loan: Loan every 10m for 2d until loan.margin < 85` looks again at what a service says, and `wait for signal ...` hears what is told",
+                                "`wait until {}`: nothing it reads changes while the run waits. What does: the team's figures (`margin`), a note (`desk.free`), a queue (`fixes.status(id).state`), a record of a memory (`plans(id)?.state == \"ready\"`), another run (`archive.status(id).alive`). What a branch beside it makes is told with a note (`note desk.sum += x`). `follow get_loan(id: id) -> loan: Loan every 10m for 2d until loan.margin < 85` looks again at what a service says, and `wait for signal ...` hears what is told",
                                 w.cond_src
                             ) },
                         );
@@ -9979,7 +10001,7 @@ impl<'a> Checker<'a> {
                             bind,
                         } => {
                             self.names(which, scopes, &mut vec![], k.line);
-                            self.reaches(k, workflow, inh);
+                            self.reaches((k.line, &k.label()), Reach::See, workflow, inh);
                             self.bind(scopes, bind, k.line);
                         }
                         KeepOp::Stop {
@@ -10004,7 +10026,11 @@ impl<'a> Checker<'a> {
                                 } => self.names(r, scopes, &mut vec![], k.line),
                                 _ => {}
                             }
-                            self.reaches(k, workflow, inh);
+                            let how = match &k.op {
+                                KeepOp::Tell { .. } => Reach::Tell,
+                                _ => Reach::Stop,
+                            };
+                            self.reaches((k.line, &k.label()), how, workflow, inh);
                             if let Some(b) = bind {
                                 self.bind(scopes, b, k.line);
                             }
@@ -10017,7 +10043,7 @@ impl<'a> Checker<'a> {
                             if let Some(r) = reason {
                                 self.names(r, scopes, &mut vec![], k.line);
                             }
-                            self.reaches(k, workflow, inh);
+                            self.reaches((k.line, &k.label()), Reach::Stop, workflow, inh);
                             if let Some(b) = bind {
                                 self.bind(scopes, b, k.line);
                             }
@@ -12435,30 +12461,34 @@ impl<'a> Checker<'a> {
     /// A step that asks how the run of a workflow stands, stops it or says
     /// something to it: there is such a workflow, whose runs are begun, and
     /// whoever may start this one may do that to it.
-    fn reaches(&mut self, k: &Keep, workflow: &str, inh: &Inherited<'a>) {
-        use crate::ast::KeepOp;
-        let what = k.label();
+    fn reaches(
+        &mut self,
+        (line, what): (usize, &str),
+        how: Reach,
+        workflow: &str,
+        inh: &Inherited<'a>,
+    ) {
         let Some(w) = self.f.workflow(workflow) else {
             let hint = near(workflow, self.f.workflows.iter().map(|w| w.name.as_str()));
-            let queue = match &k.op {
-                KeepOp::Stand { .. } => ", nor a queue",
+            let queue = match how {
+                Reach::See => ", nor a queue",
                 _ => "",
             };
             return self.err(
-                k.line,
+                line,
                 format!("`{what}`: `{workflow}` is no workflow{queue}{hint}"),
             );
         };
         if let Some(why) = w.not_startable() {
             return self.err(
-                k.line,
+                line,
                 format!("`{what}`: no run of `{workflow}` is begun on its own: {why}"),
             );
         }
         let Some(acc) = &w.body.access else { return };
-        let (who, verb): (Vec<&String>, &str) = match &k.op {
-            KeepOp::Stand { .. } if acc.watch.is_empty() => return,
-            KeepOp::Stand { .. } => (
+        let (who, verb): (Vec<&String>, &str) = match how {
+            Reach::See if acc.watch.is_empty() => return,
+            Reach::See => (
                 acc.watch
                     .iter()
                     .chain(&acc.run)
@@ -12466,8 +12496,8 @@ impl<'a> Checker<'a> {
                     .collect(),
                 "see how it stands",
             ),
-            KeepOp::Tell { .. } => (acc.who("tell"), "speak to its agents"),
-            _ => (acc.who("cancel"), "stop it"),
+            Reach::Tell => (acc.who("tell"), "speak to its agents"),
+            Reach::Stop => (acc.who("cancel"), "stop it"),
         };
         if who.is_empty() {
             return;
@@ -12483,7 +12513,7 @@ impl<'a> Checker<'a> {
             }
             let who = names;
             self.err(
-                k.line,
+                line,
                 format!(
                     "`{what}`: only {} may {verb}, but this workflow can be started by {}",
                     who.join(", "),

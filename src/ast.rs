@@ -2428,12 +2428,12 @@ impl WaitSignal {
     }
 }
 
-/// `fixes.status(id)`, or `fixes.figures()` (no key), or `loans(id)`, inside
-/// the condition of a `wait until`: how it stands each time the condition is
-/// asked, under the name put in its place.
+/// `fixes.status(id)`, or `fixes.figures()` (no key), or `loans(id)`, or
+/// `archive.status(run)`, inside the condition of a `wait until`: how it
+/// stands each time the condition is asked, under the name put in its place.
 #[derive(Debug, Clone)]
 pub struct QueueRead {
-    /// The queue, or the memory.
+    /// The queue, the memory, or the workflow one of whose runs it is.
     pub queue: String,
     pub key: Option<Expr>,
     pub bind: String,

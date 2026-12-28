@@ -745,6 +745,7 @@ pub struct Declares {
     pub queues: std::collections::HashSet<String>,
     pub rules: std::collections::HashSet<String>,
     pub memories: std::collections::HashSet<String>,
+    pub workflows: std::collections::HashSet<String>,
     /// `use roles { owner, clerk }`.
     pub roles: std::collections::HashSet<String>,
     /// `failures patient { ... }`, and what each says once its file is read.
@@ -767,6 +768,7 @@ impl Declares {
                     ("queue", ":") => &mut out.queues,
                     ("rule", "(") => &mut out.rules,
                     ("memory", ":") => &mut out.memories,
+                    ("workflow", "(") => &mut out.workflows,
                     _ => continue,
                 };
                 of.insert(n.clone());
@@ -788,6 +790,7 @@ impl Declares {
             (more.queues, &mut self.queues),
             (more.rules, &mut self.rules),
             (more.memories, &mut self.memories),
+            (more.workflows, &mut self.workflows),
         ] {
             for n in from {
                 if !module.is_empty() {
@@ -7684,6 +7687,20 @@ impl<'s> Parser<'s> {
                         _ => WhichRun::New,
                     };
                     if which != WhichRun::New {
+                        // The line ended after it: `of` begins the next one.
+                        const NEXT: &[&str] = &[
+                            "answer", "cancel", "clock", "expect", "fork", "given", "judge",
+                            "later", "run", "signal", "task", "tool",
+                        ];
+                        if NEXT.contains(&of.as_str()) && !self.is_workflow(&of) {
+                            let its = match (before.last(), which) {
+                                (Some(t), WhichRun::Above) => &t.workflow,
+                                _ => "the_workflow",
+                            };
+                            return self.stop(&format!(
+                                "`run {w}` says of which workflow the run is: `run {w} {its}`"
+                            ));
+                        }
                         if before.is_empty() {
                             return self.stop(&format!(
                                 "`run {w} {of}` goes on with a run the test has already, and this is its first: `run {of}(...) as ...`"
@@ -15922,6 +15939,11 @@ impl<'s> Parser<'s> {
                     Some((q.clone(), Some(key.clone())))
                 }
                 (Expr::Var(q), "figures", []) if self.is_queue(q) => Some((q.clone(), None)),
+                (Expr::Var(w), "status", [Arg::Expr(which)])
+                    if self.is_workflow(w) && !self.has_fn("status") =>
+                {
+                    Some((w.clone(), Some(which.clone())))
+                }
                 _ => None,
             },
             Expr::Rule(m, args) => match args.as_slice() {
@@ -15939,6 +15961,11 @@ impl<'s> Parser<'s> {
             if let Some(x) = one.filter(|_| self.is_memory(&queue)) {
                 return Err(format!(
                     "`{queue}(...)` is read once each time this is asked, so its key cannot be `{x}`, one of a list: wait for each, `for {x} in ... parallel 10 {{ wait until {queue}({x}) != none timeout 3d }}`"
+                ));
+            }
+            if let Some(x) = one.filter(|_| self.is_workflow(&queue)) {
+                return Err(format!(
+                    "`{queue}.status(...)` is read once each time this is asked, so the run it names cannot be `{x}`, one of a list: wait for each, `for {x} in ... parallel 10 {{ wait until !{queue}.status({x}).alive timeout 3d }}`"
                 ));
             }
             if let Some(x) = one {
@@ -17914,11 +17941,21 @@ impl<'s> Parser<'s> {
         ELSEWHERE.with(|e| e.borrow().memories.contains(name)) || self.declares("memory", name)
     }
 
+    /// Whether `name` is a workflow, of this file or another.
+    fn is_workflow(&self, name: &str) -> bool {
+        ELSEWHERE.with(|e| e.borrow().workflows.contains(name))
+            || self.begins_with("workflow", name, "(")
+    }
+
     fn declares(&self, word: &str, name: &str) -> bool {
+        self.begins_with(word, name, ":")
+    }
+
+    fn begins_with(&self, word: &str, name: &str, then: &'static str) -> bool {
         self.all_tokens().windows(3).any(|w| {
             matches!(&w[0].tok, Tok::Ident(k) if k == word)
                 && matches!(&w[1].tok, Tok::Ident(q) if q == name)
-                && w[2].tok == Tok::Sym(":")
+                && w[2].tok == Tok::Sym(then)
         })
     }
 

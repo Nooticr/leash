@@ -2291,6 +2291,19 @@ pub fn fmt_event(ev: &Value) -> String {
         true => words(&d["locks"]).replace(", ", " or "),
         false => words(&d["locks"]),
     };
+    // The runs a wait read, as they stood when it ended.
+    let runs_seen = |d: &Value| {
+        let all = d["runs"].as_array().into_iter().flatten();
+        let said = |r: &Value| {
+            format!(
+                "{}({}) is {}",
+                s(&r["workflow"]),
+                r["which"],
+                s(&r["state"])
+            )
+        };
+        all.map(said).collect::<Vec<_>>().join(", ")
+    };
     let kind = s(&ev["kind"]);
     let detail = match kind.as_str() {
         // A program with no roles is run by nobody in particular.
@@ -2468,6 +2481,14 @@ pub fn fmt_event(ev: &Value) -> String {
         ),
         "until.waiting" => format!("until {}, at most {}", s(&d["cond"]), s(&d["for"])),
         "account.asked" => format!("{} to sign in to {}", s(&d["for"]), s(&d["set"])),
+        "until.held" if d["runs"].is_array() => runs_seen(d),
+        "until.timeout" if d["runs"].is_array() => {
+            format!(
+                "it did not hold within {}: {}",
+                s(&d["after"]),
+                runs_seen(d)
+            )
+        }
         "until.timeout" => format!("it did not hold within {}", s(&d["after"])),
         "lock.timeout" if d["none"] == true => "there was none to choose from".to_string(),
         "lock.timeout" => format!("{}: not had within {}", locks(d), s(&d["within"])),

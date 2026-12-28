@@ -2430,12 +2430,12 @@ impl<'a> Typer<'a> {
 
     /// `account(user)`, in a step that speaks of a run: what the workflow is
     /// `one per` of, or the id of the run.
-    fn which_run(&mut self, workflow: &str, which: &Expr, scopes: &Scopes, k: &crate::ast::Keep) {
-        let got = self.expr(which, scopes, &mut vec![], k.line);
+    fn which_run(&mut self, workflow: &str, which: &Expr, scopes: &Scopes, line: usize) {
+        let got = self.expr(which, scopes, &mut vec![], line);
         let Some(want) = subject_type(self.f, workflow, &self.of_runs) else {
             return;
         };
-        self.member(which, &Some(want.clone()), k.line);
+        self.member(which, &Some(want.clone()), line);
         let of = self
             .f
             .workflow(workflow)
@@ -2445,7 +2445,7 @@ impl<'a> Typer<'a> {
         self.fits(
             &got,
             &want,
-            k.line,
+            line,
             &format!("what says which run of `{workflow}` is meant ({of})"),
         );
     }
@@ -8362,6 +8362,12 @@ impl<'a> Typer<'a> {
                         bind(&mut inner, &l.bind, Some(ty), None);
                         continue;
                     }
+                    if let (Some(which), Some(_)) = (&l.key, self.f.workflow(&l.queue)) {
+                        self.which_run(&l.queue, which, scopes, w.line);
+                        let ty = Type::Named(crate::others::type_name(&l.queue));
+                        bind(&mut inner, &l.bind, Some(ty), None);
+                        continue;
+                    }
                     let of = match &l.key {
                         Some(key) => {
                             self.queue_key(&l.queue, key, scopes, w.line);
@@ -8903,7 +8909,7 @@ impl<'a> Typer<'a> {
                         which,
                         bind: name,
                     } => {
-                        self.which_run(workflow, which, scopes, k);
+                        self.which_run(workflow, which, scopes, k.line);
                         let made = self
                             .f
                             .workflow(workflow)
@@ -8916,7 +8922,7 @@ impl<'a> Typer<'a> {
                         reason,
                         bind: name,
                     } => {
-                        self.which_run(workflow, which, scopes, k);
+                        self.which_run(workflow, which, scopes, k.line);
                         if let Some(r) = reason {
                             let got = self.expr(r, scopes, &mut vec![], k.line);
                             self.fits(&got, &Type::Text, k.line, "why a run is stopped");
@@ -8969,7 +8975,7 @@ impl<'a> Typer<'a> {
                         text,
                         bind: name,
                     } => {
-                        self.which_run(workflow, which, scopes, k);
+                        self.which_run(workflow, which, scopes, k.line);
                         let got = self.expr(text, scopes, &mut vec![], k.line);
                         self.fits(&got, &Type::Text, k.line, "what is told");
                         if let Some(n) = name {

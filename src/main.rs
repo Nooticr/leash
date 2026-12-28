@@ -2602,6 +2602,16 @@ fn wake(journal: &std::path::Path, program: &str, env_file: Option<&String>) -> 
     detached(&args, &journal.with_extension("wake.log").to_string_lossy())
 }
 
+/// The run kept here has ended: those beside it that wait for that (`wait
+/// until !archive.status(id).alive`) go on, each in a process of its own.
+fn tell_who_waits(file: &leash::ast::File, journal: &str, program: &str, env: Option<&String>) {
+    for waiting in leash::until::waiting_for_run(file, std::path::Path::new(journal)) {
+        if let Err(m) = wake(&waiting, program, env) {
+            eprintln!("{}: not gone on with: {m}", waiting.display());
+        }
+    }
+}
+
 /// How a `spawn` step of a run played by this command begins: a process of its
 /// own, cut loose from this one, on a journal beside the run's.
 fn begins(
@@ -5873,6 +5883,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 continue;
             }
         }
+        if let (false, Some(j)) = (matches!(run.outcome, Outcome::Waiting), &journal) {
+            tell_who_waits(&program.file, j, path, flags.get("env-file"));
+        }
         // What it said goes to those who are told. What does not go now is in
         // its journal, and a server over the same folder sends it.
         for bus in &mut buses {
@@ -6150,6 +6163,20 @@ fn timer_said(journal: Option<&str>) -> String {
         if w["connect"].is_object() {
             return format!(
                 "{}; `leash serve` goes on with it as soon as they have, or play it again with `leash run <program> --journal {}`",
+                waiting_until_said(w),
+                journal.unwrap_or("RUN.jsonl")
+            );
+        }
+        // Whichever program plays the run it waits for goes on with this one.
+        let reads = &w["reads"];
+        let none = |k: &str| reads[k].as_array().is_none_or(Vec::is_empty);
+        if !none("runs")
+            && ["figures", "notes", "items", "queues", "subjects"]
+                .iter()
+                .all(|k| none(k))
+        {
+            return format!(
+                "{}; it goes on by itself as the run it waits for ends, and at its time with `leash serve`, or played again with `leash run <program> --journal {}`",
                 waiting_until_said(w),
                 journal.unwrap_or("RUN.jsonl")
             );
@@ -7177,7 +7204,8 @@ fn wind_up_here(
     let board = leash::board::FileBoard(beside.join("board.json"));
     let tenant = flags.get("tenant").map_or("", String::as_str);
     let meet = meet_of(program, &path_of, flags, &beside, tenant)?;
-    leash::wind_up_by(program, journal, move |engine| {
+    let (its_path, its_env) = (path_of.clone(), env_file.clone());
+    let wound = leash::wind_up_by(program, journal, move |engine| {
         let engine = engine.board(board).meet(meet).on_spawn(begin);
         engine.on_signal(move |sig| {
             for waiting in leash::inbox::waiting_for(&beside, sig) {
@@ -7187,7 +7215,11 @@ fn wind_up_here(
                 let _ = tick_now(&p, &path_of, &beside, env_file.as_ref());
             }
         })
-    })
+    })?;
+    if wound["state"] == "cancelled" {
+        tell_who_waits(&program.file, journal, &its_path, its_env.as_ref());
+    }
+    Ok(wound)
 }
 
 /// `leash cancel`: one run, by its journal, or with `--workflow` every run of

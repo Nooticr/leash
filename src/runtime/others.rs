@@ -94,6 +94,20 @@ pub fn goes_by(
     });
 }
 
+/// How a run beside one that is kept in memory stands at this moment, and
+/// when it comes to what the test says of it, if that is still ahead.
+pub fn given(runs: &Runs, workflow: &str, which: &Value, now: u64) -> Option<(Value, Option<u64>)> {
+    let all = runs.lock().unwrap_or_else(|e| e.into_inner());
+    let meant =
+        |g: &&Given| g.workflow == workflow && (g.which == *which || g.stands["run"] == *which);
+    // Of several that are of the same, the last that has begun.
+    let one = (all.runs.iter().filter(meant))
+        .rev()
+        .find(|g| g.begun)
+        .or_else(|| all.runs.iter().find(meant));
+    one.map(|g| (g.at(now), Some(g.from).filter(|from| *from > now)))
+}
+
 /// One that goes on in the place of another (`begin again`) is, from when it
 /// is played, the one that is of what that one was.
 pub fn takes_over(runs: &Runs, next: &Spawn) {
@@ -154,15 +168,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     fn given(&self, workflow: &str, which: &Value) -> Option<Value> {
-        let all = self.others.lock().unwrap_or_else(|e| e.into_inner());
-        let meant =
-            |g: &&Given| g.workflow == workflow && (g.which == *which || g.stands["run"] == *which);
-        // Of several that are of the same, the last that has begun.
-        let one = (all.runs.iter().filter(meant))
-            .rev()
-            .find(|g| g.begun)
-            .or_else(|| all.runs.iter().find(meant));
-        one.map(|g| g.at(self.clock()))
+        Some(given(&self.others, workflow, which, self.clock())?.0)
     }
 
     /// The run a step has begun under this id already, in a process that ended
@@ -275,41 +281,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
-    /// The run of that id, where the workflow is `one per` of something and is
-    /// named by a run of it all the same (what a `spawn` gave).
-    fn by_id<'w>(&self, wf: &Workflow, which: &'w Value) -> Option<&'w str> {
-        let id = which.as_str().filter(|id| others::an_id(id))?;
-        let is = self.folder().is_some_and(|dir| {
-            others::accepted(&dir, id) && others::stand(&dir, id, &wf.name).is_ok()
-        });
-        is.then_some(id)
-    }
-
-    /// The id of the run a step speaks of: what it is given, or the run that
-    /// is of it.
-    fn run_meant(&self, workflow: &str, which: &Value) -> R<Option<String>> {
-        let said = |m: String| Stop::Failed(m);
-        let wf = self
-            .file
-            .workflow(workflow)
-            .expect("checked at compile time");
-        if let Some(s) = self.given(workflow, which) {
-            return Ok(s["run"].as_str().map(String::from));
-        }
-        if let Some(id) = self.by_id(wf, which) {
-            return Ok(Some(id.to_string()));
-        }
-        if wf.body.one_per.is_none() {
-            let id = which
-                .as_str()
-                .ok_or_else(|| said(format!("the id of a run is a text, and this is {which}")))?;
-            return Ok(Some(id.to_string()));
-        }
-        Ok(self
-            .folder()
-            .and_then(|dir| others::place_of(wf, which, &dir).run()))
-    }
-
     /// The runs of a workflow that have not ended, this one left out: those
     /// begun first come first.
     fn living(&self, workflow: &str) -> Vec<String> {
@@ -387,22 +358,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
         given.or_else(read).unwrap_or_else(|| json!(run))
     }
 
-    fn stands(&self, workflow: &str, which: &Value) -> R<Value> {
+    pub(super) fn stands(&self, workflow: &str, which: &Value) -> Result<Value, String> {
         if let Some(s) = self.given(workflow, which) {
             return Ok(s);
         }
-        let wf = self.file.workflow(workflow);
-        let by_id = wf.is_some_and(|w| self.by_id(w, which).is_some());
-        let of = wf.filter(|w| w.body.one_per.is_some() && !by_id);
-        if let (Some(wf), Some(dir)) = (of, self.folder()) {
-            let now = self.clock();
-            let place = others::place_of(wf, which, &dir);
-            return place.stand(workflow, now).map_err(Stop::Failed);
+        let of = self.is_one_per(workflow);
+        match self.folder() {
+            Some(dir) => others::stand_by(&dir, workflow, which, of, self.clock()),
+            None => Ok(others::none()),
         }
-        let (Some(id), Some(dir)) = (self.run_meant(workflow, which)?, self.folder()) else {
-            return Ok(others::none());
-        };
-        others::stand(&dir, &id, workflow).map_err(Stop::Failed)
+    }
+
+    pub(super) fn is_one_per(&self, workflow: &str) -> bool {
+        let wf = self.file.workflow(workflow);
+        wf.is_some_and(|w| w.body.one_per.is_some())
     }
 
     /// Plays a step that speaks of runs; `true`: read back from the journal.
@@ -445,10 +414,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 bind,
             } => {
                 let which = self.ev(which)?;
-                let status = self.stands(workflow, &which).map_err(|s| match s {
-                    Stop::Failed(m) => fail(m),
-                    s => s,
-                })?;
+                let status = self.stands(workflow, &which).map_err(fail)?;
                 self.emit(
                     a,
                     p,
@@ -532,7 +498,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     _ => unreachable!(),
                 };
-                let status = self.stands(workflow, &which)?;
+                let status = self.stands(workflow, &which).map_err(Stop::Failed)?;
                 let run = status["run"].as_str().unwrap_or("").to_string();
                 let mut heard = false;
                 if status["alive"] == true {

@@ -2124,6 +2124,16 @@ fn parked_on_data(server: &Arc<Server>, id: &str, status: &Value) {
     }
 }
 
+/// Whether one of those waits for how another run stands.
+fn waits_for_runs(server: &Arc<Server>) -> bool {
+    let parked = lock(&server.for_data);
+    let reads = |one: &ForData| {
+        let reads = one.waits.iter().map(|w| &w["reads"]);
+        crate::until::runs_read(reads).next().is_some()
+    };
+    parked.values().any(reads)
+}
+
 /// Plays the runs that wait until something holds, each once for every
 /// change of what it reads: the notes and the figures are looked at for all
 /// of them at once, and one for which nothing has changed is left alone.
@@ -3502,7 +3512,9 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
                     let runs = std::path::Path::new(&server.runs);
                     let who = people.then(|| crate::accounts::moved_at(runs)).flatten();
                     let moved = (moved, who);
-                    if seen.get(&server.tenant) != Some(&moved) {
+                    // A run that is waited for says nothing here when another
+                    // process plays it: its own journal does.
+                    if seen.get(&server.tenant) != Some(&moved) || waits_for_runs(server) {
                         look_at_data(server);
                     }
                     now.insert(server.tenant.clone(), moved);
@@ -7729,6 +7741,8 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     }
                     parked_on_data(&server, &id, &s);
                     wake_at(&server, &id, &s);
+                    // One may wait until this one asks, or is parked.
+                    crate::bell::written();
                     // A signal that came while it was being played, for a
                     // wait it had already passed by: it is played once more.
                     if s["waits_for"].as_array().is_some_and(|w| !w.is_empty()) {
@@ -7756,6 +7770,9 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
             lock(&server.ahead).remove(&id);
         }
         crate::footprint::walked();
+        // One may wait until this one is over (`wait until !archive.status(id)
+        // .alive`).
+        crate::bell::written();
     });
 }
 

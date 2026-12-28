@@ -2358,6 +2358,12 @@ Every agent it may ask needs a `price` in that currency, which `leash check` loo
 In a test, `task draft costs 0.10 USD returns …` says what a turn costs: a `limit money` of the policy can be tried there too. The reason of a task that reached a
 budget of `credits` or `time` now says which: *budget exceeded: the workflow's time is spent*.
 
+**A run waits for another to end, and hears how it went: `wait until !archive.status(id).alive timeout 1d -> over`.** A run that `spawn` begins goes on by itself, and tells its own people
+when it fails; the one that began it could look (`archive.status(id)`), and not wait. The condition of a `wait until` now reads another run, by its id or by what its workflow is `one per`: any field of it, `alive`,
+`state`, `asks` or `shown`. Then `let a = archive.status(id)` has its result, or why it failed. Under `leash serve` whoever waits goes on as the other ends, in that server or in another
+program over the same folder; with no server, the `leash run` that plays the other one goes on with it. In a test, `run begun` plays the other run, or `given archive("r-1") failed after 2h "disk full"` speaks of it.
+The `access` of the other workflow holds, and a `when` on a run is refused. `leash test --from` makes a test of such a run. The end of the wait is on record with how each run it read stood.
+
 **An open task goes on with the candidates that passed: `explore: 3 at least 1`.** `explore: 3` has a task written three times and the best one picked, and failed if one of the three
 could not meet the task's checks. With `at least 1`, that one is left out and nobody is told of it; the pick is among those that passed (`line_candidates`), and none is asked
 where one is left. Too few fail the task once, with what each was refused for: its `on fail` notifies, and may now `skip`. `line_dropped` holds the number and the reason of

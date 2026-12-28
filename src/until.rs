@@ -64,8 +64,10 @@ pub fn reads(
     if !case.is_empty() {
         out["case"] = json!(case);
     }
+    // (A run is told of by whoever waits for it: `Runtime::runs_read`.)
     let of_queue = |q: &&(String, Option<String>)| file.queue(&q.0).is_some();
-    let subjects: Vec<_> = looks.iter().filter(|q| !of_queue(q)).collect();
+    let of_memory = |q: &&(String, Option<String>)| file.memory(&q.0).is_some();
+    let subjects: Vec<_> = looks.iter().filter(of_memory).collect();
     if !subjects.is_empty() {
         out["subjects"] = json!(subjects);
     }
@@ -303,6 +305,85 @@ pub fn news(events: &[Value], board: &dyn Board, last: Option<&Value>) -> Option
     (last.unwrap_or(&stood(&waits)) != &now).then_some(now)
 }
 
+/// One run that a wait reads: under which name it is told of, and of how it
+/// stands what the condition reads of it.
+pub fn run_seen(read: &Value, stands: Result<Value, String>) -> (String, Value) {
+    let mut of = stands.unwrap_or_default();
+    if let (Some(fields), Some(all)) = (read["fields"].as_array(), of.as_object_mut()) {
+        all.retain(|k, _| fields.iter().any(|f| f == k));
+    }
+    let name = format!(
+        "run {} {}",
+        read["workflow"].as_str().unwrap_or(""),
+        read["which"]
+    );
+    (name, json!(crate::events::hash_of(&of)))
+}
+
+/// The runs that these waits read, `{workflow, which, one_per, fields}` each.
+pub fn runs_read<'v>(all: impl IntoIterator<Item = &'v Value>) -> impl Iterator<Item = &'v Value> {
+    let runs = all.into_iter().filter_map(|r| r["runs"].as_array());
+    runs.flatten()
+}
+
+/// The journals beside this one whose runs wait to see how the run kept in it
+/// ends: with no server, each is to be played now that it has.
+pub fn waiting_for_run(file: &File, journal: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Some(id) = journal.file_stem().and_then(|s| s.to_str()) else {
+        return vec![];
+    };
+    let beside = journal.parent().filter(|d| !d.as_os_str().is_empty());
+    let dir = beside.unwrap_or(std::path::Path::new("."));
+    if !waited_for(file) {
+        return vec![];
+    }
+    let now = crate::inbox::now_ms();
+    let is_it = |r: &Value| {
+        let workflow = r["workflow"].as_str().unwrap_or("");
+        let of = r["one_per"] == true;
+        crate::others::stand_by(dir, workflow, &r["which"], of, now)
+            .is_ok_and(|s| s["run"] == id && s["alive"] == false)
+    };
+    let waits = |path: &std::path::PathBuf| {
+        // Few of the runs of a folder wait for another: the others are not
+        // read as events.
+        let some = std::fs::read(path).is_ok_and(|b| {
+            let b = String::from_utf8_lossy(&b);
+            b.contains("\"until.waiting\"") && b.contains("\"one_per\"")
+        });
+        let j = some.then(|| crate::journal::Journal::existing(&path.to_string_lossy()));
+        let Some(Ok(j)) = j else { return false };
+        let waits = open_waits(&j.events);
+        let mut runs = runs_read(waits.iter().map(|w| &w["reads"]));
+        runs.any(is_it)
+    };
+    let found = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut out: Vec<_> = (found.map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl") && p != journal)
+        .filter(waits)
+        .collect();
+    out.sort();
+    out
+}
+
+/// How those stand now, in this folder: where nothing was written to its
+/// journal since it was last looked at, it is not read again.
+pub fn runs_stand<'v>(
+    dir: &std::path::Path,
+    all: impl IntoIterator<Item = &'v Value>,
+    now: u64,
+) -> serde_json::Map<String, Value> {
+    let one = |r: &'v Value| {
+        let workflow = r["workflow"].as_str().unwrap_or("");
+        let fields = r["fields"].as_array();
+        let alive = fields.is_some_and(|f| f.len() == 1 && f[0] == "alive");
+        let of = r["one_per"] == true;
+        let stands = crate::others::seen(dir, workflow, &r["which"], of, alive, now);
+        run_seen(r, stands)
+    };
+    runs_read(all).map(one).collect()
+}
+
 /// How all that is read here (`reads` of each wait) stands on the board now:
 /// the same as before, and there is nothing new to ask.
 pub fn stands<'v>(
@@ -348,6 +429,9 @@ pub fn stands<'v>(
             .map(|(name, n)| (name.clone(), n["version"].clone()))
             .collect();
         out.insert(format!("notes {n}"), Value::Object(versions));
+    }
+    if let Some(dir) = board.folder() {
+        out.extend(runs_stand(&dir, all.clone(), now));
     }
     // Of a queue it is enough to know that it is not as it was.
     let short = |v: Result<Value, String>| json!(crate::events::hash_of(&v.unwrap_or_default()));

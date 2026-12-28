@@ -545,6 +545,15 @@ workflow other() -> Int { return 1 }
         &of("  run begins(n: 1) as owner\n  run above waits"),
         "there is no run of `waits` above it",
     );
+    // The workflow left out: the next line is not read as its name.
+    refused(
+        &of("  run begins(n: 1) as owner\n  run begun waits\n  run above\n  expect waiting"),
+        "`run above` says of which workflow the run is: `run above waits`",
+    );
+    refused(
+        &of("  run begins(n: 1) as owner\n  run begun\n  expect waiting"),
+        "`run begun` says of which workflow the run is",
+    );
     refused(
         &of("  run begins(n: 1) as owner\n  run begun nobody"),
         "no workflow `nobody`",

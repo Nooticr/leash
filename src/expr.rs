@@ -435,6 +435,22 @@ pub fn fine_ms(d: &str) -> Option<i64> {
     crate::span::own(d)
 }
 
+/// Which fields of the record `name` this reads: none where it reads the
+/// whole of it somewhere.
+pub fn fields_read(e: &Expr, name: &str) -> Option<std::collections::BTreeSet<String>> {
+    match e {
+        Expr::Var(n) if n == name => None,
+        Expr::Field(o, f) if matches!(&**o, Expr::Var(n) if n == name) => Some([f.clone()].into()),
+        _ => {
+            let mut out = std::collections::BTreeSet::new();
+            for (x, _) in e.inner() {
+                out.extend(fields_read(x, name)?);
+            }
+            Some(out)
+        }
+    }
+}
+
 /// The names an expression reads from around it.
 pub fn reads(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String>) {
     match e {

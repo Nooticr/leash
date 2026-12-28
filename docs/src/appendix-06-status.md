@@ -266,7 +266,8 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 - **A conversation that outgrows its model** loses answers of tools and nothing
   else: what the agent itself wrote stays, the texts it gave its tools
   included, so one that writes long files through them can still fill its
-  room. Nothing is summed up by a model. It was tried against stand-ins, with
+  room. A model sums up nothing unless the agent says so
+  (`long_conversation: digest over 60000 characters`). It was tried against stand-ins, with
   the refusals the providers document, and on one real model, Qwen2.5 3B with a
   `context` of 4096: three runs of ten to fourteen turns, each of which let go
   of old pages twice and ended with the right parcel. Without a check on it, the
@@ -523,14 +524,16 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   is played again.
 - **The server's roles** are those the calling application announces; the
   server checks the token, not who is behind a role.
-- **A spawned or signalled run** tells its own people when it fails; the run
-  that began it is not told.
-- **An open task** fails if one candidate cannot meet the task's checks: all N
-  must get there for one to be picked.
+- **A spawned or signalled run** tells its own people when it fails. The run
+  that began it hears of it only where it waits for that
+  (`wait until !archive.status(id).alive timeout 1d`) or asks.
+- **An open task** (`explore: 3`) fails if one candidate cannot meet the task's
+  checks, unless it says how many are enough (`explore: 3 at least 1`).
 - **An empty text** is refused as a task's whole result, not inside a record
   or a list.
-- **A tool's contract**: its types and the server's own schema are not
-  compared when locking, only the names of the arguments. An `api` tool
+- **A tool's contract**: what the program says an MCP tool *answers* is not
+  compared with what its server lists, only what it takes, by name and by
+  type. An `api` tool
   written with no `input` takes nothing: an agent's call that gives it
   something is not made.
 - **The lock** covers what a server says of a tool, not what the tool does;

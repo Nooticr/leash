@@ -5560,7 +5560,7 @@ task draft -> text: Text? {
 - An `ask` in the task's own `on fail` is refused: there is no candidate left to try again. `skip`, and an `ask` in a step after it, is how a person is asked for one. In the `on fail`
   of the agent or of a workflow around it, the message of an `ask` is told to that person, and the task fails.
 - A limit of the run that is reached (`limit turns`, `limit money`, a `budget`) is no candidate's failure: it ends the run, or the workflow, as anywhere.
-- The plan says it (`opener_pick … at least 1 of 3`). In a test, a candidate is answered by its number (`task draft when text_number == 1 returns …`), and the pick has a line only
+- The plan says it (`draft_pick … at least 1 of 3`). In a test, a candidate is answered by its number (`task draft when text_number == 1 returns …`), and the pick has a line only
   where two or more passed.
 
 ### Best of N: candidates picked by another agent
@@ -8526,7 +8526,7 @@ spawn archive(note) -> child       // a run of its own; this one does not wait
   `leash serve` a run on the same server, a Rust program gives
   `Engine::on_spawn`. With nothing to begin it the step fails and says so. What
   the program is given as a run starts (`use context`, §3), the child has as this
-  run had it. A workflow that spawns itself, directly or not, says how deep, `depth: 6` (below): work
+  run had it. To wait for its end all the same, and hear how it went, `wait until !archive.status(child).alive timeout 1d` ([below](#waiting-until-something-holds-wait-until)). A workflow that spawns itself, directly or not, says how deep, `depth: 6` (below): work
   cut in parts, each a run of its own. A run that goes on in a fresh
   one says `begin again` (below).
 - What is given back may be left unnamed: `spawn archive(note)`, `run archive(note)`.
@@ -9038,13 +9038,14 @@ wait until shop.mugs > 0 timeout 7d                    // a note; if it never do
 wait until fixes.status(f.id).state == "done" timeout 3d -> mended
 wait until fixes.figures().open == 0 timeout 1d
 wait until (loans(id)?.margin ?? 100) < 85 timeout 3d  // what is remembered of a subject; none until it is written
+wait until !archive.status(kept).alive timeout 1d      // another run: this one waits for it to end
 ```
 
 The run is parked, as for a signal, until the condition holds.
 
 - **What it reads.** At least one thing that other runs may change: a figure of the team, a note (of the
-  workflow's own or shared), an item of a queue (`q.status(key)`), the queue's figures (`q.figures()`), or the record of a
-  subject in a memory (`m(key)`, a `T?`); one that
+  workflow's own or shared), an item of a queue (`q.status(key)`), the queue's figures (`q.figures()`), the record of a
+  subject in a memory (`m(key)`, a `T?`), or another run (`w.status(which)`, below); one that
   reads none is refused. Everything else in it is what the run has. The key of a `status` or of a record is worked out
   as the wait is asked, and cannot be the item of a lambda: one waits in a `for … parallel` for each of several.
 - **What it reads is as it stands now**, not as the run read it before: a run otherwise holds its notes as they
@@ -9056,9 +9057,14 @@ The run is parked, as for a signal, until the condition holds.
   What was so for a moment only, between two looks, may be missed.
 - **Several runs that wait for the same** all go on. Where one takes what the others wait for too, it does so in a
   `hold`, and looks again there.
-- **On record.** `until.waiting` (the condition, what it reads and how that stood, `until`), then `until.held` or `until.timeout`. A run played again does
+- **Another run.** `w.status(which)` is [what a step reads](#one-run-for-each-and-what-runs-know-of-each-other-one-per) of a run of the workflow `w`: by the id
+  `spawn` gave, or by what `w` is `one per`. `!w.status(id).alive` holds once it is over, however it ended, failed and cancelled included; how is read
+  after, `let a = w.status(id)`, then `a.state`, `a.result`, `a.error`. So a run hears that one it began has failed, which that one tells its own people only.
+  A run that is not there (`"none"`) is not alive, so nothing is waited for; one that goes on in a fresh run (`begin again`) is alive as long as that one is. The `access`
+  of `w` holds, as for a `status`. Under `leash serve` whoever waits goes on as the other run ends; with no server, the `leash run` that plays the other goes on with it. A `when` takes no such condition: how a run stands begins none.
+- **On record.** `until.waiting` (the condition, what it reads and how that stood, `until`), then `until.held` or `until.timeout`, with how each run it read stood (`runs`). A run played again does
   not ask what has been answered. `leash status` and `GET /runs/{id}` give `waits_until` and `wakes_at`; the state is `waiting`. A [`connect`](#on-a-persons-own-account-account-per-person) is such a wait too.
-- **Tests**: a later `run` of the same test changes it, or another branch of the run; `later 7d` brings the timeout on.
+- **Tests**: a later `run` of the same test changes it, or another branch of the run; `later 7d` brings the timeout on. A run it waits for is one that `run begun` plays, or one the test speaks of: `given archive("r-1") failed after 2h "disk full"`, then `later 2h`.
 
 ### Events that do not flood: `gather`, `at most`, `skip`
 
@@ -17329,7 +17335,8 @@ prints the command if it is not; `leash deploy` never stores credentials.
 - **A conversation that outgrows its model** loses answers of tools and nothing
   else: what the agent itself wrote stays, the texts it gave its tools
   included, so one that writes long files through them can still fill its
-  room. Nothing is summed up by a model. It was tried against stand-ins, with
+  room. A model sums up nothing unless the agent says so
+  (`long_conversation: digest over 60000 characters`). It was tried against stand-ins, with
   the refusals the providers document, and on one real model, Qwen2.5 3B with a
   `context` of 4096: three runs of ten to fourteen turns, each of which let go
   of old pages twice and ended with the right parcel. Without a check on it, the
@@ -17586,14 +17593,16 @@ prints the command if it is not; `leash deploy` never stores credentials.
   is played again.
 - **The server's roles** are those the calling application announces; the
   server checks the token, not who is behind a role.
-- **A spawned or signalled run** tells its own people when it fails; the run
-  that began it is not told.
-- **An open task** fails if one candidate cannot meet the task's checks: all N
-  must get there for one to be picked.
+- **A spawned or signalled run** tells its own people when it fails. The run
+  that began it hears of it only where it waits for that
+  (`wait until !archive.status(id).alive timeout 1d`) or asks.
+- **An open task** (`explore: 3`) fails if one candidate cannot meet the task's
+  checks, unless it says how many are enough (`explore: 3 at least 1`).
 - **An empty text** is refused as a task's whole result, not inside a record
   or a list.
-- **A tool's contract**: its types and the server's own schema are not
-  compared when locking, only the names of the arguments. An `api` tool
+- **A tool's contract**: what the program says an MCP tool *answers* is not
+  compared with what its server lists, only what it takes, by name and by
+  type. An `api` tool
   written with no `input` takes nothing: an agent's call that gives it
   something is not made.
 - **The lock** covers what a server says of a tool, not what the tool does;
