@@ -1,0 +1,69 @@
+use roles { owner, clerk }
+tools t {
+  url: "https://t.example"
+  tool book(id: Text) -> Text acts "Books."
+  tool free(id: Text) -> Text acts "Frees."
+}
+workflow inner(id: Text) -> Text {
+  undo { call free(id: id) }
+  call book(id: id) -> r: Text
+  ask clerk -> ok: Text { label: "ok?" show: id }
+  return ok
+}
+main(how: Text = "stop") {
+  if how == "stop" {
+    parallel left { run inner(id: "x") -> i }
+    and { ask owner -> go: Text { label: "go?" show: how }  stop left }
+  }
+  if how == "within" {
+    z = try within 30m { run inner(id: "x") -> i3  yield i3 } on fail { skip }
+  }
+  if how == "step" {
+    parallel {
+      undo { call free(id: "s") }
+      call book(id: "s") -> s: Text
+      say "{s ?? "none"}"
+      ask clerk -> s2: Text { label: "s2" show: how }
+    } and { ask owner -> go5: Text { label: "go?" show: how }  stop s }
+  }
+  if how == "cancel" { run inner(id: "x") -> i8 }
+  return "ok"
+}
+test "stop" {
+  run main(how: "stop") as owner
+  tool book takes 1h returns "B"
+  tool free returns "F"
+  answer go with provide "x"
+  later 2h
+  expect called book then free
+  expect called free 1 times
+  expect result == "ok"
+}
+test "within" {
+  run main(how: "within") as owner
+  tool book takes 1h returns "B"
+  tool free returns "F"
+  later 2h
+  expect called free 1 times
+  expect result == "ok"
+}
+test "step, then cancelled" {
+  run main(how: "step") as owner
+  tool book takes 1h returns "B"
+  tool free returns "F"
+  answer go5 with provide "x"
+  later 2h
+  cancel as owner
+  expect called free 1 times
+  expect cancelled
+}
+test "cancel" {
+  run main(how: "cancel") as owner
+  tool book takes 1h returns "B"
+  tool free returns "F"
+  later 10m
+  cancel as owner
+  expect called book then free
+  expect called free 1 times
+  expect cancelled
+}

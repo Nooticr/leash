@@ -34,7 +34,7 @@ const BESIDE: [&str; 5] = [
 ];
 
 /// The lines by which a run changes what begins others.
-const CHANGES: [&str; 8] = [
+const CHANGES: [&str; 9] = [
     "note.written",
     "metric.posted",
     "queue.put",
@@ -43,6 +43,7 @@ const CHANGES: [&str; 8] = [
     "queue.marked",
     "queue.handed",
     "queue.refused",
+    "queue.released",
 ];
 
 fn at(e: &Value) -> &str {

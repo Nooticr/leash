@@ -1,0 +1,62 @@
+use roles { owner, clerk }
+tools t {
+  url: "https://t.example"
+  tool book(id: Text) -> Text acts "Books."
+  tool free(id: Text) -> Text acts "Frees."
+  tool tell(id: Text) -> Text acts "Tells."
+}
+notes log { n: Int = 0 }
+workflow item(id: Text) -> Text {
+  on cancel { notify owner "cancel {id}" }
+  on finalize { notify owner "final {id}" }
+  call book(id: id) -> r: Text
+  undo { call free(id: id) }
+  note log.n += 1
+  undo
+  ask clerk -> ok: Text { label: "ok?" show: id }
+  return "{id}"
+}
+main(how: Text, xs: List<Text> = ["a", "b", "c"]) {
+  if how == "first" {
+    ys = for x in xs parallel 3 first 2 { run item(id: x) -> i  yield i }
+    return "{ys.join(",")} {log.n}"
+  }
+  if how == "once" {
+    zs = for x in xs parallel 3 { run item(id: x) -> i2  yield i2 } once 2 as early {
+      call tell(id: early.join(",")) -> t1: Text
+      ask owner -> more: Text { label: "more?" show: "x" }
+      say "more {more}"
+    }
+    return "{zs.join(",")} {log.n}"
+  }
+  if how == "stop once" {
+    parallel lp {
+      ws = for x in xs parallel 3 { run item(id: x) -> i3  yield i3 } once 2 as early2 {
+        call tell(id: early2.join(",")) -> t2: Text
+        ask owner -> more2: Text { label: "more?" show: "x" }
+        say "more {more2}"
+      }
+    } and { ask owner -> g: Text { label: "g" show: "x" }  stop lp }
+    return "{ws?.join(",") ?? "none"} {log.n}"
+  }
+  if how == "once fails" {
+    got = try {
+      vs = for x in xs parallel 3 { run item(id: x) -> i4  yield i4 } once 2 as early3 { fail "once failed" }
+      yield vs.join(",")
+    } on fail { skip }
+    return "{got ?? "failed"} {log.n}"
+  }
+  return "?"
+}
+test "first" { run main(how: "first") as owner tool book returns "B" tool free returns "F"
+  answer ok when id == "c" with provide "x"  answer ok when id == "a" with provide "x"
+  expect called free(id: "b") 1 times expect called free 1 times expect notified owner "cancel b" 1 times expect notified owner "final" 3 times expect result == "a,c 2" }
+test "once" { run main(how: "once") as owner tool book returns "B" tool free returns "F" tool tell returns "T"
+  answer ok when id == "c" with provide "x"  answer ok when id == "a" with provide "x" answer ok when id == "b" with provide "x" answer more with provide "m"
+  expect called tell 1 times expect !called free expect said "more m" expect result == "a,b,c 3" }
+test "stop once" { run main(how: "stop once") as owner tool book returns "B" tool free returns "F" tool tell returns "T"
+  answer ok when id == "c" with provide "x"  answer ok when id == "a" with provide "x" answer g with provide "g"
+  expect called tell 1 times expect called free(id: "b") 1 times expect called free 1 times expect result == "none 2" }
+test "once fails" { run main(how: "once fails") as owner tool book returns "B" tool free returns "F"
+  answer ok when id == "c" with provide "x"  answer ok when id == "a" with provide "x"
+  expect called free(id: "b") 1 times expect called free 1 times expect result == "failed 2" }

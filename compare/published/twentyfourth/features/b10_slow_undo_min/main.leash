@@ -1,0 +1,29 @@
+use roles { owner }
+tools t {
+  url: "https://t.example"
+  tool free(id: Text) -> Text acts "Frees."
+}
+workflow booked(id: Text) -> Text {
+  say "booked"
+  undo { call free(id: id) }
+  wait 5d
+  return "x"
+}
+main() {
+  parallel a { run booked(id: "a") -> i }
+  and { wait 1s  stop a  say "stopped" }
+  return "ok"
+}
+test "undo that takes an hour, after a stop" {
+  run main() as owner
+  tool free takes 1h returns "F"
+  later 2h
+  expect called free(id: "a") 1 times
+  expect result == "ok"
+}
+test "undo that takes no time, after a stop" {
+  run main() as owner
+  tool free returns "F"
+  expect called free(id: "a") 1 times
+  expect result == "ok"
+}

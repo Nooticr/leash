@@ -1,0 +1,52 @@
+use roles { owner, clerk }
+type S { id: Text }
+signal ping: S
+lock desk
+main(x: Text = "a", n: Int = 1) {
+  parallel {
+    match n {
+      1 => {
+        ask owner -> m: Text { label: "m?" show: x }
+        say "m {m ?? "none"}"
+      }
+      _ => { say "other" }
+    }
+    got = try {
+      ask owner -> t: Text { label: "t?" show: x }
+      yield "t {t ?? "none"}"
+    } on fail { skip }
+    say "{got ?? "nothing"}"
+    hold desk {
+      ask owner -> h: Text { label: "h?" show: x }
+      say "h {h ?? "none"}"
+    }
+    nr = try {
+      repeat up to 3 until (r ?? "") == "yes" {
+        ask owner -> r: Text { label: "r?" show: x }
+        say "r {r ?? "none"}"
+      }
+      yield "r ok"
+    } on fail { skip }
+    say "{nr ?? "r never"}"
+    race {
+      ask owner -> q: Text { label: "q?" show: x }
+      say "q {q ?? "none"}"
+    } or { wait 5d }
+    wait for signal ping where s.id == x timeout 9d -> s
+    say "s {s?.id ?? "none"}"
+  } and {
+    ask clerk -> go: Text { label: "stop?" show: x }
+    stop m, t, h, r, q, s
+  }
+  return "ok"
+}
+test "all" {
+  run main() as owner
+  answer go with provide "x"
+  expect said "m none"
+  expect said "t none"
+  expect said "h none"
+  expect said "q none"
+  expect said "s none"
+  expect done
+}

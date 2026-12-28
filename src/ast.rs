@@ -5795,6 +5795,7 @@ impl Step {
             Step::WaitHeld(w) => w.out_name.as_ref(),
             Step::For(f) => f.bind.as_ref(),
             Step::Repeat(r) => r.bind.as_ref(),
+            Step::If(i) => i.bind.as_ref(),
             Step::Race(r) => r.bind.as_ref(),
             Step::Hold(h) if !h.whole => h.bind.as_ref(),
             Step::Listen(l) => l.bind.as_ref(),

@@ -1,0 +1,43 @@
+use roles { owner, clerk }
+tools t {
+  url: "https://t.example"
+  tool book(id: Text) -> Text acts "Books."
+  tool free(id: Text) -> Text acts "Frees."
+}
+lock desk
+workflow leaf(id: Text) -> Text {
+  on cancel { notify owner "cancel {id}" }
+  call book(id: id) -> r: Text
+  undo { call free(id: id) }
+  ask clerk -> ok: Text { label: "ok?" show: id }
+  return ok
+}
+main(how: Text = "x") {
+  parallel {
+    a = try { run leaf(id: "try") -> i  yield i } on fail { retry 2 backoff 1s  abort }
+    say "a {a ?? "none"}"
+    b = for k in ["1", "2"] parallel 2 { run leaf(id: "for{k}") -> i2  yield i2 }
+    say "b {b?.len ?? -1}"
+    c = race { run leaf(id: "race") -> i3  yield i3 } or { wait 5d  yield "late" }
+    say "c {c ?? "none"}"
+    d = hold desk within 9d { run leaf(id: "hold") -> i4  yield i4 }
+    say "d {d ?? "none"}"
+    f = repeat until i6 == "yes" { run leaf(id: "rep") -> i6  yield i6 }
+    say "f {f ?? "none"}"
+    run leaf(id: "run") -> g
+    say "g {g ?? "none"}"
+  } and {
+    ask owner -> s1: Text { label: "s" show: how } stop a
+    ask owner -> s2: Text { label: "s" show: how } stop b
+    ask owner -> s3: Text { label: "s" show: how } stop c
+    ask owner -> s4: Text { label: "s" show: how } stop d
+    ask owner -> s6: Text { label: "s" show: how } stop f
+    ask owner -> s7: Text { label: "s" show: how } stop g
+  }
+  hold desk within 1s { say "desk free" }
+  return "ok"
+}
+test "each kind of block is ended by its name" { run main() as owner tool book returns "B" tool free returns "F"
+  answer s1 with provide "x" answer s2 with provide "x" answer s3 with provide "x" answer s4 with provide "x" answer s6 with provide "x" answer s7 with provide "x"
+  expect said "a none" expect said "b -1" expect said "c none" expect said "d none" expect said "f none" expect said "g none" expect said "desk free"
+  expect called book 7 times expect called free 7 times expect notified owner "cancel" 7 times expect result == "ok" }

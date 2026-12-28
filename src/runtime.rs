@@ -26,6 +26,7 @@ mod call;
 mod coming;
 mod condense;
 mod desk;
+mod hands;
 mod hold;
 mod kept;
 mod learn;
@@ -2224,15 +2225,44 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let (Some(named), Some(board)) = (self.failed_on(out), self.board.clone()) else {
             return;
         };
-        let now = self.clock();
         // The workflow is over, and what it says of this event still holds.
         let of_it = |h: &&&Hook| matches!(h, Hook::OnEvent(k, _) if k == "queue.aside");
         let had = self.hooks.len();
         self.hooks
             .extend(wf.body.hooks.iter().filter(|h| of_it(&h)));
+        let why = match out {
+            Outcome::Failed(m) => expr::short(&json!(expr::one_line(m)), 300),
+            _ => "it failed in a loop that went on without it".to_string(),
+        };
+        self.tell_aside(&*board, wf, named.as_deref(), &why, ("1", &wf.name));
+        self.hooks.truncate(had);
+    }
+
+    /// The same of steps that failed in a run that goes on without them.
+    fn tell_set_aside(
+        &mut self,
+        wf: &'a Workflow,
+        named: &[(String, String)],
+        why: &str,
+        at: (&str, &str),
+    ) {
+        if let Some(board) = self.board.clone() {
+            self.tell_aside(&*board, wf, Some(named), why, at);
+        }
+    }
+
+    fn tell_aside(
+        &mut self,
+        board: &dyn crate::board::Board,
+        wf: &'a Workflow,
+        named: Option<&[(String, String)]>,
+        why: &str,
+        (at, path): (&str, &str),
+    ) {
+        let now = self.clock();
         for (queue, most) in self.tries() {
             let Ok(items) = crate::board::kept(
-                &*board,
+                board,
                 "",
                 &crate::keep::Op::Items {
                     queue: queue.clone(),
@@ -2241,20 +2271,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ) else {
                 continue;
             };
-            let gone: Vec<String> =
-                crate::keep::failing(&items, &queue, &self.run_id, named.as_deref())
-                    .iter()
-                    .filter(|i| i["failed"].as_u64().unwrap_or(0) + 1 >= most)
-                    .filter_map(|i| i["id"].as_str().map(String::from))
-                    .collect();
+            let gone: Vec<String> = crate::keep::failing(&items, &queue, &self.run_id, named)
+                .iter()
+                .filter(|i| i["failed"].as_u64().unwrap_or(0) + 1 >= most)
+                .filter_map(|i| i["id"].as_str().map(String::from))
+                .collect();
             for id in gone {
-                let why = match out {
-                    Outcome::Failed(m) => expr::short(&json!(expr::one_line(m)), 300),
-                    _ => "it failed in a loop that went on without it".to_string(),
-                };
                 self.emit(
-                    "1",
-                    &wf.name,
+                    at,
+                    path,
                     "queue.aside",
                     key_of(&[&queue, &id]),
                     json!({"queue": queue, "id": id, "failed": most, "why": why}),
@@ -2265,15 +2290,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 for role in roles {
                     self.note(
-                        "1",
-                        &wf.name,
+                        at,
+                        path,
                         &role,
                         &format!("`{id}` of `{queue}` is set aside: {most} run(s) failed on it, the last: {why}. No run takes it until it is made ready again (`leash carried <program> {queue} ready {id}`)"),
                     );
                 }
             }
         }
-        self.hooks.truncate(had);
     }
 
     /// The items of a queue a loop goes through, by their place in it; empty
@@ -14183,6 +14207,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 );
             }
             Err(Stop::Failed(m)) => {
+                // The agent hears of it, and goes on.
+                if !self.spent_out() {
+                    let its = crate::race::Places::at(&child);
+                    self.out_of_hand(&its, (&child, &cp, 0), hands::Given::Failed(m))?;
+                }
                 self.emit(
                     a,
                     p,

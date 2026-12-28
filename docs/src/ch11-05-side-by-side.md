@@ -232,6 +232,8 @@ test "Ana is slow, and nobody waits for her to order" {
 is `none` in it, and stays `none` in it whenever it ends. After the block all three are there. To
 stop the third instead of finishing it, use a `race`, or `first 2` below.
 
+If too few are left for it, because an `if` left some of them out, `deal` is left out too: `number` is then none.
+
 Which two it was is written on the journal as `deal` begins. A run picked up after a crash
 goes on with the same two, even if all three have ended by then.
 
@@ -392,6 +394,7 @@ begun, never is, and the file says so.
 - A step that had ended stands, with what it gave.
 - An `undo` right after a step goes with the step: it is played where the step was done, and not where it never began.
 - A task is stopped by its own name, `stop write`, and not by the name of what it gives.
+- A block that has a name is stopped whole, with what it had begun inside: a loop, a `try`, a `race`, and an `if` too, `e = if big { … yield … } else { … }`.
 - A branch of a `parallel` inside another branch is stopped by its name in the same way.
 - A name is looked for among the branches around the `stop` first, and then inside the others.
 
@@ -616,6 +619,7 @@ end (`race.settled`):
 | a question to a person | it is withdrawn, and a late answer is refused |
 | a wait, or a wait for a signal | it ends |
 | a signal it had taken, and done nothing with yet | it is the run's again: [the next wait finds it](#a-signal-that-was-heard-for-nothing) |
+| [items of a queue](ch12-03-notes.md#taken-not-shared) it had taken, and not dealt with | they are ready again |
 | a [lock](ch12-04-locks.md) | the way ends what it was doing under it and lets go |
 | a workflow begun with `run` | its `on cancel` is played: this is where what was half done is put right |
 
@@ -927,8 +931,8 @@ or sent something. These are no use of it:
 - what another branch did beside it;
 - what an `on cancel` or an `undo` did as the work was given up.
 
-Work that failed *by itself*, or came to its end, has had its turn with what it took. So a `try` that begins again does not hear the
-same signal twice. Take it before:
+Work that failed *by itself*, or came to its end, has had its turn with the signals it took. So a `try` that begins again does not hear the
+same signal twice (what it had taken [from a queue](ch12-03-notes.md#taken-not-shared) it does find again). Take it before:
 
 ```leash,fragment
 wait for signal claim_changed timeout 9d -> changed

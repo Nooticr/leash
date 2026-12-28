@@ -1,0 +1,78 @@
+use roles { owner, clerk }
+tools t {
+  url: "https://t.example"
+  tool book(id: Text) -> Text acts "Books."
+  tool free(id: Text) -> Text acts "Frees."
+  tool use(id: Text) -> Text acts "Uses the room."
+}
+workflow booked(id: Text) -> Text {
+  on cancel { notify owner "c {id}" }
+  on finalize { notify owner "f {id}" }
+  call book(id: id) -> r: Text
+  undo { call free(id: id) }
+  ask clerk -> ok: Text { label: "ok?" show: id }
+  return ok
+}
+// nested stops: the outer branch holds a parallel with a stop of its own; a third branch stops the outer one
+main(x: Text = "a") {
+  parallel outer {
+    parallel in1 { run booked(id: "in1") -> i1 }
+    and in2 { run booked(id: "in2") -> i2 }
+    and { ask owner -> g1: Text { label: "g1" show: x }  stop in1  ask owner -> g1b: Text { label: "g1b" show: x } }
+    call use(id: "inner") -> u: Text
+  } and after_outer after outer {
+    call use(id: "after") -> u2: Text
+  } and {
+    ask owner -> g2: Text { label: "g2" show: x }
+    stop outer
+    ask owner -> g3: Text { label: "g3" show: x }
+  }
+  return "ok"
+}
+test "inner stop, then outer stop" {
+  run main() as owner
+  tool book returns "B"
+  tool free returns "F"
+  tool use returns "U"
+  answer g1 with provide "x"
+  answer g2 with provide "x"
+  answer g3 with provide "x"
+  expect called free(id: "in1") 1 times
+  expect called free(id: "in2") 1 times
+  expect called free(id: "in2") then use(id: "after")
+  expect !called use(id: "inner")
+  expect notified owner "c in1" 1 times
+  expect notified owner "f in1" 1 times
+  expect notified owner "c in2" 1 times
+  expect notified owner "f in2" 1 times
+  expect result == "ok"
+}
+test "outer stop alone, with a slow free" {
+  run main() as owner
+  tool book returns "B"
+  tool free takes 1h returns "F"
+  tool use returns "U"
+  answer g2 with provide "x"
+  answer g3 with provide "x"
+  later 3h
+  expect called free(id: "in1") 1 times
+  expect called free(id: "in2") 1 times
+  expect called free(id: "in1") then use(id: "after")
+  expect called free(id: "in2") then use(id: "after")
+  expect !called use(id: "inner")
+  expect result == "ok"
+}
+test "then the whole run is cancelled" {
+  run main() as owner
+  tool book returns "B"
+  tool free returns "F"
+  tool use returns "U"
+  answer g1 with provide "x"
+  cancel as owner
+  expect called free(id: "in1") 1 times
+  expect called free(id: "in2") 1 times
+  expect !called use
+  expect notified owner "c in2" 1 times
+  expect notified owner "f in1" 1 times
+  expect cancelled
+}

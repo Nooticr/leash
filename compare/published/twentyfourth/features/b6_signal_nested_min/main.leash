@@ -1,0 +1,26 @@
+use roles { owner, clerk }
+signal paid: Text
+
+workflow packing() -> Text {
+  wait for signal paid timeout 9d -> p
+  ask clerk -> packed: Text { label: "Packed?"  show: p ?? "" }
+  return packed
+}
+
+main() -> Text {
+  race {
+    run packing() -> done
+  } or {
+    ask owner -> enough: Text { label: "Give up?"  show: "x" }
+  }
+  wait for signal paid timeout 1d -> late
+  return late ?? "lost"
+}
+
+test "a signal that a way took before it lost is given back" {
+  run main() as owner
+  signal paid("A-17")
+  answer enough with provide "yes"
+  later 2d
+  expect result == "A-17"
+}

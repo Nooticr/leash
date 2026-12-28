@@ -1,0 +1,38 @@
+use roles { owner, clerk }
+main(how: Text) {
+  if how == "chain" {
+    parallel a { ask clerk -> qa: Text { label: "a" show: how } }
+    and b after a { ask clerk -> qb: Text { label: "b" show: how } }
+    and c after b { say "c runs {qb ?? "none"}" }
+    and { ask owner -> g: Text { label: "g" show: how }  stop b  say "stopped b" }
+  }
+  if how == "all" {
+    parallel a2 { ask clerk -> qa2: Text { label: "a" show: how } }
+    and b2 after a2 { ask clerk -> qb2: Text { label: "b" show: how } }
+    and c2 after a2, b2 { say "c2 runs {qa2 ?? "none"} {qb2 ?? "none"}" }
+    and { ask owner -> g2: Text { label: "g" show: how }  stop a2, b2 }
+  }
+  if how == "two of" {
+    parallel a3 { ask clerk -> qa3: Text { label: "a" show: how } }
+    and b3 { ask clerk -> qb3: Text { label: "b" show: how } }
+    and c3 { ask clerk -> qc3: Text { label: "c" show: how } }
+    and d3 after 2 of a3, b3, c3 { say "d3 {qa3 ?? "-"} {qb3 ?? "-"} {qc3 ?? "-"}" }
+    and { ask owner -> g3: Text { label: "g" show: how }  stop a3, b3 }
+  }
+  if how == "while while" {
+    parallel a4 { ask clerk -> qa4: Text { label: "a" show: how } }
+    and w1 while a4 { wait 9d  say "never1" }
+    and w2 while w1 { wait 9d  say "never2" }
+    and d4 after w1, w2 { say "d4" }
+  }
+  if how == "while stops itself" {
+    parallel a5 { ask clerk -> qa5: Text { label: "a" show: how } }
+    and w5 while a5 { ask owner -> g5: Text { label: "g" show: how }  stop a5  ask owner -> g6: Text { label: "g" show: how }  say "w5 to its end" }
+  }
+  return "ok"
+}
+test "chain, b stopped before it begins" { run main(how: "chain") as owner answer g with provide "x" expect waiting answer qa with provide "A" expect said "c runs none" expect result == "ok" }
+test "all stopped" { run main(how: "all") as owner answer g2 with provide "x" expect said "c2 runs none none" expect result == "ok" }
+test "two of three can no longer end" { run main(how: "two of") as owner answer g3 with provide "x" answer qc3 with provide "C" expect result == "ok" }
+test "while while" { run main(how: "while while") as owner answer qa4 with provide "x" expect !said "never" expect said "d4" expect result == "ok" }
+test "while stops itself" { run main(how: "while stops itself") as owner answer g5 with provide "x" answer g6 with provide "x" expect said "w5 to its end" expect result == "ok" }

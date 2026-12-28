@@ -537,6 +537,14 @@ pub fn next(run: &str, kept: &[Value], at: usize) -> Next {
                 let of = d["queue"].as_str().unwrap_or("");
                 items.extend(all.filter_map(|i| Some((of.into(), i["id"].as_str()?.into()))));
             }
+            "queue.released" => {
+                let back = |k: &str| d[k].as_array().cloned().unwrap_or_default();
+                let back = [back("items"), back("failed")].concat();
+                items.retain(|(q, id): &(String, String)| {
+                    let same = |i: &Value| i["queue"] == q.as_str() && i["id"] == id.as_str();
+                    !back.iter().any(same)
+                });
+            }
             // One held around it already is not its own, and one of a
             // workspace is held by the member: the new run takes that anew.
             "lock.taken" if d["around"] != true && d["workspace"] != true => {

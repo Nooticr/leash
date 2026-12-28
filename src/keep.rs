@@ -503,6 +503,15 @@ pub enum Op {
         wait: u64,
         tries: Vec<(String, u64)>,
     },
+    /// What a run took for steps that are given up on, while it goes on:
+    /// ready again at once, where it still has it.
+    HandBack {
+        run: String,
+        items: Vec<(String, String)>,
+        why: String,
+        /// Taken and not closed, though nothing failed (`let_go`).
+        idle: bool,
+    },
     /// What a person does with a note or an item (`leash notes`, `leash
     /// carried`, and the server's routes).
     NoteSet {
@@ -770,6 +779,7 @@ impl Op {
             Op::Did { key } => vec![part(&["results", key])],
             Op::Said { queue, id, .. } => item(queue, id),
             Op::Failed { run, .. } => held(run),
+            Op::HandBack { items, .. } => items.iter().flat_map(|(q, id)| item(q, id)).collect(),
             Op::Release { run, .. } => {
                 let mut all = held(run);
                 all.push(part(&["locks"]));
@@ -1787,9 +1797,7 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                         it["taken_by"] = Value::Null;
                         it["until"] = Value::Null;
                         if *idle {
-                            // Uncounted so far, its attempts hold this one.
-                            let n = it["let_go"].as_u64().map(|n| n + 1);
-                            it["let_go"] = json!(n.unwrap_or_else(|| let_go(it)));
+                            left_open(it, run);
                         }
                         log(it, now, run, "released", why);
                         n += 1;
@@ -1797,6 +1805,31 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                 }
             }
             Ok(json!({"released": n}))
+        }
+        Op::HandBack {
+            run,
+            items: named,
+            why,
+            idle,
+        } => {
+            let mut out = vec![];
+            for (q, id) in named {
+                let Some(it) = items(m, q).get_mut(id) else {
+                    continue;
+                };
+                if it["state"] != "taken" || it["taken_by"] != run.as_str() {
+                    continue;
+                }
+                it["state"] = json!("ready");
+                it["taken_by"] = Value::Null;
+                it["until"] = Value::Null;
+                if *idle {
+                    left_open(it, run);
+                }
+                log(it, now, run, "released", why);
+                out.push(json!({"queue": q, "id": id}));
+            }
+            Ok(Value::Array(out))
         }
         Op::Turn { of, among } => {
             let turns = m.entry("turns").or_insert_with(|| json!({}));
@@ -2408,6 +2441,7 @@ pub(crate) fn forgiven(it: &mut Value) {
     it["let_go"] = json!(0);
     if let Some(o) = it.as_object_mut() {
         o.remove("aside");
+        o.remove("let_go_by");
     }
 }
 
@@ -3349,6 +3383,18 @@ pub fn ready_changed(
         })
         .max()
         .unwrap_or(0)
+}
+
+/// One more run took it and closed it not, though it did not fail: counted
+/// once for a run, however often it let go of it.
+fn left_open(it: &mut Value, run: &str) {
+    if it["let_go_by"] == run {
+        return;
+    }
+    // Uncounted so far, its attempts hold this one.
+    let n = it["let_go"].as_u64().map(|n| n + 1);
+    it["let_go"] = json!(n.unwrap_or_else(|| let_go(it)));
+    it["let_go_by"] = json!(run);
 }
 
 /// How many times runs that ended well took an item and closed it not. One

@@ -2691,6 +2691,24 @@ pub fn fmt_event(ev: &Value) -> String {
             d["failed"],
             short(&d["why"], 100)
         ),
+        "queue.released" => {
+            let list = |k: &str| {
+                let all = d[k].as_array().into_iter().flatten();
+                let all = all.map(|i| format!("{} {}", s(&i["queue"]), s(&i["id"])));
+                all.collect::<Vec<_>>().join(", ")
+            };
+            let mut parts = vec![];
+            for (k, what) in [
+                ("items", "back"),
+                ("failed", "waits, and is tried again later"),
+            ] {
+                let its = list(k);
+                if !its.is_empty() {
+                    parts.push(format!("{its}: {what}"));
+                }
+            }
+            format!("{} ({})", parts.join("; "), short(&d["why"], 80))
+        }
         "queue.marked" => format!(
             "{} {}: marked {}",
             s(&d["queue"]),

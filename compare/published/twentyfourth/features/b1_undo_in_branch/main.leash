@@ -1,0 +1,60 @@
+use roles { owner, clerk }
+tools t {
+  url: "https://t.example"
+  tool book(id: Text) -> Text acts "Books."
+  tool free(id: Text) -> Text acts "Frees."
+}
+workflow inner(id: Text) -> Text {
+  on cancel { notify owner "inner cancelled" }
+  on finalize { notify owner "inner final" }
+  call book(id: "in-{id}") -> r: Text
+  undo { call free(id: "in-{id}") }
+  ask clerk -> ok: Text { label: "ok?" show: id }
+  return ok
+}
+main(x: Text = "a", end_bad: Bool = false) {
+  parallel left {
+    call book(id: "left") -> l: Text
+    undo { call free(id: "left") }
+    run inner(id: x) -> i
+    ask owner -> l2: Text { label: "l2?" show: x }
+  } and {
+    ask owner -> go: Text { label: "go?" show: x }
+    stop left
+    ask owner -> go2: Text { label: "go2?" show: x }
+  }
+  if end_bad { fail "bad end" }
+  return "ok {l ?? "-"} {l2 ?? "-"}"
+}
+test "stopped, main ends well" {
+  run main() as owner
+  tool book returns "B"
+  tool free returns "F"
+  answer go with provide "x"
+  answer go2 with provide "x"
+  expect called free(id: "in-a") 1 times
+  expect called free(id: "left") 1 times
+  expect notified owner "inner cancelled" 1 times
+  expect notified owner "inner final" 1 times
+  expect result == "ok - -"
+}
+test "stopped, main ends badly" {
+  run main(end_bad: true) as owner
+  tool book returns "B"
+  tool free returns "F"
+  answer go with provide "x"
+  answer go2 with provide "x"
+  expect called free(id: "in-a") 1 times
+  expect called free(id: "left") 1 times
+  expect failed "bad end"
+}
+test "stopped, main is cancelled then" {
+  run main(end_bad: true) as owner
+  tool book returns "B"
+  tool free returns "F"
+  answer go with provide "x"
+  cancel as owner
+  expect called free(id: "in-a") 1 times
+  expect called free(id: "left") 1 times
+  expect cancelled
+}

@@ -77,7 +77,7 @@ one was in no trace, and a trace told `chat` begun and ended in one moment. Now 
 **`stop` ends a step inside another branch.** ([Stopping a step in the middle](docs/src/ch11-05-side-by-side.md#stopping-a-step-in-the-middle-of-another-branch).) It ended branches of a `parallel` around it and nothing smaller, so a step in the middle of a sequence
 had to be moved to a branch of its own. `stop exam, blood` now names what a step gives, wherever it stands in another branch, or a branch of a `parallel` in there. The step gives `none`, what follows it goes on, and it is
 not begun again until the `parallel` has ended. A wait that another branch ends so needs no `timeout`.
-`parallel pause { wait 3d }`, one branch with a name, gives any stretch of steps a name that a `stop` can use.
+`parallel pause { wait 3d }`, one branch with a name, gives any stretch of steps a name that a `stop` can use. A block with a name is ended whole: a loop, a `try`, an `if`.
 
 **`let x = try { … }`** is read as `x = try { … }` is, like `let x = race { … }` before it.
 
@@ -99,6 +99,14 @@ ended with no word: its `on cancel` was not played, nor the `undo` that this ver
 - *`on error`* of a workflow that was stopped was played each time the run was taken up again. It is not played: that workflow did not fail.
 - *A loop with `and each signal`* wrote that it waits again every half second for as long as it did, and `leash status` went on showing the wait once the loop had lost its race.
 - *`leash analyze`* gives a hint, `late-undo`, where a time limit can cut off a call before its `undo` is reached.
+
+**Fixed: a `try` that goes through a queue found it empty the second time.** Its first try still held the items, so the second did nothing and the workflow ended as if all were done. Work that is given up
+gives back what it had taken, and the run goes on: a `try` or a `run` that is tried again or skipped, an item of an `isolated` loop, a way that lost its `race`, a branch that was stopped, a workflow an
+agent called. ([What becomes of the items](docs/src/ch12-03-notes.md#taken-not-shared).) They were held until the run ended. In 2.8.0, which has no `try`, that is so of a loop over a queue inside an item of an `isolated`
+loop, and of a workflow an agent called that failed.
+
+**Fixed: going back to an item of a loop in a named branch did the others again.** `leash fork … --before "paid[0][1]"` repeated the calls of the items beside it, where the loop stands in a `parallel` with named
+branches. They are kept, as in any other loop. 2.8.0 keeps none of what stood beside the step, in any loop.
 
 **Fixed: a run that was to be judged could pass unjudged.** With `judge by expert "…" sample every 10`, a run killed after it was chosen and before the judge had answered counted as judged, and was
 taken up as one of the nine that are not. It is judged now. ([Sampling](docs/src/ch06-03-judges.md#sampling).)

@@ -11508,6 +11508,13 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
   attempts one more. One the run failed on waits first (*Failed*, below). A run parked on a `wait` or a question keeps what it
   took. A run that died without ending holds it until it is resumed, or until
   a person says `leash carried <program> fixes release ID`.
+- *Given up while the run goes on.* What steps had taken and not dealt with (closed, put back, handed over, refused) goes back when the run goes on without them,
+  once their `undo`s are played: for a `try` or a `run` that is tried again, as the next try begins (after its wait), ready, its reason as it was, nothing counted; for
+  one that ends with `skip`, an item of an `isolated` loop, a way of an `isolated` race and a workflow an agent called as a tool, as after a run that failed (*Failed*, below:
+  what they had begun waits and is counted, or all of it if they had begun none; the rest is ready); for a way that lost its `race`, an item a `first` stopped and a branch a
+  `stop` or a `while` ended, ready, and counted once a run as let go of by one that did not fail. An item of a loop *over* the queue that is itself `isolated` stays in hand until the run ends.
+  One line `queue.released` at the place of the work (`items`, `failed`, `why`). The store answers it once: a run killed
+  between the two changes nothing twice.
 - *Failed.* An item whose run failed is not ready again at once, whatever
   else is queued: it waits five minutes after the first failure
   (`LEASH_RETRY_SECS` sets that wait), four times longer after each one more
@@ -11522,8 +11529,7 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
   would be told to are told.
   - What counts is a run that failed with the item in hand and begun: the
     items behind it in the same `for` are let go, ready, with nothing counted.
-    An item that failed in a loop that is `isolated` counts, though its run
-    went on. A run that is cancelled counts for nothing.
+    An item that failed in a loop that is `isolated`, or with steps the run went on without, counts too. A run that is cancelled counts for nothing.
   - What a program puts back itself (`defer`, `add`), closes or hands over is
     no failure, and forgets those before.
   - `f.reason` is the engine's own words. Why the last run failed may quote

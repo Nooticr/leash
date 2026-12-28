@@ -445,6 +445,59 @@ test "ahead of it" {
 
 /// `parallel booking { ... }` alone: a stretch of steps with a name, for a
 /// `stop` elsewhere to end; a wait with no name among them.
+/// An `if` that has a name is a block as any other: `stop e` ends what it is at.
+#[test]
+fn an_if_is_stopped_by_its_name() {
+    holds(
+        r##"
+use roles { owner, clerk }
+tools t {
+  url: "https://t.example"
+  tool book(id: Text) -> Text acts "Books."
+  tool free(id: Text) -> Text acts "Frees."
+}
+workflow booked(id: Text) -> Text {
+  on cancel { notify owner "cancelled {id}" }
+  call book(id: id) -> r: Text
+  undo { call free(id: id) }
+  wait 5d
+  return r
+}
+enum Kind { Letter  Parcel }
+workflow ifs(b: Bool) -> Text {
+  parallel one {
+    e = if b { run booked(id: "a") -> i  yield i } else { ask clerk -> h: Text { label: "h" show: "x" }  yield h }
+    say "after {e ?? "none"}"
+  } and { wait 1h  stop e }
+  return e ?? "none"
+}
+workflow arms(k: Kind) -> Text {
+  parallel one {
+    match k {
+      Letter => { m = if true { run booked(id: "l") -> i  yield i } else { yield "-" }  say "after {m ?? "none"}" }
+      Parcel => { wait 5m  say "after parcel" }
+    }
+  } and { wait 1h  stop m }
+  return "end"
+}
+workflow chain(n: Int) -> Text {
+  parallel one {
+    c = if n == 1 { yield "one" } else if n == 2 { run booked(id: "two") -> i  yield i } else { wait 2d  yield "more" }
+    say "after {c ?? "none"}"
+  } and { wait 1h  stop c }
+  return c ?? "none"
+}
+test "if" { run ifs(b: true) as owner tool book returns "B" tool free returns "F" later 2h expect result == "none" expect said "after none" expect called free(id: "a") 1 times expect notified owner "cancelled a" 1 time }
+test "else" { run ifs(b: false) as owner later 2h expect result == "none" expect said "after none" }
+test "arm" { run arms(k: Letter) as owner tool book returns "B" tool free returns "F" later 2h expect result == "end" expect said "after none" expect called free(id: "l") 1 times }
+test "arm that ended" { run arms(k: Parcel) as owner later 2h expect result == "end" expect said "after parcel" }
+test "one" { run chain(n: 1) as owner later 2h expect result == "one" }
+test "two" { run chain(n: 2) as owner tool book returns "B" tool free returns "F" later 2h expect result == "none" expect called free(id: "two") 1 times }
+test "more" { run chain(n: 3) as owner later 2h expect result == "none" }
+"##,
+    );
+}
+
 #[test]
 fn a_stretch_of_steps_has_a_name() {
     holds(

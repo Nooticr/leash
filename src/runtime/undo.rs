@@ -13,8 +13,10 @@
 //! `undo.done` or `undo.failed`; one that fails does not keep the others
 //! from being played, and people are told of it.
 
+use super::hands::Given;
 use super::*;
 use crate::ast::Undo;
+use crate::race::Places;
 
 /// What a bare `undo` can put back: the event of each, and where it names
 /// what was written.
@@ -139,6 +141,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// to stop is walked again: nothing new is done in it.
     pub(super) fn undone(&self, at: &str, seq: u32) -> Option<Stop> {
         let e = self.journal.recorded(at, "undo.begun", seq)?;
+        self.begun_then(&e);
         (e["data"]["stopped"] != true)
             .then(|| Stop::Failed(e["data"]["why"].as_str().unwrap_or("").to_string()))
     }
@@ -167,6 +170,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let r = self.steps(&f.steps, addr, path, idx);
             self.aside_for = around;
             self.notes_put_back(&f.steps, addr, idx);
+            // On record, if there was any: read back.
+            if f.again.is_none() {
+                let its = Places::under(&f.steps, addr, idx);
+                let at = format!("{addr}{idx}");
+                self.out_of_hand(&its, (&at, path, f.seq as u32), Given::Failed(&why))?;
+            }
             return match r {
                 Err(Stop::Cancelled) => r,
                 _ => Err(Stop::Failed(why)),
@@ -180,7 +189,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
             what: None,
             why: None,
         };
-        self.apart_steps(&f.steps, &of)
+        match f.again {
+            // Whether it is tried again is not said yet (`tries.rs`).
+            Some(_) => self.apart_steps(&f.steps, &of),
+            None => self.set_apart(&f.steps, &of),
+        }
+    }
+
+    /// Those that are set aside if they fail, and the block goes on.
+    pub(super) fn set_apart(&mut self, steps: &'a [Step], of: &Over) -> R<Flow> {
+        let r = self.apart_steps(steps, of);
+        if let (Err(Stop::Failed(why)), false) = (&r, self.spent_out()) {
+            self.hands_back(steps, of, Given::Failed(why))?;
+        }
+        r
+    }
+
+    /// What these steps had taken from a queue goes back.
+    pub(super) fn hands_back(&mut self, steps: &[Step], of: &Over, how: Given) -> R<()> {
+        let its = Places::under(steps, of.addr, of.idx);
+        let at = format!("{}{}", of.addr, of.idx);
+        self.out_of_hand(&its, (&at, of.path, of.seq), how)
     }
 
     /// Steps that fail without the workflow failing: an item, a `try`, a way
@@ -227,7 +256,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Err(Stop::Waiting) => r,
             r => match self.wind_back(steps, of, Err::<(), _>(Stop::Cancelled)) {
                 Err(Stop::Waiting) => Err(Stop::Waiting),
-                _ => r,
+                _ => {
+                    let why = of.why.as_deref().unwrap_or("it was stopped");
+                    self.hands_back(steps, of, Given::Up(why))?;
+                    r
+                }
             },
         }
     }
@@ -262,13 +295,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             None if left.is_empty() => return result,
             None => {}
         }
-        self.emit(
-            &at,
-            path,
-            "undo.begun",
-            key,
-            json!({"why": why, "stopped": stopped, "of": left.len()}),
-        );
+        let mut d = json!({"why": why, "stopped": stopped, "of": left.len()});
+        if self.journal.recorded(&at, "undo.begun", key).is_none() {
+            self.had_begun(&Places::under(steps, addr, idx), &mut d);
+        }
+        self.emit(&at, path, "undo.begun", key, d);
         // As it was written down: one that goes on after a restart reads the
         // same.
         let begun = self.journal.recorded(&at, "undo.begun", key);

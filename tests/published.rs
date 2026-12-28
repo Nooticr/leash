@@ -158,6 +158,11 @@ fn the_eleventh_raters_programs_still_pass() {
     rated("twentythird", 24, 68);
 }
 
+#[test]
+fn the_twelfth_raters_programs_still_pass() {
+    rated("twentyfourth", 29, 121);
+}
+
 fn rated(round: &str, all: usize, tests: usize) {
     let (mut programs, mut played) = (0, 0);
     let parts = [

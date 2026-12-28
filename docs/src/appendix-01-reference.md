@@ -6402,7 +6402,7 @@ A taken item reads `f.priority`, `f.due`, `f.expires`, `f.assignee`, `f.stage`, 
 `f.evidence`, `f.reopened` and `f.overdue`; `q.status(key)` adds
 `responsible`, `handed_by`, `accepted`, `accept_by`, `done_by`, `escalated`
 and `refused`. Each is a line of the journal (`queue.marked`,
-`queue.handed`, `queue.refused`, `queue.counted`), read back when the run is
+`queue.handed`, `queue.refused`, `queue.counted`; `queue.released` where work that is given up gives back what it had taken), read back when the run is
 played again. `leash carried <program> --figures` and `GET /carried/figures`
 give the figures per queue and per owner, and how long approvals waited.
 

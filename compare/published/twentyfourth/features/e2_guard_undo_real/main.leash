@@ -1,0 +1,29 @@
+use roles { owner, clerk }
+api t {
+  url: "http://127.0.0.1:18741"
+  tool free(id: Text) -> Text acts post "/slow/3/free/{id}" "Frees."
+}
+notes hotel { rooms: Int = 1 }
+lock desk guards hotel
+workflow book(who: Text) -> Text {
+  if who == "bo" { wait 1s }
+  hold desk {
+    if hotel.rooms == 0 { return "no room for {who}" }
+    note hotel.rooms -= 1
+    undo
+    say "{who} has a key"
+    undo { call free(id: who) }
+    if who == "ana" { wait 2s  fail "the card of ana was refused" }
+  }
+  return "{who} has a room"
+}
+main() -> List<Text> {
+  all = for who in ["ana", "bo"] parallel 2 isolated as _lost { run book(who) -> r  yield r }
+  return all
+}
+test "ana's card is refused, so bo has the room" {
+  run main() as owner
+  tool free returns "F"
+  expect result == ["bo has a room"]
+  expect hotel.rooms == 0
+}

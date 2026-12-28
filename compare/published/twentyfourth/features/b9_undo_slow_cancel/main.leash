@@ -1,0 +1,45 @@
+use roles { owner, clerk }
+tools t {
+  url: "https://t.example"
+  tool book(id: Text) -> Text acts "Books."
+  tool free(id: Text) -> Text acts "Frees."
+}
+workflow booked(id: Text) -> Text {
+  on cancel { notify owner "c {id}" }
+  call book(id: id) -> r: Text
+  undo { call free(id: id) -> f: Text }
+  ask clerk -> ok: Text { label: "ok?" show: id }
+  return ok
+}
+// stop, and while the undo is under way: return / fail / cancel / stop again / try within over
+main(how: Text) {
+  if how == "return" {
+    parallel a { run booked(id: "a") -> i }
+    and { ask owner -> g: Text { label: "g" show: how }  stop a  ask owner -> g2: Text { label: "g2" show: how }  return "early" }
+  }
+  if how == "fail" {
+    parallel b { run booked(id: "a") -> i2 }
+    and { ask owner -> g3: Text { label: "g" show: how }  stop b  ask owner -> g4: Text { label: "g2" show: how }  fail "bad" }
+  }
+  if how == "within" {
+    z = try within 30m {
+      parallel c { run booked(id: "a") -> i3 }
+      and { ask owner -> g5: Text { label: "g" show: how }  stop c }
+      yield "x"
+    } on fail { skip }
+    say "z {z ?? "none"}"
+  }
+  if how == "cancel" {
+    parallel d { run booked(id: "a") -> i4 }
+    and { ask owner -> g6: Text { label: "g" show: how }  stop d  ask owner -> g7: Text { label: "g2" show: how } }
+  }
+  return "ok"
+}
+test "return" { run main(how: "return") as owner  tool book returns "B"  tool free takes 1h returns "F"  answer g with provide "x"  answer g2 with provide "x"  later 2h
+  expect called free(id: "a") 1 times  expect notified owner "c a" 1 times  expect result == "early" }
+test "fail" { run main(how: "fail") as owner  tool book returns "B"  tool free takes 1h returns "F"  answer g3 with provide "x"  answer g4 with provide "x"  later 2h
+  expect called free(id: "a") 1 times  expect notified owner "c a" 1 times  expect failed "bad" }
+test "within" { run main(how: "within") as owner  tool book returns "B"  tool free takes 1h returns "F"  answer g5 with provide "x"  later 2h
+  expect called free(id: "a") 1 times  expect notified owner "c a" 1 times  expect result == "ok" }
+test "cancel" { run main(how: "cancel") as owner  tool book returns "B"  tool free takes 1h returns "F"  answer g6 with provide "x"  later 10m  cancel as owner
+  expect called free(id: "a") 1 times  expect notified owner "c a" 1 times  expect cancelled }

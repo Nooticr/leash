@@ -626,7 +626,7 @@ An outcome is one kind of expectation. The others read what the run left:
 | `expect handled == 1` | a note, a figure or a queue the run wrote is so |
 | `expect called refund(cents: 4500)` | the call went out, to a tool or to a handler (a function of the application), with these inputs |
 | `expect called refund then notify_owner` | both did, the second after the first |
-| `expect called refund 2 times`, `expect !called refund` | so many did, or none. A call made again because it failed is one, and one whose answer is still to come (`takes 10s`) has been made |
+| `expect called refund 2 times`, `expect !called refund` | so many did, or none. A call that was sent again because it had failed counts once, and one whose answer is still to come (`takes 10s`) has been made |
 | `expect said "sent to Ana"`, `expect !said "sorry"` | a `say` had these words, or none did |
 | `expect failed "too many"` | the run failed, for a reason that has these words |
 | `expect refused "not 9"` | it was not begun, for a reason that has these words: those of a [`require`](ch04-01-declaring.md#what-the-inputs-must-meet-require), for one |

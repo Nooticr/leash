@@ -1,0 +1,21 @@
+use roles { owner, clerk }
+main(x: Text = "a") {
+  parallel {
+    say "one"
+    pause = try { wait 3d  yield "over" } on fail { abort }
+    say "two"
+  } and {
+    ask clerk -> go: Text { label: "stop?" show: x }
+    stop pause, b
+    if go != "stop" { ask owner -> later: Text { label: "later?" show: x } }
+    say "rest"
+  } and {
+    ask owner -> b: Text { label: "b?" show: x }
+  }
+  return "ok {b ?? "none"}"
+}
+test "a wait, and what comes after the canceller in its own line" {
+  run main() as owner
+  answer go with provide "stop"
+  expect said "two" expect said "rest" expect result == "ok none"
+}

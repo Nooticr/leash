@@ -1,0 +1,23 @@
+use roles { owner, clerk }
+main(x: Text = "a") {
+  parallel {
+    race {
+      ask owner -> a: Text { label: "a?" show: x }
+      say "a {a}"
+    } or {
+      ask owner -> b: Text { label: "b?" show: x }
+      say "b {b}"
+    }
+    say "after race"
+  } and {
+    ask clerk -> go: Text { label: "stop?" show: x }
+    stop a
+  }
+  return "ok"
+}
+test "stop a" {
+  run main() as owner
+  answer go with provide "x"
+  expect said "a none"
+  expect done
+}

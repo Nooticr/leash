@@ -1,10 +1,10 @@
 # Published workflows, written by readers of the book
 
 The other pages of this folder were written by whoever knows Leash best. This one asks what
-somebody else can do with it. In twenty-three rounds, AI agents that had never seen Leash were given the book, the
+somebody else can do with it. In twenty-four rounds, AI agents that had never seen Leash were given the book, the
 compiler and the pages where other projects show their workflows, and told to read nothing
 of this repository. What they found missing or broken was then repaired, and the next round began with others.
-Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 902 in which forty-six others wrote the patterns of published catalogues and tried what is new.
+Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 931 in which forty-seven others wrote the patterns of published catalogues and tried what is new.
 
 **In short.** All 170 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
 somebody outside can notice, the last round found 89% the same or as good as the same, on pages nobody had tried and after a second reader
@@ -750,13 +750,28 @@ and certificate. The words name some of these. One more, [`P27-datastores`](twen
 
 These are mended, each with a test of its own, and so are some ten messages and lines of the book that misled it. Nobody has looked at any of it again. It asked no real model and no cloud: its stand-ins, and a Postgres and a broker on the same machine.
 
+### The twenty-fourth: work that is ended early
+
+One reader, who had the book and the compiler alone. It rated one pattern once more, *Cancel Region* (25), since `stop` had come to reach a step inside another branch. Then it was asked to break what ends work early: `stop`, `race`, `first`, `while`, a time limit, `leash cancel`, and
+what is played then, `undo` and `on cancel`. It wrote 65 programs, and ran some of them against a service on the same machine, with the run killed again and again.
+
+**The pattern stays at `+/-`.** `stop` ends whatever stands in another branch of a `parallel` around it, at any depth. It does not reach a step in another way of the same `race`, in the items of its own loop, inside a workflow that is `run`, or later in its own line. For these the program is written another way. So it is still
+149 and 3 of the 152.
+
+[Its words](twentyfourth/RATINGS.md) stand beside the 29 programs that pass today, also with the run killed at each line and with what is side by side turned around. The others it wrote are left out: they show a refusal, or something the book had not said and now does, or expect what is not so, or need its service.
+
+**It found eight faults, some of them grave.** What had been booked by a way that lost its race could stay booked, with nobody told. `on error` was played for work that was stopped, each time the run was taken up. An `undo` was cut off by the time limit that had called for it, or played with no lock. A signal was lost with the work that had
+heard it. They are mended, and the [changelog](../../CHANGELOG.md) has each. So are the messages and lines of the book that it says misled it, and a named `if` can be stopped now, as other blocks can. Two further faults came to light while these were mended: a `try` that began again found its queue empty, and `leash fork` repeated calls beside the step it went back to.
+
+Its own programs were played again after that, the ones with a service too. Of those left out, nothing that still fails is a fault to us, and [the book](../../docs/src/ch11-05-side-by-side.md#what-becomes-of-the-others) says of each what happens. Nobody from outside has looked at it since.
+
 ## What is still not whole
 
 What the last reader of each called partly met, all rounds together, and why it stands so. None is missing altogether.
 
 | What | From | Why it stands |
 |---|---|---|
-| A step in the middle of a sequence is stopped by its name | pattern 25 | `stop` ended a branch of a `parallel` and nothing smaller. (Added since, and rated by nobody: `stop exam` ends a step inside another branch, and what reads it says what it does without) |
+| A step is stopped by its name wherever it stands | pattern 25 | `stop exam` ends a step in another branch of a `parallel`, and what reads it says what it does without. One in the same line, in another way of the same `race` or inside a workflow that is `run` it does not reach: the compiler could not say there what is still to come |
 | A branch goes back to a place in another, in any shape of loops | pattern 38 | A program is made of blocks, and that is what lets the compiler say what is held, undone and paid at each line. A net can be written, with signals, as the reader did |
 | Any step takes a copy of a source and gives it back at its end | data pattern 29 | It is so for a memory and a task. For a database or a service the program writes the two halves, for only it knows what to do when somebody else wrote between them |
 | Sound that comes and goes while it is made | AWS, speech | No model is asked over a line that stays open both ways |

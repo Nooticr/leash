@@ -87,6 +87,7 @@ const QUIET: &[&str] = &[
     "undo.ready",
     "undo.begun",
     "undo.stands",
+    "queue.released",
     "undo.done",
     "undo.failed",
     "listen.begun",
@@ -381,7 +382,7 @@ pub(super) struct Place<'c> {
     pub addr: &'c str,
     pub path: &'c str,
     pub idx: &'c str,
-    steps: Places,
+    pub(super) steps: Places,
 }
 
 impl Place<'_> {
@@ -693,6 +694,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .journal
             .recorded(&own, "race.settled", c.seq as u32)
             .is_some();
+        if let Some(e) = &failed {
+            self.begun_then(e);
+        }
         if let Some(end) = won.as_ref().or(failed.as_ref()) {
             let kept: Vec<usize> = end["data"]["left"]["but"]
                 .as_array()
@@ -909,7 +913,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let idx = format!("{}[{lane}]", at.idx);
             let place = format!("{own}[{lane}]");
             let stands = (self.journal).recorded(&place, "undo.stands", c.seq as u32);
-            if !undo::any(steps) || aside(lane) || c.told(lane) || stands.is_some() {
+            if aside(lane) || c.told(lane) || stands.is_some() {
                 continue;
             }
             let mut of = c.over(at, lane, &idx);
@@ -917,7 +921,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // One that wants a lock keeps none of the others from it.
             if let Err(Stop::Waiting) = self.wind_back(steps, &of, Err::<(), _>(Stop::Cancelled)) {
                 r = Err(Stop::Waiting);
+                continue;
             }
+            let why = of.why.clone().unwrap_or_default();
+            self.hands_back(steps, &of, hands::Given::Up(&why))?;
         }
         r
     }
@@ -1216,7 +1223,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     false => r,
                 }
             }
-            Of::Ways if c.isolated => self.apart_steps(steps, &c.over(at, lane, &idx)),
+            Of::Ways if c.isolated => self.set_apart(steps, &c.over(at, lane, &idx)),
             Of::Ways => self.steps(steps, at.addr, at.path, &idx),
         };
         let mut made = self.scopes.pop().unwrap_or_default();
@@ -1802,7 +1809,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     b.yields.insert(lane, out);
                     if counts {
                         b.won.push(lane);
-                    } else if undo::any(c.lane_steps(lane)) {
+                    } else if undo::any(c.lane_steps(lane)) || !w.file.queues.is_empty() {
                         // It handed in nothing, and came to its end: what it
                         // did stands, whoever comes in first.
                         let of = format!("{}[{lane}]", at.own());
@@ -1843,9 +1850,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     b.aside.push((lane, why, failure));
                 }
                 Err(Stop::Failed(why)) => {
-                    let d = json!({"seq": c.seq, "def": c.def, "of": c.count(), "lane": lane,
+                    let mut d = json!({"seq": c.seq, "def": c.def, "of": c.count(), "lane": lane,
                         "reason": why, "failure": w.failed_with(&why),
                         "left": {"at": at.steps.shown(), "but": []}});
+                    w.had_begun(&at.steps, &mut d);
                     w.emit(&at.own(), at.path, "race.failed", c.seq as u32, d);
                     b.end = Some(End::Failed(why));
                     b.began = w.began.take();

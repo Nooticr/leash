@@ -1,0 +1,84 @@
+use roles { owner, clerk }
+tools t {
+  url: "https://t.example"
+  tool book(id: Text) -> Text acts "Books."
+  tool free(id: Text) -> Text acts "Frees."
+}
+lock desk
+workflow under(id: Text) -> Text {
+  hold desk within 9d {
+    call book(id: id) -> r: Text
+    undo { call free(id: id) }
+    ask clerk -> ok: Text { label: "ok?" show: id }
+  }
+  return ok
+}
+workflow undo_needs_lock(id: Text) -> Text {
+  call book(id: id) -> r: Text
+  undo { hold desk { call free(id: id) } }
+  ask clerk -> ok2: Text { label: "ok?" show: id }
+  return ok2
+}
+main(how: Text) {
+  if how == "stop holder" {
+    parallel left { run under(id: "l") -> i }
+    and right { run under(id: "r") -> i2 }
+    and { ask owner -> go: Text { label: "go?" show: how }  stop left }
+  }
+  if how == "stop waiter" {
+    parallel left2 { hold desk within 9d { ask clerk -> h: Text { label: "h?" show: how } } }
+    and right2 { ask owner -> r0: Text { label: "r0" show: how }  run under(id: "r") -> i3 }
+    and { ask owner -> go2: Text { label: "go?" show: how }  stop right2 }
+    hold desk { say "had it" }
+  }
+  if how == "undo in lock" {
+    parallel left3 { run undo_needs_lock(id: "u") -> i4 }
+    and { hold desk within 9d { ask clerk -> hh: Text { label: "hh?" show: how } } }
+    and { ask owner -> go3: Text { label: "go?" show: how }  stop left3  say "stopped" }
+    hold desk { say "again" }
+  }
+  if how == "undo in lock cancel" {
+    hold desk within 9d {
+      run undo_needs_lock(id: "u") -> i5
+    }
+  }
+  return "ok"
+}
+test "stop holder" {
+  run main(how: "stop holder") as owner
+  tool book returns "B"
+  tool free returns "F"
+  answer go with provide "x"
+  answer ok when id == "r" with provide "fine"
+  expect called free(id: "l") 1 times
+  expect !called free(id: "r")
+  expect result == "ok"
+}
+test "stop waiter" {
+  run main(how: "stop waiter") as owner
+  answer r0 with provide "x"
+  answer go2 with provide "x"
+  answer h with provide "h"
+  expect !called book
+  expect said "had it"
+  expect result == "ok"
+}
+test "undo in lock" {
+  run main(how: "undo in lock") as owner
+  tool book returns "B"
+  tool free returns "F"
+  answer go3 with provide "x"
+  later 30m
+  answer hh with provide "hh"
+  expect called free(id: "u") 1 times
+  expect said "again"
+  expect result == "ok"
+}
+test "undo in lock cancel" {
+  run main(how: "undo in lock cancel") as owner
+  tool book returns "B"
+  tool free returns "F"
+  cancel as owner
+  expect called free(id: "u") 1 times
+  expect cancelled
+}
