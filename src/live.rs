@@ -6081,6 +6081,15 @@ impl Host for LiveHost {
             .unwrap_or_else(|| open_spec(full))
     }
 
+    fn lacks(&mut self, full: &str) -> bool {
+        self.tool_spec(full);
+        let Some((set, name)) = full.split_once('.') else {
+            return false;
+        };
+        let ep = self.tools.get(set);
+        ep.is_some_and(|ep| without(ep, self.specs.get(set), name).is_some())
+    }
+
     fn not_listed(&mut self, full: &str) -> Option<String> {
         let (set, name) = full.split_once('.')?;
         if let Some(why) = self.unlisted.get(set) {
@@ -6089,12 +6098,7 @@ impl Host for LiveHost {
             ));
         }
         let ep = self.tools.get(set)?;
-        let its =
-            crate::tools_lock::listed_by_server(ep) && ep.contracts.iter().all(|c| c.name != name);
-        let known = self
-            .specs
-            .get(set)
-            .filter(|s| its && !s.iter().any(|s| s.name == name))?;
+        let known = without(ep, self.specs.get(set), name)?;
         let has: Vec<&str> = known.iter().map(|s| s.name.as_str()).collect();
         let near = crate::check::near(name, has.into_iter());
         // Asked again, it may have it.
@@ -7296,4 +7300,16 @@ fn custom_file(m: &crate::host::Attachment) -> Value {
             "data": crate::endpoint::base64(bytes)}),
         Attachment::Url(u) => json!({"name": m.name(), "url": u}),
     }
+}
+
+/// What the server of a set lists, where it is asked and the tool is not on
+/// it. One with a contract is described by the program, and not looked for.
+fn without<'s>(
+    ep: &Endpoint,
+    listed: Option<&'s Vec<ToolSpec>>,
+    name: &str,
+) -> Option<&'s Vec<ToolSpec>> {
+    let its =
+        crate::tools_lock::listed_by_server(ep) && ep.contracts.iter().all(|c| c.name != name);
+    listed.filter(|l| its && !l.iter().any(|s| s.name == name))
 }

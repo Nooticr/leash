@@ -599,3 +599,52 @@ fn a_set_that_names_its_tools_is_offered_whole_too() {
     let all = accepted(&format!("{src}\n{test}")).test();
     assert_eq!(all[0].failures, Vec::<String>::new());
 }
+
+/// A service the tenant has not connected lists none of its tools: a task that
+/// may do without them is begun without, and says so in its journal.
+#[test]
+fn a_tool_that_may_be_missing_is_left_out() {
+    let of = |base: &str, optional: &str| {
+        let set = format!("use: [search, make] {optional}");
+        program(base, "", "").replace("use: all", &set)
+    };
+    for optional in ["optional: all", "optional: [make]"] {
+        let (base, w) = world("search", &[("search", "Searches.")]);
+        let d = scratch("optional.jsonl");
+        let out = run(&accepted(&of(&base, optional)), "main", &d);
+        assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+        let asked = told(&w)[0].join(" ");
+        assert!(
+            asked.contains("search") && !asked.contains("make"),
+            "{asked}"
+        );
+        let kept = std::fs::read_to_string(&d).unwrap();
+        assert!(kept.contains(r#""not_connected":["make"]"#), "{kept}");
+    }
+    // One it did not say may be missing fails the task, as before.
+    let (base, w) = world("search", &[("make", "Makes.")]);
+    let out = run(
+        &accepted(&of(&base, "optional: [make]")),
+        "main",
+        &scratch("needed.jsonl"),
+    );
+    assert!(
+        matches!(&out, Outcome::Failed(why) if why.contains("lists no tool of that name")),
+        "{out:?}"
+    );
+    // And a server that gives no list has said nothing of what it has.
+    w.lock().unwrap().no_list = 9;
+    let out = run(
+        &accepted(&of(&base, "optional: all")),
+        "main",
+        &scratch("silent.jsonl"),
+    );
+    assert!(
+        matches!(&out, Outcome::Failed(why) if why.contains("did not say which tools it has")),
+        "{out:?}"
+    );
+    refused(
+        &of("https://n.example", "optional: [send]"),
+        "has no tool `send`",
+    );
+}

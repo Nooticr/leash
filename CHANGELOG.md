@@ -57,6 +57,10 @@ What stopped the others, and what else a program may meet:
 
 ### What is new
 
+**A tool that some tenants do not have.** `optional: all`, or `optional: [open_issue]`, in a set of an MCP server's tools: one the
+server does not list is left out of what the agent is offered, where the task would fail. For a server that lists a service's tools
+only to the tenants who connected it.
+
 **Security: a caller of an exposed workflow could have any file of the server read.** Where an
 `expose`d workflow had an input of a file type (`Image`, `Audio`, `Video`, `Document`, `Model3D`, `File`),
 or asked its caller for one, a caller could give the path of any file the server can read, its `.env`

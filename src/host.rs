@@ -637,6 +637,12 @@ pub trait Host: Send {
     fn tool_spec(&mut self, full: &str) -> ToolSpec;
     /// Why a tool whose words are its server's cannot be offered now: the
     /// server lists no such tool, or did not say which it has.
+    /// Whether the server of this tool gave its list, and the tool is not on
+    /// it. The list is asked for if it was not.
+    fn lacks(&mut self, _full: &str) -> bool {
+        false
+    }
+
     fn not_listed(&mut self, _full: &str) -> Option<String> {
         None
     }

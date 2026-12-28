@@ -6980,6 +6980,19 @@ impl<'s> Parser<'s> {
                     }
                     short_line = short_line.max(key_line);
                 }
+                "optional" if !handlers => {
+                    if !e.optional.is_empty() {
+                        return Err(format!(
+                            "line {key_line}: tools `{}` has two `optional:`: write the tools in one list",
+                            e.name
+                        ));
+                    }
+                    e.optional = match self.eat_kw("all") {
+                        true => vec![EVERY.to_string()],
+                        false => self.ident_list()?,
+                    };
+                    short_line = short_line.max(key_line);
+                }
                 "acts" if !handlers => {
                     return Err(format!(
                         "line {key_line}: tools `{}`: name the tools that only read, in `reads: [...]`; every other tool of the set acts",
@@ -7167,6 +7180,7 @@ impl<'s> Parser<'s> {
             ("untrusted", &e.untrusted.clone()),
             ("once", &once),
             ("pending", &pending),
+            ("optional", &e.optional.clone()),
         ] {
             let mut seen = std::collections::HashSet::new();
             for n in list.iter().filter(|n| *n != EVERY) {
