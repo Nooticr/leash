@@ -21,6 +21,10 @@ impl Places {
         fn nums(steps: &[Step], out: &mut Vec<usize>) {
             for s in steps {
                 out.extend(s.num());
+                // Where a loop asks for its next item (`and each signal`).
+                if let Step::For(f) = s {
+                    out.extend(f.more.as_ref().map(|m| m.num));
+                }
                 s.blocks().into_iter().for_each(|b| nums(b, out));
             }
         }

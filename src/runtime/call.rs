@@ -166,8 +166,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// record, or the tool says it again.
     fn is_to_be_had(&self, a: &str, n: u32, tool: &str) -> bool {
         let full = self.file.full_tool(tool);
-        self.journal.recorded(a, "tool.returned", n).is_some()
-            || self.file.is_once(full.as_deref().unwrap_or(tool))
+        match self.journal.recorded(a, "tool.returned", n) {
+            Some(said) => said["data"]["doubt"] != true,
+            None => self.file.is_once(full.as_deref().unwrap_or(tool)),
+        }
     }
 
     /// One try of a call: what the tool answered, or how it failed. `Err` is
@@ -199,9 +201,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // once says what it did when it is asked again.
             Err(Stop::Cancelled) if sent && self.is_to_be_had(a, n, &c.tool) => {}
             Err(Stop::Cancelled) => {
-                if !self.no_sleep {
-                    self.cut_off(a, p);
-                }
+                self.cut_off(a, p);
                 return Err(Stop::Cancelled);
             }
             stop => stop?,

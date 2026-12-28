@@ -59,6 +59,9 @@ struct State {
     /// for the word. Everyone goes on as they can, from that moment or the
     /// last line since.
     free: Option<Instant>,
+    /// A block was played as it is written alone: who comes first decides
+    /// something in it.
+    kept: bool,
 }
 
 /// One of those that play side by side.
@@ -248,6 +251,12 @@ impl Orders {
                 self.bell.notify_all();
             }
         }
+    }
+
+    /// What plays side by side here is played as it is written, and in no
+    /// other order.
+    pub(crate) fn as_written(&self) {
+        self.state().kept = true;
     }
 
     /// `n` are about to play side by side, their clocks where this one is.
@@ -458,6 +467,9 @@ pub struct Ordered {
     pub tried: usize,
     /// How many of those it was played in could not be kept.
     pub lost: usize,
+    /// Something of it plays side by side and was left in the order written:
+    /// a `race`, a loop with `first`, a `parallel` with a `stop`.
+    pub kept: bool,
     pub broken: Vec<Broken>,
 }
 
@@ -493,6 +505,7 @@ pub fn every_order(file: &File, plan: &str, test: &TestDecl) -> Result<Ordered, 
     };
     // Side by side, and nobody interrupted.
     let (failures, first) = play(Plan::At(BTreeMap::new()), 0);
+    out.kept = first.kept;
     let each = first.choices.iter().enumerate();
     let each: Vec<(usize, usize)> = each
         .flat_map(|(at, n)| (0..*n).map(move |k| (at, k)))

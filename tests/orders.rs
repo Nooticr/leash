@@ -123,6 +123,28 @@ test "one after the other" {
     assert_eq!(holds(src), [0]);
 }
 
+/// What a `race` decides is decided by who comes first: it is played as it is
+/// written, and that is said.
+#[test]
+fn what_is_left_as_written_is_told_apart() {
+    let src = r#"
+use roles { owner }
+main() -> Int {
+  let x = race { wait 2h  yield 2 } or { wait 1h  yield 1 }
+  let y = try within 1h { yield 1 } on fail { skip }
+  return x + (y ?? 0)
+}
+workflow timed() -> Int {
+  let y = try within 1h { yield 1 } on fail { skip }
+  return y ?? 0
+}
+test "a race" { run main() as owner  later 1h  expect result == 2 }
+test "a time limit" { run timed() as owner  expect result == 1 }
+"#;
+    let kept: Vec<(usize, bool)> = ordered(src).iter().map(|o| (o.played, o.kept)).collect();
+    assert_eq!(kept, [(0, true), (0, false)]);
+}
+
 /// A tool's call counted under a limit is counted before another comes in
 /// between: it is one gesture, and the limit is never passed.
 #[test]

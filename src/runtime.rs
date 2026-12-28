@@ -939,6 +939,8 @@ struct SigWait<'x> {
     follow: bool,
     /// What was said before the wait began is not heard.
     fresh: bool,
+    /// It was looked for before in this play of the run, which has said so.
+    again: bool,
 }
 
 pub type Observer<'a> = Box<dyn FnMut(&Value) + Send + 'a>;
@@ -1490,6 +1492,9 @@ pub struct Runtime<'a, 'h> {
     /// The run is being wound up after a stop: what `on cancel` and `on
     /// finalize` do is done, not stopped in its turn.
     winding: bool,
+    /// The same, and nobody comes back for it: what it waits for (a time
+    /// before another try, a service that takes long) is waited for here.
+    at_once: bool,
     /// A lane of a race is being played (`runtime/race.rs`).
     racing: bool,
     /// This step is one of several played side by side: another may be at
@@ -1651,6 +1656,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ear: None,
             paused: Default::default(),
             winding: false,
+            at_once: false,
             racing: false,
             beside: false,
             counted: Default::default(),
@@ -2110,6 +2116,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ear: self.ear.clone(),
             paused: self.paused.clone(),
             winding: self.winding,
+            at_once: self.at_once,
             racing: self.racing,
             beside: self.beside,
             counted: self.counted.clone(),
@@ -2905,10 +2912,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.judge_turns.clear();
             self.in_hook = false;
             self.trigger = 0;
-            self.winding = false;
+            (self.winding, self.at_once) = (false, false);
             self.journal.with(|j| j.rewind());
-            let _ = self.workflow(wf, "1", &wf.name);
-            walked = Err(Stop::Cancelled);
+            let wound = self.workflow(wf, "1", &wf.name);
+            // An `undo` waits for a lock: the run is over once it had it.
+            walked = Err(match wound {
+                Err(Stop::Waiting) if self.undo_waits(|_| true) => Stop::Waiting,
+                _ => Stop::Cancelled,
+            });
         }
         let result = walked.and_then(|v| {
             // A queued call's run plays no plan.
@@ -3079,9 +3090,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         match self.no_sleep {
             true if self.halt.lost() => self.let_finish(a, p),
-            true => {}
-            false => self.cut_off(a, p),
+            _ => {}
         }
+        self.cut_off(a, p);
         let called: Vec<(u32, Value)> = self.journal.with(|j| {
             let over: HashSet<&str> = j
                 .at(a)
@@ -3145,7 +3156,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let ours = full.starts_with("leash.") || crate::made::is(full);
             if ours
                 || self.file.offered_workflow(full).is_some()
-                || !self.file.contract(full).is_none_or(crate::taint::acts)
+                || !crate::unrecorded::let_finish(self.file, full)
             {
                 continue;
             }
@@ -3158,7 +3169,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
             };
             let d = match pin {
                 None => {
-                    let why = "the process ended before it answered, and the step it is of is over: nobody knows whether it was done";
+                    let why = crate::crash::NOT_KNOWN;
+                    // An `undo` that stands after it is not played, for the
+                    // step never came to its end: somebody is to look.
+                    let name = self.flows.last().cloned().unwrap_or_default();
+                    let words = format!(
+                        "`{name}` was stopped while `{full}` was out ({p}), and the process ended before it answered: nobody knows whether it was done, and no `undo` after it is played"
+                    );
+                    for role in self.who_hears() {
+                        self.note(a, p, &role, &words);
+                    }
                     json!({"tool": full, "ok": false, "key": key, "result": why, "doubt": true})
                 }
                 Some(_pin) => {
@@ -4813,6 +4833,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Returns whether the event is new to this run. A resumed run walks past
     /// events it already holds: observers, hooks and handlers see each once.
     fn emit_new(&mut self, addr: &str, path: &str, kind: &str, n: u32, mut data: Value) -> bool {
+        // What is over is read back as it was, and nothing is added to it.
+        if self.aside_for.is_some() && !self.journal.with(|j| j.is_met(addr, kind, n)) {
+            return false;
+        }
         if let ("tool.called", Some(full)) = (kind, data["tool"].as_str()) {
             if let Some(whose) = self.account_here(full) {
                 data["account"] = whose.into();
@@ -5141,6 +5165,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// Whom a workflow tells what is for a person to see to: those who decide
+    /// in it, or else whoever began the run.
+    fn who_hears(&self) -> Vec<String> {
+        let mut roles = self.decide.last().cloned().unwrap_or_default();
+        if roles.is_empty() && !self.role.is_empty() {
+            roles.push(self.role.clone());
+        }
+        roles
+    }
+
     fn note_deciders(&mut self, addr: &str, path: &str, message: &str) {
         for role in self.decide.last().cloned().unwrap_or_default() {
             self.note(addr, path, &role, message);
@@ -5455,12 +5489,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 addr: addr.to_string(),
             });
         }
-        let played = match self.undone(addr) {
+        // Stopped in an earlier play, it is over, whatever stopped it then:
+        // what is on record is read back, for the notes it left, nothing is
+        // added, and it ends as it did.
+        let stopped = self.journal.recorded(addr, "workflow.cancelled", 0);
+        let stopped = stopped.map(|e| e["data"].clone());
+        let around = self.aside_for.clone();
+        if let Some(d) = &stopped {
+            self.aside_for = Some(d["reason"].as_str().unwrap_or("").to_string());
+        }
+        let played = match self.undone(addr, 0) {
             Some(why) => Err(why),
             None => match self.ask_early(&b.steps, addr, path) {
                 Ok(()) => self.steps(&b.steps, addr, path, ""),
                 Err(stop) => Err(stop),
             },
+        };
+        self.aside_for = around;
+        let played = match &stopped {
+            Some(_) => Err(Stop::Cancelled),
+            None => played,
         };
         let result = played.and_then(|flow| {
             // Told to stop during its last step: the run has not ended, and
@@ -5502,7 +5550,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .map_err(|m| Stop::Failed(format!("`{}` returned the wrong type: {m}", wf.name)))?;
             Ok(v)
         });
-        let result = self.wind_back(&b.steps, addr, path, "", result);
+        let of = undo::Over {
+            addr,
+            path,
+            idx: "",
+            seq: 0,
+            what: None,
+            why: None,
+        };
+        let result = self.wind_back(&b.steps, &of, result);
         self.frames.truncate(depth);
         match &result {
             Ok(v) => {
@@ -5515,7 +5571,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             Err(Stop::Failed(m)) => {
                 self.began_at(m, begun, path, wf.line);
-                let d = self.failed_with(m);
+                let mut d = self.failed_with(m);
+                self.gives_back(m, &mut d);
                 self.emit(addr, path, "workflow.failed", 0, d)
             }
             Err(Stop::Waiting) => {}
@@ -5533,7 +5590,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Err(Stop::Failed(m)) => Some(json!({"status": "failed", "reason": m})),
             Err(Stop::Waiting) => None,
             Err(Stop::Cancelled) => {
-                let who = self.halted().unwrap_or_default();
+                let mut who = self.halted().unwrap_or_default();
+                if let Some(d) = &stopped {
+                    let of = |k: &str| d[k].as_str().unwrap_or("").to_string();
+                    (who.by, who.reason) = (of("by"), of("reason"));
+                }
                 self.emit(
                     addr,
                     path,
@@ -5550,9 +5611,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // What the hooks of a workflow told to stop do is done: they are
         // how it is wound up. Only they: what stands beside this workflow
         // is still told to stop.
-        let was_winding = self.winding;
+        let was_winding = (self.winding, self.at_once);
         if matches!(result, Err(Stop::Cancelled)) {
-            self.winding = true;
+            (self.winding, self.at_once) = (true, true);
         }
         if let Some(end) = end {
             for h in &b.hooks {
@@ -5575,7 +5636,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
         }
-        self.winding = was_winding;
+        (self.winding, self.at_once) = was_winding;
         if own_system {
             self.system.pop();
         }
@@ -5594,7 +5655,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if own_budget.is_some() {
             self.budgets.pop();
         }
-        result
+        // Read back where nobody tells it to stop now. What stopped it then
+        // (one beside it failed, a loop tripped) comes again, and winds up
+        // what waits: until then it waits, as it did.
+        match (&stopped, &self.aside_for) {
+            (Some(_), Some(why)) => Err(Stop::Failed(why.clone())),
+            (Some(_), None) if addr != "1" && self.halted().is_none() => Err(Stop::Waiting),
+            _ => result,
+        }
     }
 
     fn steps(&mut self, steps: &'a [Step], addr: &str, path: &str, idx: &str) -> R<Flow> {
@@ -5848,9 +5916,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // what says whether its moment came first.
                         // And past a few seconds where whoever plays this run
                         // comes back to it: a place is for a run at work.
-                        let parked = long > 3_600_000
-                            || ((self.racing || self.timed) && self.no_sleep)
-                            || self.leaves(long);
+                        let parked = !self.at_once
+                            && (long > 3_600_000
+                                || ((self.racing || self.timed) && self.no_sleep)
+                                || self.leaves(long));
                         // The moment it ends is written down when it begins:
                         // a run killed while it waits waits only what is left.
                         let mut d = json!({"for": said, "until": self.clock() + long, "def": w.def, "parked": parked});
@@ -5872,11 +5941,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             // run is still being played.
                             // And looking, each half second, whether it
                             // was told to stop: a wait is let go of at once.
-                            let mut left = left.min(3_600_000);
+                            let mut left = match self.at_once {
+                                true => left,
+                                false => left.min(3_600_000),
+                            };
                             let mut since_beat = 0;
                             while left > 0 {
                                 let nap = left.min(500);
-                                self.halt.rest(nap);
+                                self.rest(nap);
                                 left -= nap;
                                 since_beat += nap;
                                 if since_beat >= 30_000 || left == 0 {
@@ -5939,6 +6011,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         &p,
                         0,
                         &SigWait {
+                            again: false,
                             signal: Some(&w.signal),
                             bind: &w.out_name,
                             cond: w.cond.as_ref(),
@@ -6341,14 +6414,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let fell = made.iter().any(|(r, ..)| matches!(r, Err(Stop::Failed(_))));
                     if fell || self.halted().is_some() {
                         let those = waits.into_iter().map(|(i, walk)| (i, (), walk));
-                        self.wind_up(those.collect(), |w, i, _| {
+                        let waits = self.wind_up(those.collect(), |w, i, _| {
                             w.as_side(&sides, i, depth);
                             w.scopes.push(HashMap::new());
-                            let _ = w.steps(std::slice::from_ref(&list[i]), addr, path, idx);
+                            let r = w.steps(std::slice::from_ref(&list[i]), addr, path, idx);
                             w.scopes.pop();
+                            matches!(r, Err(Stop::Waiting))
                         });
                         self.sides.truncate(depth);
+                        if waits {
+                            return Err(Stop::Waiting);
+                        }
                     }
+                    let failed: Vec<usize> = (made.iter().enumerate())
+                        .filter(|(_, (r, ..))| matches!(r, Err(Stop::Failed(_))))
+                        .map(|(i, _)| i)
+                        .collect();
                     // Told to stop while they worked: that is how the whole
                     // ends, whatever each of them was doing. Unless it was
                     // one of them, failing, that stopped the others.
@@ -6364,6 +6445,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             return Err(Stop::Cancelled);
                         };
                         self.hands_up(began);
+                        self.heard_by_branches(list, &failed, addr, idx);
                         return Err(Stop::Failed(why));
                     }
                     let mut waiting = false;
@@ -6378,6 +6460,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             Err(Stop::Waiting) => waiting = true,
                             other => {
                                 self.hands_up(began);
+                                self.heard_by_branches(list, &failed, addr, idx);
                                 return other;
                             }
                         }
@@ -7046,7 +7129,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                         if over {
                             let those = std::mem::take(&mut waits_at);
-                            self.wind_up_items(f, those, with, held, sides, (addr, path, idx));
+                            let its = (addr, path, idx);
+                            if self.wind_up_items(f, those, with, held, sides, its) {
+                                self.yields.pop();
+                                return Err(Stop::Waiting);
+                            }
                         }
                         if cancelled.load(Ordering::SeqCst) {
                             self.yields.pop();
@@ -7060,6 +7147,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             });
                             let ended = ended.map(|(i, r)| {
                                 self.hands_up(began.remove(&i));
+                                self.heard_by_items(f, i, addr, idx);
                                 r
                             });
                             return match ended {
@@ -7087,6 +7175,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 Some((Err(Stop::Waiting), _)) => waiting = true,
                                 Some((other, _)) => {
                                     self.hands_up(began.remove(&i));
+                                    self.heard_by_items(f, i, addr, idx);
                                     self.yields.pop();
                                     return other;
                                 }
@@ -7194,7 +7283,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     if matches!(other, Err(Stop::Failed(_))) {
                                         let its = (addr, path, idx);
                                         waits_at.extend(self.not_reached(f, items, &numbers, its));
-                                        self.wind_up_items(f, waits_at, &with, &held, sides, its);
+                                        if self.wind_up_items(f, waits_at, &with, &held, sides, its)
+                                        {
+                                            self.yields.pop();
+                                            return Err(Stop::Waiting);
+                                        }
                                     }
                                     self.yields.pop();
                                     return other;
@@ -7214,8 +7307,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             waits_at.extend(self.not_reached(f, items, &numbers, its));
                         }
                         if stopped {
+                            let its = (addr, path, idx);
+                            let waits = self.wind_up_items(f, waits_at, &with, &held, sides, its);
                             self.yields.pop();
-                            return Err(Stop::Cancelled);
+                            return Err(match waits {
+                                true => Stop::Waiting,
+                                false => Stop::Cancelled,
+                            });
                         }
                     }
                     self.apart = around;
@@ -7256,7 +7354,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 "begun": begun_at, "reason": why}),
                         );
                         let its = (addr, path, idx);
-                        self.wind_up_items(f, waits_at, &with, &held, sides, its);
+                        if self.wind_up_items(f, waits_at, &with, &held, sides, its) {
+                            return Err(Stop::Waiting);
+                        }
                         return Err(Stop::Failed(why));
                     }
                     if waiting {
@@ -7409,14 +7509,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
     ) -> Value {
         let places = crate::race::Places::of([f.steps.as_slice()], addr, idx);
         let failure = self.failure_of(why);
+        let mut d = json!({"seq": f.seq, "item": i, "reason": why, "of": count,
+                "kind": failure["kind"], "failure": failure,
+                "left": {"at": places.shown(), "only": [i]}});
+        self.gives_back(why, &mut d);
         self.emit(
             &format!("{addr}{idx}"),
             path,
             "item.failed",
             key_of(&[&f.seq.to_string(), &i.to_string()]),
-            json!({"seq": f.seq, "item": i, "reason": why, "of": count,
-                "kind": failure["kind"], "failure": failure,
-                "left": {"at": places.shown(), "only": [i]}}),
+            d,
         );
         failure
     }
@@ -8454,8 +8556,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // What only reads is not waited for once another way of its race has
         // won; what a call does is done, and its answer belongs on record.
-        let reads = self.file.contract(full).map(|c| !crate::taint::acts(c));
-        let race = (reads == Some(true)).then(|| crate::quiet::Racing::with(&self.halt));
+        let reads = !crate::unrecorded::let_finish(self.file, full);
+        let race = reads.then(|| crate::quiet::Racing::with(&self.halt));
         let whole = crate::amount::Whole::when(agent.is_none());
         // What was sent again before is of another call.
         self.host.resent();
@@ -9587,7 +9689,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // back, and stands until the test says that its time has gone by.)
         let of_the_test = self.no_sleep
             && (self.racing || self.timed && (ms > SHORT_HOLD_MS || nth > SHORT_HOLDS));
-        let parked = ms > HOLD_PARKS_PAST_MS || of_the_test || self.leaves(ms);
+        let long = ms > HOLD_PARKS_PAST_MS || of_the_test || self.leaves(ms);
+        let parked = long && !self.at_once;
         let fresh = self.journal.recorded(&at, "wait.started", 0).is_none();
         self.emit(
             &at,
@@ -9607,18 +9710,32 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Err(Stop::Waiting);
         }
         if !self.no_sleep {
-            let mut left = left;
+            let (mut left, mut since_beat) = (left, 0);
             while left > 0 {
                 let nap = left.min(500);
-                self.halt.rest(nap);
+                self.rest(nap);
                 left -= nap;
+                since_beat += nap;
+                if since_beat >= 30_000 {
+                    since_beat = 0;
+                    self.journal.beat();
+                }
                 self.stop_here()?;
             }
-        } else if !self.racing {
+        } else if !self.racing || self.at_once {
             self.skew_ms += if fresh { ms } else { left };
         }
         self.emit(&at, p, "wait.done", 0, json!({"why": "retry"}));
         Ok(())
+    }
+
+    /// Lets `ms` go by, or less if what is played here is over meanwhile. How
+    /// it is wound up is played to its end, in its own time.
+    fn rest(&self, ms: u64) {
+        match self.winding {
+            true => std::thread::sleep(Duration::from_millis(ms)),
+            false => self.halt.rest(ms),
+        }
     }
 
     /// A step that fails each time a test plays it, and may be tried again a
@@ -9733,7 +9850,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             until = until.saturating_sub(nap::PAST_MS);
         }
         if now < until {
-            return Err(Fault::Waiting);
+            if !self.at_once {
+                return Err(Fault::Waiting);
+            }
+            self.skew_ms += until - now;
         }
         // It is the workflow's time, as that of a real answer is.
         self.charge(0, ms as i64);
@@ -9762,14 +9882,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let held = !crate::policy_scope::needs(self.file, agent, full).is_empty()
             || !crate::autonomy::rules_for_agent(self.file, full, agent).is_empty()
             || self.gate_for(full, agent).is_some();
-        let acts = self.file.contract(full).is_none_or(crate::taint::acts);
+        let acts = crate::unrecorded::let_finish(self.file, full);
         (!held).then(|| json!({"tool": full, "args": args, "key": key, "acts": acts}))
     }
 
     /// Whether a call that does something is out, of the step at one of these
     /// places: another way won the race, and it is let finish all the same.
+    /// Or whether an `undo` of what was stopped there has yet to be played: it
+    /// waits for a lock that this run holds in another place.
     pub(super) fn still_out(&self, of: impl Fn(&str) -> bool) -> bool {
-        self.no_sleep && self.journal.with(|j| crate::race::still_out(j, of))
+        self.no_sleep && self.journal.with(|j| crate::race::still_out(j, &of))
+            || self.undo_waits(of)
+    }
+
+    pub(super) fn undo_waits(&self, of: impl Fn(&str) -> bool) -> bool {
+        self.journal
+            .with(|j| crate::lock::undoing(&j.events, of).next().is_some())
     }
 
     /// An attempt of a task with `best of N by expert "..."`: the agent makes
@@ -17175,7 +17303,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if w.fresh {
             begins["from"] = json!(crate::inbox::moment_now(self.clock()));
         }
-        self.emit(a, p, "signal.waiting", round, begins);
+        if !w.again {
+            self.emit(a, p, "signal.waiting", round, begins);
+        }
         let waiting = self
             .journal
             .recorded(a, "signal.waiting", round)
@@ -17352,6 +17482,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 &p,
                 round,
                 &SigWait {
+                    again: false,
                     signal: wake.map(|w| w.signal.as_str()),
                     bind: wake.map(|w| w.bind.as_str()).unwrap_or(""),
                     cond: wake.and_then(|w| w.cond.as_ref()),

@@ -202,14 +202,6 @@ fn what_an_undo_cannot_do() {
             "undo { if n > 1 { wait for signal ok timeout 3d -> a } }",
             "`wait for signal` waits for somebody",
         ),
-        (
-            "a = race { undo { say \"x\" } yield 1 } or { wait 5s yield 3 }",
-            "`undo` inside a way of a `race`",
-        ),
-        (
-            "a = for i in [1, 2] parallel 2 first 1 { undo { say \"x\" } yield i }",
-            "`undo` inside a `for ... parallel ... first`",
-        ),
         ("undo { say \"{z}\" }\n  let z = 3", "`z` is read before"),
         ("undo { let z = 1 }\n  say \"{z}\"", "`z` is read before"),
         (
@@ -225,6 +217,8 @@ fn what_an_undo_cannot_do() {
     for steps in [
         "hold desk { undo { hold desk { say \"x\" } } }",
         "undo { for i in [1, 2] { if i > 1 { break } say \"{i}\" } }",
+        "a = race { undo { say \"x\" } yield 1 } or { wait 5s yield 3 }",
+        "a = for i in [1, 2] parallel 2 first 1 { undo { say \"x\" } yield i }",
         // A word like any other where no block follows it.
         "let undo = n + 1\n  say \"{undo}\"",
     ] {
@@ -573,10 +567,6 @@ fn it_is_of_what_the_engine_keeps() {
             "nothing to put back",
         ),
         (
-            "b = race { note stock.n += 1  undo  yield 1 } or { wait 5s yield 3 }",
-            "`undo` inside a way of a `race`",
-        ),
-        (
             "undo { note stock.n += 1  undo }",
             "an `undo` inside an `undo`",
         ),
@@ -588,6 +578,7 @@ fn it_is_of_what_the_engine_keeps() {
         "if a > 1 { note stock.n = a  undo } else { add jobs Job { id: \"a\" }  undo }",
         "for i in [1, 2] { remember people(\"{i}\") { n: i } undo }",
         "hold desk { note stock.n += 1  undo }",
+        "b = race { note stock.n += 1  undo  yield 1 } or { wait 5s yield 3 }",
         // A name like any other, and a block of its own steps under a note.
         "let undo = 1\n  say \"{undo}\"",
         "note stock.n += 1\n  undo { note stock.n += -1 }",

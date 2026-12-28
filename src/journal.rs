@@ -1181,6 +1181,14 @@ impl Journal {
         Some(ev)
     }
 
+    /// Whether the next line of this kind there would be one that is on
+    /// record already.
+    pub fn is_met(&self, addr: &str, kind: &str, n: u32) -> bool {
+        let base = format!("{addr}|{kind}|{n}");
+        let ord = self.ord.get(&base).copied().unwrap_or_default();
+        self.seen.contains(&format!("{base}|{ord}"))
+    }
+
     /// Appends one event, chained to the line before it. The line before it
     /// is whatever the file ends on: another process (an answer, a stop)
     /// may have added lines since this one last wrote, so the file is held

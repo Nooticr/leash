@@ -104,6 +104,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             seq: b.seq,
             def: b.def,
             stops,
+            timed: false,
         };
         let reached = c.stops.clone();
         let reached = reached.filter(|_| b.list.iter().any(|b| b.stopped));
@@ -666,6 +667,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut w = self.worker(&mut *host);
         let p = format!("{}/{}{}", at.path, f.var, at.idx);
         loop {
+            // (Written down once, however often it is looked for.)
+            let again = b.awaits.replace(b.grown) == Some(b.grown);
             let wait = SigWait {
                 signal: Some(&m.signal),
                 bind: &f.var,
@@ -675,6 +678,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 def: m.def,
                 follow: false,
                 fresh: false,
+                again,
             };
             match w.await_signal(&a, &p, b.grown, &wait) {
                 Ok(Some((item, _))) => {

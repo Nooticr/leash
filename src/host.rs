@@ -212,14 +212,17 @@ impl Stopper {
 
 /// Why the others are told to stop when one of those side by side fails.
 pub(crate) const FELL: &str = "one beside it failed";
+/// Why the other ways of a `race` are, when one has come in.
+pub(crate) const RACE_OVER: &str = "the race is over";
 
 /// How the ways of a `race` are told that it is over.
 #[derive(Clone, Default)]
 pub(crate) struct Finish(Stopper, Arc<AtomicBool>);
 
 impl Finish {
-    pub fn over(&self) {
-        self.0.stop("race", "the race is over");
+    /// `why`: what ended it.
+    pub fn over(&self, why: &str) {
+        self.0.stop("race", why);
         self.1.store(true, Ordering::SeqCst);
     }
     /// The same, where one of those side by side has failed the whole.

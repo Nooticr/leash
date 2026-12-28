@@ -6,8 +6,47 @@
 //! from: the attempt begins again. So the agent has no tool that acts
 //! (`flow.rs`): it would not know that it had.
 
-use crate::ast::File;
+use crate::ast::{File, Step};
 use serde_json::{json, Value};
+
+/// Notes the tools whose call has an `undo` beside it, the one below it, or
+/// one written ahead of it: what has to be put right was done.
+pub fn what_is_undone(file: &mut File) {
+    fn walk(steps: &[Step], out: &mut Vec<String>) {
+        for (i, s) in steps.iter().enumerate() {
+            if matches!(s, Step::Undo(_)) {
+                let of = |s: Option<&Step>| match s {
+                    Some(Step::Call(c)) => Some(c.tool.clone()),
+                    _ => None,
+                };
+                let above = i.checked_sub(1).and_then(|i| steps.get(i));
+                out.extend(of(above).or_else(|| of(steps.get(i + 1))));
+            }
+            s.blocks().into_iter().for_each(|b| walk(b, out));
+        }
+    }
+    let mut found = vec![];
+    for w in &file.workflows {
+        walk(&w.body.steps, &mut found);
+    }
+    for full in found {
+        let short = full.rsplit('.').next().unwrap_or(&full).to_string();
+        let its = |e: &mut crate::ast::Endpoint| {
+            let all = e.apis.iter_mut().chain(&mut e.contracts);
+            all.filter(|t| t.name == short)
+                .for_each(|t| t.undone = true);
+        };
+        file.tools.iter_mut().for_each(its);
+    }
+}
+
+/// Whether a call of this tool is let finish when what it is part of is given
+/// up, and spoken of when nobody knows how it ended: every one, but those of
+/// a tool that only reads.
+pub fn let_finish(f: &File, full: &str) -> bool {
+    f.contract(full)
+        .is_none_or(|c| crate::taint::acts(c) || c.undone && !c.reads)
+}
 
 /// Whether a tool changes something outside the program, or may: one nothing
 /// is said of is taken to.

@@ -247,9 +247,68 @@ ended well has nothing left to undo, even if its caller fails later: the caller 
 In a loop, each item writes its own. When the loop is `isolated` (an item that fails is
 set aside), that item's are played at once and the others keep what they did.
 
-`undo` is refused in a way of a `race` and in a loop with `first`, which give up on what
-they began. Put the steps, with their `undo`, in a workflow, and `run` it there: a workflow
-that is given up on undoes what it did.
+## Undoing what came too late
+
+Some work is given up while the workflow goes on: a way that lost its [`race`](ch11-05-side-by-side.md), an item
+that a loop with `first` no longer needs, a branch that a `stop` ended. What it had done is undone then, before the steps after the block begin.
+Here two hotels are asked at once, and one room is enough:
+
+*Listing 10-33: the hotel that answers second (main.leash)*
+
+```leash
+use roles { owner }
+
+api travel {
+  url: "https://travel.example/api"
+  tool ask_hotel(hotel: Text, night: Text) -> Text once post "/hotels/{hotel}/rooms" "Asks for a room, and gives the number of the booking."
+  tool let_go(booking: Text) -> Text once post "/bookings/{booking}/cancel" "Cancels a booking."
+}
+
+main(night: Text = "Friday") -> Text {
+  room = race {
+    call ask_hotel(hotel: "sea", night: night) -> booked: Text
+    undo { call let_go(booking: booked) }
+    yield booked
+  } or {
+    call ask_hotel(hotel: "park", night: night) -> booked: Text
+    undo { call let_go(booking: booked) }
+    yield booked
+  } or {
+    wait 10m
+    yield "no room"
+  }
+  return room
+}
+
+test "the one that answers second is let go" {
+  run main() as owner
+  tool ask_hotel when hotel == "sea" takes 3m returns "S-1"
+  tool ask_hotel when hotel == "park" takes 1m returns "P-1"
+  tool let_go returns "cancelled"
+  later 5m
+  expect result == "P-1"
+  expect called let_go(booking: "S-1") 1 times
+  expect !called let_go(booking: "P-1")
+}
+```
+
+```text
+ok    the one that answers second is let go  (24 events)
+1 test(s), 0 failed
+```
+
+The park answers after a minute, and has won. The sea had been asked already, and answers two minutes later: S-1 is
+booked, and nobody wants it. So its answer is waited for, and its `undo` is played. What the way that won did stands.
+
+- In such an `undo`, `stopped` is `true`, and `failure_reason` says "the race is over", or what else it was given up for.
+- An item of a loop with `first` that came to its end with nothing to yield was not given up: what it did stands.
+- An `undo` is let take its time. It may wait an hour, try again (`on fail { retry 3 backoff 10m }`), or wait for a
+  [lock](ch12-04-locks.md), though the race is over or the time of a `try within` has run out.
+- One thing is not waited for: a call whose own time is over, by a `within` on it or a `try within` around it. An `undo` below that call is not
+  reached. Write it [ahead](#when-the-answer-never-came) there. `leash analyze` shows you where (`late-undo`).
+
+`undo` is refused in a `follow` and in a `watch`, which play their steps again at each look. Put the steps, with their `undo`,
+in a workflow, and `run` it there.
 
 ## Summary
 
@@ -258,6 +317,7 @@ that is given up on undoes what it did.
 - Alone under a `note`, a `remember`, an `add` or a `together`, it puts back what that step changed.
 - For a call that may fail without an answer, write it ahead of the call, with a key of the
   program's.
+- What a lost `race`, a `first` or a `stop` gives up is undone at once, and the workflow goes on.
 - It waits for nobody, and one that fails is told to a person.
 - `expect called a then b` in a test holds the order.
 

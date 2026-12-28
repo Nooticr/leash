@@ -15292,6 +15292,7 @@ impl<'s> Parser<'s> {
                 || self.holds_a_lock(self.pos + 2)
                 || self.listens(self.pos + 2)
                 || self.staged(self.pos + 2)
+                || self.tries(self.pos + 2)
                 || self.races(self.pos + 2))
         {
             return self.step(n);
@@ -15309,6 +15310,9 @@ impl<'s> Parser<'s> {
         }
         if ty.is_some() && self.races(self.pos) {
             return self.stop(&habits::untyped(&name, "race"));
+        }
+        if ty.is_some() && self.tries(self.pos) {
+            return self.stop(&habits::untyped(&name, "try"));
         }
         if let Some(made) = self.let_made(&name, &ty, start, n, line)? {
             return Ok(*made);
@@ -16943,7 +16947,10 @@ impl<'s> Parser<'s> {
             return self.stop("steps that follow one another beside others are a block of their own: `parallel { a  b } and { c }`; `parallel { a  c }` begins each step at once");
         }
         let (mut list, headed) = self.branches(n, line)?;
-        if headed && list.len() < 2 {
+        // (One with a name is a stretch of steps that a `stop` elsewhere may
+        // end: that one does is seen once the program is whole.)
+        let named = list.len() == 1 && list[0].name.is_some() && list[0].cond.is_none();
+        if headed && list.len() < 2 && !named {
             return Err(format!(
                 "line {line}: this `parallel` has one branch, and nothing goes on beside it: `parallel {} {{ ... }} and {{ ... }}`",
                 list[0].head(&list)

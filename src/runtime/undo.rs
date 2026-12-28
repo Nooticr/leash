@@ -16,12 +16,37 @@
 use super::*;
 use crate::ast::Undo;
 
+/// What a bare `undo` can put back: the event of each, and where it names
+/// what was written.
+const WRITES: [(&str, &str); 3] = [
+    ("note.written", "note"),
+    ("memory.written", "memory"),
+    ("queue.put", "queue"),
+];
+
 /// One that was written down and not played yet.
 struct Left {
     addr: String,
     num: usize,
     idx: String,
     with: HashMap<String, Value>,
+}
+
+/// Whose steps are over: a workflow's, those of an item of a loop, or of a
+/// branch that was stopped.
+pub(super) struct Over<'s> {
+    pub(super) addr: &'s str,
+    pub(super) path: &'s str,
+    /// The item or the branch, after those around it.
+    pub(super) idx: &'s str,
+    /// Which block of its workflow it is an item of (0: the workflow itself).
+    /// Two loops, one after the other, both have a first item, at one place.
+    pub(super) seq: u32,
+    /// What it is called where people are told of it, if it is not the
+    /// workflow.
+    pub(super) what: Option<String>,
+    /// Why it was given up, where it is not what the run is told.
+    pub(super) why: Option<String>,
 }
 
 /// The `undo` numbered `num` among these steps, however deep in the workflow.
@@ -42,7 +67,7 @@ fn numbers(steps: &[Step], out: &mut Vec<usize>) {
     }
 }
 
-fn any(steps: &[Step]) -> bool {
+pub(super) fn any(steps: &[Step]) -> bool {
     steps
         .iter()
         .any(|s| matches!(s, Step::Undo(_)) || s.blocks().into_iter().any(any))
@@ -75,16 +100,45 @@ impl<'a, 'h> Runtime<'a, 'h> {
             0,
             match u.back.is_empty() {
                 true => json!({"with": with, "def": u.def}),
-                false => json!({"with": {}, "def": u.def, "back": u.back}),
+                false => {
+                    let mut d = json!({"with": {}, "def": u.def, "back": u.back});
+                    let under = self.guarded(u, addr, idx);
+                    if !under.is_empty() {
+                        d["locks"] = json!(under);
+                    }
+                    d
+                }
             },
         );
+    }
+
+    /// The locks that guard what this one puts back, of those that are held.
+    fn guarded(&self, u: &Undo, addr: &str, idx: &str) -> Vec<String> {
+        if self.held.is_empty() {
+            return vec![];
+        }
+        let mut wrote: Vec<String> = vec![];
+        for num in &u.back {
+            let of = format!("{addr}.{num}{idx}");
+            for (kind, key) in WRITES {
+                let e = self.journal.recorded(&of, kind, 0);
+                let name = e.and_then(|e| e["data"][key].as_str().map(String::from));
+                wrote.extend(name.map(|n| n.split('.').next().unwrap_or("").to_string()));
+            }
+        }
+        let guards = |slot: &&String| {
+            let of = slot.split('(').next().unwrap_or("");
+            let mut its = self.file.locks.iter().filter(|l| l.named() == of);
+            its.any(|l| l.guards.iter().any(|g| wrote.contains(g)))
+        };
+        self.held.iter().filter(guards).cloned().collect()
     }
 
     /// Why the workflow at `at` (or the item) was over, if what it did was
     /// already being put right when the run was cut short. One that was told
     /// to stop is walked again: nothing new is done in it.
-    pub(super) fn undone(&self, at: &str) -> Option<Stop> {
-        let e = self.journal.recorded(at, "undo.begun", 0)?;
+    pub(super) fn undone(&self, at: &str, seq: u32) -> Option<Stop> {
+        let e = self.journal.recorded(at, "undo.begun", seq)?;
         (e["data"]["stopped"] != true)
             .then(|| Stop::Failed(e["data"]["why"].as_str().unwrap_or("").to_string()))
     }
@@ -118,49 +172,92 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 _ => Err(Stop::Failed(why)),
             };
         }
-        if !any(&f.steps) {
-            return self.steps(&f.steps, addr, path, idx);
-        }
-        let r = match self.undone(&format!("{addr}{idx}")) {
-            Some(why) => Err(why),
-            None => self.steps(&f.steps, addr, path, idx),
+        let of = Over {
+            addr,
+            path,
+            idx,
+            seq: f.seq as u32,
+            what: None,
+            why: None,
         };
+        self.apart_steps(&f.steps, &of)
+    }
+
+    /// Steps that fail without the workflow failing: an item, a `try`, a way
+    /// of a `race ... isolated`. What they had done is put right first.
+    pub(super) fn apart_steps(&mut self, steps: &'a [Step], of: &Over) -> R<Flow> {
+        if !any(steps) {
+            return self.steps(steps, of.addr, of.path, of.idx);
+        }
+        let r = self.steps_of(steps, of);
         // Stopped, or out of what the whole run may spend: the workflow is
         // over, and undoes all it did.
         if !matches!(r, Err(Stop::Failed(_))) || self.spent_out() {
             return r;
         }
-        self.wind_back(&f.steps, addr, path, idx, r)
+        self.wind_back(steps, of, r)
+    }
+
+    /// Its steps, or why it was over in an earlier play of the run.
+    fn steps_of(&mut self, steps: &'a [Step], of: &Over) -> R<Flow> {
+        match self.undone(&format!("{}{}", of.addr, of.idx), of.seq) {
+            Some(why) => Err(why),
+            None => self.steps(steps, of.addr, of.path, of.idx),
+        }
+    }
+
+    /// The steps of a `hold`. What ends them ends what they stand in, too: it
+    /// is undone, and what was done under the lock before the lock is let go
+    /// of. Whoever has it next finds things as they were.
+    pub(super) fn held_undone(&mut self, h: &'a crate::ast::Hold, of: Over) -> R<Flow> {
+        if h.whole || !any(&h.steps) {
+            return self.steps(&h.steps, of.addr, of.path, of.idx);
+        }
+        match self.steps_of(&h.steps, &of) {
+            r @ Err(Stop::Failed(_) | Stop::Cancelled) => self.wind_back(&h.steps, &of, r),
+            r => r,
+        }
+    }
+
+    /// A branch that was stopped is over, however its last step ended: what it
+    /// had done is put right as a run told to stop does it, and not at the end
+    /// of the workflow, which goes on without it.
+    pub(super) fn branch_back(&mut self, steps: &'a [Step], of: &Over, r: R<Flow>) -> R<Flow> {
+        match r {
+            Err(Stop::Waiting) => r,
+            r => match self.wind_back(steps, of, Err::<(), _>(Stop::Cancelled)) {
+                Err(Stop::Waiting) => Err(Stop::Waiting),
+                _ => r,
+            },
+        }
     }
 
     /// What `steps` had written down is played, if `result` says that they
     /// did not come to their end.
-    pub(super) fn wind_back<T>(
-        &mut self,
-        steps: &'a [Step],
-        addr: &str,
-        path: &str,
-        idx: &str,
-        result: R<T>,
-    ) -> R<T> {
+    pub(super) fn wind_back<T>(&mut self, steps: &'a [Step], of: &Over, result: R<T>) -> R<T> {
+        let Over {
+            addr, path, idx, ..
+        } = *of;
+        let (key, mut its) = (of.seq, vec![]);
+        numbers(steps, &mut its);
         let halted = self.halted().unwrap_or_default();
         let (why, stopped) = match &result {
             Err(Stop::Failed(why)) => (why.clone(), false),
-            Err(Stop::Cancelled) => (halted.reason, true),
+            Err(Stop::Cancelled) => (of.why.clone().unwrap_or(halted.reason), true),
             _ => return result,
         };
-        if !any(steps) {
+        if its.is_empty() {
             return result;
         }
         let at = format!("{addr}{idx}");
-        let mut left = self.left_to_undo(addr, idx);
+        let whose = format!("{at}#{key}");
+        let mut left = self.left_to_undo(addr, idx, &its);
         // Another run goes on from a point of this one: what was done before
         // it stays done.
         if let (Some(next), true) = (&halted.next, stopped) {
             left.retain(|l| !next.keeps.contains(&l.addr));
         }
-        match self.journal.recorded(&at, "undo.begun", 0) {
-            // Those that were played before: the notes are as they left them.
+        match self.journal.recorded(&at, "undo.begun", key) {
             Some(_) => self.notes_put_back(steps, addr, idx),
             None if left.is_empty() => return result,
             None => {}
@@ -169,12 +266,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             &at,
             path,
             "undo.begun",
-            0,
+            key,
             json!({"why": why, "stopped": stopped, "of": left.len()}),
         );
         // As it was written down: one that goes on after a restart reads the
         // same.
-        let begun = self.journal.recorded(&at, "undo.begun", 0);
+        let begun = self.journal.recorded(&at, "undo.begun", key);
         let told = begun.map(|e| e["data"].clone()).unwrap_or_default();
         let told = [
             (
@@ -187,19 +284,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut began = self.began.clone();
         // Played to the end, whoever says stop meanwhile: this is how it stops.
         let winding = std::mem::replace(&mut self.winding, true);
+        // Nobody comes back for what was stopped: it is waited for here.
+        let at_once = self.at_once;
+        self.at_once |= stopped;
+        // The time the steps around had was for what they do, not for this.
+        let until = self.until.take();
+        let own_time = crate::quiet::Due::of(Default::default());
         let mut waits = false;
         for l in left {
             let Some(u) = find(steps, l.num) else {
                 continue;
             };
             let p = format!("{path}/undo{}", l.idx);
-            let mut with = l.with;
+            let mut with = l.with.clone();
             for (n, v) in &told {
                 with.entry(n.to_string()).or_insert_with(|| v.clone());
             }
-            match self.undo_one(u, addr, path, l.idx, with) {
+            match self.undo_one(u, addr, path, l.idx.clone(), with) {
                 Ok(()) => self.emit(&l.addr, &p, "undo.done", 0, json!({"def": u.def})),
-                Err(Stop::Waiting) if !stopped => {
+                Err(Stop::Waiting) if !stopped || self.wants_a_lock(u, addr, &l) => {
                     waits = true;
                     break;
                 }
@@ -213,34 +316,37 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         &p,
                         "undo.failed",
                         0,
-                        json!({"reason": why, "line": u.line, "def": u.def}),
+                        json!({"reason": why, "line": u.line, "of": whose, "def": u.def}),
                     );
                 }
             }
         }
-        self.winding = winding;
+        drop(own_time);
+        self.until = until;
+        (self.winding, self.at_once) = (winding, at_once);
         if waits {
             return Err(Stop::Waiting);
         }
-        let not: Vec<String> = self.not_undone(addr, idx);
+        let not = self.not_undone(&whose);
         if not.is_empty() {
             self.hands_up(began);
             return result;
         }
         // What was done and could not be put right is for a person to see to.
         let said = not.join("; ");
-        let mut roles = self.decide.last().cloned().unwrap_or_default();
-        if roles.is_empty() && !self.role.is_empty() {
-            roles.push(self.role.clone());
-        }
+        let roles = self.who_hears();
         let name = self.flows.last().cloned().unwrap_or_default();
+        let name = match &of.what {
+            Some(what) => format!("{what} of `{name}`"),
+            None => format!("`{name}`"),
+        };
         let over = match stopped {
             true => "was stopped".to_string(),
             false => format!("failed ({why})"),
         };
         for role in roles {
             let words =
-                format!("`{name}` {over}, and what it had done could not all be put right: {said}");
+                format!("{name} {over}, and what it had done could not all be put right: {said}");
             self.note(&at, path, &role, &words);
             // The run fails for the same reason: they have been told.
             if at == "1" {
@@ -258,34 +364,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
         })
     }
 
-    fn notes_put_back(&mut self, steps: &'a [Step], addr: &str, idx: &str) {
-        let mut undos = vec![];
-        numbers(steps, &mut undos);
-        let undos: Vec<String> = (undos.iter().map(|n| format!("{addr}.{n}{idx}"))).collect();
-        let over: Vec<(String, usize, String)> = self.journal.with(|j| {
-            let all = j.beginning(undos.iter().map(String::as_str)).into_iter();
-            let over = |e: &Value| e["kind"] == "undo.done" || e["kind"] == "undo.failed";
-            let all = all.filter(|(_, e)| over(e)).filter_map(|(_, e)| {
-                let a = e["addr"].as_str()?;
-                let (num, at) = own(a, addr, idx)?;
-                Some((a.to_string(), num, at.to_string()))
-            });
-            all.collect()
-        });
-        let places: Vec<crate::race::Places> = over
-            .iter()
-            .filter_map(|(a, num, at)| {
-                let u = find(steps, *num)?;
-                Some(match u.back.is_empty() {
-                    true => crate::race::Places::under(&u.steps, addr, at),
-                    false => crate::race::Places::at(a),
-                })
-            })
-            .collect();
-        if !places.is_empty() {
-            let its = places.iter().flat_map(|p| p.begin());
-            self.notes_left(its, |x| places.iter().any(|p| p.has(x)));
-        }
+    /// Whether this one waits for a lock: it is played once it may be had.
+    fn wants_a_lock(&self, u: &Undo, addr: &str, l: &Left) -> bool {
+        let its = match u.back.is_empty() {
+            true => crate::race::Places::under(&u.steps, addr, &l.idx),
+            false => crate::race::Places::at(&l.addr),
+        };
+        self.undo_waits(|a| its.has(a))
+    }
+
+    /// The notes as these steps, and those of their `undo`s that were played,
+    /// have left them: a run cut short is not played through them again.
+    fn notes_put_back(&mut self, steps: &[Step], addr: &str, idx: &str) {
+        let its = crate::race::Places::under(steps, addr, idx);
+        self.notes_left(its.begin(), |at| its.has(at));
     }
 
     /// One of them, with the values it was written down with.
@@ -301,7 +393,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // around that step stands around this one.
         let depth = self.scopes.len();
         if !u.back.is_empty() {
-            return self.put_back(u, addr, path, &idx);
+            let at = format!("{addr}.{}{idx}", u.num);
+            let ready = self.journal.recorded(&at, "undo.ready", 0);
+            let under: Vec<String> = ready
+                .iter()
+                .flat_map(|e| e["data"]["locks"].as_array().into_iter().flatten())
+                .filter_map(|l| l.as_str().map(String::from))
+                .filter(|l| !self.held.contains(l))
+                .collect();
+            if under.is_empty() {
+                return self.put_back(u, addr, path, &idx);
+            }
+            let p = format!("{path}/undo{idx}");
+            return self.under_again(&under, (u.num, u.line, u.def), (&at, &p), |me| {
+                me.put_back(u, addr, path, &idx)
+            });
         }
         self.scopes.push(with);
         let item_at = self.item_at.take();
@@ -324,9 +430,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut not = vec![];
         for (i, num) in u.back.iter().rev().enumerate() {
             let of = format!("{addr}.{num}{idx}");
-            let wrote = ["note.written", "memory.written", "queue.put"]
-                .iter()
-                .find_map(|k| self.journal.recorded(&of, k, 0));
+            let wrote = (WRITES.iter()).find_map(|(k, _)| self.journal.recorded(&of, k, 0));
             // (It never came to that one.)
             let Some(e) = wrote else { continue };
             let done = match e["kind"].as_str() {
@@ -420,14 +524,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     /// Those written down by the workflow at `addr` (by its item `idx`) and
-    /// not played yet, the last one first.
-    fn left_to_undo(&self, addr: &str, idx: &str) -> Vec<Left> {
+    /// not played yet, the last one first: of the steps numbered `its`.
+    fn left_to_undo(&self, addr: &str, idx: &str, its: &[usize]) -> Vec<Left> {
         self.journal.with(|j| {
             j.of_kind("undo.ready")
                 .rev()
                 .filter_map(|e| {
                     let a = e["addr"].as_str()?;
                     let (num, at) = own(a, addr, idx)?;
+                    if !its.contains(&num) {
+                        return None;
+                    }
                     let over = ["undo.done", "undo.failed"]
                         .iter()
                         .any(|k| j.recorded(a, k, 0).is_some());
@@ -447,15 +554,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         })
     }
 
-    /// What could not be put right there, and why.
-    fn not_undone(&self, addr: &str, idx: &str) -> Vec<String> {
+    /// What could not be put right as this one was wound up, and why.
+    fn not_undone(&self, whose: &str) -> Vec<String> {
         self.journal.with(|j| {
             j.of_kind("undo.failed")
-                .filter(|e| {
-                    e["addr"]
-                        .as_str()
-                        .is_some_and(|a| own(a, addr, idx).is_some())
-                })
+                .filter(|e| e["data"]["of"] == whose)
                 .map(|e| {
                     format!(
                         "line {}: {}",

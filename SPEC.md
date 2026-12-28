@@ -8105,9 +8105,15 @@ none. (Elsewhere this is called a saga, or compensation.)
   if what comes after it must undo it too, the caller writes the `undo`.
 - **In a loop** each item writes its own. In an `isolated` loop an item that fails
   plays its own before it is set aside, and the others keep what they did.
-- **Where it is refused.** In a way of a `race` and in a loop with `first`, which
-  give up on what they began: put the steps and the `undo` in a workflow, and `run`
-  it there. One that is given up on is undone.
+- **In what is given up while the workflow goes on.** The `undo`s of a way that lost its `race`, of an item that a
+  loop with `first` stopped, of a branch that a `stop` or a `while` ended, and of what stood beside a `return`, are played before the
+  steps after the block begin, with `stopped` true. What the way that won did stands, and so does an item of a `first` loop
+  that ended with no `yield`. `undo.stands` says so on the journal.
+- **A call that is out** as its work is given up is let finish first, whatever its tool says of itself: what has an `undo` does something. One that a time
+  limit of its own or of a `try within` cuts off is not, and an `undo` below it is not reached: write it ahead of the call (`leash analyze`: `late-undo`).
+- **It is not cut short.** An `undo` may take its time, be tried again and wait for a lock, though the time of a `try within` is over or the
+  run was told to stop.
+- **Where it is refused.** In a `follow` and in a `watch`.
 - **Alone, it is of the step above it.** What the engine keeps itself it can put back itself. Under a `note`, a
   `remember` or an `add`, `undo` with no block puts back what that step changed:
 
@@ -8184,8 +8190,12 @@ yes = for reader in [a, b, c] parallel 3 first 2 {
   - a workflow under way plays its `on cancel` and `on finalize`.
   Nothing a way did outside is undone, but by the `undo`s of a workflow it was
   running. An act that must be done once belongs after the race.
-  - A signal that a way which lost had taken is given back: the next wait for it
-    finds it, in the next round of a loop or later in the run.
+  - A signal that a way which lost had taken, and that nothing was done with, is given back: the next wait for it
+    finds it, in the next round of a loop or later in the run. So it is wherever work is given up: by a `stop`, a `while`, a `return`,
+    the end of a `try within`, or one beside it that failed, from however deep inside. It counts as used once a step that comes after the wait has called a
+    tool, begun a task, written, said or sent something. To put a question to a person is no use of it, nor what another
+    branch did beside it, nor an `on cancel` or an `undo`. The work that failed by itself, or came to its end, has used what it took: a `try … retry`
+    does not hear it again. Take the signal ahead of the `try`.
 - **It is decided once.** `race.won` (which way, and which others were left)
   is written before the others are stopped, `loop.enough` the same for a loop. A
   run that dies then winds up the others when it is picked up, and never begins
@@ -8445,7 +8455,9 @@ and contacts after size if people > 100 { ask sales -> who: Text { … } }
   to changed code (§11) unless the head of a branch it had begun or left out changed.
 - **When one fails**, those that have not begun do not begin, and those under way are stopped. A workflow that waits in one of them, for a
   person, a signal or a time, is cancelled: it plays its `undo` and its `on cancel`, with "one beside it failed" as the reason. So it is in a
-  `parallel` with no names and in a loop with `parallel N`, and also where a `try` catches the failure.
+  `parallel` with no names and in a loop with `parallel N`, and also where a `try` catches the failure. (The reason is "the race is over" for what lost a `race`,
+  "enough of them have come in" for a `first`, "the workflow has returned" beside a `return`, and "it was not done within 2h" where a time was over.) Its `on error` is not played, then or when the run
+  is taken up again: it was stopped, and did not fail.
 
 ### Stopping a branch: `stop`, and `while`
 
@@ -8464,7 +8476,11 @@ and watch while price, witness {
 - **It ends a step as well**, by the name of what the step gives, wherever it stands in another branch: `stop exam` where that branch says
   `ask doctor -> exam: Text`. So it ends a branch of a `parallel` inside another branch. Branches around the `stop` are looked for
   first, then what the other branches hold, from the innermost block to the outermost. What follows the step in its branch is played,
-  with `none` for what it would have given. To end a loop or a `repeat` that gives nothing, give it a branch of its own with a name.
+  with `none` for what it would have given. For a task, the name is the task's own (`stop write`), not that of what it gives.
+- **It ends a stretch of steps** that was given a name: `parallel pause { wait 3d }`, `parallel booking { call … ask … }`. One branch alone is
+  written for this only, and refused where no `stop` names it. So a loop, or a wait that gives nothing, has a name.
+- **What it does not reach**: a step in another way of the same `race`, one in the items of the loop it stands in, one inside a workflow that is `run`
+  (stop the `run`), and what comes after it in its own line (`if`).
 - **A step that is stopped stays so** until the `parallel` around the `stop` has ended: one that had not begun never does, in a later
   round of its loop neither. One that had ended stands. An `undo` right after the step goes with it, and is played only where the
   step was done.
@@ -13221,6 +13237,9 @@ sent again, under the same key, after a crash before the answer: shop.charge
   attempt says again once it is taken up is counted once: `expect called charge 1 times` holds.
 - **What is sent again.** After the tests stand the tools that act and were asked twice, since the process ended between a request and its answer: nobody can say
   whether the first was done. Both go under one key (`Idempotency-Key`, §3). A service that does not read it does the work twice.
+- **What nobody knows of.** A call was out as the process ended, and by the time the run went on its step was over: its race was decided, its time had run out. One of a tool marked
+  `once` is asked again under its key, and put right by its `undo`. Any other is not asked again: whoever decides in the workflow is told that it may have been done. Where a test fails for it, the command names the call and the two
+  ways to be sure: `once`, or an `undo` written ahead of the call.
 - **A long test** is killed at 200 of its lines at the most, and at fewer the longer it is (at 40 of 1,000, never under 10): the first of each kind in each place,
   then others from its first line to its last. It is said so: `(392 crashes, at 196 of its 775 lines)`.
 - With `--filter`, and in a workspace. Not beside `--holes`, `--coverage` or `--snapshots`; an `expect snapshot` is not compared.
@@ -16676,6 +16695,7 @@ characters of the line it is about.
 | warning | `incomplete-call` | in a test, `task look calls stock()` where `stock` needs an `item`: the call is refused as in a run, and the test goes on as if it had been made |
 | hint | `undescribed` | an endpoint with no `describe`, `///` lines or `label` |
 | hint | `untested` | a workflow no test plays, alone or through another; a program with no test |
+| hint | `late-undo` | a `call` with a time limit, on it or around it (`try within`), and an `undo` below it: cut off, it may have been done, and the `undo` is not reached. Write it ahead of the call (§11) |
 | hint | `unsaid-rounds` | a task in a `repeat` that is told the rounds by the engine, where its goal could say so with `{rounds}` (§11) |
 | hint | `unbounded` | a `repeat until` with no `up to`, or `stages` that can come back to one another with no `at most`, that calls a model, a tool or a person, where the program says no `limit rounds`, `limit turns` or `limit money` (§6) |
 

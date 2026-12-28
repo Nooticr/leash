@@ -261,9 +261,12 @@ impl<'a> Runtime<'a, '_> {
         let places = Places::under(task, addr, idx);
         self.notes_left(places.begin(), |a| places.has(a));
         if matches!(r, Err(Stop::Failed(_) | Stop::Cancelled)) {
-            self.wind_up(waits, |w, i, scope| {
-                w.item_again(f, scope, addr, path, &format!("{idx}[{i}]"));
+            let waits = self.wind_up(waits, |w, i, scope| {
+                w.item_again(f, scope, addr, path, &format!("{idx}[{i}]"))
             });
+            if waits {
+                return Err(Stop::Waiting);
+            }
         }
         // An item that failed is why the task was stopped, not the reverse.
         if let Err(Stop::Failed(why)) = begun {

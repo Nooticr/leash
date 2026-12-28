@@ -142,7 +142,15 @@ fn walk(
             // Played once the workflow is over: what it held is let go of.
             Step::Undo(u) => {
                 let mut left = held[..base].to_vec();
+                let from = out.len();
                 walk(f, &u.steps, &mut left, base, out);
+                for (_, m) in &mut out[from..] {
+                    let of = |h: &&Held| m.contains(&format!("by the lock `{}`", h.lock));
+                    if let Some(h) = held[base..].iter().find(of) {
+                        let more = format!(". The `hold {}` around the `undo` may be over when it is played: take the lock in it, `undo {{ hold {} {{ ... }} }}`, or write `undo` alone, which puts back what the step above it wrote, under that lock", h.shown, h.shown);
+                        m.push_str(&more);
+                    }
+                }
             }
             Step::For(l) => {
                 let mut inner = under(held, [l.var.as_str()].into_iter());

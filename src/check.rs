@@ -202,7 +202,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 199] = [
+pub const EVENT_KINDS: [&str; 200] = [
     "account.asked",
     "tool.resent",
     "run.shown",
@@ -283,6 +283,7 @@ pub const EVENT_KINDS: [&str; 199] = [
     "notes.read",
     "undo.ready",
     "undo.begun",
+    "undo.stands",
     "undo.done",
     "undo.failed",
     "queue.put",
@@ -8929,7 +8930,7 @@ impl<'a> Checker<'a> {
         if let Some(what) = self.given_up {
             self.err(
                 u.line,
-                format!("`undo` inside {what}: steps it gives up on are not undone one by one. Put them in a workflow of their own, with the `undo`, and `run` it here: one that is given up on is undone"),
+                format!("`undo` inside {what}: it is played again at each look, and has no end at which it fails. Put the steps in a workflow of their own, with the `undo`, and `run` it here"),
             );
         }
         if self.undoing {
@@ -9039,12 +9040,16 @@ impl<'a> Checker<'a> {
     }
 
     fn branches(&mut self, b: &'a Branches, scopes: &mut Scopes, inh: &Inherited<'a>) {
-        let leaves = b.list.iter().any(|b| crate::ast::leaves(&b.steps));
-        self.leave.push(Some(if b.lone { "a step that a `stop` elsewhere may end: leave the loop after it, by what it gave" } else { "a branch of a `parallel`, whose others are played beside it: `stop news` ends the branch `news`, and the loop around them goes on or is left after the branches, by what they gave" }));
-        let given_up = self.given_up;
-        if leaves {
-            self.given_up = Some("a `parallel` that one of its branches may leave with a `return`");
+        if let ([one], false) = (b.list.as_slice(), b.lone) {
+            if !one.stopped {
+                let name = one.head(&b.list);
+                self.err(
+                    b.line,
+                    format!("this `parallel` has one branch, and nothing goes on beside it: `parallel {name} {{ ... }} and {{ ... }}`. Steps are given a name of their own like this only for a `stop {name}` in another line of work to end them, and there is none"),
+                );
+            }
         }
+        self.leave.push(Some(if b.lone { "a step that a `stop` elsewhere may end: leave the loop after it, by what it gave" } else { "a branch of a `parallel`, whose others are played beside it: `stop news` ends the branch `news`, and the loop around them goes on or is left after the branches, by what they gave" }));
         let here = scopes.last().cloned().unwrap_or_default();
         let mut made: Vec<Vec<String>> = vec![];
         for one in &b.list {
@@ -9081,7 +9086,6 @@ impl<'a> Checker<'a> {
             own.sort();
             made.push(own);
         }
-        self.given_up = given_up;
         self.leave.pop();
         let mut all: Vec<String> = made.into_iter().flatten().collect();
         all.sort();
@@ -10283,12 +10287,6 @@ impl<'a> Checker<'a> {
                     self.leave.push(Some(
                         "a `race`: its ways are played side by side, in no order to stop in",
                     ));
-                    // The steps of a `try within 10m` that ran out of time
-                    // are put right with it.
-                    let given_up = self.given_up;
-                    if r.limit.is_none() {
-                        self.given_up = Some("a way of a `race`");
-                    }
                     for way in &r.ways {
                         // What a way makes is gone when another wins: it
                         // comes out through `yield`.
@@ -10296,7 +10294,6 @@ impl<'a> Checker<'a> {
                         self.steps(way, scopes, inh, true);
                         scopes.pop();
                     }
-                    self.given_up = given_up;
                     self.leave.pop();
                     if let Some(b) = &r.bind {
                         if let Some(k) = r.ways.iter().position(|w| !yields(w, true)) {
@@ -10435,22 +10432,12 @@ impl<'a> Checker<'a> {
                             .is_some()
                             .then_some("a `for ... parallel`: its items are played side by side, in no order to stop in"),
                     );
-                    let given_up = self.given_up;
-                    if f.first.is_some() && f.parallel.is_some() {
-                        self.given_up = Some("a `for ... parallel ... first`");
-                    }
-                    if f.parallel.is_some() && crate::ast::leaves(&f.steps) {
-                        self.given_up = Some(
-                            "a `for ... parallel` that one of its items may leave with a `return`",
-                        );
-                        if !f.trip.is_empty() {
-                            self.err(f.line, "a `return` in the items of this loop and its `trip` both say when it stops: keep one".into());
-                        }
+                    if f.parallel.is_some() && !f.trip.is_empty() && crate::ast::leaves(&f.steps) {
+                        self.err(f.line, "a `return` in the items of this loop and its `trip` both say when it stops: keep one".into());
                     }
                     self.piece_by_piece(f, scopes, |own, scopes| {
                         own.steps(&f.steps, scopes, inh, true)
                     });
-                    self.given_up = given_up;
                     self.leave.pop();
                     self.loops.pop();
                     scopes.pop();

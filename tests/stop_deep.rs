@@ -442,3 +442,51 @@ test "ahead of it" {
 "#,
     );
 }
+
+/// `parallel booking { ... }` alone: a stretch of steps with a name, for a
+/// `stop` elsewhere to end; a wait with no name among them.
+#[test]
+fn a_stretch_of_steps_has_a_name() {
+    holds(
+        r##"
+tools t {
+  url: "http://127.0.0.1:1"
+  tool book(id: Text) -> Text once "Books."
+  tool free(id: Text) -> Text once "Frees."
+}
+main(x: Text = "a") -> Text {
+  parallel {
+    say "one"
+    parallel pause { wait 3d }
+    say "two"
+    parallel booking {
+      call book(id: x) -> b: Text
+      undo { call free(id: x) }
+      wait 2d
+      ask owner -> sure: Text { label: "sure?" show: x }
+    }
+    say "three {sure ?? "-"}"
+  } and {
+    ask clerk -> go: Text { label: "stop?" show: x }
+    if go == "pause" { stop pause }
+    if go == "booking" { stop booking }
+    if go == "both" { stop pause, booking }
+  }
+  return sure ?? "none"
+}
+test "nothing is stopped" { run main() as owner  tool book returns "B"  answer go with provide "no" as clerk  later 3d  later 2d  answer sure with provide "yes" as owner  expect result == "yes"  expect !called free }
+test "the wait is cut short" { run main() as owner  tool book returns "B"  answer go with provide "pause" as clerk  expect said "two"  later 2d  answer sure with provide "yes" as owner  expect result == "yes" }
+test "the booking is given up" { run main() as owner  tool book returns "B"  tool free returns "F"  later 3d  later 1h  answer go with provide "booking" as clerk  expect said "three -"  expect result == "none"  expect called free 1 times }
+test "neither is begun" { run main() as owner  answer go with provide "both" as clerk  expect said "two"  expect said "three -"  expect result == "none"  expect !called book }
+test "one that was not begun is left out" { run main() as owner  answer go with provide "booking" as clerk  later 3d  expect said "two"  expect result == "none"  expect !called book }
+"##,
+    );
+    refused(
+        "main() -> Text { parallel pause { wait 3d } return \"x\" }",
+        "only for a `stop pause` in another line of work to end them, and there is none",
+    );
+    refused(
+        "main() -> Text { parallel pause if 1 == 1 { wait 3d } return \"x\" }",
+        "this `parallel` has one branch",
+    );
+}

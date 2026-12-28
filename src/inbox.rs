@@ -686,7 +686,8 @@ impl Inbox for FileInbox {
 }
 
 /// The signals a run has taken, by id: but those a way of a race heard, did
-/// nothing with, and gave back as it lost (`race.settled`, `back`).
+/// nothing with, and gave back as it lost (`race.settled`, `back`); and so of
+/// a branch that was stopped, or that stood beside what failed.
 pub fn taken(events: &[Value]) -> HashSet<String> {
     let mut taken = HashSet::new();
     for (i, e) in events.iter().enumerate() {
@@ -694,6 +695,16 @@ pub fn taken(events: &[Value]) -> HashSet<String> {
     }
     taken
 }
+
+/// The lines that give signals back (`back`): whoever heard them was given
+/// up, and had done nothing with them.
+pub(crate) const GIVE_BACK: [&str; 5] = [
+    "race.settled",
+    "branch.settled",
+    "item.failed",
+    "way.failed",
+    "workflow.failed",
+];
 
 /// What one more line of a run says of those it has taken.
 fn take(taken: &mut HashSet<String>, e: &Value, first: bool) {
@@ -712,7 +723,7 @@ fn take(taken: &mut HashSet<String>, e: &Value, first: bool) {
         // Those it took with it, of which the lines may not be there yet.
         let with = e["data"]["with"].as_array().into_iter().flatten();
         taken.extend(with.filter_map(Value::as_str).map(String::from));
-    } else if e["kind"] == "race.settled" || e["kind"] == "branch.settled" {
+    } else if GIVE_BACK.contains(&e["kind"].as_str().unwrap_or("")) {
         for id in e["data"]["back"].as_array().into_iter().flatten() {
             taken.remove(id.as_str().unwrap_or(""));
         }
@@ -731,7 +742,7 @@ impl Ears {
     /// One more line of the run, its number `at` in it.
     pub(crate) fn hear(&mut self, e: &Value, at: usize) {
         let kind = e["kind"].as_str().unwrap_or("");
-        if at == 0 || matches!(kind, "signal.received" | "race.settled" | "branch.settled") {
+        if at == 0 || kind == "signal.received" || GIVE_BACK.contains(&kind) {
             take(Arc::make_mut(&mut self.taken), e, at == 0);
         }
         let addr = e["addr"].as_str().unwrap_or("");

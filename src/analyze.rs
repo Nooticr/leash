@@ -85,6 +85,10 @@ pub const CODES: &[(&str, &str)] = &[
     ("undescribed", "an endpoint that does not say what it does"),
     ("untested", "a workflow no test plays"),
     (
+        "late-undo",
+        "a call that a time limit may give up before its `undo` is written down",
+    ),
+    (
         "incomplete-call",
         "a call in a test that lacks what its tool needs: it is refused, and not made",
     ),
@@ -1900,6 +1904,50 @@ fn lints(f: &ast::File, report: &mut Report) {
                 ));
             }
         }
+    }
+
+    // A call with a time limit, on it or around it, is given up when that is
+    // over, done or not: an `undo` below it is not reached then.
+    fn cut<'a>(steps: &'a [Step], limit: Option<&'a str>, out: &mut Vec<(usize, &'a str, String)>) {
+        for (i, s) in steps.iter().enumerate() {
+            if let (Step::Call(c), Some(Step::Undo(u))) = (s, steps.get(i + 1)) {
+                // (One written ahead of it is played whatever became of it.)
+                let ahead = i > 0 && matches!(steps[i - 1], Step::Undo(_));
+                let own = c.within.as_ref().or(c.quiet.as_ref());
+                let limit = match (own, limit) {
+                    (Some(own), _) => Some(format!("after {}", own.time)),
+                    (None, Some(of)) => Some(format!("when the `try within {of}` is over")),
+                    (None, None) => None,
+                };
+                if let (Some(limit), false, false) = (limit, ahead, u.steps.is_empty()) {
+                    out.push((c.line, last(&c.tool), limit));
+                }
+            }
+            match s {
+                Step::Workflow(w) => cut(&w.body.steps, None, out),
+                // What is undone later has no such limit.
+                Step::Undo(_) => {}
+                Step::Race(r) if r.limit.is_some() => {
+                    for b in &r.ways {
+                        cut(b, r.limit.as_deref(), out);
+                    }
+                }
+                s => s.blocks().into_iter().for_each(|b| cut(b, limit, out)),
+            }
+        }
+    }
+    let mut late = vec![];
+    for w in &f.workflows {
+        cut(&w.body.steps, None, &mut late);
+    }
+    for (line, tool, limit) in late {
+        out.push((
+            line,
+            None,
+            Severity::Hint,
+            "late-undo",
+            format!("`{tool}` is given up {limit}, and may have been done all the same: the `undo` below it is not reached then. Written ahead of the call, with a key the program chose (`uuid()`), it is played whatever became of it"),
+        ));
     }
 
     // A loop with no `up to` that calls a model, a tool or a person is held

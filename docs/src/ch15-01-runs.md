@@ -370,7 +370,8 @@ the same disk. What it does:
 - **Nothing new begins**: no task, no model turn, no tool call, no question,
   no `emit`, no `spawn`. A model that is writing is cut off: nobody will
   read it. A tool that was called is let finish, because a call that left cannot
-  be unmade.
+  be unmade. If the process died with the call out, and is told to stop before it goes on, a tool marked `once` is asked again under its key, to know what
+  it did. Of any other nobody knows, and those who decide are told.
 - **Every workflow under way plays its `on cancel`**, then its `on
   finalize`, innermost first. The refund's `on cancel` told the owner; the
   journal ends with `workflow.cancelled`, `notify.sent` and `run.cancelled`.

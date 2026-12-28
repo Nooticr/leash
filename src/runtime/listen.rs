@@ -231,6 +231,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     waiting["quiet"] == true,
                 );
                 let wait = SigWait {
+                    again: false,
                     signal: Some(&w.signal),
                     bind: &w.out_name,
                     cond: w.cond.as_ref(),

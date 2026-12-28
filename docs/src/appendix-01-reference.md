@@ -5291,7 +5291,8 @@ there once the block ends, by its name.
   would have made is `none`, and the rest goes on. Each is wound up as a cancelled run is: its workflows play their `undo` and
   `on cancel`, its locks are let go of, its questions are withdrawn. One that had ended stands as it is.
 - `stop exam`, with the name of what a step gives, ends that step inside another branch, and `stop b` a branch of a `parallel` in there. The step gives
-  `none`, what follows it is played, and it is not begun again until the `parallel` around the `stop` has ended.
+  `none`, what follows it is played, and it is not begun again until the `parallel` around the `stop` has ended. A task has its own name there.
+- `parallel pause { wait 3d }`, a single branch with a name, gives a stretch of steps a name for a `stop` elsewhere; it is refused where none names it.
 - `and watch while price, witness { … }`: this branch is stopped once those have all ended, unless it stopped one of them itself.
 - A wait in a branch that another one stops, or that goes on `while` others do, needs no `timeout`.
 - Journal: `branch.begun`, `branch.skipped`, `stop.said`, `branch.stopped`, `branch.settled`, `branch.ended`, `block.left`.
@@ -6500,14 +6501,15 @@ if the call may have been done. Nothing is played where it stands; the values it
 read are kept. If the workflow then fails, or its run is stopped (`leash cancel`), the
 `undo`s it reached are played, the last first, each once, before `on error` and `on
 cancel`; a run that died is taken up again there. One that fails is told to those who
-decide, and the others are still played. A step that waits for a person, a signal or days
-is refused in it, and so is an `undo` in a way of a `race` or in a loop with `first`.
+decide, and the others are still played. Those of work that is given up while the workflow goes on (a way that lost its `race`, an item a `first`
+no longer needs, a branch that a `stop` or a `while` ended) are played before the steps after the block begin. A step that waits for a person, a signal or days
+is refused in it, and an `undo` is refused in a `follow` or a `watch`.
 
 Alone, it is of the step right above it, and the engine puts back what that step changed: what `+=` added to a note is
 taken out again, what `=` wrote over stands there again, each field a `remember` changed is as it was, and an item that was
 added is out of its queue. What somebody changed since stays as it is, and is said in the reason the workflow failed for.
 Under any other step it is refused.
-Journal: `undo.ready`, `undo.begun`, `undo.done`, `undo.failed`.
+Journal: `undo.ready`, `undo.begun`, `undo.done`, `undo.failed`, `undo.stands` (of one that is not to be played: its way won).
 
 **Example.**
 

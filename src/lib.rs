@@ -377,6 +377,7 @@ pub(crate) fn prepared(file: &mut ast::File, aside: &mut Vec<String>) -> Vec<Str
     if errs.is_empty() {
         errs = link::link(file);
     }
+    unrecorded::what_is_undone(file);
     // What a field is where nothing says it, before a value of the type is
     // read or made.
     if errs.is_empty() {

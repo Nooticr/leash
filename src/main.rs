@@ -4491,6 +4491,12 @@ fn test_crashed(program: &leash::Program, ask: &TestAsk, indent: &str) -> (usize
                     let indent = format!("{indent}          ");
                     b.failures.iter().for_each(|f| say_failure(&indent, f));
                 }
+                let of = |b: &leash::crash::Broken| b.unknown.clone();
+                let lost: std::collections::BTreeSet<String> =
+                    c.broken.iter().flat_map(of).collect();
+                for t in lost {
+                    say!("{indent}        `{t}` was out as the process ended, and by the time the run went on its step was over: nobody knows whether it was done. Mark the tool `once`, and it is asked again under the same key; or write an `undo` ahead of the call, which is played whether it was done or not");
+                }
             }
         }
     });
@@ -4525,7 +4531,11 @@ fn test_ordered(program: &leash::Program, ask: &TestAsk, indent: &str) -> (usize
             );
         }
         if o.played == 0 {
-            say!("{indent}ok    {}  (nothing side by side)", o.name);
+            let why = match o.kept {
+                true => "played as written: a `race`, a `first` or a `stop` decides by who comes first",
+                false => "nothing side by side",
+            };
+            say!("{indent}ok    {}  ({why})", o.name);
             return;
         }
         let played = match o.played {

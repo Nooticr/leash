@@ -875,6 +875,8 @@ the `try` has failed with *it was not done within 2h*, a `transient` failure. Wh
 - With `retry`, each try has the whole time anew. Where one `try within` stands in another, the shorter of what is left holds.
 - It is from 1 second to 10 years, and may be worked out: `try within hours * 1h { … }`.
 - A call or a model that is at work when the time ends is given up; what a tool that acts was asked may have been done all the same.
+  An `undo` below that call is not reached then: write it [ahead of the call](ch10-03-undo.md#when-the-answer-never-came).
+- The `undo`s it did reach are let take their time, though its own is over.
 - `run order(sku) -> got { within: 10m  on fail { skip } }` is the same for one workflow.
 - **A whole workflow** that must be over in time has its steps between those braces: `try within 1d { … } on fail { abort }`.
 
@@ -1180,7 +1182,8 @@ Each hook has its own reason to exist:
 - **`on cancel`** plays when someone stops the run while this workflow is
   under way (`leash cancel`). It tidies up and tells, so it holds only `log`,
   `notify` and `call`. `on finalize` plays after it; `on error` does not,
-  since a run that was stopped did not fail.
+  since a run that was stopped did not fail. A workflow that is given up while the run goes on (it
+  lost a [`race`](ch11-05-side-by-side.md), one beside it failed, its time was over) plays its `on cancel` too.
 
 `before`, `after`, `on event` and `on fail` hold for everything inside the
 workflow, nested workflows included. `on error`, `on finalize` and `on cancel`

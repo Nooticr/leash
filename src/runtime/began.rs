@@ -23,6 +23,9 @@ pub(super) struct Began {
     pub step: Option<String>,
     /// `main.leash:12`.
     pub at: String,
+    /// The signals that were heard beside it, and that nothing was done with:
+    /// they are the run's again once somebody goes on after it.
+    pub back: Vec<String>,
 }
 
 impl Began {
@@ -110,6 +113,7 @@ impl Runtime<'_, '_> {
             path,
             step,
             at,
+            back: vec![],
         })));
     }
 
@@ -134,7 +138,25 @@ impl Runtime<'_, '_> {
             path: path.to_string(),
             step: f["step"].as_str().map(String::from),
             at: f["at"].as_str().unwrap_or("").to_string(),
+            back: vec![],
         })));
+    }
+
+    /// These signals had been heard beside what has failed.
+    pub(super) fn heard_beside(&mut self, back: Vec<String>) {
+        if let Some(b) = &mut self.began {
+            b.back.extend(back);
+        }
+    }
+
+    /// Somebody goes on after this failure: the line that says so gives them
+    /// back.
+    pub(super) fn gives_back(&mut self, why: &str, d: &mut Value) {
+        let of = self.began.as_mut().filter(|b| b.is_of(why));
+        let back = of.map(|b| std::mem::take(&mut b.back));
+        if let Some(back) = back.filter(|b| !b.is_empty()) {
+            d["back"] = json!(back);
+        }
     }
 
     /// Where the failure that says this began, if it is the last there was.

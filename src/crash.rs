@@ -18,6 +18,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::ThreadId;
 
+/// What is on record of a call that was out as the process ended, where its
+/// step was over by the time the run was taken up again.
+pub(crate) const NOT_KNOWN: &str = "the process ended before it answered, and the step it is of is over: nobody knows whether it was done";
+
 /// One end of a process: where, and what it left behind.
 pub(crate) struct Crash {
     /// The line, counted from 1 over all the runs of the test.
@@ -286,6 +290,9 @@ pub struct Broken {
     pub line: String,
     pub before: bool,
     pub failures: Vec<String>,
+    /// The tools that were out as it ended, and that nobody asked again:
+    /// their step was over. What the test expects may hang on it.
+    pub unknown: BTreeSet<String>,
 }
 
 /// What came of a test ended at each of its lines.
@@ -383,12 +390,21 @@ pub fn each_line(file: &File, plan: &str, test: &TestDecl) -> Result<Crashed, Bo
                     at,
                     line,
                     before,
+                    unknown: not_known(&r.journal),
                     failures: r.failures,
                 });
             }
         }
     }
     Ok(out)
+}
+
+/// The tools of whose last call nobody knows whether it was done.
+fn not_known(journal: &[Value]) -> BTreeSet<String> {
+    let told = journal.iter().filter(|e| e["kind"] == "tool.returned");
+    let told = told.filter(|e| e["data"]["result"] == NOT_KNOWN);
+    told.filter_map(|e| e["data"]["tool"].as_str().map(String::from))
+        .collect()
 }
 
 #[cfg(test)]

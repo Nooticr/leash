@@ -795,3 +795,49 @@ workflow pay(id: Text) -> Text {{
         assert_eq!(lines(&d.join("runs/b.jsonl"), "lock.waiting"), 0, "{hangs}");
     }
 }
+
+/// A call that was out as the process ended, and whose step was over by the
+/// time the run went on, is asked of nobody again: where what the test expects
+/// hangs on it, it is said how the program can be sure.
+#[test]
+fn a_call_nobody_knows_of_is_named() {
+    let src = r#"
+use roles { owner }
+tools t {
+  url: "http://127.0.0.1:1"
+  tool book(id: Text) -> Text "Books."
+  tool free(id: Text) -> Text once "Frees."
+}
+main() {
+  race {
+    call book(id: "a") -> _b: Text
+    undo { call free(id: "a") }
+    wait 3d
+  } or { wait 1h }
+  return "x"
+}
+test "it is freed" {
+  run main() as owner
+  tool book takes 2h returns "B"
+  tool free returns "F"
+  later 5h
+  expect called free 1 times
+}
+"#;
+    let d = at("unknown", src);
+    let (code, said) = leash(&d, &["test", "--crash"]);
+    assert_eq!(code, Some(1), "{said}");
+    for part in [
+        "`t.book` was out as the process ended",
+        "nobody knows whether it was done. Mark the tool `once`",
+        "or write an `undo` ahead of the call",
+    ] {
+        assert!(said.contains(part), "no `{part}` in\n{said}");
+    }
+    let d = at(
+        "known",
+        &src.replace("-> Text \"Books.\"", "-> Text once \"Books.\""),
+    );
+    let (code, said) = leash(&d, &["test", "--crash"]);
+    assert_eq!(code, Some(0), "{said}");
+}

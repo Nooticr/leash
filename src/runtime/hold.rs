@@ -403,10 +403,98 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some((who, one)) = who {
             self.bind(&who, one);
         }
-        let out = self.steps(&h.steps, addr, path, idx);
+        let of = undo::Over {
+            addr,
+            path,
+            idx,
+            seq: key_of(&["hold", &h.num.to_string()]),
+            what: None,
+            why: None,
+        };
+        let out = self.held_undone(h, of);
         if h.els.is_some() {
             self.scopes.pop();
         }
+        out
+    }
+
+    /// Something is put back after the `hold` it was changed in: under the
+    /// same locks, which are asked for again (a wait like any other).
+    pub(super) fn under_again(
+        &mut self,
+        under: &[String],
+        (num, line, def): (usize, usize, u32),
+        (a, p): (&str, &str),
+        put: impl FnOnce(&mut Self) -> R<()>,
+    ) -> R<()> {
+        let decl = |slot: &str| {
+            let of = slot.split('(').next().unwrap_or("").to_string();
+            self.file.locks.iter().find(|l| l.named() == of)
+        };
+        let on: Vec<Want> = (under.iter())
+            .map(|slot| Want {
+                slot: slot.clone(),
+                among: vec![],
+                shared: false,
+                most: decl(slot).and_then(|l| l.most),
+                workspace: decl(slot).is_some_and(|l| l.of.is_some()),
+            })
+            .collect();
+        let mut n = 0;
+        while let Some(e) = self.journal.recorded(a, "lock.released", n) {
+            if e["data"]["ended"] == true {
+                return put(self);
+            }
+            n += 1;
+        }
+        let as_said = (under.iter())
+            .map(|slot| crate::ast::HoldOn {
+                lock: slot.clone(),
+                args: vec![],
+                one: None,
+                shared: false,
+            })
+            .collect();
+        let h = Hold {
+            bind: None,
+            whole: false,
+            on: as_said,
+            within: None,
+            who: None,
+            steps: vec![],
+            els: None,
+            line,
+            else_line: 0,
+            num,
+            def,
+        };
+        let at = self.meet.clone().filter(|_| crate::meet::asked(&on));
+        let id = format!("{}:{a}", self.holder(at.as_ref()));
+        self.active.with(|l| l.insert(id.clone()));
+        let out = match self.have(&h, &id, &on, &[], a, p, n, at.as_ref()) {
+            Ok(Had::Yes(n)) => {
+                self.read_under(a, n);
+                let out = put(self);
+                let mut d = json!({"locks": slots(&on), "ended": true, "round": n, "def": def});
+                if at.is_some() {
+                    d["hold"] = json!(id);
+                }
+                self.emit(a, p, "lock.released", n, d);
+                if let Err(why) = self.lets_go_of(at.as_ref(), &id, &on) {
+                    let d = json!({"locks": slots(&on), "hold": id, "unsaid": why,
+                                   "round": n, "def": def});
+                    self.emit(a, p, "lock.kept", n, d);
+                }
+                out
+            }
+            Ok(Had::No) => Ok(()),
+            Err(Stop::Waiting) => Err(Stop::Waiting),
+            Err(stop) => {
+                let _ = self.lock_op(at.as_ref(), Lop::Go { id: id.clone() });
+                Err(stop)
+            }
+        };
+        self.active.with(|l| l.remove(&id));
         out
     }
 
@@ -532,7 +620,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     #[allow(clippy::too_many_arguments)]
     fn have(
         &mut self,
-        h: &'a Hold,
+        h: &Hold,
         id: &str,
         on: &[Want],
         among: &[(String, Value)],
@@ -552,6 +640,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             d
         };
+        // An `undo` played after a stop: what it is of is over, and it is
+        // looked at again all the same.
+        let undoing = self.at_once;
         let (patience, within) = self.patience(h)?;
         let fail = |m: String| Stop::Failed(format!("`hold {}`: {m}", h.names()));
         let mut taken = self.journal.recorded(a, "lock.taken", n).is_some();
@@ -609,16 +700,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 return Ok(Had::Yes(n));
             }
             if patience > 0 && self.journal.recorded(a, "lock.waiting", n).is_none() {
-                self.emit(
-                    a,
-                    p,
-                    "lock.waiting",
-                    n,
-                    said(
-                        json!({"locks": slots(on), "by": got["by"], "within": within,
-                                "until": now + patience, "round": n, "def": h.def}),
-                    ),
-                );
+                let mut d = json!({"locks": slots(on), "by": got["by"], "within": within,
+                                "until": now + patience, "round": n, "def": h.def});
+                if undoing {
+                    d["undoing"] = json!(true);
+                }
+                self.emit(a, p, "lock.waiting", n, said(d));
             }
             let until = self
                 .journal
@@ -715,7 +802,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let others = by.iter().any(|h| h["run"] != me);
         let time = !self.no_sleep && others;
         let long = began.elapsed().as_millis() as u64 >= self.stay_ms;
-        !(played || time) && sure || long || self.wanted.is_some_and(|w| w())
+        let place = || long || self.wanted.is_some_and(|w| w());
+        !(played || time) && sure || !self.at_once && place()
     }
 
     /// `let id = uuid()`, `let at = now()`, `let n = events()`: made once; a run played again

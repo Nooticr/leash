@@ -7610,6 +7610,10 @@ pub struct ApiTool {
     pub acts: bool,
     /// `reads`: the tool changes nothing, though its request is a `post`.
     pub reads: bool,
+    /// A `call` of it somewhere has an `undo` beside it. Whatever its
+    /// contract leaves unsaid, it does something: such a call is let finish,
+    /// and is not forgotten. Set once the whole program is read.
+    pub undone: bool,
     /// What each input is for: the `///` comments on the inputs of a
     /// workflow offered as a tool.
     pub about: Vec<(String, String)>,

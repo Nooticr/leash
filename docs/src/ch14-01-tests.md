@@ -1534,6 +1534,8 @@ What to know:
 
 - **`ok` means that none of these orders breaks the test.** What goes wrong with one switch is found. What takes several of them, at the right places, may
   not be.
+- **"Played as written"** stands beside a test where who comes first decides something: the ways of a `race`, a loop with `first`, a
+  `parallel` with a `stop`, a `once` or a `return` in it. Those are played in the order written and in no other.
 - **Say what must hold, not who was first.** `expect result.at(2) == "no room for bo"` holds in the order written and in no other. Say how many have a room.
   If it must be Ana who has it, let the program see to that, one after the other.
 - **An answer nobody asks for** in one of the orders is no mistake there. The first item that fails stops the others, and some of them had not begun.

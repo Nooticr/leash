@@ -789,6 +789,31 @@ pub fn who(by: &Value) -> String {
     said.join(", ")
 }
 
+/// Whether nothing has come yet of this wait for a lock.
+fn is_open(w: &Value, events: &[Value]) -> bool {
+    !events.iter().any(|e| {
+        matches!(e["kind"].as_str(), Some("lock.taken" | "lock.timeout"))
+            && e["addr"] == w["addr"]
+            && e["data"]["round"] == w["data"]["round"]
+    })
+}
+
+/// Whether it is an `undo` that waits, of what was stopped: that is over, and
+/// the `undo` is played all the same.
+fn is_undoing(w: &Value) -> bool {
+    w["data"]["undoing"] == true
+}
+
+/// Such waits that are open, at one of these places.
+pub(crate) fn undoing<'e>(
+    events: &'e [Value],
+    of: impl Fn(&str) -> bool + 'e,
+) -> impl Iterator<Item = &'e Value> {
+    let waits = (events.iter()).filter(|e| e["kind"] == "lock.waiting" && is_undoing(e));
+    let its = waits.filter(move |e| of(e["addr"].as_str().unwrap_or("")));
+    its.filter(|w| is_open(w, events))
+}
+
 /// The waits for a lock a run has not ended, each as `{addr, step, locks,
 /// by, until, hold}`: what `status` shows. A run that has ended waits for nothing.
 pub fn open_waits(events: &[Value]) -> Vec<Value> {
@@ -808,14 +833,8 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
     let behind = crate::race::Behind::of(events);
     events
         .iter()
-        .filter(|e| e["kind"] == "lock.waiting" && !behind.holds(e))
-        .filter(|w| {
-            !events.iter().any(|e| {
-                matches!(e["kind"].as_str(), Some("lock.taken" | "lock.timeout"))
-                    && e["addr"] == w["addr"]
-                    && e["data"]["round"] == w["data"]["round"]
-            })
-        })
+        .filter(|e| e["kind"] == "lock.waiting" && (!behind.holds(e) || is_undoing(e)))
+        .filter(|w| is_open(w, events))
         .map(|w| {
             // Under which name it waits on the board: the run and the step,
             // and, for a lock of the workspace, which member's run.

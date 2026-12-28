@@ -113,7 +113,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // how time goes by.
             true => self.racing || self.timed,
             false => ms > HOLD_PARKS_PAST_MS || self.leaves(ms),
-        };
+        } && !self.at_once;
         let begun = self
             .journal
             .recorded(&at, "wait.started", 0)
@@ -139,7 +139,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let (mut left, mut since_beat) = (left, 0);
             while left > 0 {
                 let nap = left.min(500);
-                self.halt.rest(nap);
+                self.rest(nap);
                 left -= nap;
                 since_beat += nap;
                 if since_beat >= 30_000 {

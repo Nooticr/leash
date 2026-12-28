@@ -77,10 +77,28 @@ one was in no trace, and a trace told `chat` begun and ended in one moment. Now 
 **`stop` ends a step inside another branch.** ([Stopping a step in the middle](docs/src/ch11-05-side-by-side.md#stopping-a-step-in-the-middle-of-another-branch).) It ended branches of a `parallel` around it and nothing smaller, so a step in the middle of a sequence
 had to be moved to a branch of its own. `stop exam, blood` now names what a step gives, wherever it stands in another branch, or a branch of a `parallel` in there. The step gives `none`, what follows it goes on, and it is
 not begun again until the `parallel` has ended. A wait that another branch ends so needs no `timeout`.
+`parallel pause { wait 3d }`, one branch with a name, gives any stretch of steps a name that a `stop` can use.
+
+**`let x = try { … }`** is read as `x = try { … }` is, like `let x = race { … }` before it.
 
 **Fixed: what waited beside a failure was dropped, not wound up.** 2.8.0 does this too. One branch of a `parallel`, or one item of a loop with `parallel N`, failed while another waited in a workflow of its own, for a person or a signal. That workflow then
 ended with no word: its `on cancel` was not played, nor the `undo` that this version adds. What it had booked stayed booked. It is cancelled now, for the reason "one beside it failed". So is one beside a loop that reads an answer as it comes.
 - A run that was killed after a call had been sent, and then stopped or cancelled, did not know what that call had done, and did not put it right. It is asked for again under its key, or read from the record, and its `undo` is played.
+- That holds for a tool marked `once`. A call of any other is not sent twice: those who decide are told that it may have been done, and `leash test --crash` names the call and the two ways to be sure.
+
+**Work that is given up is put right, and what it only heard is not lost.** ([Undoing what came too late](docs/src/ch10-03-undo.md#undoing-what-came-too-late).) An outside reader looked at how work ends early, and found eight faults. None is in 2.8.0, which has no
+`race`, no `stop` and no `undo`.
+- *`undo` may stand in a way of a `race`, in a loop with `first`, and beside a `return`.* It was refused there. What a way that lost had booked is let go of before the steps after the race begin. An `undo` straight in a branch that a `stop` or a `while` ended was not played: it is.
+- *An `undo` is let take its time.* One that needed a pause, another try or a lock was given up at once when its workflow had been stopped, or when the time of a `try within` was over. In a test it made the test hang.
+- *An `undo` under a lock.* What failed inside a `hold` is undone before the lock is let go of. An `undo` alone that is played later takes the lock again. It wrote a guarded note with no lock.
+- *Two `try`s, or two `isolated` loops, in one workflow* each play the `undo`s of their own. The second to fail played none. That was so on `main` since `undo` was added there.
+- *A run killed while it undoes* reads its notes as they were left. It read some as they had been before.
+- *A signal that was heard for nothing.* ([When it counts as used](docs/src/ch11-05-side-by-side.md#a-signal-that-was-heard-for-nothing).) It came back when a way of a race had taken it in its own steps. Now it does wherever the wait stood
+  (in a workflow that was `run`, a loop, a `try`), and however the work was given up: by a `stop`, a time that was over, a `return`, or one beside it that failed.
+- *A call that is out* when its way has lost is waited for if an `undo` stands next to it, whatever the tool says of itself. A tool that said neither `acts` nor `once` was taken for one that only reads: it was let go of, and what it had booked stayed booked.
+- *`on error`* of a workflow that was stopped was played each time the run was taken up again. It is not played: that workflow did not fail.
+- *A loop with `and each signal`* wrote that it waits again every half second for as long as it did, and `leash status` went on showing the wait once the loop had lost its race.
+- *`leash analyze`* gives a hint, `late-undo`, where a time limit can cut off a call before its `undo` is reached.
 
 **Fixed: a run that was to be judged could pass unjudged.** With `judge by expert "…" sample every 10`, a run killed after it was chosen and before the judge had answered counted as judged, and was
 taken up as one of the nine that are not. It is judged now. ([Sampling](docs/src/ch06-03-judges.md#sampling).)

@@ -352,6 +352,47 @@ test "t" {{
 }
 
 #[test]
+fn an_undo_that_a_time_limit_can_keep_from_being_written_down() {
+    let src = r#"use roles { owner }
+tools t {
+  url: "http://127.0.0.1:1"
+  tool book(key: Text) -> Text once "Books."
+  tool free(key: Text) -> Text once "Frees."
+}
+main() -> Text {
+  let key = uuid()
+  _a = try within 2h {
+    call book(key: "a") -> a: Text
+    undo { call free(key: a) }
+    yield a
+  } on fail { skip }
+  call book(key: "b") -> b: Text { within: 5m }
+  undo { call free(key: b) }
+  _c = try within 2h {
+    undo { call free(key: key) }
+    call book(key: key) -> c: Text
+    yield c
+  } on fail { skip }
+  call book(key: "d") -> d: Text
+  undo { call free(key: d) }
+  return "x"
+}
+test "it plays" {
+  run main() as owner
+  tool book returns "B"
+  expect result == "x"
+}
+"#;
+    let all = said(&program("late-undo", src));
+    assert_eq!(all.len(), 2, "{all:#?}");
+    has(
+        &all,
+        "hint late-undo 10:10 `book` is given up when the `try within 2h` is over",
+    );
+    has(&all, "hint late-undo 14:8 `book` is given up after 5m");
+}
+
+#[test]
 fn a_program_with_no_test_is_told_once() {
     let path = program("untested", &CLEAN[..CLEAN.find("test \"plays\"").unwrap()]);
     let all = said(&path);
