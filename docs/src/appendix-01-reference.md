@@ -3491,7 +3491,7 @@ call <program>(args: [<text>, ...]  [, stdin: <text>]  [, env: <Map<Text, Text>>
 answers what it printed. `redis-cli` is called as `redis_cli`; `"clang++" as clang` gives a program a name of yours. It is started directly, never through a shell, in
 `root` (a folder inside the program's directory). Paths outside it, `..` and
 links are refused (`v1..v2`, two names, is not a path). Only `PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the
-environment are passed, and the variables `env` names. `paths: any` lets arguments name places outside `root`. A program that ends with an
+environment are passed (on Windows, those that every program needs there too: `SYSTEMROOT`, `TEMP`, `APPDATA`…), and the variables `env` names. `paths: any` lets arguments name places outside `root`. A program that ends with an
 error fails the call; one that ends with 1 and prints nothing does too, but for those that look for something (`grep`, `rg`, `diff`…), for which
 that is the answer "none". Read as a `ProcessReply { code: Int, output: Text, errors: Text }`, a type every program has, however it ended is an answer. `stdin` and
 `env` are given by the program, in a `call` or in a task's `tools: [jq(stdin: doc)]`, and never by an agent.

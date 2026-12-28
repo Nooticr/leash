@@ -2298,8 +2298,8 @@ Each program listed is a tool that takes `args: List<Text>` and answers what
 it printed. It is started directly, never through a shell, so an argument is
 an argument and not a command line. It runs in `root`, a folder inside the
 program's directory; a path outside it, a `..` or a link is refused, unless the set says `paths: any`. Only
-`PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the environment are passed, and those you name: `env: [GH_TOKEN]`, or by a name the program wants, `env: { TOKEN: SHOP_TOKEN, PLACE: "attic" }`.
-A program is listed by its name on the `PATH`. One with a hyphen is called with `_`
+`PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the environment are passed (on Windows, a few more that every program needs there), and those you name: `env: [GH_TOKEN]`, or by a name the program wants, `env: { TOKEN: SHOP_TOKEN, PLACE: "attic" }`.
+A program is listed by its name on the `PATH` (`npm`, on Windows too, where its file is `npm.cmd`). One with a hyphen is called with `_`
 (`allow: [redis-cli]`, then `call redis_cli(args: ["ping"])`), and `"clang++" as clang` gives one a name of yours.
 
 This keeps mistakes inside the directory. It is not a sandbox: a program

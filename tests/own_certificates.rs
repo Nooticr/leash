@@ -522,6 +522,10 @@ fn postgres(cert: &Path, key: &Path) -> u16 {
                 let _ = out.write_all(&m).and_then(|()| out.flush());
             };
             if !safe {
+                // What it said is read whole: a socket closed on words that
+                // nobody read takes the answer with it on some systems.
+                let long = u32::from_be_bytes(first[..4].try_into().unwrap()) as u64;
+                let _ = std::io::copy(&mut (&mut s).take(long - 8), &mut std::io::sink());
                 refuse(&mut s, "in clear");
                 continue;
             }

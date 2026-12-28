@@ -522,7 +522,7 @@ test "plays" {
     let helper = leash::lsp::uri_of(&dir.join("lib/helper.leash"));
     assert_eq!(
         leash::lsp::path_of(&uri).unwrap(),
-        leash::real::path(&dir.join("main.leash")).unwrap()
+        leash::real::path(dir.join("main.leash")).unwrap()
     );
     let doc = json!({"uri": uri});
 

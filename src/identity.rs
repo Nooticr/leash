@@ -474,7 +474,7 @@ pub fn oci(profile: Option<&str>, far: Far) -> Result<(String, String), String> 
             let held = var(name).ok_or_else(|| {
                 format!("`OCI_RESOURCE_PRINCIPAL_VERSION` is set, and `{name}` is not")
             })?;
-            match held.starts_with('/') {
+            match std::path::Path::new(&held).is_absolute() {
                 true => read(&path(&held), &format!("`{name}`")),
                 false => Ok(held),
             }

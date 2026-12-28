@@ -720,7 +720,7 @@ api shop {{
 api other {{ url: "http://{at}"  key: OTHER_KEY  tool seen_other() -> Said get "/" "What was seen." }}
 api named {{ url: "http://{at}"  basic {{ user: BOT_NAME  password: BOT_PASSWORD }}  tool seen_named() -> Said get "/" "What was seen." }}
 api mine {{ url: "http://{at}"  key: per run  tool seen_mine() -> Said get "/" "What was seen." }}
-tools box {{ allow: [printenv]  env: [BOX_TOKEN, BOX_PLACE] }}
+tools box {{ allow: [python3]  env: [BOX_TOKEN, BOX_PLACE] }}
 workflow main(token: Secret) -> Text {{
   access {{ run: [owner]  decide: [owner] }}
   call seen() -> a: Said
@@ -728,7 +728,7 @@ workflow main(token: Secret) -> Text {{
   call seen_named() -> c: Said
   connect mine with token
   call seen_mine() -> d: Said
-  call printenv(args: []) -> e: Text
+  call python3(args: ["-c", "import os; [print(k + '=' + v) for k, v in os.environ.items()]"]) -> e: Text
   return "{{a.said.join(",")}} {{a.also}} | {{b.said.join(",")}} {{b.also}} | {{c.said.join(",")}} {{c.also}} | {{d.said.join(",")}} | {{e}}"
 }}
 "#

@@ -460,8 +460,8 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   built for Metal, CUDA or Vulkan. For macOS and Windows the engine and
   its tests compile, and nothing was run there:
   `.github/workflows/ci.yml` plays the suite and the real servers on the
-  three systems when it is let to. On Windows a server the engine started
-  is not stopped by Ctrl-C, only by the end of the run. On a processor a
+  three systems when it is let to. A server the engine started ends
+  with it, however that ends: on Windows all that a run started does. On a processor a
   large drawing model takes minutes a picture (six for `sd_1_5` on four
   processors): a drawing is waited for an hour, any other model ten
   minutes.

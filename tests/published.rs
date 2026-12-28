@@ -205,7 +205,8 @@ fn the_page_lists_them_all() {
         "tenth", "twelfth",
     ] {
         for folder in folders(round) {
-            let name = folder.trim_start_matches("compare/published/").to_string();
+            let folder = folder.replace('\\', "/");
+            let name = folder.trim_start_matches("compare/published/");
             assert!(page.contains(&format!("]({name}/main.leash)")), "{name}");
         }
     }

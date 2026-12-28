@@ -20,6 +20,8 @@
 | The reason of a failed untrusted service reaches agents that can act, as clean text | do not hand a `lost` reason to one |
 | A service that says in its answer the key it was sent (`"you sent Bearer …"`) gives that key to the program and the model: only the run's record has `[secret:NAME]` in its place | do not give an agent a tool of such a service |
 | An `anthropic` agent with a `temperature`, a `top_p` or, in its `parameters`, a `top_k` fails on every call: Anthropic's API refuses the request (HTTP 400), whatever the model | take the setting out |
+| On Windows, an agent that may write files can write the program itself, its `.env` or a run's record, by another of the names Windows gives a file (`main.leash::$DATA`, `MAIN~1.LEA`); and the ids of a server's runs come from the clock | give no agent `write_file`, `edit_file`, `append_file`, `move_file` or `delete_file` there |
+| On Windows, two processes can play one run, and `leash cancel` does not reach the one that does: every other process is taken for dead | play the runs of a folder with one process there |
 | `leash trace`, and `--trace`, send the reasons of failures (a service's own words among them) and the text of a question about a call, with its inputs, to the collector | send traces only where you would send the runs' records |
 
 **What was begun goes on.** Runs that 2.8.0 left waiting for a person, a signal or a lock, its notes, its lines for a lock and its journals are read
@@ -56,6 +58,18 @@ What stopped the others, and what else a program may meet:
   asked for in other words. Play your `eval`s again before you change a version that people rely on.
 
 ### What is new
+
+**Leash on Windows.** The whole suite had only been compiled for Windows; it was played as a Windows build, under Wine on Linux, and what it found is mended. It has not been played on a real Windows, nor on a Mac.
+- *Two processes, one run.* A process asks the system itself whether another that plays a run is still there, and knows it by when it began. On Windows every other process was taken for dead: two could play one run, and `leash cancel` said that it had
+  stopped a run which went on. On a machine whose process numbers come round again, a run is no longer held by a stranger that has the number.
+- *Programs.* `npx`, `npm` and others that are scripts there (`npx.cmd`) are found and started, for `command:` and for `allow:`. A program is given the variables that hardly any Windows program runs without (`SYSTEMROOT`, `TEMP`, `APPDATA`…; none holds a key).
+  It is stopped with everything it started, and so is all of it when Leash ends, however that ends.
+- *Files.* An agent that may write files cannot write the program, its keys or a run's record by another of the names that Windows gives a file (`main.leash::$DATA`, `MAIN~1.LEA`). An argument such as `D:notes.txt` is outside the folder. Nor does a model
+  file with a `\` in its name leave the folder of models.
+- *Secrets.* The secret that the ids of a server's runs are made from comes from the system's own source of chance. Where there was no `/dev/urandom`, it came from the clock.
+- *What was not kept.* Which model a tenant chose, and the plan of the shifts, could not be written. A file that another program has open for a moment is replaced a moment later.
+- *Paths.* `C:\work\main.leash`, where `\\?\C:\work\main.leash` was shown, which editors and `leash mcp` could not use. `"C:\Users\ana"` in a program is answered with the two ways to write it. `~` is the user's folder.
+- *On a Mac.* Leash knows what the machine is called, so that two that share a folder of runs do not take each other's.
 
 **Security: a caller of an exposed workflow could have any file of the server read.** Where an
 `expose`d workflow had an input of a file type (`Image`, `Audio`, `Video`, `Document`, `Model3D`, `File`),

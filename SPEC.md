@@ -4004,7 +4004,7 @@ not go into `.git`, `target`, `node_modules` or the engine's own folders
 `read_file` refuses. An agent never writes the program itself (`*.leash`),
 `tools.lock`, `.env`, a journal (`*.jsonl`) or anything under `.git`, and
 never a folder; names are compared without case and without trailing dots
-or spaces, as macOS and Windows read them. In `leash test`, `write_file` writes nothing: a test says
+or spaces, as macOS and Windows read them, and on Windows by the file that is meant, whatever it is called (`main.leash::$DATA`, `MAIN~1.LEA`). In `leash test`, `write_file` writes nothing: a test says
 what it answers (`tool write_file returns "..."`), or the call fails.
 The policy speaks of them as any tool: `owner approves leash.write_file`.
 
@@ -4093,7 +4093,8 @@ script (*Code the model writes*, above): `call jq(args: ["-r", ".id"], stdin: do
 `allow: ["clang++" as clang]`. It is a name found on the `PATH`, never a path. It is started directly, never through a shell, so an argument is
 an argument; it runs in `root` (a folder inside the program's directory, reached through no link), with only
 `PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the engine's environment, the variables the set names (`env: [GH_TOKEN]`: needed to
-begin a run, and read as `[secret:GH_TOKEN]` in what is kept) and
+begin a run, and read as `[secret:GH_TOKEN]` in what is kept) and,
+on Windows, those without which hardly a program runs there (`SYSTEMROOT`, `PATHEXT`, `TEMP`, `USERPROFILE`, `APPDATA` and a few more; none holds a key),
 the call's key in `LEASH_CALL_KEY` and a mark of its own in `LEASH_CALL`; an argument that climbs with `..`
 (two names with `..` between them, as in `git log v1..v2`, are not a path), or a path
 from `/` or `~` (also after `=`, `:`, `@`, `,` or anywhere in a cluster of
@@ -4356,7 +4357,7 @@ tools git {
 ```
 
 `command` names a program found on the `PATH`, never a path or a command
-line; its arguments go in `args`. `env: { PLACE: "attic", TOKEN: SHOP_TOKEN }` gives it variables by names of its own, each a text or what a
+line (`npx` on Windows too, where the file is `npx.cmd`); its arguments go in `args`. `env: { PLACE: "attic", TOKEN: SHOP_TOKEN }` gives it variables by names of its own, each a text or what a
 variable of the machine holds, which must then be set to begin a run; an `allow` set takes the same. A name that ends in `KEY`, `TOKEN`, `SECRET` or `PASSWORD` takes a
 variable only: a secret is never written in a program. The engine starts it, directly and never
 through a shell, at the first call of a run, in `root` (as for `allow`), and
@@ -14356,7 +14357,8 @@ answer is not optional fails on it, with what the service said.
 ### One process plays a run
 
 While a process plays a run it holds a mark beside the journal
-(`run.jsonl.playing`, with its process number and its machine's name). A
+(`run.jsonl.playing`, with its process number, its machine's name and when
+the process began, since numbers are given again). A
 second process that tries to play the same run is refused and told who holds
 it; a mark whose process is gone is taken over, by one taker only. A mark from
 another machine counts while it is fresh: the run renews it each time it
@@ -17411,8 +17413,8 @@ prints the command if it is not; `leash deploy` never stores credentials.
   built for Metal, CUDA or Vulkan. For macOS and Windows the engine and
   its tests compile, and nothing was run there:
   `.github/workflows/ci.yml` plays the suite and the real servers on the
-  three systems when it is let to. On Windows a server the engine started
-  is not stopped by Ctrl-C, only by the end of the run. On a processor a
+  three systems when it is let to. A server the engine started ends
+  with it, however that ends: on Windows all that a run started does. On a processor a
   large drawing model takes minutes a picture (six for `sd_1_5` on four
   processors): a drawing is waited for an hour, any other model ten
   minutes.

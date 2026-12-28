@@ -11,7 +11,8 @@
 //! * **Limits.** At most `--max-connections` connections are served at once
 //!   (1024 by default): one more is answered 503 with `Retry-After` and
 //!   closed. A request's head must arrive within 10 seconds and its body
-//!   within 60 more: a caller that trickles bytes does not hold a thread.
+//!   within 60 more: a caller that trickles bytes does not hold a thread. One
+//!   that is turned away before it has said everything can still read why.
 //! * **Request ids.** Every answer carries `x-request-id`: the caller's own,
 //!   if it sent a sensible one, or one made here.
 //! * **Metrics.** `GET /metrics`, in the Prometheus text format: requests by
@@ -39,7 +40,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// Locks a table the server shares between its threads. A thread that
@@ -290,10 +291,39 @@ extern "C" fn on_signal(_: libc::c_int) {
     }
 }
 
-/// `SIGTERM` and `SIGINT` drain the server instead of killing it; a second
-/// one kills it. Only `leash serve` asks for this: a program that serves
-/// from a thread of its own keeps its own signals.
+/// Ctrl-C, Ctrl-Break, and the end of the console or of the machine: Windows
+/// calls this on a thread of its own.
+#[cfg(windows)]
+extern "system" fn on_console(what: u32) -> i32 {
+    let before = STOP.fetch_add(1, Ordering::SeqCst);
+    match what {
+        0 | 1 if before >= 1 => std::process::exit(130),
+        0 | 1 => 1,
+        // The process is ended once this returns, or a few seconds later.
+        _ => loop {
+            std::thread::sleep(BODY_WITHIN);
+        },
+    }
+}
+
+/// `SIGTERM` and `SIGINT` drain the server instead of killing it, and on
+/// Windows Ctrl-C and Ctrl-Break; a second one kills it. Only `leash serve`
+/// asks for this: a program that serves from a thread of its own keeps its
+/// own signals.
 pub fn stop_on_signals() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetConsoleCtrlHandler(
+                handler: Option<extern "system" fn(u32) -> i32>,
+                add: i32,
+            ) -> i32;
+        }
+        // SAFETY: the handler is a function of this program, there as long as
+        // the process is.
+        unsafe { SetConsoleCtrlHandler(Some(on_console), 1) };
+    }
     #[cfg(unix)]
     unsafe {
         let handler = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
@@ -509,6 +539,59 @@ fn refuse_busy(stream: TcpStream, why: &'static str) {
         body.len()
     );
     let _ = stream.shutdown(std::net::Shutdown::Write);
+    see_out(stream);
+}
+
+/// Connections whose caller was turned away before it had said all it had to
+/// say, and since when.
+static LEAVING: Mutex<Vec<(TcpStream, Instant)>> = Mutex::new(Vec::new());
+static SOMEONE_LEAVES: Condvar = Condvar::new();
+/// How long one is waited for, and how many at once: past that the oldest is
+/// closed as it stands.
+const LEAVES_WITHIN: Duration = Duration::from_secs(2);
+const LEAVING_AT_MOST: usize = 256;
+
+/// Closes a connection once its caller has closed it. A socket closed on
+/// words that nobody read is reset, and the reset may reach the caller before
+/// the answer that says why it was turned away: what it still sends is read
+/// and thrown away, for a short while. The writing half is closed already.
+pub(crate) fn see_out(stream: TcpStream) {
+    static DOORMAN: std::sync::Once = std::sync::Once::new();
+    if stream.set_nonblocking(true).is_err() {
+        return;
+    }
+    let mut all = lock(&LEAVING);
+    if all.len() >= LEAVING_AT_MOST {
+        all.remove(0);
+    }
+    all.push((stream, Instant::now()));
+    drop(all);
+    SOMEONE_LEAVES.notify_one();
+    DOORMAN.call_once(|| {
+        let _ = std::thread::Builder::new().spawn(see_all_out);
+    });
+}
+
+fn see_all_out() {
+    use std::io::Read;
+    let mut unheard = vec![0u8; 64 * 1024];
+    loop {
+        let mut all = lock(&LEAVING);
+        while all.is_empty() {
+            all = SOMEONE_LEAVES.wait(all).unwrap_or_else(|e| e.into_inner());
+        }
+        all.retain(|(stream, since)| {
+            let mut from = stream;
+            // A few reads a turn: one that sends without end is not the only one.
+            let still = (0..4).all(|_| match from.read(&mut unheard) {
+                Ok(n) => n > 0,
+                Err(e) => e.kind() == std::io::ErrorKind::WouldBlock,
+            });
+            still && since.elapsed() < LEAVES_WITHIN
+        });
+        drop(all);
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 // ---- connections kept open ----
@@ -1390,7 +1473,8 @@ pub fn metrics_text() -> String {
 
 /// The original standard output and error, and the threads that copy to
 /// them, while `--log json` is on.
-static LOGS: Mutex<Vec<(i32, i32, std::sync::mpsc::Receiver<()>)>> = Mutex::new(Vec::new());
+static LOGS: Mutex<Vec<(i32, standard::Behind, std::sync::mpsc::Receiver<()>)>> =
+    Mutex::new(Vec::new());
 
 /// `--log json`: from now on every line written on the standard output or
 /// error (the server's, the engine's, a child process's) comes out as one
@@ -1398,33 +1482,98 @@ static LOGS: Mutex<Vec<(i32, i32, std::sync::mpsc::Receiver<()>)>> = Mutex::new(
 /// object is passed as it is. `info` for the output, `warn` for the error.
 pub fn log_json() -> Result<(), String> {
     SETTINGS.lock().unwrap_or_else(|e| e.into_inner()).log_json = true;
-    #[cfg(unix)]
-    {
-        for (fd, level) in [(1, "info"), (2, "warn")] {
-            wrap(fd, level)?;
-        }
+    for (fd, level) in [(1, "info"), (2, "warn")] {
+        wrap(fd, level)?;
     }
     Ok(())
 }
 
+/// The standard output (1) and error (2) of the process, put on a pipe and
+/// put back.
 #[cfg(unix)]
+mod standard {
+    use std::fs::File;
+    use std::os::fd::FromRawFd;
+
+    /// What stood there before.
+    pub type Behind = i32;
+
+    /// The end the lines are read from, where they went, and what puts it
+    /// back.
+    pub fn take(fd: i32) -> Option<(File, File, Behind)> {
+        let mut ends = [0i32; 2];
+        // SAFETY: plain calls on descriptors that this function made.
+        unsafe {
+            let orig = libc::dup(fd);
+            if orig < 0 || libc::pipe(ends.as_mut_ptr()) != 0 {
+                return None;
+            }
+            libc::fcntl(orig, libc::F_SETFD, libc::FD_CLOEXEC);
+            libc::fcntl(ends[0], libc::F_SETFD, libc::FD_CLOEXEC);
+            libc::dup2(ends[1], fd);
+            libc::close(ends[1]);
+            let out = File::from_raw_fd(libc::dup(orig));
+            Some((File::from_raw_fd(ends[0]), out, orig))
+        }
+    }
+
+    pub fn put_back(fd: i32, behind: Behind) {
+        // SAFETY: `behind` is the copy that `take` made.
+        unsafe { libc::dup2(behind, fd) };
+    }
+}
+
+#[cfg(windows)]
+mod standard {
+    use std::ffi::c_void;
+    use std::fs::File;
+    use std::os::windows::io::{AsRawHandle, BorrowedHandle, OwnedHandle};
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStdHandle(which: u32) -> *mut c_void;
+        fn SetStdHandle(which: u32, handle: *mut c_void) -> i32;
+    }
+
+    /// `STD_OUTPUT_HANDLE` is -11, `STD_ERROR_HANDLE` -12.
+    fn which(fd: i32) -> u32 {
+        (-10 - fd) as u32
+    }
+
+    /// A copy of what stood there before, and the end the lines go in.
+    pub type Behind = (OwnedHandle, std::io::PipeWriter);
+
+    pub fn take(fd: i32) -> Option<(File, File, Behind)> {
+        // SAFETY: the handle is the process's own and open; the one put in its
+        // place is kept in what is given back.
+        unsafe {
+            let there = GetStdHandle(which(fd));
+            if there.is_null() || there as isize == -1 {
+                return None;
+            }
+            let there = BorrowedHandle::borrow_raw(there);
+            let (out, orig) = (there.try_clone_to_owned(), there.try_clone_to_owned());
+            let (read, write) = std::io::pipe().ok()?;
+            SetStdHandle(which(fd), write.as_raw_handle());
+            let read = File::from(OwnedHandle::from(read));
+            Some((read, File::from(out.ok()?), (orig.ok()?, write)))
+        }
+    }
+
+    pub fn put_back(fd: i32, (orig, write): Behind) {
+        // SAFETY: an open handle, that is left open for the process's life.
+        unsafe { SetStdHandle(which(fd), orig.as_raw_handle()) };
+        std::mem::forget(orig);
+        drop(write);
+    }
+}
+
 fn wrap(fd: i32, level: &'static str) -> Result<(), String> {
     use std::io::{BufRead, Read, Write};
-    use std::os::fd::FromRawFd;
-    let mut ends = [0i32; 2];
-    let orig = unsafe { libc::dup(fd) };
-    if orig < 0 || unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
+    let Some((read, mut out, behind)) = standard::take(fd) else {
         return Err("--log json: cannot make a pipe for the logs".into());
-    }
-    unsafe {
-        libc::fcntl(orig, libc::F_SETFD, libc::FD_CLOEXEC);
-        libc::fcntl(ends[0], libc::F_SETFD, libc::FD_CLOEXEC);
-        libc::dup2(ends[1], fd);
-        libc::close(ends[1]);
-    }
+    };
     let (done, finished) = std::sync::mpsc::channel();
-    let read = unsafe { std::fs::File::from_raw_fd(ends[0]) };
-    let mut out = unsafe { std::fs::File::from_raw_fd(libc::dup(orig)) };
     std::thread::spawn(move || {
         let mut reader = std::io::BufReader::new(read);
         loop {
@@ -1457,7 +1606,7 @@ fn wrap(fd: i32, level: &'static str) -> Result<(), String> {
     });
     LOGS.lock()
         .unwrap_or_else(|e| e.into_inner())
-        .push((fd, orig, finished));
+        .push((fd, behind, finished));
     Ok(())
 }
 
@@ -1467,15 +1616,12 @@ pub fn finish_logs() {
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     let taken: Vec<_> = std::mem::take(&mut *LOGS.lock().unwrap_or_else(|e| e.into_inner()));
-    #[cfg(unix)]
-    for (fd, orig, finished) in taken {
+    for (fd, behind, finished) in taken {
         // The pipe's last writer is closed: its reader reaches the end. A
         // child process still holding it is not waited for long.
-        unsafe { libc::dup2(orig, fd) };
+        standard::put_back(fd, behind);
         let _ = finished.recv_timeout(Duration::from_millis(500));
     }
-    #[cfg(not(unix))]
-    drop(taken);
 }
 
 #[cfg(test)]

@@ -1301,6 +1301,11 @@ fn what_the_ninth_readers_wrote() {
             "an `fn` gives the value it ends with, so write that value alone",
         ),
         (
+            "a-function-that-returns-a-list",
+            "fn pair(n: Int) -> List<Int> { §return§ [1, n] }\nmain() { return \"{pair(4).len}\" }\n",
+            "an `fn` gives the value it ends with, so write that value alone",
+        ),
+        (
             "brackets-in-a-test",
             "main() -> List<Int> { return [1, 2] }\ntest \"x\" {\n  run main()\n  expect result§[§1] == 1\n}\n",
             "an item of a list is `xs.at(1)`",

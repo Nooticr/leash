@@ -54,7 +54,11 @@ pub fn writes_any(names: &[String]) -> bool {
 pub(crate) fn kept(rel: &Path) -> bool {
     // Compared as a case-insensitive system that drops trailing dots and
     // spaces (macOS, Windows) would see them: `.Git`, `MAIN.LEASH.`.
-    let plain = |s: &str| s.trim_end_matches(['.', ' ']).to_lowercase();
+    // On Windows `.env::$DATA` is `.env` too.
+    let plain = |s: &str| {
+        let s = s.split(':').next().filter(|_| cfg!(windows)).unwrap_or(s);
+        s.trim_end_matches(['.', ' ']).to_lowercase()
+    };
     let name = plain(rel.file_name().and_then(|n| n.to_str()).unwrap_or(""));
     let name = name.as_str();
     rel.components()

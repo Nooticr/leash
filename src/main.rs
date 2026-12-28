@@ -6498,6 +6498,14 @@ fn detached(args: &[String], log: &str) -> Result<(), String> {
         // A group of its own: closing the terminal does not take it along.
         cmd.process_group(0);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const NEW_PROCESS_GROUP: u32 = 0x200;
+        // A console of its own that is not shown, for it and what it starts.
+        const NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(NEW_PROCESS_GROUP | NO_WINDOW);
+    }
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 

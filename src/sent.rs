@@ -326,7 +326,8 @@ pub(crate) fn is_private(rel: &Path) -> bool {
         || rel.components().any(|c| match c {
             Component::Normal(n) => {
                 let n = n.to_string_lossy();
-                is_keys(&n) || n.contains(".jsonl") || n.starts_with("board.json")
+                let n = n.split(':').next().filter(|_| cfg!(windows)).unwrap_or(&n);
+                is_keys(n) || n.contains(".jsonl") || n.starts_with("board.json")
             }
             _ => false,
         })
@@ -519,10 +520,17 @@ pub fn misplaced(v: &Value, t: &Type, f: &File, known: &dyn Fn(&str) -> bool) ->
     first
 }
 
-/// Whether this text is a value somewhere in `v`, whole.
+/// Whether two texts are one path. On Windows a model may well write
+/// `C:/Users/ana/a.csv` for the `C:\Users\ana\a.csv` it was given.
+pub fn same(a: &str, b: &str) -> bool {
+    let plain = |s: &str| s.replace('\\', "/").to_lowercase();
+    a == b || (cfg!(windows) && plain(a) == plain(b))
+}
+
+/// Whether this path is a value somewhere in `v`, whole.
 pub fn says(v: &Value, path: &str) -> bool {
     match v {
-        Value::String(s) => s == path,
+        Value::String(s) => same(s, path),
         Value::Array(all) => all.iter().any(|v| says(v, path)),
         Value::Object(m) => m.values().any(|v| says(v, path)),
         _ => false,

@@ -119,7 +119,7 @@ Beside the journal, the engine keeps two more things:
   it can finish on it whatever happens to the program
   ([Versions and migration](ch15-03-versions.md)).
 - **`run.jsonl.playing`**: while a process plays the run, a mark with its
-  process number and machine. A second process that tries to play the same
+  process number, its machine and when it began. A second process that tries to play the same
   run is refused and told who holds it; a mark whose process is gone is
   taken over. A server keeps its mark fresh, so another server on the same folder
   takes over the runs of one whose machine is gone

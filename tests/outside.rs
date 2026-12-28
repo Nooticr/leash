@@ -336,10 +336,11 @@ test "one answer too many" {
 fn a_program_of_the_machine_is_given_the_variables_it_is_named() {
     let src = r#"
 use roles { owner }
-tools machine { allow: [printenv, cat] env: [OUTSIDE_TOKEN] @ }
-workflow token() -> Text { call printenv(args: ["OUTSIDE_TOKEN"]) -> t: Text  return t.trim }
-workflow secret() -> Text { call printenv(args: ["OUTSIDE_OTHER"]) -> t: Text  return t }
-workflow far(at: Text) -> Text { call cat(args: [at]) -> t: Text  return t }
+tools machine { allow: [python3] env: [OUTSIDE_TOKEN] @ }
+fn given(name: Text) -> List<Text> { ["-c", "import os, sys; v = os.environ.get(sys.argv[1]); print(v) if v else sys.exit(1)", name] }
+workflow token() -> Text { call python3(args: given("OUTSIDE_TOKEN")) -> t: Text  return t.trim }
+workflow secret() -> Text { call python3(args: given("OUTSIDE_OTHER")) -> t: Text  return t }
+workflow far(at: Text) -> Text { call python3(args: ["-c", "import sys; print(open(sys.argv[1]).read())", at]) -> t: Text  return t }
 "#;
     let far = folder("far_away", &[("note.txt", "over here")]).join("note.txt");
     let far = far.to_string_lossy().to_string();
@@ -828,6 +829,8 @@ main(to: Url) -> Text {
     assert!(round.contains("\"none: "), "{round}");
 }
 
+/// With programs that every Unix has.
+#[cfg(unix)]
 #[test]
 fn a_program_of_the_machine_that_says_no_has_failed() {
     let src = r#"

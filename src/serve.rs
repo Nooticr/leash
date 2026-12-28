@@ -4246,7 +4246,13 @@ fn connection(
             Ok(req) => req,
             Err(why) => {
                 crate::serve_ops::close_after();
-                return refuse_unread(&stream, why);
+                let said = why.is_some();
+                refuse_unread(&stream, why)?;
+                if said {
+                    stream.shutdown_write();
+                    crate::serve_ops::see_out(stream.tcp().try_clone()?);
+                }
+                return Ok(());
             }
         };
         served += 1;
@@ -4730,7 +4736,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                             .then(|| p.file_stem().and_then(|s| s.to_str()).map(String::from))
                             .flatten()?;
                         let written = (last != usize::MAX)
-                            .then(|| e.metadata().and_then(|m| m.modified()).ok())
+                            .then(|| e.path().metadata().and_then(|m| m.modified()).ok())
                             .flatten();
                         Some((written, id))
                     })

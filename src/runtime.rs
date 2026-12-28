@@ -7857,7 +7857,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn not_its_file(&self, t: &Task, v: &Value) -> Option<String> {
         let given = |path: &str| {
             self.named_by_its_owner(path)
-                || self.tool_files.iter().any(|p| p == path)
+                || self.tool_files.iter().any(|p| crate::sent::same(p, path))
                 || t.reads
                     .iter()
                     .filter_map(|n| self.scopes.iter().rev().find_map(|s| s.get(n)))
@@ -7900,7 +7900,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let known = |path: &str| {
             self.named_by_its_owner(path)
                 || t.is_none()
-                || self.tool_files.iter().any(|p| p == path)
+                || self.tool_files.iter().any(|p| crate::sent::same(p, path))
                 || (t.iter().flat_map(|t| &t.reads))
                     .filter_map(|n| self.scopes.iter().rev().find_map(|s| s.get(n)))
                     .any(|v| crate::sent::says(v, path))

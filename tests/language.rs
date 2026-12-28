@@ -10854,8 +10854,14 @@ workflow main() -> Text {
     let _ = std::fs::remove_dir_all(&outside);
     std::fs::create_dir_all(&outside).unwrap();
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside, root.join("data")).unwrap();
-    assert!(write("data/new/x.txt", true).is_err());
+    let made = std::os::unix::fs::symlink(&outside, root.join("data"));
+    // A link is made on Windows by one who is let to.
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_dir(&outside, root.join("data"));
+    if cfg!(unix) || made.is_ok() {
+        made.unwrap();
+        assert!(write("data/new/x.txt", true).is_err());
+    }
     assert!(
         std::fs::read_dir(&outside).unwrap().next().is_none(),
         "nothing was made outside the program's directory"
@@ -10897,6 +10903,9 @@ workflow main() -> Text {
     assert!(left.is_empty(), "{left:?}");
 }
 
+/// With programs that every Unix has. (That a Windows program is found, given
+/// what it needs and stopped is tested in `src/started.rs`.)
+#[cfg(unix)]
 #[test]
 fn a_program_of_the_machine_is_run_directly_and_only_if_it_is_allowed() {
     let dir = project(
@@ -10975,7 +10984,6 @@ workflow main(word: Text = "hello; ls /") -> Text {
         assert!(run("ls", args.clone()).is_err(), "{args}");
     }
     // A link on the way is refused, however the path is written.
-    #[cfg(unix)]
     std::os::unix::fs::symlink("/etc", root.join("lnk")).unwrap();
     assert!(run("cat", json!(["lnk/hostname"]))
         .unwrap_err()

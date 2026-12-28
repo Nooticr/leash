@@ -43,7 +43,8 @@ fn journals(dir: &Path, deep: usize, out: &mut Vec<(SystemTime, PathBuf)>) {
                 journals(&p, deep - 1, out);
             }
         } else if p.extension().is_some_and(|x| x == "jsonl") {
-            let at = e.metadata().and_then(|m| m.modified());
+            // (Of the file, not of the list: Windows keeps that one for later.)
+            let at = e.path().metadata().and_then(|m| m.modified());
             out.push((at.unwrap_or(SystemTime::UNIX_EPOCH), p));
         }
     }

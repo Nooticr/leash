@@ -9879,19 +9879,19 @@ impl<'s> Parser<'s> {
                 self.line()
             ));
         }
-        if matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "task" | "run" | "call" | "ask" | "spawn" | "emit" | "say" | "wait" | "return" | "yield" | "fail" | "ensure" | "post" | "start"))
+        // What other languages write on the last line of a function.
+        if self.is_kw("return") {
+            return Err(format!(
+                "line {}: `return` is not written here: {of} gives the value it ends with, so write that value alone",
+                self.line()
+            ));
+        }
+        if matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "task" | "run" | "call" | "ask" | "spawn" | "emit" | "say" | "wait" | "yield" | "fail" | "ensure" | "post" | "start"))
             && matches!(self.peek_n(1), Tok::Ident(_) | Tok::Str(_) | Tok::Dur(_))
         {
             let Tok::Ident(k) = self.peek().clone() else {
                 unreachable!()
             };
-            // What other languages write on the last line of a function.
-            if k == "return" {
-                return Err(format!(
-                    "line {}: `return` is not written here: {of} gives the value it ends with, so write that value alone",
-                    self.line()
-                ));
-            }
             return Err(format!(
                 "line {}: `{k}` is a step, and {of} works a value out without one: steps go in a workflow (`name = if ... {{ ... yield ... }}`, `match ... {{ ... => {{ ... }} }}`)",
                 self.line()

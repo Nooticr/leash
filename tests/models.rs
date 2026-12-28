@@ -868,11 +868,11 @@ workflow main(line: Text) -> Audio {{
         said["args"][1].as_str().unwrap(),
     );
     assert!(
-        model.ends_with("someone/voice-GGUF/voice-F32.gguf"),
+        std::path::Path::new(model).ends_with("someone/voice-GGUF/voice-F32.gguf"),
         "{model}"
     );
     assert!(
-        with.ends_with("someone/voice-GGUF/mmproj-voice-F32.gguf"),
+        std::path::Path::new(with).ends_with("someone/voice-GGUF/mmproj-voice-F32.gguf"),
         "{with}"
     );
     assert!(std::fs::read_to_string(with)

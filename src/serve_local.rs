@@ -189,7 +189,8 @@ fn watch(pgid: i32) {
 }
 
 /// What a server says when the port it was given is already taken: Python's
-/// and Rust's words, Go's and Node's, llama.cpp's own.
+/// and Rust's words, Go's and Node's, llama.cpp's own, and Windows' numbers
+/// (its words are in the machine's language).
 fn port_taken(said: &str) -> bool {
     let said = said.to_lowercase();
     [
@@ -198,9 +199,27 @@ fn port_taken(said: &str) -> bool {
         "address in use",
         "couldn't bind",
         "could not bind",
+        "winerror 10048",
+        "winerror 10013",
+        "os error 10048",
+        "os error 10013",
+        "only one usage of each socket address",
     ]
     .iter()
     .any(|w| said.contains(w))
+}
+
+/// Whether another program listens on a port.
+fn held(port: u16) -> bool {
+    use std::io::ErrorKind::{AddrInUse, PermissionDenied};
+    match std::net::TcpListener::bind(("127.0.0.1", port)) {
+        Ok(_) => false,
+        Err(e) => e.kind() == AddrInUse || (cfg!(windows) && e.kind() == PermissionDenied),
+    }
+}
+
+fn taken(agent: &str, port: u16) -> String {
+    format!("agent `{agent}`: port {port}, its `port:`, is taken by another program on this machine; free it, or leave `port` unsaid and the engine picks a free one")
 }
 
 /// A server and whatever it started: its whole group goes, then it is
@@ -269,6 +288,9 @@ impl Servers {
         let (url, child) = 'start: loop {
             tries += 1;
             let port = match a.port {
+                // Asked before the server is started: on Windows a server may
+                // well be given a port that another program listens on.
+                Some(port) if held(port) => return Err(taken(&a.name, port)),
                 Some(port) => port,
                 None => std::net::TcpListener::bind("127.0.0.1:0")
                     .and_then(|l| l.local_addr())
@@ -369,10 +391,7 @@ impl Servers {
                             continue 'start;
                         }
                         if let Some(port) = a.port {
-                            return Err(format!(
-                                "agent `{}`: port {port}, its `port:`, is taken by another program on this machine; free it, or leave `port` unsaid and the engine picks a free one",
-                                a.name
-                            ));
+                            return Err(taken(&a.name, port));
                         }
                     }
                     let tail: String = {

@@ -71,7 +71,8 @@ fn plan_as_json_gives_each_step_its_kind_place_and_detail() {
     assert_eq!(w["kind"], "workflow");
     assert_eq!(w["addr"], "1");
     assert_eq!(w["default"], true);
-    assert_eq!(w["file"], "examples/welcome/main.leash");
+    let file = w["file"].as_str().unwrap();
+    assert_eq!(file.replace('\\', "/"), "examples/welcome/main.leash");
     assert_eq!(w["line"], 14);
     assert_eq!(w["agents"], json!(["writer"]));
     let draft = find(&w["steps"], "1.1", "task");
