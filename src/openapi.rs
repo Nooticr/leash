@@ -550,6 +550,17 @@ struct Writer<'a> {
     read: std::cell::Cell<usize>,
     /// The name the next type has, as the program gives it.
     exact: Option<String>,
+    /// The named shapes whose type is being worked out, none of them a record
+    /// yet; and the records without a name that are being written, each with
+    /// the way it goes and its type. A shape may hold itself through either.
+    within: Vec<String>,
+    unnamed: Vec<(Value, bool, String)>,
+    /// How many shapes stand in each other here with no record between them.
+    bare: usize,
+    /// What the query of the request that is written has by now, and how deep
+    /// a field of it stands in others.
+    queries: HashSet<String>,
+    asking: usize,
     /// What a schema says that a type cannot hold a value to, by where.
     looser: Vec<String>,
     /// The fields that must be there and may be `null`, by their type.
@@ -646,12 +657,15 @@ impl<'a> Writer<'a> {
             true => format!("{} {name}", self.under),
             false => format!("{name}{}", if sent.is_empty() { "" } else { " input" }),
         };
+        // A list of itself, which no type of the language is.
+        if self.within.contains(&whole) {
+            return ("Json".into(), !self.held && !self.sending);
+        }
+        self.within.push(whole.clone());
         let (ty, null) = self.shape(v, &near, Some(&whole));
+        self.within.pop();
         // (Any JSON is another type in an answer, where `null` is one too.)
-        let inner = ty
-            .trim_start_matches("List<")
-            .trim_start_matches("Map<Text, ");
-        if self.held || inner.trim_end_matches(['>', '?']) != "Json" {
+        if self.held || bare(&ty) != "Json" {
             let mark = if null { "?" } else { "" };
             self.named.insert(whole, format!("{ty}{mark}"));
         }
@@ -701,6 +715,17 @@ impl<'a> Writer<'a> {
     }
 
     fn shape(&mut self, shape: &Value, near: &str, whole: Option<&str>) -> (String, bool) {
+        // (No document that means something has so many.)
+        if self.bare > 60 {
+            return ("Json".into(), !self.held && !self.sending);
+        }
+        self.bare += 1;
+        let of = self.shaped(shape, near, whole);
+        self.bare -= 1;
+        of
+    }
+
+    fn shaped(&mut self, shape: &Value, near: &str, whole: Option<&str>) -> (String, bool) {
         let json = |null: bool| ("Json".to_string(), null);
         let mut null = shape["nullable"] == json!(true);
         // A record of several forms is one, with the fields of them all.
@@ -848,6 +873,8 @@ impl<'a> Writer<'a> {
             ["integer", "number"] | ["number", "integer"] => "Number".into(),
             ["boolean"] => "Bool".into(),
             ["array"] => {
+                // The name that is given is the list's, not what is in it.
+                self.exact = None;
                 let (one, may) = match &shape["items"] {
                     v if v.is_object() => self.ty(v, &one_of(near)),
                     _ => json(any),
@@ -888,6 +915,14 @@ impl<'a> Writer<'a> {
 
     /// A record, written where it is first needed.
     fn record(&mut self, given: &Value, near: &str, whole: Option<&str>) -> String {
+        let (bare, open) = (std::mem::take(&mut self.bare), self.unnamed.len());
+        let name = self.recorded(given, near, whole);
+        self.bare = bare;
+        self.unnamed.truncate(open);
+        name
+    }
+
+    fn recorded(&mut self, given: &Value, near: &str, whole: Option<&str>) -> String {
         let named = crate::names::may_be_quoted;
         let forms = self.held.then(|| self.merged(given, 0)).flatten();
         let mut shape = forms.unwrap_or_else(|| self.joined(given, 0));
@@ -907,6 +942,7 @@ impl<'a> Writer<'a> {
         let Some(fields) = fields else {
             return match &shape["additionalProperties"] {
                 v if v.as_object().is_some_and(|v| !v.is_empty()) => {
+                    self.exact = None;
                     let (of, may) = self.ty(v, &one_of(near));
                     format!("Map<Text, {of}{}>", if may { "?" } else { "" })
                 }
@@ -924,10 +960,19 @@ impl<'a> Writer<'a> {
         if odd.iter().any(|k| must.contains(k.as_str())) || odd.len() == here.len() {
             return "Json".into();
         }
+        // One that a field of its own makes again, of the same parts.
+        let again = (self.unnamed.iter())
+            .find(|(v, sent, _)| whole.is_none() && *sent == self.sending && v == given);
+        if let Some((_, _, name)) = again {
+            return name.clone();
+        }
         let name = self.a_name(near);
-        if let Some(whole) = whole {
+        match whole {
             // A shape may hold itself: its name is known before its fields.
-            self.named.insert(whole.to_string(), name.clone());
+            Some(whole) => drop(self.named.insert(whole.to_string(), name.clone())),
+            None => self
+                .unnamed
+                .push((given.clone(), self.sending, name.clone())),
         }
         let place = self.next;
         self.next += 1;
@@ -943,6 +988,12 @@ impl<'a> Writer<'a> {
         out.push_str(&format!("type {name} {{\n"));
         for (k, v) in here.into_iter().filter(|(k, _)| named(k)) {
             let (ty, null) = self.ty(v, &format!("{name} {k}"));
+            // The bytes of a file go by themselves: inside a JSON they are a
+            // text.
+            let ty = match bare(&ty) == "File" && !self.held {
+                true => ty.replace("File", "Text"),
+                false => ty,
+            };
             let own = follow(self.doc, v).map_or(v, |(v, _)| v);
             // (That of a property that must be there is never asked for.)
             let usual = Some(v.get("default").unwrap_or(&own["default"]));
@@ -1118,12 +1169,12 @@ impl<'a> Writer<'a> {
     /// the document knows more: ``Of the shape `string[] | { ids: string[] }` ``.
     fn shown(&self, mut says: String, own: &Value, ty: &str) -> String {
         const MOST: usize = 240;
-        let core = ty.trim_start_matches("List<");
-        let core = core.trim_start_matches("Map<Text, ");
-        if self.held || core.trim_end_matches(['>', '?']) != "Json" {
+        if self.held || bare(ty) != "Json" {
             return says;
         }
-        let all = (1..=3).rev().map(|deep| self.sketch(own, deep));
+        let all = (1..=3)
+            .rev()
+            .map(|deep| self.sketch(own, deep, &mut Sketch::default()));
         let mut last = String::new();
         for s in all {
             last = s;
@@ -1150,11 +1201,22 @@ impl<'a> Writer<'a> {
     }
 
     /// A shape in one line, as TypeScript writes it, for that is what people
-    /// and models read most.
-    fn sketch(&self, v: &Value, deep: usize) -> String {
-        let Some((v, _)) = follow(self.doc, v) else {
+    /// and models read most. One that stands in itself is `any` there.
+    fn sketch(&self, v: &Value, deep: usize, at: &mut Sketch) -> String {
+        at.steps += 1;
+        let Some((v, _)) = follow(self.doc, v).filter(|_| at.steps < 2000) else {
             return "any".into();
         };
+        if at.within.contains(&std::ptr::from_ref(v)) {
+            return "any".into();
+        }
+        at.within.push(v);
+        let said = self.sketched(v, deep, at);
+        at.within.pop();
+        said
+    }
+
+    fn sketched(&self, v: &Value, deep: usize, at: &mut Sketch) -> String {
         let whole = self.joined(v, 0);
         let word = |v: &Value| match v {
             Value::String(s) => Some(quoted(s)).filter(|s| !s.contains('`') && s.len() <= 40),
@@ -1178,7 +1240,12 @@ impl<'a> Writer<'a> {
         if let Some(ways) = ways {
             let mut all: Vec<String> = vec![];
             for w in ways.iter().filter(|w| !only_null(w)) {
-                let s = self.sketch(w, deep);
+                // It, or something else: something else.
+                let of = follow(self.doc, w).map(|(v, _)| std::ptr::from_ref(v));
+                if of.is_some() && of.as_ref() == at.within.last() {
+                    continue;
+                }
+                let s = self.sketch(w, deep, at);
                 if !all.contains(&s) {
                     all.push(s);
                 }
@@ -1204,7 +1271,7 @@ impl<'a> Writer<'a> {
         match kind {
             Some("array") => {
                 let of = match whole["items"].is_object() {
-                    true => self.sketch(&whole["items"], deep),
+                    true => self.sketch(&whole["items"], deep, at),
                     false => "any".into(),
                 };
                 match either_way(&of) {
@@ -1218,7 +1285,7 @@ impl<'a> Writer<'a> {
                     let of = &whole["additionalProperties"];
                     let map = whole["properties"].is_null() && deep > 0;
                     return match of.as_object().filter(|o| map && !o.is_empty()) {
-                        Some(_) => format!("{{ [name]: {} }}", self.sketch(of, deep - 1)),
+                        Some(_) => format!("{{ [name]: {} }}", self.sketch(of, deep - 1, at)),
                         None => "object".into(),
                     };
                 };
@@ -1230,7 +1297,10 @@ impl<'a> Writer<'a> {
                         let plain = (k.chars()).all(|c| c.is_ascii_alphanumeric() || c == '_');
                         let name = if plain { k.clone() } else { quoted(k) };
                         let may = if must { "" } else { "?" };
-                        (!must, format!("{name}{may}: {}", self.sketch(v, deep - 1)))
+                        (
+                            !must,
+                            format!("{name}{may}: {}", self.sketch(v, deep - 1, at)),
+                        )
                     })
                     .collect();
                 // What has to be there first, for the end may be cut off.
@@ -1416,6 +1486,14 @@ impl<'a> Writer<'a> {
     }
 }
 
+/// What a shape in one line is being written of: the shapes it stands in, by
+/// where each is in the document, and how much was looked at.
+#[derive(Default)]
+struct Sketch {
+    within: Vec<*const Value>,
+    steps: usize,
+}
+
 /// Whether a shape in one line says one thing or another, outside its braces.
 fn either_way(shape: &str) -> bool {
     let (mut deep, mut quoted) = (0i32, false);
@@ -1428,6 +1506,18 @@ fn either_way(shape: &str) -> bool {
         }
         c == '|' && deep == 0 && !quoted
     })
+}
+
+/// A type without the lists and maps it stands in.
+fn bare(ty: &str) -> &str {
+    let mut of = ty;
+    while let Some(in_it) = of
+        .strip_prefix("List<")
+        .or_else(|| of.strip_prefix("Map<Text, "))
+    {
+        of = in_it;
+    }
+    of.trim_end_matches(['>', '?'])
 }
 
 /// The name of the type that is written there.
@@ -1787,8 +1877,34 @@ impl Writer<'_> {
                 }
             }
         }
+        let mut in_path = HashSet::new();
+        self.queries = (params.iter())
+            .filter(|p| p["in"] == json!("query"))
+            .filter_map(|p| p["name"].as_str().map(String::from))
+            .collect();
+        // `/search?query={query}`, with `query` a parameter of the query: it is
+        // sent once.
+        if let Some((at, asks)) = path.split_once('?').filter(|_| !self.all) {
+            let own = |pair: &&str| match pair.split_once('=') {
+                Some((k, v)) => !(v.contains('{') && self.queries.contains(k)),
+                None => true,
+            };
+            let rest: Vec<&str> = asks.split('&').filter(own).collect();
+            path = match rest.is_empty() {
+                true => at.to_string(),
+                false => format!("{at}?{}", rest.join("&")),
+            };
+        }
         for p in &params {
             let name = p["name"].as_str().unwrap_or("");
+            // One of no name, and one for a place that the path has not.
+            let nowhere = match p["in"] == json!("path") {
+                true => !path.contains(&format!("{{{name}}}")),
+                false => name.trim().is_empty(),
+            };
+            if nowhere && !self.all {
+                continue;
+            }
             let must = p["required"] == json!(true);
             let shape = &p["schema"];
             let own = follow(self.doc, shape).map_or(shape, |(v, _)| v);
@@ -1803,11 +1919,15 @@ impl Writer<'_> {
                 let fine = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
                 !w.is_empty() && w.chars().all(fine)
             };
+            // `?q={query}`, and `query` is said to be of the query.
+            let hole = format!("{{{name}}}");
+            let asks = path.split_once('?').is_some_and(|(_, q)| q.contains(&hole));
             match p["in"].as_str().unwrap_or("") {
-                "path" => {
+                place if place == "path" || (place == "query" && asks && !self.all) => {
                     let (ty, _) = self.in_a_line(shape, &near);
                     let its = free(&inputs, name, "path", self.door);
                     path = path.replace(&format!("{{{name}}}"), &format!("{{{its}}}"));
+                    in_path.insert(its.clone());
                     inputs.push(Input {
                         name: its,
                         ty,
@@ -1869,7 +1989,8 @@ impl Writer<'_> {
             .map(|p| p.split('}').next().unwrap_or("").to_string())
             .collect();
         for name in named {
-            if inputs.iter().any(|i| i.name == name && i.sent.is_empty()) {
+            let there = |i: &Input| self.all && i.name == name && i.sent.is_empty();
+            if in_path.contains(&name) || inputs.iter().any(there) {
                 continue;
             }
             let its = free(&inputs, &name, "path", self.door);
@@ -2005,6 +2126,20 @@ impl Writer<'_> {
         says: String,
         inputs: &mut Vec<Input>,
     ) {
+        self.asking += 1;
+        self.asked_here(o, p, name, must, says, inputs);
+        self.asking -= 1;
+    }
+
+    fn asked_here(
+        &mut self,
+        o: &Op,
+        p: &Value,
+        name: &str,
+        must: bool,
+        says: String,
+        inputs: &mut Vec<Input>,
+    ) {
         let bodied = o.bodied();
         let sent = |its: &str, called: &str| match (bodied, its == called) {
             (true, _) => format!(" as query {}", quoted(called)),
@@ -2036,7 +2171,7 @@ impl Writer<'_> {
         };
         // A value, or a range of them: `created=…`, or `created[gte]=…`.
         let ways = (whole["anyOf"].as_array().or(whole["oneOf"].as_array()))
-            .filter(|_| style == "deepObject" && !self.all);
+            .filter(|_| style == "deepObject" && !self.all && self.asking < 8);
         if let Some(ways) = ways {
             let ways: Vec<Value> = (ways.iter())
                 .filter_map(|w| follow(self.doc, w).map(|(v, _)| self.joined(v, 0)))
@@ -2063,6 +2198,10 @@ impl Writer<'_> {
                     "deepObject" => format!("{name}[{k}]"),
                     _ => k.clone(),
                 };
+                // One of no name; or of a name that another has there.
+                if !self.all && (k.trim().is_empty() || !self.queries.insert(called.clone())) {
+                    continue;
+                }
                 let must = must && needed.contains(k.as_str());
                 // One inside another: `transitions[paid_at][gte]=…`.
                 let own = follow(self.doc, v).map_or(v, |(v, _)| v);
@@ -2070,7 +2209,9 @@ impl Writer<'_> {
                     || own["type"] == json!("array")
                     || own["anyOf"].is_array()
                     || own["oneOf"].is_array();
-                if deeper && style == "deepObject" && !self.all && called.len() < 200 {
+                // (A record may hold itself.)
+                let goes_on = self.asking < 5 && called.len() < 200;
+                if deeper && style == "deepObject" && !self.all && goes_on {
                     let one = json!({"style": style, "explode": true, "schema": own});
                     self.asked(o, &one, &called, must, self.told(v, own), inputs);
                     continue;
@@ -2131,6 +2272,11 @@ impl Writer<'_> {
             true => format!("{name}[]"),
             false => name.to_string(),
         };
+        // A field that two of its forms have.
+        let place = [" as query ", " as "].map(|p| format!("{p}{}", quoted(&called)));
+        if !self.all && self.asking > 1 && inputs.iter().any(|i| place.contains(&i.sent)) {
+            return;
+        }
         inputs.push(Input {
             sent: sent(&its, &called),
             name: its,
@@ -2355,7 +2501,7 @@ impl Writer<'_> {
             && crate::xml::values::a_name(root);
         let names: Option<Vec<(String, String)>> = fields.filter(|_| ready).and_then(|f| {
             f.iter()
-                .filter(|(_, v)| self.goes(v))
+                .filter(|(k, v)| self.goes(v) && !k.trim().is_empty())
                 .map(|(k, v)| Some((k.clone(), called(v, k)?)))
                 .collect()
         });
@@ -3093,6 +3239,11 @@ fn written(
         sending: false,
         door: &door,
         left_out: vec![],
+        within: vec![],
+        unnamed: vec![],
+        bare: 0,
+        queries: HashSet::new(),
+        asking: 0,
         all: all_fields,
         held: false,
         under: String::new(),

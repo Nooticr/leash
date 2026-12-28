@@ -1142,6 +1142,80 @@ fn what_stands_very_deep_is_left_as_json() {
     assert!(!w.text.contains("Laba"), "{}", w.text);
 }
 
+/// A shape that stands in itself ends somewhere, whichever way it does so;
+/// and a document that is wrong in a small thing gives tools that compile.
+#[test]
+fn what_contains_itself_is_imported() {
+    let doc = r##"
+openapi: 3.0.0
+info: { title: Odd, version: "1" }
+servers: [{ url: "https://odd.example" }]
+paths:
+  /trees/{id}:
+    get:
+      operationId: tree
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: id, in: query, schema: { type: string } }
+        - { name: gone, in: path, required: true, schema: { type: string } }
+        - { name: " ", in: query, schema: { type: string } }
+        - { name: near, in: query, style: deepObject, explode: true, schema: { $ref: "#/components/schemas/Near" } }
+        - { name: when, in: query, schema: { type: string } }
+        - { name: more, in: query, schema: { type: object, properties: { when: { type: string }, size: { type: integer } } } }
+      responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Answer" } } } } }
+  /search?query={query}&q={word}&{odd}:
+    get:
+      operationId: search
+      parameters: [{ name: query, in: query, required: true, schema: { type: string } }, { name: word, in: query, required: true, schema: { type: string } }]
+      responses: { "200": { content: { text/plain: { schema: { type: string } } } } }
+  /values:
+    post:
+      operationId: keep
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [value], properties: { value: { $ref: "#/components/schemas/Value" }, "": { type: string }, page: { type: object, properties: { scan: { type: string, format: binary } } } } } } }
+      responses: { "204": { description: Done } }
+components:
+  schemas:
+    Answer:
+      type: object
+      required: [tree, twig]
+      properties: { tree: { $ref: "#/components/schemas/Tree" }, twig: { $ref: "#/components/schemas/Twig" }, node: { $ref: "#/components/schemas/Node" } }
+    Tree: { type: array, items: { $ref: "#/components/schemas/Tree" } }
+    Twig:
+      type: object
+      properties:
+        leaf: { allOf: [{ $ref: "#/components/schemas/Twig" }, { type: object, properties: { size: { type: integer } } }] }
+    Node: { type: object, required: [name], properties: { name: { type: string }, under: { type: array, items: { $ref: "#/components/schemas/Node" } } } }
+    Near: { type: object, properties: { lat: { type: number }, near: { $ref: "#/components/schemas/Near" } } }
+    Value:
+      oneOf:
+        - { type: string }
+        - { type: number }
+        - { type: array, items: { $ref: "#/components/schemas/Value" } }
+        - { type: object, additionalProperties: { $ref: "#/components/schemas/Value" } }
+"##;
+    let w = written(doc, &[]);
+    passes(&w.text);
+    has(
+        &w.text,
+        &[
+            "    /// Of the shape `string | number | any[] | { [name]: any }`\n    value: Json,\n",
+            "  scan: Text?,\n",
+            "  tree: List<Json?>,\n",
+            "  under: List<Node>?,\n",
+            "get \"/trees/{id}\"",
+            "  tool search(word: Text, odd: Text, query: Text) -> Text\n",
+            "get \"/search?q={word}&{odd}\"",
+            "near_lat: Number? as \"near[lat]\" = none,\n",
+        ],
+    );
+    for gone in ["gone", "as \"\"", "as \" \""] {
+        assert!(!w.text.contains(gone), "{gone}: {}", w.text);
+    }
+    assert_eq!(w.text.matches("  when: ").count(), 1, "{}", w.text);
+}
+
 /// What goes over the wire: one `Accept`, the tool's own where it has one; a
 /// `POST` without a body says that it has none.
 #[test]

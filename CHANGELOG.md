@@ -23,8 +23,10 @@
   - `Json` that stands for one shape or another says which: ``Of the shape `{ contexts: string[], strict?: boolean } | string[]` ``. An agent had to guess.
   - "This record, or nothing" as Microsoft's documents write it is `Person?`. It was `Json?`, some 8,900 times in the document of Microsoft Graph alone. A rule between fields ("a title or a body") no longer makes `Json` of the whole request.
   - An answer that reaches hundreds of records, each inside another, has types for those near it, and `Json` for what stands deeper.
-- **A `Number` or a `Bool` may stand in the path of a tool:** `get "/at/{lat}/{lon}"` with `lat: Number`. It had to be a `Text`, and an agent could write any word there.
   - Requests signed for AWS have `aws { … }`; a sign-in that the document names, and no request asks for, is written with a comment; of two addresses, the one on `https://` is taken.
+- **A `Number` or a `Bool` may stand in the path of a tool:** `get "/at/{lat}/{lon}"` with `lat: Number`. It had to be a `Text`, and an agent could write any word there.
+- **A document whose shapes contain themselves is imported.** `leash tools add` crashed on a list of itself (`Tree: { type: array, items: { $ref: Tree } }`) and never ended on a record that extends itself through one of its own fields; 2.9.0 does both. Such a value is `Json`, or the type it already has. Tried on 17,000 documents made at random: each ends, and `leash check` accepts what is written. It refused, too, a file where two inputs of a request had one name in one place, where one had no name, or where a file stood inside a record.
+- **`type Tags from "tags.json"` for a schema that is a list or a map of words or records.** It was refused: *type `Tags` is declared twice*. What is in the list has the name in the singular, `Tag`.
 - **`headers { "Accept": "…" }` of a tool is sent in the place of the engine's own.** Both were sent. A `post`, `put` or `patch` without a body says `Content-Length: 0`, without which some servers answer 411.
 - **An agent is told more of a call that failed:** its HTTP status, and, where nothing could be sent, why: *`send` was not sent: scan.pdf is not there*. It heard only that the call had failed. A program reads the second as the code `not_sent`.
 - **A text given where one of a few words is wanted** is answered with what makes it one: `` `let x: Kind = …` ``.

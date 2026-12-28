@@ -572,6 +572,37 @@ test "however deep" {
     passes(&d, "main.leash", 3);
 }
 
+/// A schema that is a list or a map is a type too: what is in it has a name of
+/// its own, which is not the type's.
+#[test]
+fn a_type_may_be_a_list_or_a_map_of_a_schema() {
+    let src = r##"
+type Words from "s.json#/$defs/words"
+type Shops from "s.json#/$defs/shops"
+type Rates from "s.json#/$defs/rates"
+type Rows from "s.json#/$defs/rows"
+main(p: Words, s: Shops, r: Rates, t: Rows) -> Text {
+  let first: Word = p.first ?? "a"
+  let one: Shop? = s.first
+  return "{first} {one?.a ?? "-"} {r.len} {t.flatten.join("")}"
+}
+test "read" {
+  run main(p: ["b"], s: [{ a: "z" }], r: { "EUR": "high" }, t: [["x", "y"], ["x"]])
+  expect result == "b z 1 xyx"
+}
+test "a word it is not" { run main(p: ["c"], s: [], r: {}, t: [])  expect refused "\"a\"" }
+test "too few" { run main(p: [], s: [], r: {}, t: [])  expect refused "1" }
+"##;
+    let schema = r##"{"$defs": {
+      "words": {"type": "array", "minItems": 1, "items": {"enum": ["a", "b"]}},
+      "shops": {"type": "array", "items": {"type": "object", "required": ["a"], "properties": {"a": {"type": "string"}}}},
+      "rates": {"type": "object", "additionalProperties": {"enum": ["high", "low"]}},
+      "rows": {"type": "array", "items": {"type": "array", "items": {"enum": ["x", "y"]}}}
+    }}"##;
+    let d = tree("lists", &[("main.leash", src), ("s.json", schema)]);
+    passes(&d, "main.leash", 3);
+}
+
 /// One program with a schema, a workflow that takes a value of it, and each
 /// value that is one or is none.
 fn holds(name: &str, schema: &str, right: &[&str], wrong: &[(&str, &str)]) {
