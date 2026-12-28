@@ -2,7 +2,7 @@
   "name": "leashlang",
   "displayName": "Leashlang",
   "description": "Leash, the workflow language for agents: colours, snippets, the analyzer as you type (errors, hover, go to definition, rename, completion, formatting), a step debugger for runs and tests, and a program's workflows and runs drawn as a flow.",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "publisher": "nooticr",
   "license": "(MIT OR Apache-2.0)",
   "homepage": "https://nooticr.github.io/leash/",
