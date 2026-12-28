@@ -99,7 +99,8 @@ The path may name an input otherwise than the service does (`q={question}`): the
 How a call becomes a request:
 
 - An input named in the path (`{order}`) goes into the path, encoded as one
-  segment: a value of `..` or `/` cannot reach another route.
+  segment: a value of `..` or `/` cannot reach another route. It is a `Text`, a
+  number, a `Bool` or one of a few words.
 - The other inputs go in the query for `get` and `delete`, where one that is
   `none` is left out, and in a JSON body for `post`, `put` and `patch`, where one
   that has `none` as its default and is not given is left out. A picture or
@@ -403,7 +404,14 @@ name. (An `api` can also [name the document](#held-to-an-openapi-document) and b
   know. Where the same words are sent and answered, there are two types, `Status` and
   `StatusInput`. A status you read becomes one to send with a `let` that says so:
   `let s: StatusInput = order.status`.
-- A field typed `Json?` is one the document says nothing about. It may be `null`.
+- `Json` is what no type says: a text or a list, one record or another. What the
+  document tells of it stands in the description, as TypeScript would write it:
+  ``Of the shape `{ contexts: string[], strict?: boolean } | string[]` ``. An agent
+  reads that. A field typed `Json?` with nothing said is one the document says nothing
+  about. It may be `null`.
+- An answer that reaches hundreds of records, each inside another, has types for those
+  near it. What stands deeper is `Json`, and the head of the file says so. Give a field
+  a type of your own where the program reads further.
 - What an input must look like stands in its description (`As 2026-03-04T05:06:07Z`,
   `At most 80 characters`, `1 to 100`). An agent reads that. The service checks it, not
   Leash: write a [`require`](#conditions-on-the-arguments-require) of your own where a wrong value

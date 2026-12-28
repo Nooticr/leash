@@ -1024,12 +1024,122 @@ components:
             &w.text,
             &[
                 "  tool marks() -> Map<Text, Json?>\n",
-                "    value: Json,\n    either: Json,\n  ) -> Json?\n",
-                "type Mark {\n  /// Text, number, list or nothing\n  value: Json?,\n  either: Json,\n}\n",
+                "    value: Json,\n    /// Of the shape `string | integer`\n    either: Json,\n  ) -> Json?\n",
+                "type Mark {\n  /// Text, number, list or nothing\n  value: Json?,\n  /// Of the shape `string | integer`\n  either: Json,\n}\n",
                 "type Only {\n  /// Text, number, list or nothing\n  value: Json,\n}\n",
             ],
         );
     }
+}
+
+/// What the document says of a value whose type is any JSON stands beside it;
+/// "or nothing", a rule between fields and a format alone are read as what
+/// they mean.
+#[test]
+fn what_is_no_type_says_its_shape() {
+    let doc = r##"
+openapi: 3.0.0
+info: { title: Desk, version: "1" }
+servers: [{ url: "https://desk.example" }]
+paths:
+  /at/{lat}/{deep}:
+    get:
+      operationId: spot
+      parameters:
+        - { name: lat, in: path, required: true, schema: { type: number } }
+        - { name: deep, in: path, required: true, schema: { type: boolean } }
+      responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Spot" } } } } }
+  /checks/{branch}:
+    put:
+      operationId: setChecks
+      parameters: [{ name: branch, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - { type: object, required: [contexts], properties: { strict: { type: boolean }, contexts: { type: array, items: { type: string } } } }
+                - { type: array, items: { type: string } }
+      responses: { "204": { description: Done } }
+  /tickets:
+    post:
+      operationId: open
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: { title: { type: string }, body: { type: string }, due: { format: date }, size: { format: int32 }, rows: { type: array, items: { oneOf: [{ type: object, required: [a], properties: { a: { type: string } } }, { type: integer }] } } }
+              anyOf: [{ required: [title] }, { required: [body] }]
+      responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Spot" } } } } }
+components:
+  schemas:
+    Spot:
+      type: object
+      required: [id, "@odata.type"]
+      properties:
+        id: { type: string }
+        "@odata.type": { type: string }
+        owner: { anyOf: [{ $ref: "#/components/schemas/Person" }, { type: object, nullable: true }] }
+        height: { oneOf: [{ type: number, format: double, nullable: true }, { type: string, nullable: true }, { enum: ["-INF", INF, NaN] }] }
+    Person: { type: object, required: [name], properties: { name: { type: string } } }
+"##;
+    let w = written(doc, &[]);
+    passes(&w.text);
+    has(
+        &w.text,
+        &[
+            "  tool spot(lat: Number, deep: Bool) -> Spot\n    get \"/at/{lat}/{deep}\"",
+            "    /// Of the shape `{ contexts: string[], strict?: boolean } | string[]`\n    payload: Json,\n",
+            "  tool open(\n    title: Text? = none,\n    body: Text? = none,\n    /// As 2026-03-04\n    due: Text? = none,\n    size: Int? = none,\n    /// Of the shape `({ a: string } | integer)[]`\n    rows: List<Json>? = none,\n  ) -> Spot\n",
+            "type Spot {\n  id: Text,\n  \"@odata.type\": Text?,\n  owner: Person?,\n  /// Of the shape `number | string | \"-INF\" | \"INF\" | \"NaN\"`\n  height: Json?,\n}\n",
+        ],
+    );
+}
+
+/// One request that reaches hundreds of records, each in another, keeps those
+/// near it; and with the document's others asked for as well, more.
+#[test]
+fn what_stands_very_deep_is_left_as_json() {
+    let mut doc = String::from(
+        "openapi: 3.0.0\ninfo: { title: Deep, version: \"1\" }\nservers: [{ url: \"https://deep.example\" }]\npaths:\n  /top:\n    get:\n      operationId: top\n      responses: { \"200\": { content: { application/json: { schema: { $ref: \"#/components/schemas/L\" } } } } }\ncomponents:\n  schemas:\n",
+    );
+    // Six of each, four deep: 1 + 6 + 36 + 216 records.
+    let mut level = vec!["L".to_string()];
+    for deep in 0..4 {
+        let mut next = vec![];
+        for n in &level {
+            let of = |i: &str| format!("{n}{i}");
+            let fields = ["a", "b", "c", "d", "e", "f"].map(|i| {
+                next.push(of(i));
+                match deep {
+                    3 => format!("{i}: {{ type: string }}"),
+                    _ => format!("{i}: {{ $ref: \"#/components/schemas/{}\" }}", of(i)),
+                }
+            });
+            let kind = "kind: { type: string, enum: [near, far] }";
+            doc.push_str(&format!(
+                "    {n}: {{ type: object, required: [kind], properties: {{ {kind}, {} }} }}\n",
+                fields.join(", ")
+            ));
+        }
+        level = next;
+    }
+    let w = written(&doc, &[]);
+    passes(&w.text);
+    let records = w.text.matches("\ntype ").count();
+    assert!((43..=46).contains(&records), "{records}: {}", w.text);
+    has(
+        &w.text,
+        &[
+            "// What stands inside more than 2 others is `Json`: the document has 216 more types for\n// that. Give one a type where the program reads it.\n",
+            "\ntype Lab {\n",
+            "  a: Json?,\n",
+        ],
+    );
+    assert!(!w.text.contains("Laba"), "{}", w.text);
 }
 
 /// What goes over the wire: one `Accept`, the tool's own where it has one; a

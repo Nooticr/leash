@@ -2164,7 +2164,7 @@ impl<'a> Checker<'a> {
                     "or, where it may be left out, one of `{/x}`, `{?x}`, `{&x}`, `{.x}`, `{;x}`";
                 let fits = crate::endpoint::in_an_address(of, self.f);
                 return Some(format!(
-                    "`{{{name}}}` goes in the {what}, so it is a Text, an Int or one of a few words{}",
+                    "`{{{name}}}` goes in the {what}, so it is a Text, an Int, a Number, a Bool or one of a few words{}",
                     if fits { format!(", {maybe}") } else { String::new() }
                 ));
             }
@@ -2176,7 +2176,8 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         let one = |ty: &Type| {
-            let more = matches!(ty.solid(), Type::Bool | Type::Number | Type::Money);
+            // An amount is two words, the number and its currency.
+            let more = matches!(ty.solid(), Type::Money);
             crate::endpoint::in_an_address(ty, self.f) && (h.in_query() || !more)
         };
         match of {
@@ -2186,14 +2187,14 @@ impl<'a> Checker<'a> {
             )),
             Some((of, _)) if one(of) => None,
             Some((_, a)) => Some(format!(
-                "`{name}` goes in the {what}, so it is a {a} of texts, of whole numbers or of one of a few words"
+                "`{name}` goes in the {what}, so it is a {a} of texts, of numbers, of yes or no or of one of a few words"
             )),
             None if h.each => Some(format!(
                 "`{{{name}*}}` is each item of a list, or of a map, and `{name}` is neither: `{{{name}}}`"
             )),
             None if one(ty) => None,
             None => Some(format!(
-                "`{{{name}}}` goes in the {what}, so it is a Text, an Int or one of a few words"
+                "`{{{name}}}` goes in the {what}, so it is a Text, an Int, a Number, a Bool or one of a few words"
             )),
         }
     }

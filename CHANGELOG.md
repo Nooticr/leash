@@ -20,6 +20,10 @@
   - What is answered in a JSON of its own name (`application/vnd.shop.v2+json`), in XML or as a text is asked for by that name (`Accept`), and a text or a file is sent under the type the document gives it. A text sent as JSON is in quotes.
   - A header or a query that may be one word only is written in the request, and no input.
   - What the document says nothing about is `Json?` in an answer: a `null` there failed the call, after it had done its work.
+  - `Json` that stands for one shape or another says which: ``Of the shape `{ contexts: string[], strict?: boolean } | string[]` ``. An agent had to guess.
+  - "This record, or nothing" as Microsoft's documents write it is `Person?`. It was `Json?`, some 8,900 times in the document of Microsoft Graph alone. A rule between fields ("a title or a body") no longer makes `Json` of the whole request.
+  - An answer that reaches hundreds of records, each inside another, has types for those near it, and `Json` for what stands deeper.
+- **A `Number` or a `Bool` may stand in the path of a tool:** `get "/at/{lat}/{lon}"` with `lat: Number`. It had to be a `Text`, and an agent could write any word there.
   - Requests signed for AWS have `aws { … }`; a sign-in that the document names, and no request asks for, is written with a comment; of two addresses, the one on `https://` is taken.
 - **`headers { "Accept": "…" }` of a tool is sent in the place of the engine's own.** Both were sent. A `post`, `put` or `patch` without a body says `Content-Length: 0`, without which some servers answer 411.
 - **An agent is told more of a call that failed:** its HTTP status, and, where nothing could be sent, why: *`send` was not sent: scan.pdf is not there*. It heard only that the call had failed. A program reads the second as the code `not_sent`.
