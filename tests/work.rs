@@ -237,7 +237,7 @@ test "every call and its answer" {{
   expect told settle "called books.find_invoice with \{{\"customer\":\"bo\"}}: failed, "
   expect told settle "called books.find_invoice with \{{\"customer\":\"ana\"}}: answered invoice 7: 40.00"
   expect result.starts_with("refunded|[\"books.find_invoice\",\"books.find_invoice\"]|")
-  expect result.contains("`find_invoice` failed.")
+  expect result.contains("`find_invoice` failed (HTTP 404).")
   expect result.contains("|[false,true]|it is 40.00")
 }}
 "#,
