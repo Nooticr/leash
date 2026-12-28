@@ -53,6 +53,7 @@ fn called(s: &Step) -> (Option<&str>, &'static str) {
         Step::Listen(_) => (None, "listen"),
         Step::Stages(_) => (None, "stages"),
         Step::Go(_) => (None, "go"),
+        Step::Branches(b) if b.lone => return called(&b.list[0].steps[0]),
         Step::Parallel(..) | Step::Branches(_) => (None, "parallel"),
         Step::Ensure(..) => (None, "ensure"),
         Step::Return(..) => (None, "return"),

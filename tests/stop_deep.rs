@@ -1,0 +1,444 @@
+//! `stop exam, letter`: a step, or a branch, somewhere inside another branch
+//! of the `parallel`: in the middle of a sequence, in a loop, in an `if`, in a
+//! `parallel` of its own. Wherever each run is killed, it holds all the same.
+
+use leash::Program;
+
+const HEAD: &str = r#"
+use roles { owner, doctor, clerk, buyer }
+signal cancelled: Order
+type Order { id: Text }
+tools shop {
+  url: "http://127.0.0.1:1"
+  tool pay(id: Text) -> Text once "Pays the order."
+  tool back(id: Text) -> Text once "Gives the money back."
+  tool look(what: Text) -> Text "What there is of it."
+}
+agent writer { provider: anthropic  model: "claude-haiku-5-5" }
+lock desk
+notes room { left: Int = 0 }
+"#;
+
+fn parsed(src: &str) -> Program {
+    let src = format!("{HEAD}{src}");
+    Program::parse(&src).unwrap_or_else(|e| panic!("refused:\n{}\n{src}", e.join("\n")))
+}
+
+/// Every test of a program passes, and so it does wherever its run is killed.
+fn holds(src: &str) {
+    let p = parsed(src);
+    let reports = p.test();
+    assert!(!reports.is_empty());
+    for r in reports {
+        let why = r.failures.join("\n");
+        assert!(r.failures.is_empty(), "test \"{}\":\n{why}\n{src}", r.name);
+    }
+    p.crashed(&|_| true, &mut |c| {
+        let c = c.unwrap_or_else(|r| panic!("{}: {}", r.name, r.failures.join("\n")));
+        if let Some(b) = c.broken.first() {
+            let when = if b.before { "before" } else { "after" };
+            let why = b.failures.join("\n");
+            panic!(
+                "{}: {} of {} crashes; killed {when} line {}, {}:\n{why}\n{src}",
+                c.name,
+                c.broken.len(),
+                c.played,
+                b.at,
+                b.line
+            );
+        }
+    });
+}
+
+fn refused(src: &str, why: &str) {
+    match Program::parse(&format!("{HEAD}{src}")) {
+        Ok(_) => panic!("accepted, but should be refused for: {why}\n{src}"),
+        Err(errs) => assert!(
+            errs.iter().any(|e| e.contains(why)),
+            "refused, but not for `{why}`:\n{}\n{src}",
+            errs.join("\n")
+        ),
+    }
+}
+
+/// The region of the published pattern: tasks taken out of the middle of two
+/// lines of work, whose other tasks go on.
+#[test]
+fn steps_in_the_middle_of_other_lines_of_work_are_stopped() {
+    holds(
+        r#"
+workflow claim(id: Text) -> Text {
+  parallel {
+    call look(what: "photos of {id}") -> pictures: Text
+    ask doctor -> exam: Text { show: "The exam of {id}" }
+    call pay(id: id) -> blood: Text
+    say "medical line over"
+  } and {
+    for part in ["door", "hood"] {
+      ask clerk -> looked: Text { show: "Look at the {part}" }
+      say "{part}: {looked ?? "not looked at"}"
+    }
+  } and {
+    wait for signal cancelled where t.id == id timeout 2d -> t
+    if t != none { stop exam, blood, looked }
+  }
+  return "{pictures}, {exam ?? "no exam"}, {blood ?? "no blood"}"
+}
+test "nothing is taken back" {
+  tool look returns "2 photos"
+  tool pay returns "ok"
+  answer exam with provide "fine" as doctor
+  answer looked with provide "scratched" as clerk
+  answer looked with provide "bent" as clerk
+  run claim(id: "c1") as owner
+  later 2d
+  expect result == "2 photos, fine, ok"
+  expect event branch.stopped 0 times
+}
+test "it is taken back while the exam waits" {
+  tool look returns "2 photos"
+  run claim(id: "c1") as owner
+  signal cancelled({ id: "c1" })
+  expect result == "2 photos, no exam, no blood"
+  expect called pay 0 times
+  expect event stop.said 1 times
+  expect event branch.stopped 4 times
+  expect said "hood: not looked at"
+}
+test "what had ended by then stands as it is" {
+  tool look returns "2 photos"
+  tool pay returns "ok"
+  answer exam with provide "fine" as doctor
+  answer looked with provide "scratched" as clerk
+  run claim(id: "c1") as owner
+  signal cancelled({ id: "c1" })
+  expect result == "2 photos, fine, ok"
+  expect said "door: scratched"
+  expect said "hood: not looked at"
+  expect event branch.stopped 1 times
+}
+"#,
+    );
+}
+
+/// A workflow under way is walked back, a task is not begun, a branch of a
+/// `parallel` of its own ends while the one beside it goes on, and so do the
+/// items of a loop, each without the step that was meant.
+#[test]
+fn a_workflow_a_task_and_a_nested_branch_are_stopped() {
+    holds(
+        r#"
+workflow payment(id: Text) -> Text {
+  call pay(id: id) -> paid: Text
+  undo { call back(id: id) -> _b: Text }
+  ask buyer -> seen: Text { show: "Is the money of {id} there?" }
+  return paid
+}
+workflow order(id: Text, skus: List<Text>) -> Text {
+  parallel deal {
+    run payment(id: id) -> money
+    task letter -> note: Text {
+      by: writer
+      goal: "Write to the customer of {id}."
+      ensure note.contains(id)
+    }
+    parallel pack { ask clerk -> packed: Text { show: "Pack {id}" } }
+    and wrap { ask clerk -> wrapped: Text { show: "Wrap {id}" } }
+    say "deal over"
+  } and counts {
+    all = for s in skus parallel 3 {
+      call look(what: s) -> there: Text
+      ask clerk -> counted: Text { show: "Count {s}: {there}" }
+      yield "{s}={counted ?? "?"}"
+    }
+  } and watch while deal, counts {
+    wait for signal cancelled where c.id == id -> c
+    stop money, letter, pack, counted
+  }
+  return "{money ?? "unpaid"}; {note ?? "no letter"}; {packed ?? "unpacked"}; {wrapped}; {all.join(",")}"
+}
+test "all of it" {
+  tool pay returns "p1"
+  tool look returns "3"
+  answer seen with provide "yes" as buyer
+  task letter returns "Dear customer of o1"
+  answer packed with provide "in a box" as clerk
+  answer wrapped with provide "in paper" as clerk
+  answer counted with provide "three" as clerk
+  answer counted with provide "four" as clerk
+  run order(id: "o1", skus: ["a", "b"]) as owner
+  expect result == "p1; Dear customer of o1; in a box; in paper; a=three,b=four"
+  expect event branch.stopped 1 times
+}
+test "called off while the money is looked for" {
+  tool pay returns "p1"
+  tool back returns "ok"
+  tool look returns "3"
+  run order(id: "o1", skus: ["a", "b"]) as owner
+  signal cancelled({ id: "o1" })
+  answer wrapped with provide "in paper" as clerk
+  expect result == "unpaid; no letter; unpacked; in paper; a=?,b=?"
+  expect called back 1 times
+}
+"#,
+    );
+}
+
+/// Steps that begin at once are lines of work of one step each; a lock is let
+/// go of; a loop goes on without the step, and ends by its own rule.
+#[test]
+fn steps_that_begin_at_once_a_lock_and_a_loop() {
+    holds(
+        r#"
+workflow a() -> Text {
+  parallel {
+    ask clerk -> x: Text { show: "x?" }
+    ask clerk -> y: Text { show: "y?" }
+    for i in [1, 2] {
+      if i == 2 { stop x }
+    }
+  }
+  return "{x ?? "-"} {y}"
+}
+test "steps that begin at once" {
+  run a() as owner
+  answer y with provide "Y" as clerk
+  expect result == "- Y"
+}
+workflow b() -> Text {
+  parallel {
+    kept = hold desk {
+      note room.left = 1
+      ask clerk -> held: Text { show: "held?" }
+      yield held
+    }
+    let after_it = kept ?? "let go"
+  } and {
+    ask clerk -> go_on: Text { show: "stop it?" }
+    stop kept
+  }
+  hold desk { note room.left = 2 }
+  return "{after_it} {room.left}"
+}
+test "a lock is let go of" {
+  run b() as owner
+  answer go_on with provide "yes" as clerk
+  expect result == "let go 2"
+}
+workflow c() -> Text {
+  parallel {
+    repeat up to 5 until (done ?? "yes") == "yes" {
+      ask clerk -> done: Text { show: "done?" }
+    }
+    rounds = repeat up to 5 until more == "yes" {
+      ask clerk -> more: Text { show: "more?" }
+      yield more
+    }
+  } and {
+    ask clerk -> go_on: Text { show: "stop it?" }
+    stop done
+    ask clerk -> and_now: Text { show: "stop all?" }
+    stop rounds
+  }
+  return "c {rounds == none}"
+}
+test "a step of a loop, then a loop" {
+  run c() as owner
+  answer go_on with provide "yes" as clerk
+  answer and_now with provide "yes" as clerk
+  expect result == "c true"
+}
+"#,
+    );
+}
+
+/// Each round of a loop around the `parallel` begins with nothing stopped, and
+/// a workflow played in it has its own.
+#[test]
+fn it_is_over_with_the_parallel_that_holds_both() {
+    holds(
+        r#"
+workflow inner(n: Int) -> Text {
+  parallel {
+    ask clerk -> x: Text { show: "x{n}?" }
+  } and {
+    if n == 2 { stop x }
+  }
+  return x ?? "-"
+}
+main() -> Text {
+  all = for n in [1, 2, 3] {
+    parallel {
+      run inner(n: n) -> i
+      ask clerk -> x: Text { show: "own{n}?" }
+    } and {
+      if n == 3 { stop x }
+    }
+    yield "{i}{x ?? "-"}"
+  }
+  return all.join(" ")
+}
+test "round by round" {
+  run main() as owner
+  answer x with provide "a" as clerk
+  answer x with provide "b" as clerk
+  answer x with provide "c" as clerk
+  answer x with provide "d" as clerk
+  expect result == "ab -c d-"
+}
+"#,
+    );
+}
+
+/// One in a way of a `race`, one in each arm of an `if`, and one that a
+/// nested block around the `stop` has a branch of the name of: that is meant.
+#[test]
+fn in_a_race_in_an_arm_and_the_nearest_of_a_name() {
+    holds(
+        r#"
+workflow a(big: Bool) -> Text {
+  parallel {
+    got = race {
+      ask clerk -> x: Text { show: "x?" }
+      yield "way 1: {x ?? "stopped"}"
+    } or {
+      wait 3d
+      yield "way 2"
+    }
+  } and {
+    if big { ask owner -> sum: Text { show: "big sum" }  say "big: {sum ?? "-"}" }
+    else { ask buyer -> little: Text { show: "sum" }  say "small: {little ?? "-"}" }
+  } and {
+    wait 1h
+    stop x, sum, little
+  }
+  return got
+}
+test "big" {
+  run a(big: true) as owner
+  later 1h
+  expect result == "way 1: stopped"
+  expect said "big: -"
+}
+test "small" {
+  run a(big: false) as owner
+  later 1h
+  expect result == "way 1: stopped"
+  expect said "small: -"
+}
+workflow b() -> Text {
+  parallel {
+    ask clerk -> news: Text { show: "far" }
+  } and {
+    parallel news { ask clerk -> near: Text { show: "near" } } and { stop news }
+  }
+  return "{news} {near ?? "-"}"
+}
+test "the nearest" {
+  run b() as owner
+  answer news with provide "far" as clerk
+  expect result == "far -"
+}
+"#,
+    );
+}
+
+/// A wait may have no end where another branch ends it, in branches with no
+/// name too.
+#[test]
+fn a_wait_with_no_end_is_ended_by_a_stop() {
+    holds(
+        r#"
+main() -> Text {
+  parallel {
+    wait for signal cancelled -> c
+    say "over"
+  } and {
+    ask clerk -> x: Text { show: "x?" }
+    stop c
+  }
+  return "{c?.id ?? "never cancelled"} {x}"
+}
+test "it is ended" {
+  run main() as owner
+  answer x with provide "X" as clerk
+  expect result == "never cancelled X"
+}
+"#,
+    );
+}
+
+#[test]
+fn what_it_cannot_mean_is_said_when_it_is_written() {
+    let wf = |body: &str| format!("main() -> Text {{\n{body}\n  return \"a\"\n}}\n");
+    let ask = |x: &str| format!("ask clerk -> {x}: Text {{ show: \"?\" }}");
+    let (x, y) = (ask("x"), ask("y"));
+    for (body, why) in [
+        (
+            format!("parallel {{ {x}  let l = x.len }} and {{ stop x }}"),
+            "`.len` is read of a Text?, which may be none",
+        ),
+        (
+            format!("parallel {{ {x} }} and {{ {y}  stop y }}"),
+            "`stop y`: it stands in the same line of work as this step",
+        ),
+        (
+            format!("{x}\n  parallel {{ {y} }} and {{ stop x }}"),
+            "`stop x`: it stands in the same line of work as this step, or in no `parallel` with it",
+        ),
+        (
+            format!("parallel {{ {x} }} and {{ stop ex }}"),
+            "nor a step in another of its branches",
+        ),
+        (
+            "parallel { task go -> text: Text { by: writer  goal: \"x\"  ensure text.len > 2 } } and { stop text }".into(),
+            "a task is stopped by its own name: `stop go`",
+        ),
+        (
+            "parallel { wait for signal cancelled -> c } and { wait for signal cancelled -> d  stop c }".into(),
+            "a wait for a signal has an end",
+        ),
+        (
+            "parallel { wait for signal cancelled -> c  wait 1h }".into(),
+            "a wait for a signal has an end",
+        ),
+        (
+            format!("for i in [1] {{ parallel {{ got = hold desk {{ {x}  if x == \"b\" {{ break }}  yield x }} }} and {{ stop got }} }}"),
+            "`break` inside a step that a `stop` elsewhere may end",
+        ),
+    ] {
+        refused(&wf(&body), why);
+    }
+}
+
+/// What stood beside the step it goes back to is kept, but not where that step
+/// had ended something there: what followed was done because of it.
+#[test]
+fn a_run_goes_back_to_before_the_stop() {
+    holds(
+        r#"
+workflow care(id: Text) -> Text {
+  parallel {
+    ask doctor -> exam: Text { show: "exam?" }
+    ask doctor -> last: Text { show: "last?" }
+  } and {
+    ask owner -> word: Text { show: "go on?" }
+    stop exam
+  }
+  return "{exam ?? "none"}, {last}"
+}
+test "ahead of it" {
+  run care(id: "o") as owner
+  answer word with provide "no" as owner
+  answer last with provide "L" as doctor
+  expect result == "none, L"
+  fork before word
+  expect waiting
+  answer exam with provide "E" as doctor
+  answer last with provide "M" as doctor
+  answer word with provide "yes" as owner
+  expect result == "E, M"
+}
+"#,
+    );
+}

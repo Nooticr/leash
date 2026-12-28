@@ -74,6 +74,14 @@ one was in no trace, and a trace told `chat` begun and ended in one moment. Now 
 - `--trace-events pieces` tells a trace of each piece of an answer as the model writes it: its number, its kind and its length, and its words only with
   `--trace-words yes` and in a program that masks no personal data.
 
+**`stop` ends a step inside another branch.** ([Stopping a step in the middle](docs/src/ch11-05-side-by-side.md#stopping-a-step-in-the-middle-of-another-branch).) It ended branches of a `parallel` around it and nothing smaller, so a step in the middle of a sequence
+had to be moved to a branch of its own. `stop exam, blood` now names what a step gives, wherever it stands in another branch, or a branch of a `parallel` in there. The step gives `none`, what follows it goes on, and it is
+not begun again until the `parallel` has ended. A wait that another branch ends so needs no `timeout`.
+
+**Fixed: what waited beside a failure was dropped, not wound up.** 2.8.0 does this too. One branch of a `parallel`, or one item of a loop with `parallel N`, failed while another waited in a workflow of its own, for a person or a signal. That workflow then
+ended with no word: its `on cancel` was not played, nor the `undo` that this version adds. What it had booked stayed booked. It is cancelled now, for the reason "one beside it failed". So is one beside a loop that reads an answer as it comes.
+- A run that was killed after a call had been sent, and then stopped or cancelled, did not know what that call had done, and did not put it right. It is asked for again under its key, or read from the record, and its `undo` is played.
+
 **A tool that some tenants do not have.** `optional: all`, or `optional: [open_issue]`, in a set of an MCP server's tools: one the
 server does not list is left out of what the agent is offered, where the task would fail. For a server that lists a service's tools
 only to the tenants who connected it.

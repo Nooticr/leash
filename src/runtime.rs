@@ -9,7 +9,7 @@ use crate::ast::*;
 use crate::expr::{self, conform, Env};
 use crate::failure::{self, FailKind, Failure, GoesOn};
 use crate::host::{Call, Host, Msg, Said, ToolResult, ToolSpec, TurnRequest};
-use crate::journal::{as_it_was, key_of, Journal, Shared};
+use crate::journal::{as_it_was, key_of, Journal, Shared, Walk};
 use crate::real::Real as _;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -6224,6 +6224,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // (With where it began, of one that failed.)
                     type Made = (R<Flow>, HashMap<String, Value>, Option<Box<began::Began>>);
                     let mut made: Vec<Made> = vec![];
+                    // Those that wait, to be wound up if another fails.
+                    let mut waits: Vec<(usize, Walk)> = vec![];
                     if !forks.is_empty() {
                         let slots: Vec<Mutex<Option<Made>>> =
                             list.iter().map(|_| Mutex::new(None)).collect();
@@ -6270,7 +6272,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         let r = w.steps(step, addr, path, idx);
                                         if stops && matches!(r, Err(Stop::Failed(_))) {
                                             stop.store(true, Ordering::SeqCst);
-                                            over.over();
+                                            over.fell();
                                         }
                                         let produced = w.scopes.pop().unwrap_or_default();
                                         let words = std::mem::take(&mut w.words);
@@ -6299,6 +6301,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             self.words.extend(words);
                         }
                         drop(forks);
+                        waits = looks.left();
                         made.extend(
                             slots
                                 .into_iter()
@@ -6313,7 +6316,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             self.notes_again(&kept);
                             self.as_side(&sides, i, depth);
                             self.scopes.push(HashMap::new());
+                            let (whole, walk) = (self.journal.clone(), Walk::default());
+                            self.journal = whole.walking(&walk);
                             let r = self.steps(std::slice::from_ref(step), addr, path, idx);
+                            self.journal = whole;
+                            if matches!(r, Err(Stop::Waiting)) {
+                                waits.push((i, walk));
+                            }
                             let produced = self.scopes.pop().unwrap_or_default();
                             let failed = matches!(r, Err(Stop::Failed(_)));
                             made.push((r, produced, self.began.clone().filter(|_| failed)));
@@ -6321,6 +6330,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 break;
                             }
                         }
+                        // Those after it that an earlier play had begun.
+                        let rest = made.len()..list.len();
+                        waits.extend(rest.map(|i| (i, Walk::default())).filter(|(i, _)| {
+                            let its = |e: &Value| places[*i].has(e["addr"].as_str().unwrap_or(""));
+                            self.journal.with(|j| j.events.iter().any(its))
+                        }));
+                        self.sides.truncate(depth);
+                    }
+                    let fell = made.iter().any(|(r, ..)| matches!(r, Err(Stop::Failed(_))));
+                    if fell || self.halted().is_some() {
+                        let those = waits.into_iter().map(|(i, walk)| (i, (), walk));
+                        self.wind_up(those.collect(), |w, i, _| {
+                            w.as_side(&sides, i, depth);
+                            w.scopes.push(HashMap::new());
+                            let _ = w.steps(std::slice::from_ref(&list[i]), addr, path, idx);
+                            w.scopes.pop();
+                        });
                         self.sides.truncate(depth);
                     }
                     // Told to stop while they worked: that is how the whole
@@ -6714,6 +6740,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // by side) which were begun.
                     let mut not_begun = 0;
                     let mut begun_at: Vec<usize> = vec![];
+                    // Those that wait, to be wound up if the loop fails.
+                    let mut waits_at: Vec<(usize, Value, Walk)> = vec![];
                     let side_by_side = !forks.is_empty();
                     if side_by_side {
                         // A loop that tripped before, played again: only the
@@ -6911,7 +6939,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                             if !isolated || run_wide.load(Ordering::SeqCst) {
                                                 stop.store(true, Ordering::SeqCst);
                                                 if stops {
-                                                    over.over();
+                                                    over.fell();
                                                 }
                                             }
                                         }
@@ -6998,6 +7026,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 .collect(),
                         };
                         not_begun = count - begun_at.len();
+                        let failed = |s: &Slot| {
+                            let s = s.lock().unwrap_or_else(|e| e.into_inner());
+                            matches!(&*s, Some((Err(Stop::Failed(_)), _)))
+                        };
+                        let ends = !isolated || run_wide.load(Ordering::SeqCst);
+                        let fell = ends && slots.iter().any(failed);
+                        let over = fell || self.halted().is_some();
+                        if over || breaker.lock().unwrap().open {
+                            let mut left = looks.left();
+                            // And those that only an earlier play had begun.
+                            let its = self.items_begun(f, addr, idx).into_iter();
+                            let new = |i: &usize| {
+                                slots.get(*i).is_some_and(|s| s.lock().unwrap().is_none())
+                            };
+                            left.extend(its.filter(new).map(|i| (i, Walk::default())));
+                            let left = left.into_iter();
+                            waits_at = left.map(|(i, w)| (i, items[i].clone(), w)).collect();
+                        }
+                        if over {
+                            let those = std::mem::take(&mut waits_at);
+                            self.wind_up_items(f, those, with, held, sides, (addr, path, idx));
+                        }
                         if cancelled.load(Ordering::SeqCst) {
                             self.yields.pop();
                             // One of them, failing, stopped the others: that
@@ -7052,7 +7102,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // `first N`: how many items have yielded something.
                         let mut came = 0;
                         let kept = f.parallel.is_some().then(|| self.notes_kept());
-                        for (i, item) in items.into_iter().enumerate() {
+                        let mut items = items.into_iter().enumerate();
+                        while let Some((i, item)) = items.next() {
                             // Side by side as far as the program can tell.
                             if let Some(kept) = &kept {
                                 self.notes_again(kept);
@@ -7067,7 +7118,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             self.scopes.push(scope);
                             let around = self.item_at.replace(self.scopes.len() - 1);
                             let had = self.yields.last().map_or(0, |y| y.len());
+                            let (whole, walk) = (self.journal.clone(), Walk::default());
+                            if f.parallel.is_some() {
+                                self.journal = whole.walking(&walk);
+                            }
                             let r = self.item_steps(f, addr, path, &format!("{idx}[{i}]"));
+                            self.journal = whole;
                             if !f.trip.is_empty() && matches!(r, Ok(_) | Err(Stop::Failed(_))) {
                                 self.item_ended(f, i, &format!("{addr}{idx}"), path);
                             }
@@ -7126,12 +7182,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 // across it, as side by side.
                                 Err(Stop::Waiting) if f.parallel.is_some() => {
                                     breaker.lock().unwrap().waited();
+                                    if let Some(item) = left.get(&f.var) {
+                                        waits_at.push((i, item.clone(), walk));
+                                    }
                                     waiting = true
                                 }
                                 // Nor one that was told to stop: the items
                                 // after it that were under way are wound up.
                                 Err(Stop::Cancelled) if f.parallel.is_some() => stopped = true,
                                 other => {
+                                    if matches!(other, Err(Stop::Failed(_))) {
+                                        let its = (addr, path, idx);
+                                        waits_at.extend(self.not_reached(f, items, &numbers, its));
+                                        self.wind_up_items(f, waits_at, &with, &held, sides, its);
+                                    }
                                     self.yields.pop();
                                     return other;
                                 }
@@ -7144,6 +7208,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 self.enough(f, i, count, addr, path, idx);
                                 break;
                             }
+                        }
+                        if breaker.lock().unwrap().open {
+                            let its = (addr, path, idx);
+                            waits_at.extend(self.not_reached(f, items, &numbers, its));
                         }
                         if stopped {
                             self.yields.pop();
@@ -7187,6 +7255,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 "failed": breaker.lost, "in_a_row": breaker.in_a_row, "trip": breaker.rule(),
                                 "begun": begun_at, "reason": why}),
                         );
+                        let its = (addr, path, idx);
+                        self.wind_up_items(f, waits_at, &with, &held, sides, its);
                         return Err(Stop::Failed(why));
                     }
                     if waiting {

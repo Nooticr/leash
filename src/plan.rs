@@ -550,6 +550,11 @@ fn steps(
                 out.push(n);
             }
             Step::Race(r) => out.push(race(f, r, addr, depth, idx, agent)),
+            // Nothing goes on beside it: it is shown as the step it is.
+            Step::Branches(b) if b.lone => {
+                let its = &b.list[0].steps;
+                out.extend(steps(f, its, addr, depth, &format!("{idx}[0]"), agent));
+            }
             Step::Branches(b) => out.push(headed(f, b, addr, depth, idx, agent)),
             Step::Seq(list) => out.extend(steps(f, list, addr, depth, idx, agent)),
             Step::Hold(h) => out.push(hold(f, h, addr, depth, idx, agent)),
@@ -779,9 +784,11 @@ fn steps(
                 s.said().trim_start_matches("stop "),
                 "stop",
                 "stop    ",
-                match s.names.len() {
-                    1 => "that branch goes no further",
-                    _ => "those branches go no further",
+                match (s.names.len(), s.deep().next().is_some()) {
+                    (1, false) => "that branch goes no further",
+                    (_, false) => "those branches go no further",
+                    (1, true) => "it goes no further, wherever it is",
+                    (_, true) => "they go no further, wherever they are",
                 }
                 .to_string(),
                 depth,
@@ -1067,9 +1074,9 @@ fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
             | "watch.done" | "lock.released" | "lock.kept" | "lock.timeout" | "until.held"
             | "until.timeout" | "uuid.made" | "now.read" | "events.counted" | "random.drawn"
             | "turn.given" | "least.given" | "worked.counted" | "run.named" | "version.read"
-            | "branch.stopped" | "env.read" | "text.sealed" | "text.unsealed" | "text.signed"
-            | "mark.checked" | "run.shown" | "run.looked" | "run.stopped" | "runs.stopped"
-            | "run.spoken" => "done",
+            | "branch.stopped" | "stop.said" | "env.read" | "text.sealed" | "text.unsealed"
+            | "text.signed" | "mark.checked" | "run.shown" | "run.looked" | "run.stopped"
+            | "runs.stopped" | "run.spoken" => "done",
             k if k.starts_with("queue.") => "done",
             _ => continue,
         };

@@ -82,7 +82,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let stops = {
             let of = b.list.iter().map(|b| b.steps.as_slice());
             let shown = crate::race::Places::of(of, addr, idx).shown();
-            stops::Stops::of(b, format!("{addr}{idx}"), shown)
+            stops::Stops::of(b, (addr, path), format!("{addr}{idx}"), shown)
         };
         let racing = counts.iter().any(Option::is_some)
             || stops.is_some()
@@ -105,10 +105,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
             def: b.def,
             stops,
         };
+        let reached = c.stops.clone();
+        let reached = reached.filter(|_| b.list.iter().any(|b| b.stopped));
+        if let Some(of) = &reached {
+            // What it did before is known to it before it hears more.
+            self.stopped_before(of);
+            self.within_reach(of);
+        }
         self.stops.extend(c.stops.clone());
         let came = self.contest(&c, addr, path, idx);
         if c.stops.is_some() {
             self.stops.pop();
+        }
+        if let Some(of) = &reached {
+            self.out_of_reach(of);
         }
         let came = came?;
         if let Some(v) = came.left {

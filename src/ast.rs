@@ -4882,6 +4882,12 @@ pub struct Branches {
     /// Which block of its workflow this is, as for an `if`.
     pub seq: usize,
     pub def: u32,
+    /// One step, wherever it stands, that a `stop` elsewhere names: nothing
+    /// goes on beside it, and the program has no block there.
+    pub lone: bool,
+    /// A `stop` in one of its branches names a step, or a branch, inside
+    /// another of them.
+    pub deep: bool,
 }
 
 /// `report after news, prices if long { ... }`.
@@ -4906,10 +4912,13 @@ pub struct Branch {
     pub maybe: bool,
     /// Another branch may `stop` it, or it goes on `while` others do.
     pub stopped: bool,
+    /// Only a `stop` outside of its block does.
+    pub afar: bool,
 }
 
 /// `stop news, size`: branches of a `parallel` around this step that go no
-/// further. The others go on, and so does whoever said it.
+/// further, or steps of another line of work. The others go on, and so does
+/// whoever said it.
 #[derive(Debug, Clone)]
 pub struct StopStep {
     pub names: Vec<(String, StopAt)>,
@@ -4918,21 +4927,43 @@ pub struct StopStep {
     pub def: u32,
 }
 
-/// The branch a `stop` names.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// What a `stop` names.
+#[derive(Debug, Clone, PartialEq)]
 pub enum StopAt {
-    /// No `parallel` around the step has a branch of that name.
+    /// No `parallel` around the step has a branch of that name, nor a step in
+    /// another of its branches.
     Unknown,
     /// The step stands in it itself.
     Own,
     /// The block by its number in the workflow, and the branch of it.
     Branch { seq: usize, lane: usize },
+    /// Steps, or branches of blocks, inside other branches of the block `seq`
+    /// around this step.
+    Deep { seq: usize, of: Vec<Deep> },
+}
+
+/// One place that a `stop` reaches from another branch.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Deep {
+    /// The branch around it, of the block that the `stop` is in too.
+    pub within: usize,
+    /// Its own block, and which branch of it.
+    pub seq: usize,
+    pub lane: usize,
 }
 
 impl StopStep {
     pub fn said(&self) -> String {
         let names: Vec<&str> = self.names.iter().map(|(n, _)| n.as_str()).collect();
         format!("stop {}", names.join(", "))
+    }
+
+    /// The places it reaches that are no branches of a block around it.
+    pub fn deep(&self) -> impl Iterator<Item = &Deep> {
+        self.names.iter().flat_map(|(_, to)| match to {
+            StopAt::Deep { of, .. } => of.as_slice(),
+            _ => &[],
+        })
     }
 }
 
@@ -5707,6 +5738,13 @@ impl Step {
     /// comes: its line, and how it is written with an end. A `race` has
     /// another way that ends it, and a branch perhaps another that stops it.
     pub fn waits_open(&self) -> Option<(usize, String)> {
+        self.waits_open_but(&[])
+    }
+
+    /// The same, but for the branches told apart by their block and their
+    /// place in it: somebody ends those.
+    pub fn waits_open_but(&self, ended: &[(usize, usize)]) -> Option<(usize, String)> {
+        let open = |s: &Step| s.waits_open_but(ended);
         match self {
             Step::WaitSignal(w) if w.open => Some((
                 w.line,
@@ -5723,15 +5761,48 @@ impl Step {
             }
             Step::Listen(l) => {
                 let does = l.ears.iter().flat_map(Ear::does);
-                does.into_iter().find_map(Step::waits_open)
+                does.into_iter().find_map(open)
             }
             // Nor does a branch wait for ever that another may stop.
-            Step::Branches(b) => (b.list.iter().filter(|b| !b.stopped))
-                .flat_map(|b| &b.steps)
-                .find_map(Step::waits_open),
+            Step::Branches(b) => {
+                let mut ended = ended.to_vec();
+                for one in b.list.iter().filter(|_| b.deep) {
+                    ended.extend(stops_deep(&one.steps));
+                }
+                let goes_on = |(i, one): &(usize, &Branch)| match one.afar {
+                    true => !ended.contains(&(b.seq, *i)),
+                    false => !one.stopped,
+                };
+                let all = b.list.iter().enumerate().filter(goes_on);
+                all.flat_map(|(_, b)| &b.steps)
+                    .find_map(|s| s.waits_open_but(&ended))
+            }
             Step::Workflow(w) => w.body.steps.iter().find_map(Step::waits_open),
-            s => s.blocks().into_iter().flatten().find_map(Step::waits_open),
+            s => s.blocks().into_iter().flatten().find_map(open),
         }
+    }
+
+    /// The name a `stop` in another branch reaches it by: a task has its own,
+    /// another step that of what it gives. None: it takes no time, or goes on
+    /// by itself (`spawn`, `start`).
+    pub fn stops_as(&self) -> Option<&str> {
+        let name = match self {
+            Step::Task(t) => Some(&t.name),
+            Step::Run(r) if !r.background && !r.again => Some(&r.out_name),
+            Step::Ask(a) => Some(&a.out_name),
+            Step::Call(c) if !c.unread() => Some(&c.out_name),
+            Step::WaitSignal(w) => Some(&w.out_name),
+            Step::WaitHeld(w) => w.out_name.as_ref(),
+            Step::For(f) => f.bind.as_ref(),
+            Step::Repeat(r) => r.bind.as_ref(),
+            Step::Race(r) => r.bind.as_ref(),
+            Step::Hold(h) if !h.whole => h.bind.as_ref(),
+            Step::Listen(l) => l.bind.as_ref(),
+            Step::Stages(g) => g.bind.as_ref(),
+            _ => None,
+        };
+        name.map(String::as_str)
+            .filter(|n| !n.is_empty() && !n.contains(['(', '\u{b7}']))
     }
 
     /// Whether its steps are played in branches, side by side.
@@ -5843,6 +5914,7 @@ impl Step {
             Step::If(i) if i.arm => format!("match arm {}", i.src),
             Step::If(i) => format!("if {}", i.src),
             Step::Repeat(r) => format!("repeat until {}", r.src),
+            Step::Branches(b) if b.lone => b.list[0].steps[0].label(),
             Step::Parallel(..) | Step::Branches(_) => "parallel".into(),
             Step::Race(_) => "race".into(),
             Step::Listen(l) => l.called(),
@@ -5972,6 +6044,19 @@ pub fn ends(steps: &[Step]) -> bool {
         Some(Step::For(f)) => f.again.as_ref().is_some_and(|a| !a.skips()) && ends(&f.steps),
         _ => false,
     }
+}
+
+/// What the `stop`s among these steps reach in other branches: the block of
+/// each, and which branch of it.
+pub fn stops_deep(steps: &[Step]) -> Vec<(usize, usize)> {
+    let mut out = vec![];
+    for s in steps {
+        match s {
+            Step::Stop(x) => out.extend(x.deep().map(|d| (d.seq, d.lane))),
+            _ => out.extend(s.blocks().into_iter().flat_map(stops_deep)),
+        }
+    }
+    out
 }
 
 /// The first `begin again` among these steps, in whatever block it stands

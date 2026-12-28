@@ -162,6 +162,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok(())
     }
 
+    /// Whether what a call that was sent has done can still be known: it is on
+    /// record, or the tool says it again.
+    fn is_to_be_had(&self, a: &str, n: u32, tool: &str) -> bool {
+        let full = self.file.full_tool(tool);
+        self.journal.recorded(a, "tool.returned", n).is_some()
+            || self.file.is_once(full.as_deref().unwrap_or(tool))
+    }
+
     /// One try of a call: what the tool answered, or how it failed. `Err` is
     /// what no other try would mend.
     fn call_once(
@@ -175,9 +183,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // to stop: it had gone out, and is let finish like any other. Its
         // answer is there now, and the run stops at the step after.
         let at = format!("{a}#call{n}");
-        let out = self.no_sleep
-            && self.journal.recorded(&at, "wait.started", 0).is_some()
-            && self.journal.recorded(&at, "wait.done", 0).is_none();
+        let sent = self.journal.recorded(a, "tool.called", n).is_some();
+        let out = self.no_sleep && self.journal.recorded(&at, "wait.started", 0).is_some() && !sent;
         // One that lost its race is let finish in its own time where it does
         // something, and is given up where it only reads.
         let lost = out && self.halt.lost();
@@ -186,6 +193,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Err(Stop::Cancelled) if out => {
                 self.emit(&at, p, "wait.done", 0, json!({"why": "answer"}));
             }
+            // It had been sent, and the process died before the step was done
+            // with its answer: that is taken as it would have been, so that
+            // the `undo` after it is written down. One that does its thing
+            // once says what it did when it is asked again.
+            Err(Stop::Cancelled) if sent && self.is_to_be_had(a, n, &c.tool) => {}
             Err(Stop::Cancelled) => {
                 if !self.no_sleep {
                     self.cut_off(a, p);

@@ -3164,7 +3164,7 @@ pub fn fmt_event(ev: &Value) -> String {
         "loop.grew" => format!("one more {}: {} now", s(&d["over"]), d["count"]),
         "loop.closed" => format!("no more {}: {}", s(&d["over"]), s(&d["until"])),
         "branch.begun" | "branch.skipped" | "branch.stopped" | "branch.settled"
-        | "branch.ended" => branch_told(ev),
+        | "branch.ended" | "stop.said" => branch_told(ev),
         "item.came" => format!(
             "item {}, before the answer was whole",
             d["item"].as_u64().unwrap_or(0) + 1
@@ -3320,6 +3320,16 @@ pub fn listen_told(ev: &Value) -> String {
 /// A branch of a `parallel` that began, or was left out, in words.
 pub fn branch_told(ev: &Value) -> String {
     let d = &ev["data"];
+    if ev["kind"] == "stop.said" {
+        let names = d["names"].as_array().into_iter().flatten();
+        let names: Vec<String> = (names.filter_map(Value::as_str))
+            .map(|n| format!("`{n}`"))
+            .collect();
+        return match names.len() {
+            1 => format!("{} goes no further, wherever it is", names[0]),
+            _ => format!("{} go no further, wherever they are", names.join(", ")),
+        };
+    }
     let which = match d["name"].as_str() {
         Some(name) => format!("`{name}`"),
         None => format!("branch {}", d["branch"].as_u64().unwrap_or(0) + 1),
@@ -3332,6 +3342,7 @@ pub fn branch_told(ev: &Value) -> String {
             format!("{which} is stopped: what it went on beside has ended")
         }
         (Some("branch.stopped"), _) => format!("{which} is stopped"),
+
         (Some("branch.settled"), _) => match d["back"].as_array().map_or(0, |b| b.len()) {
             0 => format!("{which} has ended, for it was stopped"),
             1 => format!("{which} has ended, for it was stopped; a signal it had only heard is given back"),

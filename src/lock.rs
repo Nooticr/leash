@@ -1211,7 +1211,8 @@ impl<'a> Walk<'a> {
 /// Whether the steps of its blocks are played beside one another.
 fn apart(s: &Step) -> bool {
     match s {
-        Step::Parallel(..) | Step::Branches(_) | Step::Race(_) => true,
+        Step::Branches(b) => !b.lone,
+        Step::Parallel(..) | Step::Race(_) => true,
         Step::For(l) => l.parallel.is_some(),
         _ => false,
     }

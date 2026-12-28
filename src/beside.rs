@@ -4,7 +4,7 @@
 //! done stands: it is not asked of a model, a tool or a person again.
 //!
 //! Left to be played again: a branch that waits for the one the step is in
-//! (`after`), one that another may stop, the ways of a race, the items of a
+//! (`after`), one that another may stop, or a step in it, the ways of a race, the items of a
 //! loop that ends early (`first`); what had failed, from the step that did;
 //! and all of it where what a branch had done was undone, or where it had
 //! taken an item from a queue that is the queue's again.
@@ -89,6 +89,8 @@ fn lanes(steps: &[Step], num: usize, base: &str, rounds: &[usize], deep: usize) 
                 }));
             }
         }
+        // One of them ends steps in others: nothing in it stands by itself.
+        Step::Branches(b) if b.deep => return vec![],
         Step::Branches(b) => {
             let its = b.list.iter().position(|one| holds(&one.steps, num));
             // What stops another, or goes on while it does, ends it at a time

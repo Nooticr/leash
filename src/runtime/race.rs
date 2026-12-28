@@ -63,6 +63,7 @@ const IDLE: &[&str] = &[
     "branch.stopped",
     "branch.settled",
     "branch.ended",
+    "stop.said",
     "item.ended",
     "item.skipped",
     "race.won",
@@ -279,6 +280,8 @@ struct News {
     answers: usize,
     /// Its moments that are past.
     due: usize,
+    /// How often a `stop` meant what is inside a branch: perhaps in this one.
+    said: usize,
     /// It may also go on for something the journal does not say yet: a
     /// signal, a lock let go of, a page that changed.
     open: bool,
@@ -898,6 +901,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .filter(|e| e["kind"] == "ask.answered" && its(e))
                     .count(),
                 due: due + asks.iter().filter(late).count(),
+                said: j.of_kind("stop.said").count(),
                 open: !asks
                     .iter()
                     .any(|e| j.started(e["addr"].as_str().unwrap_or("")) > 0),
@@ -1595,7 +1599,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 }
 
-fn list(v: &Value) -> impl Iterator<Item = &Value> {
+pub(super) fn list(v: &Value) -> impl Iterator<Item = &Value> {
     v.as_array().into_iter().flatten()
 }
 

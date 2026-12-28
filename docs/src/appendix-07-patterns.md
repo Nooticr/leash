@@ -104,7 +104,7 @@ the others are stopped (29, 32, 35: `race` and `first`), or they go on and are f
 | 20 | Cancel Case | yes | `leash cancel`, and the workflow's `on cancel` |
 | 21 | Structured Loop | yes | `repeat … until`, `for`, `break` |
 | 22 | Recursion | yes | a workflow that says `depth: 5` runs itself; an `fn` calls itself |
-| 25 | Cancel Region | yes | the region is some branches of a `parallel`, and another one ends them with `stop packed, billed`: their locks are let go of and their `on cancel` played |
+| 25 | Cancel Region | yes | the region is some branches of a `parallel`, or steps inside them, and another branch ends them with `stop packed, exam`: their locks are let go of and their `on cancel` played |
 | 43 | Explicit Termination | yes | `return`, wherever it stands: what is under way beside it is stopped, and the run ends well |
 
 **Why a workflow that runs itself says how deep.** Its [plan](ch04-02-the-plan.md) is

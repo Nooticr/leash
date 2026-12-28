@@ -1364,3 +1364,68 @@ workflow main() -> Text {
     d.cut_anywhere(&check);
     assert!(ordered.lock().unwrap().is_empty());
 }
+
+/// The same of steps inside the other branches: one under way is not waited
+/// for, one not begun is never played, what follows each goes on without it,
+/// and wherever the run died it goes on as it had been decided.
+#[test]
+fn a_run_that_died_as_a_step_was_stopped_goes_on_as_it_was() {
+    let (url, ordered) = shop();
+    let d = Desk::new(
+        "stopped-inside",
+        &url,
+        r#"
+workflow buy(what: Text) -> Text {
+  on cancel { notify clerk "{what} is left" }
+  call quote(from: what) -> q: Text
+  call order(from: q) -> o: Text
+  return o
+}
+workflow main() -> Text {
+  parallel {
+    call quote(from: "Q-100") -> q: Text
+    run buy(what: "S-15000") -> s
+    ask owner -> fine: Bool { label: "Fine?" }
+    call quote(from: "R-100") -> r: Text
+    let id = uuid()
+  } and {
+    all = for x in ["A-15000", "B-15000"] parallel 2 {
+      call quote(from: x) -> seen: Text
+      yield seen ?? "-"
+    }
+  } and {
+    call quote(from: "W-400") -> w: Text
+    stop s, fine, seen
+  }
+  return "{q}{s ?? "none"}{fine == none}{r}{w}{all.join("")}"
+}
+"#,
+    );
+    let began = Instant::now();
+    let out = d.run();
+    assert!(out.status.success(), "{}", told(&out));
+    assert!(
+        began.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        began.elapsed()
+    );
+    d.sound("whole");
+    let check = |when: &str| {
+        assert_eq!(d.result(), "QnonetrueRW--", "{when}");
+        assert_eq!(d.of("stop.said").len(), 1, "{when}");
+        let stopped = d.of("branch.stopped");
+        assert_eq!(stopped.len(), 4, "{when}");
+        assert!(
+            stopped.iter().all(|e| e["data"]["by"].is_string()),
+            "{when}"
+        );
+        assert_eq!(d.of("branch.settled").len(), 4, "{when}");
+        assert_eq!(d.of("workflow.cancelled").len(), 1, "{when}");
+        assert_eq!(d.of("notify.sent").len(), 1, "{when}");
+        assert_eq!(d.of("ask.waiting").len(), 0, "{when}");
+        assert_eq!(d.of("uuid.made").len(), 1, "{when}");
+    };
+    check("whole");
+    d.cut_anywhere(&check);
+    assert!(ordered.lock().unwrap().is_empty());
+}

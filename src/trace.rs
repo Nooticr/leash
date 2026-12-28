@@ -1234,8 +1234,8 @@ fn built(events: &[Value], service: &str, words: bool) -> Result<(Tracer, Value)
             | "budget.exceeded" | "handler.failed" | "run.spawned" | "branch.taken"
             | "loop.broke" | "loop.tripped" | "race.won" | "race.failed" | "loop.enough"
             | "way.failed" | "block.left" | "branch.begun" | "branch.skipped"
-            | "branch.stopped" | "loop.grew" | "loop.closed" | "listen.over" | "stage.begun"
-            | "tries.spent" => {
+            | "branch.stopped" | "stop.said" | "loop.grew" | "loop.closed" | "listen.over"
+            | "stage.begun" | "tries.spent" => {
                 let s = t.owner(addr);
                 let (name, attrs): (&str, Vec<(&str, Value)>) = match kind {
                     "notify.sent" => (
@@ -1273,6 +1273,7 @@ fn built(events: &[Value], service: &str, words: bool) -> Result<(Tracer, Value)
                             ("leash.reason", d["why"].clone()),
                         ],
                     ),
+                    "stop.said" => ("leash.stop", vec![("leash.names", d["names"].clone())]),
                     "loop.grew" => ("leash.loop.grew", vec![("leash.of", d["count"].clone())]),
                     "stage.begun" => (
                         "leash.stage.begun",

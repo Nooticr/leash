@@ -15950,7 +15950,7 @@ impl<'s> Parser<'s> {
 
     /// `timeout 3d` of a wait: how long, and as written. In a way of a
     /// `race` it may be left out, and the others end it (`true`), or in a
-    /// branch with a name, which another may stop; nowhere else (none).
+    /// branch of a `parallel`, where another may stop it; nowhere else (none).
     fn waits_at_most(&mut self, line: usize) -> PResult<Option<(Lasts, String, bool)>> {
         if !self.eat_kw("timeout") {
             let open = self.racing > 0;
@@ -16951,14 +16951,12 @@ impl<'s> Parser<'s> {
         }
         if headed {
             let whole = self.branched(list, line, start);
-            if let (Step::Branches(b), 0) = (&whole, self.racing) {
-                branches::end_some_day(b)?;
-            }
-            return Ok(whole);
+            return self.ends(whole);
         }
         if list.len() > 1 {
             let list = list.into_iter().map(|b| Step::Seq(b.steps)).collect();
-            return Ok(self.side_by_side(list, line, start));
+            let whole = self.side_by_side(list, line, start);
+            return self.ends(whole);
         }
         let first = std::mem::take(&mut list[0].steps);
         if self.is_kw("or") && matches!(self.peek_n(1), Tok::Sym("{")) {
@@ -16984,7 +16982,16 @@ impl<'s> Parser<'s> {
                 if word == "ensure" { "an" } else { "a" }
             ));
         }
-        Ok(self.side_by_side(first, line, start))
+        let whole = self.side_by_side(first, line, start);
+        self.ends(whole)
+    }
+
+    /// The outermost of what goes on side by side answers for every wait in it.
+    fn ends(&self, whole: Step) -> PResult<Step> {
+        if self.racing == 0 {
+            branches::end_some_day(&whole)?;
+        }
+        Ok(whole)
     }
 
     /// A branch of `step`, out of line: each arm inlined there made the

@@ -202,7 +202,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 198] = [
+pub const EVENT_KINDS: [&str; 199] = [
     "account.asked",
     "tool.resent",
     "run.shown",
@@ -380,6 +380,7 @@ pub const EVENT_KINDS: [&str; 198] = [
     "branch.begun",
     "branch.skipped",
     "branch.stopped",
+    "stop.said",
     "branch.settled",
     "branch.ended",
     "block.left",
@@ -7607,6 +7608,7 @@ impl<'a> Checker<'a> {
                     }
                     Step::Seq(l) => within(l, name, kind),
                     Step::Parallel(l, _) => within(l, name, "branch"),
+                    Step::Branches(b) if b.lone => within(&b.list[0].steps, name, kind),
                     Step::Branches(b) => {
                         let mut all = b.list.iter();
                         all.find_map(|b| match &b.after {
@@ -8987,17 +8989,58 @@ impl<'a> Checker<'a> {
     fn stops(&mut self, x: &StopStep) {
         for (name, to) in &x.names {
             let why = match to {
-                StopAt::Branch { .. } => continue,
-                StopAt::Own => "this step is in that branch itself, which ends with its last step: another branch may stop it",
-                StopAt::Unknown => "no `parallel` around this step has a branch of that name. It is given one where it begins: `parallel news { ... } and watch { ... stop news }`",
+                StopAt::Branch { .. } | StopAt::Deep { .. } => continue,
+                StopAt::Own => "this step is in that branch itself, which ends with its last step: another branch may stop it".to_string(),
+                StopAt::Unknown => self.not_reached(name, x.line),
             };
             self.err(x.line, format!("`stop {name}`: {why}"));
         }
     }
 
+    /// Why no `stop` on this line reaches what it names.
+    fn not_reached(&self, name: &str, line: usize) -> String {
+        let all = self.f.workflows.iter().filter(|w| w.line <= line);
+        let wf = all.max_by_key(|w| w.line);
+        let mut of: Vec<&str> = vec![];
+        fn names<'s>(steps: &'s [Step], of: &mut Vec<&'s str>) {
+            for s in steps {
+                if let Step::Branches(b) = s {
+                    of.extend(b.list.iter().filter_map(|b| b.name.as_deref()));
+                }
+                of.extend(s.stops_as());
+                s.blocks().into_iter().for_each(|b| names(b, of));
+            }
+        }
+        if let Some(w) = wf {
+            names(&w.body.steps, &mut of);
+        }
+        // What a task gives has a name too, and is not what the task is called.
+        let task = wf.and_then(|w| {
+            let mut tasks = vec![];
+            fn within<'s>(steps: &'s [Step], out: &mut Vec<&'s Task>) {
+                for s in steps {
+                    if let Step::Task(t) = s {
+                        out.push(t);
+                    }
+                    s.blocks().into_iter().for_each(|b| within(b, out));
+                }
+            }
+            within(&w.body.steps, &mut tasks);
+            tasks.into_iter().find(|t| t.out_name == name)
+        });
+        if of.contains(&name) {
+            return "it stands in the same line of work as this step, or in no `parallel` with it: what comes before this step has ended, and what comes after it is left out with an `if`. A `stop` ends what goes on in another branch of a `parallel` around it".into();
+        }
+        if let Some(t) = task {
+            return format!("that is what the task `{}` gives, and a task is stopped by its own name: `stop {}`", t.name, t.name);
+        }
+        let hint = near(name, of.into_iter());
+        format!("no `parallel` around this step has a branch of that name, nor a step in another of its branches{hint}. A branch is given its name where it begins, `parallel news {{ ... }} and watch {{ ... stop news }}`; a task has its own, and another step that of what it gives: `call store(id: id) -> kept` is ended by `stop kept`")
+    }
+
     fn branches(&mut self, b: &'a Branches, scopes: &mut Scopes, inh: &Inherited<'a>) {
         let leaves = b.list.iter().any(|b| crate::ast::leaves(&b.steps));
-        self.leave.push(Some("a branch of a `parallel`, whose others are played beside it: `stop news` ends the branch `news`, and the loop around them goes on or is left after the branches, by what they gave"));
+        self.leave.push(Some(if b.lone { "a step that a `stop` elsewhere may end: leave the loop after it, by what it gave" } else { "a branch of a `parallel`, whose others are played beside it: `stop news` ends the branch `news`, and the loop around them goes on or is left after the branches, by what they gave" }));
         let given_up = self.given_up;
         if leaves {
             self.given_up = Some("a `parallel` that one of its branches may leave with a `return`");

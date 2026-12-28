@@ -226,13 +226,16 @@ impl<'a> Runtime<'a, '_> {
         early.halt = early.halt.clone().or(task_over.halt());
         early.beside = true;
         let ended = AtomicBool::new(false);
+        // The piece the loop waits at.
+        let mut waits: Vec<(usize, HashMap<String, Value>, Walk)> = vec![];
         let (r, produced, begun) = std::thread::scope(|sc| {
             let (early, ended_, writing) = (&mut early, &ended, &writing);
-            let loop_over = &loop_over;
+            let (loop_over, waits) = (&loop_over, &mut waits);
             let beside = sc.spawn(move || {
-                let r = early.pieces_played(t, f, writing, ended_, (addr, path, idx));
+                let its = (addr, path, idx);
+                let r = early.pieces_played(t, f, writing, ended_, its, waits);
                 if matches!(r, Err(Stop::Failed(_))) {
-                    loop_over.over();
+                    loop_over.fell();
                 }
                 r
             });
@@ -242,7 +245,7 @@ impl<'a> Runtime<'a, '_> {
             let produced = asked.scopes.pop().unwrap_or_default();
             ended.store(true, Ordering::SeqCst);
             if matches!(r, Err(Stop::Failed(_) | Stop::Cancelled)) {
-                task_over.over();
+                task_over.fell();
             }
             let begun = beside
                 .join()
@@ -257,6 +260,11 @@ impl<'a> Runtime<'a, '_> {
         drop((one, two));
         let places = Places::under(task, addr, idx);
         self.notes_left(places.begin(), |a| places.has(a));
+        if matches!(r, Err(Stop::Failed(_) | Stop::Cancelled)) {
+            self.wind_up(waits, |w, i, scope| {
+                w.item_again(f, scope, addr, path, &format!("{idx}[{i}]"));
+            });
+        }
         // An item that failed is why the task was stopped, not the reverse.
         if let Err(Stop::Failed(why)) = begun {
             if self.halted().is_none() && !matches!(r, Err(Stop::Failed(_))) {
@@ -279,6 +287,7 @@ impl<'a> Runtime<'a, '_> {
         writing: &Writing,
         ended: &AtomicBool,
         (addr, path, idx): (&str, &str, &str),
+        waits: &mut Vec<(usize, HashMap<String, Value>, Walk)>,
     ) -> R<()> {
         let place = format!("{addr}{idx}");
         let mut begun = self.pieces_begun(f, &place);
@@ -326,17 +335,24 @@ impl<'a> Runtime<'a, '_> {
             let none = HashMap::new();
             let mut scope = carry(left.last().unwrap_or(&none));
             scope.insert(f.var.clone(), item.clone());
-            self.scopes.push(scope);
+            self.scopes.push(scope.clone());
             let around = self.item_at.replace(self.scopes.len() - 1);
             self.yields.push(vec![]);
+            let (whole, walk) = (self.journal.clone(), Walk::default());
+            self.journal = whole.walking(&walk);
             let r = self.item_steps(f, addr, path, &format!("{idx}[{n}]"));
+            self.journal = whole;
             self.yields.pop();
             self.item_at = around;
             let made = self.scopes.pop().unwrap_or_default();
             match r {
                 Ok(Flow::Next | Flow::Continue) => left.push(made),
                 // The loop after the task says it broke, if it did.
-                Ok(_) | Err(Stop::Waiting) => return Ok(()),
+                Ok(_) => return Ok(()),
+                Err(Stop::Waiting) => {
+                    waits.push((n, scope, walk));
+                    return Ok(());
+                }
                 Err(stop) => return Err(stop),
             }
         }

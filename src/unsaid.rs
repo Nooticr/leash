@@ -330,6 +330,15 @@ fn steps<'a>(
                     flush(depth + 1, &mut inner, out);
                 }
             }
+            Step::Branches(b) if b.lone => {
+                flush(depth, notes, out);
+                let its = &b.list[0].steps;
+                steps(file, its, agent, policy, depth, notes, out);
+                out.push(format!(
+                    "{pad}    a `stop {}` elsewhere may end it, and what it would have made is `none`",
+                    b.list[0].name.as_deref().unwrap_or("")
+                ));
+            }
             Step::Branches(b) => {
                 flush(depth, notes, out);
                 out.push(format!("{pad}parallel"));

@@ -114,6 +114,8 @@ impl Known {
             Step::Repeat(r) => named("repeat", &r.bind),
             Step::Race(r) if r.limit.is_some() => None,
             Step::Race(r) => named("race", &r.bind),
+            // The step in it is one of the program's; this is none.
+            Step::Branches(b) if b.lone => None,
             Step::Parallel(..) | Step::Branches(_) => said("parallel", "parallel"),
             Step::Listen(l) => named("listen", &l.bind),
             Step::Stages(g) => named("stages", &g.bind),

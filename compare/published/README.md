@@ -756,7 +756,7 @@ What the last reader of each called partly met, all rounds together, and why it 
 
 | What | From | Why it stands |
 |---|---|---|
-| A step in the middle of a sequence is stopped by its name | pattern 25 | `stop` ends a branch of a `parallel`. A step of a sequence has others after it that read what it gives: each would have to say what it does without |
+| A step in the middle of a sequence is stopped by its name | pattern 25 | `stop` ended a branch of a `parallel` and nothing smaller. (Added since, and rated by nobody: `stop exam` ends a step inside another branch, and what reads it says what it does without) |
 | A branch goes back to a place in another, in any shape of loops | pattern 38 | A program is made of blocks, and that is what lets the compiler say what is held, undone and paid at each line. A net can be written, with signals, as the reader did |
 | Any step takes a copy of a source and gives it back at its end | data pattern 29 | It is so for a memory and a task. For a database or a service the program writes the two halves, for only it knows what to do when somebody else wrote between them |
 | Sound that comes and goes while it is made | AWS, speech | No model is asked over a line that stays open both ways |

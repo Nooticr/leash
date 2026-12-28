@@ -5290,10 +5290,12 @@ there once the block ends, by its name.
 - `stop price, witness`, inside a branch, however deep: the branches of those names in a `parallel` around it go no further. What they
   would have made is `none`, and the rest goes on. Each is wound up as a cancelled run is: its workflows play their `undo` and
   `on cancel`, its locks are let go of, its questions are withdrawn. One that had ended stands as it is.
+- `stop exam`, with the name of what a step gives, ends that step inside another branch, and `stop b` a branch of a `parallel` in there. The step gives
+  `none`, what follows it is played, and it is not begun again until the `parallel` around the `stop` has ended.
 - `and watch while price, witness { … }`: this branch is stopped once those have all ended, unless it stopped one of them itself.
 - A wait in a branch that another one stops, or that goes on `while` others do, needs no `timeout`.
-- Journal: `branch.begun`, `branch.skipped`, `branch.stopped`, `branch.settled`, `branch.ended`, `block.left`.
-- When a branch fails, the workflow fails, and the others are stopped: a wait, a question or a model's answer ends there, a call under way is let finish, and no later step of theirs begins.
+- Journal: `branch.begun`, `branch.skipped`, `stop.said`, `branch.stopped`, `branch.settled`, `branch.ended`, `block.left`.
+- When a branch fails, the workflow fails, and the others are stopped: a wait, a question or a model's answer ends there, a call under way is let finish, a workflow that waits plays its `undo` and `on cancel`, and no later step of theirs begins.
 - Two steps, or two branches, may not give the same name.
 
 **Example.**

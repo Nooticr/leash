@@ -128,7 +128,8 @@ not checked until these are fixed: where each agent's failure goes, where text f
 
 When a branch fails, the workflow has failed, so the others are stopped: a wait or a
 question ends there, a model that is writing is cut off, a call under way is let finish, and nothing
-after it is begun, nor paid for. A branch that must not take the
+after it is begun, nor paid for. A workflow that waits in one of them is cancelled: it plays its
+[`undo`](ch10-03-undo.md) and its `on cancel`. A branch that must not take the
 others with it is a loop's item, with `isolated`
 ([Control flow](ch03-05-control-flow.md)), or a `call` that ends with
 [`skip`](ch10-01-on-fail.md#a-call-that-fails).
@@ -322,8 +323,76 @@ have all ended it is stopped, and nobody waits for a customer who has no reason 
 for the same reason: something else ends it. If it has stopped one of them itself, it is let
 come to its own end, so it may still say so, or put something right, in the steps after its `stop`.
 
-What ends when is on the journal: `branch.ended`, `branch.stopped`, and `branch.settled` once a stopped branch is wound up. To end the
+What ends when is on the journal: `stop.said`, `branch.ended`, `branch.stopped`, and `branch.settled` once a stopped branch is wound up. To end the
 whole block with the first that is done, use `race`; to end the whole workflow, `return`.
+
+### Stopping a step in the middle of another branch
+
+Sometimes only a piece of another branch has nothing left to do. `stop` takes the name of what a step
+gives, wherever the step stands in there: in the middle of a sequence, in an `if`, in a loop. Here a claim
+that is taken back needs no exam, no blood test and nobody to look at the car, and the file is closed as always:
+
+*Listing 11-33d: a step out of the middle (file/main.leash)*
+
+```leash
+use roles { owner, doctor, clerk }
+
+type Claim { id: Text }
+signal taken_back: Claim
+
+tools lab {
+  url: "https://lab.example"
+  tool order_blood(claim: Text) -> Text once "Orders a blood test."
+  tool file(claim: Text, exam: Text) -> Text once "Files what the doctor found."
+}
+
+main(claim: Text = "C-7") {
+  parallel {
+    ask doctor -> exam: Text { show: "The exam of {claim}" }
+    call order_blood(claim: claim) -> blood: Text
+    call file(claim: claim, exam: exam ?? "not examined") -> filed: Text
+  } and {
+    for part in ["door", "hood"] {
+      ask clerk -> looked: Text { show: "Look at the {part}" }
+      say "{part}: {looked ?? "not looked at"}"
+    }
+  } and {
+    wait for signal taken_back where t.id == claim timeout 2d -> t
+    if t != none { stop exam, blood, looked }
+  }
+  return "{filed}, {blood ?? "no blood test"}"
+}
+
+test "taken back while the doctor is waited for" {
+  run main() as owner
+  tool file returns "filed"
+  signal taken_back(Claim { id: "C-7" })
+  expect called file(exam: "not examined")
+  expect called order_blood 0 times
+  expect result == "filed, no blood test"
+}
+
+test "nobody takes it back" {
+  run main() as owner
+  tool order_blood returns "ordered"
+  tool file returns "filed"
+  answer exam with provide "a sprain"
+  answer looked with provide "scratched"
+  answer looked with provide "bent"
+  later 2d
+  expect result == "filed, ordered"
+}
+```
+
+A stopped step gives `none`, and the steps after it in its branch go on. That is why the compiler has you say
+what they do without it: `exam ?? "not examined"`. In the first test the doctor's question is withdrawn, the blood test, which had not
+begun, never is, and the file says so.
+
+- **It stays stopped** until the `parallel` has ended. `looked` is not asked for the door, nor for the hood.
+- A step that had ended stands, with what it gave.
+- An `undo` right after a step goes with the step: it is played where the step was done, and not where it never began.
+- A branch of a `parallel` inside another branch is stopped by its name in the same way.
+- A name is looked for among the branches around the `stop` first, and then inside the others.
 
 ### As many as an input says
 

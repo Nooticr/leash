@@ -8442,7 +8442,9 @@ and contacts after size if people > 100 { ask sales -> who: Text { … } }
 - **On the journal**: `branch.begun` (which had ended, when it comes after some) and `branch.skipped`. A run
   picked up after a crash begins each branch from the same ones, whatever has ended by then. A waiting run is moved
   to changed code (§11) unless the head of a branch it had begun or left out changed.
-- **When one fails**, those that have not begun do not begin.
+- **When one fails**, those that have not begun do not begin, and those under way are stopped. A workflow that waits in one of them, for a
+  person, a signal or a time, is cancelled: it plays its `undo` and its `on cancel`, with "one beside it failed" as the reason. So it is in a
+  `parallel` with no names and in a loop with `parallel N`, and also where a `try` catches the failure.
 
 ### Stopping a branch: `stop`, and `while`
 
@@ -8458,6 +8460,13 @@ and watch while price, witness {
 - **`stop a, b`** is a step. It ends branches of a `parallel` around it by their names (the innermost that has the name), from however deep in
   another branch of it: an `if`, a loop, a `parallel` of its own. A branch does not stop itself, and a step after the block
   has nothing to stop. Which branch it means is known when the program is checked.
+- **It ends a step as well**, by the name of what the step gives, wherever it stands in another branch: `stop exam` where that branch says
+  `ask doctor -> exam: Text`. So it ends a branch of a `parallel` inside another branch. Branches around the `stop` are looked for
+  first, then what the other branches hold, from the innermost block to the outermost. What follows the step in its branch is played,
+  with `none` for what it would have given. To end a loop or a `repeat` that gives nothing, give it a branch of its own with a name.
+- **A step that is stopped stays so** until the `parallel` around the `stop` has ended: one that had not begun never does, in a later
+  round of its loop neither. One that had ended stands. An `undo` right after the step goes with it, and is played only where the
+  step was done.
 - **What a stopped branch leaves.** It begins nothing new: a question is withdrawn, a wait ends, a model that writes is cut off, a lock is
   let go of, a call that acts and was sent is waited for. A workflow under way in it is cancelled, with its `undo` and `on cancel`. A
   signal it had taken in a wait and done nothing with is there for the next. What it would have made is `none`, whole, and its type says so (`Int?`).
@@ -8466,8 +8475,8 @@ and watch while price, witness {
 - **`while a, b`**, after the `after` of a branch and before its `if`: once all of these have ended, however they did, this one is stopped. If it stopped one of them
   itself, it is let come to its end. They are written above it.
 - **No `timeout` is asked** of a wait in a branch that is stopped by one whose own waits all end, or that goes on `while` such branches do.
-- **On the journal**: `branch.ended` (of a branch that may be stopped, and was not), `branch.stopped` at the `stop` that did it (with `over` where there was
-  nothing left to stop) or at the block for a `while`, and `branch.settled` once it is wound up, with the signals it gives back. A run picked up after a crash stops the same ones, and goes on winding up
+- **On the journal**: `stop.said`, once for all that a `stop` names; `branch.ended` (of a branch that may be stopped, and was not), `branch.stopped` at the `stop` that did it (with `over` where there was
+  nothing left to stop), at the block for a `while`, or at the step inside another branch, which has `by`; and `branch.settled` once it is wound up, with the signals it gives back. A run picked up after a crash stops the same ones, and goes on winding up
   one it was in the middle of.
 
 ### Going on with the first of them: `once`

@@ -2403,7 +2403,7 @@ fn ordered(events: &[Value]) -> bool {
         let some = e["data"]["after"].as_array().map(Vec::len);
         match text(&e["kind"]) {
             "branch.begun" => some.map(|n| n as u64 + 1) < e["data"]["of"].as_u64(),
-            kind => ["loop.grew", "loop.closed", "branch.stopped"].contains(&kind),
+            kind => ["loop.grew", "loop.closed", "branch.stopped", "stop.said"].contains(&kind),
         }
     })
 }
