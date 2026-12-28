@@ -1,0 +1,22 @@
+// the hour in a begun run, a run that begins itself again, a run begun by a signal, a deadline that passes while the other works
+use roles { owner, clerk }
+signal packed: Text
+api s { url: S tool send(id: Text) -> Text once post "/pay" "Sends." }
+workflow job(id: Text) -> Text { access { run: [owner] decide: [clerk] } let at = now() wait 3h call send(id: id) -> r: Text emit packed(id) return "{at} {r}" }
+workflow boss(id: Text) -> Text { access { run: [owner] } spawn job(id: id) -> j wait for signal packed where p == id timeout 2h -> p return p ?? "late" }
+workflow label_it(p: Text) -> Text { on signal packed as clerk return "label {p}" }
+workflow round(n: Int = 0) -> Int { access { run: [owner] } ask owner -> go: Bool { label: "Again?" } if go { begin again(n: n + 1) } return n }
+workflow sleeper(id: Text) -> Text { access { run: [owner] } wait 5h spawn job(id: id) -> j return "x" }
+test "the job takes three hours, the boss waits two" {
+  clock "2026-12-28T08:00:00Z"
+  run boss(id: "a") as owner
+  run begun job
+  later 3h
+  tool send returns "ok"
+  expect result == "2026-12-28T08:00:00Z ok"
+  run above boss
+  expect result == "late"
+}
+test "a signal begins another" { run boss(id: "a") as owner run begun job later 3h tool send returns "ok" run begun label_it expect result == "label a" }
+test "again and again" { run round() as owner answer go with provide true run begun round answer go with provide true run begun round(n: 2) answer go with provide false expect result == 2 }
+test "begun five hours later" { clock "2026-12-28T08:00:00Z" run sleeper(id: "a") as owner later 5h run begun job later 3h tool send returns "ok" expect result == "2026-12-28T13:00:00Z ok" }

@@ -1,0 +1,31 @@
+use roles { owner }
+api press { url: PRESS tool printit(id: Text) -> Text once by id post "/pay" "Prints." }
+workflow job(id: Text, secs: Int) -> Text {
+  one per id
+  if secs < 0 { fail "no paper" }
+  if secs > 90 { ask owner -> ok: Approval { label: "So long?" } }
+  wait 1s * secs
+  call printit(id: id) -> r: Text
+  return r
+}
+workflow follow_up(run_id: Text) -> Text {
+  wait until !job.status(run_id).alive timeout 1h -> over
+  let j = job.status(run_id)
+  return "{over} {j.state} {j.result ?? "-"} {j.error ?? "-"}"
+}
+workflow both(id: Text, secs: Int) -> Text {
+  spawn job(id: id, secs: secs) -> r
+  wait until !job.status(id).alive timeout 10m -> over
+  let j = job.status(id)
+  return "{over} {j.state} {j.result ?? "-"} {j.error ?? "-"}"
+}
+workflow several(ids: List<Text>, secs: Int) -> Text {
+  for id in ids { spawn job(id: id, secs: secs) }
+  all = for id in ids parallel 5 { wait until !job.status(id).alive timeout 10m -> over let j = job.status(id) yield "{id}:{j.state}" }
+  return all.join(" ")
+}
+test "done" { run both(id: "a", secs: 2) as owner expect waiting run begun job later 2s tool printit returns "p" expect result == "p" run above both expect result == "true done p -" }
+test "failed" { run both(id: "a", secs: -1) as owner run begun job expect failed "no paper" run above both expect result.starts_with("true failed") }
+test "cancelled" { run both(id: "a", secs: 99) as owner run begun job cancel as owner run above both expect result.starts_with("true cancelled") }
+test "never there" { run follow_up(run_id: "zzz") as owner expect result.starts_with("true none") }
+test "three of them" { run several(ids: ["a", "b", "c"], secs: 0) as owner run begun job(id: "b") tool printit returns "p" run begun job(id: "a") tool printit returns "p" run above several expect waiting run begun job(id: "c") tool printit returns "p" run above several expect result == "a:done b:done c:done" }

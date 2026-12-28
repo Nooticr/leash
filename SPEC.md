@@ -8688,7 +8688,7 @@ task follow_up -> reminder: Text { goal: "Follow up on: {note}" … }
 says (an `Int` or a `Number`; in parentheses when it is worked out: `wait (n + 1)
 * 1h`), `wait pause` as long as a value of the run that is a `Duration` (§5, *Duration*), and `wait until day` waits up to a day or a moment, a text as everywhere: a day
 (`2027-01-04`) is its start where the program or the client is (`zone`, below), and
-a moment says its offset (`2027-01-04T09:00:00Z`). A moment gone by, or a time of
+a moment says its offset (`2027-01-04T09:00:00Z`); one that says none is read there too. A moment gone by, or a time of
 nothing or less, is no wait. `wait 200ms` is one too. More than 10 years fails the workflow, which says
 what it came to. What was worked out is on the journal: a run played again waits
 for the same moment.

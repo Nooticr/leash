@@ -1,0 +1,86 @@
+// A small insurer's desk: an expert's run of its own, letters of which some may fail, a limit of money, a person who corrects, a payment.
+use roles { owner, clerk, expert }
+agent writer { provider: openai url: MODEL_URL model: "m" key: MODEL_KEY price { input: "1.00" output: "5.00" currency: USD } }
+api bank { url: BANK
+  tool pay(claim: Text, cents: Int) -> Text once by claim post "/pay" "Pays a claim."
+  tool rate(kind: Text) -> Int reads get "/rate/{kind}" "What such damage costs, in cents."
+}
+type Letter { to: Text, body: Text, cents: Int, cc: Text? }
+type Client { id: Text, name: Text, phone: Text?, claims: Int }
+memory clients: Client by id { keep 365d }
+notes desk { paid: Int = 0, open: List<Text> = [] }
+lock till guards desk
+
+workflow estimate(claim: Text, kind: Text) -> Int {
+  access { run: [owner, clerk] }
+  call rate(kind: kind) -> usual: Int
+  ask expert -> cents: Int { label: "What does it cost?" draft: usual ensure cents >= 0 else "no less than nothing" timeout 2d then abort }
+  return cents
+}
+workflow claim(id: Text, client: Text, kind: Text) -> Text {
+  access { run: [owner, clerk] decide: [clerk, owner] }
+  budget { cost: 0.05 USD }
+  hold till { note desk.open += id }
+  spawn estimate(claim: id, kind: kind) -> est
+  recall clients(client) -> who
+  wait until !estimate.status(est).alive timeout 3d -> over
+  let e = estimate.status(est)
+  let cents = e.result ?? 0
+  if !over || e.state != "done" { hold till { note desk.open = desk.open.filter(x => x != id) } notify owner "{id}: no estimate ({e.error ?? e.state})" return "{id}: no estimate" }
+  task letter -> text: Text? {
+    by: writer goal: "Tell {who?.name ?? client} that {cents.to_money} is paid for {id}."
+    explore: 3 at least 1
+    pick: "the kindest"
+    ensure text == none || text.contains(id)
+    on fail { retry 1 notify owner "no letter: {failure_reason}" skip }
+  }
+  ask clerk -> sent: Letter {
+    label: "Right?"
+    draft: Letter { to: who?.name ?? client, body: text ?? "We pay {id}.", cents: cents, cc: none }
+    ensure sent.cents <= cents else "no more than the expert says"
+  }
+  call pay(claim: id, cents: sent.cents) -> receipt: Text
+  remember clients(client) { name: who?.name ?? client, claims: clients.claims + 1 }
+  hold till { note desk.paid += sent.cents  note desk.open = desk.open.filter(x => x != id) }
+  return "{id}: {sent.cents} {receipt} {sent.body}"
+}
+test "from the claim to the payment" {
+  given clients("c1") = Client { id: "c1", name: "Ana", phone: "12", claims: 1 }
+  run claim(id: "K1", client: "c1", kind: "glass") as clerk
+  expect waiting
+  run begun estimate(claim: "K1")
+  tool rate returns 9000
+  answer cents with provide
+  expect result == 9000
+  run above claim
+  task letter when text_number == 1 costs 0.01 USD returns "Sorry."
+  task letter when text_number == 2 costs 0.01 USD returns "K1 is paid."
+  task letter costs 0.01 USD returns "Dear Ana, K1 is paid."
+  task letter_pick returns 2
+  answer sent with provide { cents: 8000 }
+  tool pay returns "ok"
+  expect result == "K1: 8000 ok Dear Ana, K1 is paid."
+  expect desk.paid == 8000 && desk.open.len == 0
+  expect clients.first.claims == 2 && clients.first.phone == "12"
+  expect called pay(claim: "K1", cents: 8000) 1 times
+}
+test "the expert says nothing" {
+  run claim(id: "K2", client: "c2", kind: "glass") as clerk
+  run begun estimate
+  tool rate returns 9000
+  later 2d
+  expect failed
+  run above claim
+  expect result == "K2: no estimate"
+  expect notified owner "no estimate" 1 times
+  expect desk.open.len == 0
+}
+test "the letters cost too much" {
+  run claim(id: "K3", client: "c3", kind: "glass") as clerk
+  run begun estimate
+  tool rate returns 100
+  answer cents with provide 200
+  run above claim
+  task letter costs 0.03 USD returns "K3 is paid."
+  expect failed "budget of 0.05 USD is spent"
+}

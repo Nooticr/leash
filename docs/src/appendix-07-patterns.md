@@ -27,9 +27,9 @@ has their verdicts and their programs, and where to be careful with them: they a
 [In the fourth round](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-sixteenth-the-patterns-that-others-publish-for-agents) they rated what
 Google Cloud, Microsoft and AWS publish for agents too, and Camunda's processes: 47 of those 52 with direct support, 5 with partial support, and
 [in a fifth](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-seventeenth-messages-between-systems-and-a-whole-other-language) 49 and 3. There they rated the Enterprise Integration
-Patterns too, and the Open Workflow Specification, a language of its own. After [the last rounds](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-twenty-second-what-was-not-whole-once-more), all 55
-integration patterns and 51 of the 52 patterns for agents and processes have direct support; of the 39 things of the specification, 37 are met in full and 2 in part. Of two more languages, rated more than once, Leash meets all 31 things in full
-(the Amazon States Language) and 27 of 35 (the Open Agent Specification), the others in part. Some of what they lacked was added after they had looked, and nobody has rated that yet.
+Patterns too, and the Open Workflow Specification, a language of its own. After [the last rounds](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-twenty-third-what-was-left-and-seven-new-features), all 55
+integration patterns and 51 of the 52 patterns for agents and processes have direct support; the 39 things of the specification are met in full. Of two more languages, rated more than once, Leash meets all 31 things in full
+(the Amazon States Language) and 31 of 35 (the Open Agent Specification), the others in part. [What is still not whole, and why](https://github.com/nooticr/leash/blob/main/compare/published/README.md#what-is-still-not-whole), is one table. Some of what they lacked was added after they had looked, and nobody has rated that yet.
 
 ## Splitting, choosing and coming together
 

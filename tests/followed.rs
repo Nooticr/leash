@@ -685,3 +685,29 @@ test "nobody stopped it" {{
         "job",
     );
 }
+
+#[test]
+fn a_run_named_by_a_word_of_the_tests_own_was_cancelled() {
+    // `answer` begins a line of a test too: its id says what is meant.
+    plays(
+        r#"use roles { owner }
+workflow answer(id: Text) -> Text {
+  one per id
+  access { run: [owner] }
+  wait 2d
+  return "x"
+}
+main() -> Text {
+  access { run: [owner] }
+  cancel answer("t-1")
+  return "stopped"
+}
+test "by its id" {
+  given answer("t-1") running
+  run main() as owner
+  expect cancelled answer("t-1")
+  expect result == "stopped"
+}
+"#,
+    );
+}

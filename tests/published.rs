@@ -151,6 +151,13 @@ fn the_tenth_raters_programs_still_pass() {
     rated("twentysecond", 16, 72);
 }
 
+/// The twenty-third's: what was still partly met, and features that nobody outside had seen. (One
+/// more program stands apart from them: its tests want a Postgres.)
+#[test]
+fn the_eleventh_raters_programs_still_pass() {
+    rated("twentythird", 24, 68);
+}
+
 fn rated(round: &str, all: usize, tests: usize) {
     let (mut programs, mut played) = (0, 0);
     let parts = [
@@ -164,6 +171,8 @@ fn rated(round: &str, all: usize, tests: usize) {
         "second",
         "states",
         "agent-spec",
+        "patterns",
+        "features",
     ];
     for part in parts
         .iter()

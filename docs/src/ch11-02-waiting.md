@@ -104,7 +104,8 @@ main.leash:3:3: `wait` takes up to 10 years (30s, 5m, 1h, 3d, 180d); for somethi
 ### A wait the run works out
 
 How long is not always known when the program is written. `wait n * 6h` waits as many
-times six hours as `n` says, and `wait until day` waits up to a day or a moment:
+times six hours as `n` says, and `wait until day` waits up to a day or a moment. A moment says where it is meant
+(`2027-01-04T09:00:00Z`, or `+01:00`); one that does not is read in the program's [`zone`](ch11-03-watchers.md), as a day is:
 
 *Listing 11-10: two days before the guest arrives (main.leash)*
 

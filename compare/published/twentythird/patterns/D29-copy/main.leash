@@ -1,0 +1,56 @@
+// Data 29, the page's example: when Review Witness Statements begins, the records are copied in; what it changed is copied back as it ends.
+use roles { owner, clerk }
+agent reader { provider: openai  url: "http://127.0.0.1:30507/v1"  model: "m"  key: MODEL_KEY  on fail { retry 1 notify owner "review failed" abort } }
+type Statement { id: Text, words: Text, credible: Bool, seen: Int }
+memory statements: Statement by id
+type Review { credible: Bool, summary: Text }
+
+// a source of the process: the task says both halves, and the engine does them: read as it begins, written once its checks passed, held to the version read
+workflow review(id: Text) -> Text {
+  access { run: [owner] }
+  task look -> r: Review {
+    by: reader  goal: "Is this credible? {statements.words}"
+    reads: [statements(id)]
+    remembers: statements(id) { words: r.summary, credible: r.credible, seen: statements.seen + 1 }
+    ensure r.summary.words >= 2 else "two words or more"
+  }
+  return r.summary
+}
+workflow rewrite(id: Text, words: Text) -> Text { access { run: [owner] } remember statements(id) { words: words }  return "ok" }
+
+// a source outside: the same by hand, in two calls; nothing ties them together
+db court {
+  url: COURT_DB  tenant: none
+  tool take(id: Text) -> List<Statement> sql "select id, words, credible, seen from statements where id = {id}" "One statement."
+  tool put(id: Text, words: Text, credible: Bool, seen: Int, was: Int) -> Int once sql "update statements set words = {words}, credible = {credible}, seen = {seen} where id = {id} and seen = {was}" "Writes it back."
+}
+workflow review_outside(id: Text) -> Text {
+  access { run: [owner] }
+  call take(id: id) -> found: List<Statement>
+  let s = found.first ?? Statement { id: id, words: "", credible: false, seen: 0 }
+  ask clerk -> after: Statement { label: "Review" draft: s ensure after.id == id else "the id stays" }
+  call put(id: id, words: after.words, credible: after.credible, seen: s.seen + 1, was: s.seen) -> n: Int
+  if n == 0 { fail "somebody else changed {id} meanwhile" }
+  return after.words
+}
+test "copied in, and back at the end" {
+  given statements("w1") = Statement { id: "w1", words: "I saw a dog and a man", credible: false, seen: 1 }
+  run review(id: "w1") as owner
+  task look returns Review { credible: true, summary: "dog, man" }
+  expect told look "I saw a dog"
+  expect statements.first.words == "dog, man" && statements.first.seen == 2
+}
+test "a review that fails copies nothing back" {
+  given statements("w1") = Statement { id: "w1", words: "I saw a dog", credible: false, seen: 1 }
+  run review(id: "w1") as owner
+  task look returns Review { credible: true, summary: "dog" }
+  expect failed
+  expect statements.first.words == "I saw a dog" && statements.first.seen == 1
+}
+test "a database of its own" {
+  given db court holds "create table statements(id text, words text, credible bool, seen int); insert into statements values ('w1','a dog',false,1);"
+  run review_outside(id: "w1") as owner
+  answer after with provide { words: "a brown dog", credible: true }
+  expect result == "a brown dog"
+  expect db court "select words, credible, seen from statements" == [{ words: "a brown dog", credible: 1, seen: 2 }]
+}

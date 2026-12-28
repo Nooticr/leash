@@ -1,0 +1,69 @@
+// One Retrier for several errors: one count and one growing wait for all of them (the page: "apply across all visits to that Retrier").
+// ErrorA is a 503, ErrorB a 400: two kinds. MaxAttempts 2, so the third failure of the two together must be the last.
+use roles { owner }
+api lambda { url: SVC  tries: 1  tool x(n: Int) -> Text once post "/x" "x"  tool y(n: Int) -> Text once post "/x" "y" }
+workflow by_kinds(n: Int = 1) -> Text {
+  access { run: [owner] }
+  call x(n: n) -> r: Text { on fail transient, validation { retry 2 backoff 1s by 2 } }
+  return r
+}
+workflow by_condition(n: Int = 1) -> Text {
+  access { run: [owner] }
+  call x(n: n) -> r: Text { on fail when true { retry 2 backoff 1s by 2 } }
+  return r
+}
+workflow by_try(n: Int = 1) -> Text {
+  access { run: [owner] }
+  r = try { call x(n: n) -> v: Text  yield v } on fail { retry 2 backoff 1s by 2 abort }
+  return r
+}
+// "Task States, Parallel States, and Map States": around several steps; retries by kind; the count starts anew at the next visit
+workflow around(xs: List<Int> = [1, 2]) -> List<Text> {
+  access { run: [owner] }
+  all = try {
+    ys = for n in xs parallel 2 { call x(n: n) -> r: Text  yield r }
+    parallel { call y(n: 1) -> a: Text  call y(n: 2) -> b: Text }
+    yield ys + [a, b]
+  } on fail transient { retry 2 backoff 5s } on fail validation { retry 1 backoff 1s } on fail { abort }
+  return all
+}
+// "Retry any error … using the default" with ErrorEquals of two kinds, counted together: does each of the three forms stop at the third?
+test "kinds: A B A is the end" {
+  run by_kinds() as owner
+  tool x fails "503" then fails "400" then fails "503" then returns "a fourth try"
+  expect failed
+}
+test "condition: A B A is the end" {
+  run by_condition() as owner
+  tool x fails "503" then fails "400" then fails "503" then returns "a fourth try"
+  expect failed
+}
+test "try: A B A is the end" {
+  run by_try() as owner
+  tool x fails "503" then fails "400" then fails "503"
+  expect failed
+  expect event wait.started 2 times
+}
+test "around a loop and a parallel" {
+  run around() as owner
+  tool x when n == 1 returns "a"
+  tool x when n == 2 fails "503" then returns "b"
+  tool y when n == 1 returns "c"
+  tool y when n == 2 fails "400" then returns "d"
+  expect result == ["a", "b", "c", "d"]
+}
+// the page's "Complex retry scenario" where ErrorA is a 503, ErrorB a 400 and ErrorC a 500: around the call, as a `try`
+workflow complex(n: Int = 1) -> Text {
+  access { run: [owner] }
+  r = try { call x(n: n) -> v: Text  yield v }
+    on fail when failure_code == "ErrorA" || failure_code == "ErrorB" { retry 2 backoff 1s by 2 }
+    on fail when failure_code == "ErrorC" { retry 3 backoff 5s by 2 }
+    on fail { skip }
+  return r ?? "Z: {work(r).failure?.code ?? "?"}"
+}
+test "the page's complex one, in two kinds of status: Z" {
+  run complex() as owner
+  tool x fails "503 {\"code\": \"ErrorA\"}" then fails "400 {\"code\": \"ErrorB\"}" then fails "500 {\"code\": \"ErrorC\"}" then fails "400 {\"code\": \"ErrorB\"}"
+  expect result == "Z: ErrorB"
+  expect event wait.started 3 times
+}

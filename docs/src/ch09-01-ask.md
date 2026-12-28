@@ -385,7 +385,8 @@ leash answer run.jsonl 1.1 provide --as clerk --value '{"copies": 2}'
 recorded: clerk answered `provide` to 1.1. Run again with the same journal to continue.
 ```
 
-On a page, the boxes are filled in with it; at a terminal, Enter alone takes it.
+On a page, the boxes are filled in with it; at a terminal, Enter alone takes it. Over HTTP it is the `value` of [the answer](ch15-02-serving.md#answering), with
+only what is another in it, or no `value` at all.
 
 - It is of the type that is asked for. A record is corrected field by field, and so is a record inside it: `{"address": {"zip": "2"}}` leaves
   the street. A list, a map, a text or a number is the draft's or a new one, whole. A field that may be none is taken out with `none` (`null` over HTTP).

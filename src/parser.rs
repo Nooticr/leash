@@ -7243,14 +7243,16 @@ impl<'s> Parser<'s> {
 
     /// Whether the name of a workflow stands behind the word that is `at`
     /// so many from here, `cancelled job`: on its line, and not the first
-    /// word of what the test says next (`expect cancelled expect said "x"`).
+    /// word of what the test says next (`expect cancelled expect said "x"`),
+    /// unless its id stands behind it (`cancelled answer("t-1")`).
     fn names_one_after(&self, at: usize) -> bool {
         const NEXT: [&str; 13] = [
             "expect", "run", "fork", "answer", "later", "signal", "webhook", "cancel", "clock",
             "tool", "task", "take", "close",
         ];
         let line = |n: usize| self.toks.get(self.pos + n).map(|t| t.line);
-        matches!(self.peek_n(at + 1), Tok::Ident(w) if !NEXT.contains(&w.as_str()))
+        let with_id = matches!(self.peek_n(at + 2), Tok::Sym("("));
+        matches!(self.peek_n(at + 1), Tok::Ident(w) if with_id || !NEXT.contains(&w.as_str()))
             && line(at) == line(at + 1)
     }
 

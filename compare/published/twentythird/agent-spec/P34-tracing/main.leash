@@ -1,0 +1,36 @@
+// P34: a flow, an agent with a tool that needs a yes, a tool that fails, a question, a sub-agent: what is told of each, to whom.
+use roles { owner }
+agent clerk {
+  provider: openai  url: MODEL_URL  model: "small"  key: MODEL_KEY  temperature: 0.3  max_tokens: 200
+  price { input: "1.00" output: "5.00" currency: USD }
+  on fail { retry 1 notify owner "no answer" abort }
+}
+api shop {
+  url: SHOP
+  tool refund(order: Text) -> Text once post "/refund" "Refunds an order."
+  tool broken(order: Text) -> Text reads get "/fail" "Always fails."
+}
+policy { approve tool_call shop.refund by owner  mask emails before model }
+
+workflow look(order: Text) -> Text {
+  task sum_up -> s: Text { by: clerk  goal: "Sum up order {order}"  ensure s.words > 3 }
+  return s
+}
+main(order: Text = "A-17 of ana@example.com") -> Text {
+  access { run: [owner] decide: [owner] }
+  run look(order) -> s
+  task settle -> done: Text { by: clerk  goal: "Refund {order}. {s}"  tools: [refund]  requires: [refund]  ensure done.words > 3 }
+  ask owner -> word: Text { label: "A last word?" show: done }
+  try { call broken(order: "x") -> z: Text } on fail { notify owner "it broke" skip }
+  return "{done} {word}"
+}
+test "asked, refunded, said" {
+  run main() as owner
+  task sum_up returns "One lamp, broken on arrival."
+  task settle calls refund(order: "A-17") then returns "It was refunded in full today."
+  answer settle with approve
+  tool refund returns "ok"
+  answer word with provide "thanks"
+  tool broken fails "500 no"
+  expect done
+}

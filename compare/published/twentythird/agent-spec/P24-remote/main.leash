@@ -1,0 +1,69 @@
+// P24: an A2A agent with its connection and session settings, and an agent of Oracle's cloud.
+use roles { buyer }
+
+type Price { item: Text, cents: Int }
+
+tls house { hosts: ["localhost"]  cert: CLIENT_CERT  key: CLIENT_KEY  ca: CA_FILE }
+
+agent pricing {
+  provider: remote
+  url:      PRICING_URL
+  key:      PRICING_KEY
+  headers   { "X-Team": "growth" }
+  timeout:  4s
+  poll:     300ms
+  on fail transient { retry 3 backoff 200ms notify buyer "No price" abort }
+  on fail { notify buyer "No price" abort }
+}
+agent private from pricing { url: PRIVATE_URL }
+
+agent stockroom {
+  provider: remote  interface: oci
+  url:      STOCKROOM_URL
+  oci { profile: "KEYED" }
+  on fail { retry 1 notify buyer "The stockroom did not answer" abort }
+}
+
+workflow reply(question: Text) -> Text {
+  if question.contains("size") { return "M" }
+  ask buyer -> said: Text { label: "The pricing agent asks" show: question }
+  return said
+}
+
+workflow quote_of(by_whom: Agent, what: Text) -> Int {
+  access { run: [buyer] }
+  price: Price = task quote {
+    by: by_whom  goal: "Give the price: {what}"  questions: reply
+    ensure price.cents > 0
+  }
+  return price.cents
+}
+
+workflow shelf() -> Text {
+  access { run: [buyer] }
+  task look -> found: Text { by: stockroom  goal: "How many coats are left?"  ensure found.words >= 2 }
+  return found
+}
+
+test "a question from the other side is answered by the program" {
+  run quote_of(by_whom: pricing, what: "a coat") as buyer
+  task quote calls reply(question: "Which size?") then returns Price { item: "coat", cents: 9000 }
+  expect result == 9000
+}
+test "a busy agent is tried again, and given up in the end" {
+  run quote_of(by_whom: pricing, what: "a coat") as buyer
+  task quote fails "503 busy"
+  expect failed "busy"
+  expect event task.attempt_failed 4 times
+  expect notified buyer "No price"
+}
+test "a refused price is no price" {
+  run quote_of(by_whom: private, what: "a coat") as buyer
+  task quote returns Price { item: "coat", cents: 0 }
+  expect failed
+}
+test "the shelf" {
+  run shelf() as buyer
+  task look returns "Three left."
+  expect done
+}

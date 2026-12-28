@@ -1,0 +1,71 @@
+// P7: every way the page configures a model, each a separate agent.
+use roles { owner }
+
+// chat completions, with generation parameters of any JSON shape
+agent compat {
+  provider:    openai
+  url:         MODEL_URL
+  model:       "Qwen/Qwen3-4B"
+  key:         MODEL_KEY
+  interface:   chat
+  temperature: 0.2
+  top_p:       0.9
+  max_tokens:  200
+  parameters:  { presence_penalty: 0.4  logit_bias: { "50256": -100 }  service_tier: "flex" }
+  tries:       3
+  on fail { notify owner "no answer" abort }
+}
+agent newer from compat { interface: responses  parameters: { store: true } }
+// another call, other generation parameters
+agent hot from compat { temperature: 0.9  max_tokens: 50  parameters: { presence_penalty: 0.0 } }
+
+// a private endpoint: mTLS and a CA of its own
+tls house { hosts: ["localhost"]  cert: CLIENT_CERT  key: CLIENT_KEY  ca: CA_FILE }
+agent private from compat { url: PRIVATE_URL }
+
+// Oracle: API_KEY and SECURITY_TOKEN by a profile, a dedicated endpoint, both interfaces
+agent oracle_key {
+  provider: openai  interface: oci  url: OCI_URL  model: "meta.llama-3.3-70b-instruct"
+  oci { profile: "KEYED" }
+  headers { "opc-compartment-id": ORACLE_COMPARTMENT }
+  on fail { notify owner "no answer" abort }
+}
+agent oracle_token from oracle_key { oci { profile: "TOKENED" }  model: "ocid1.generativeaiendpoint.oc1..mine" }
+agent oracle_responses from oracle_key {
+  interface: responses  url: OCI_OPENAI_URL
+  headers { "opc-compartment-id": ORACLE_COMPARTMENT  "opc-conversation-store-id": ORACLE_STORE }
+}
+
+// Gemini: AI Studio by a key, Vertex by a service account's file
+agent studio {
+  provider: openai  url: STUDIO_URL  model: "gemini-2.5-flash"  key: GEMINI_API_KEY
+  on fail { notify owner "no answer" abort }
+}
+agent vertex {
+  provider: openai  url: VERTEX_URL  model: "google/gemini-2.5-flash"
+  oauth { credentials: GOOGLE_ACCOUNT  scopes: ["https://www.googleapis.com/auth/cloud-platform"] }
+  on fail { notify owner "no answer" abort }
+}
+
+workflow ask_one(who: Agent, name: Text) -> Text {
+  access { run: [owner] }
+  task greet -> note: Text { by: who  goal: "One friendly sentence to {name}"  ensure note.contains(name) }
+  return note
+}
+
+main(name: Text = "Ana") -> List<Text> {
+  access { run: [owner] }
+  all = for a in [compat, newer, hot, private, oracle_key, oracle_token, oracle_responses, studio, vertex] {
+    run ask_one(who: a, name: name) -> n
+    yield n
+  }
+  return all
+}
+
+test "each model is asked, each once" {
+  run main() as owner
+  task greet returns "Hello Ana."
+  expect result.len == 9
+  expect asked hot in greet 1 times
+  expect asked oracle_token in greet 1 times
+}

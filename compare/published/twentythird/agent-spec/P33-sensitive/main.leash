@@ -1,0 +1,31 @@
+// P33: keys are named, never written; given when the program is started; and found nowhere afterwards.
+use roles { owner }
+
+agent clerk {
+  provider: openai  url: ECHO_MODEL  model: "small"  key: MODEL_KEY
+  headers { "X-Gateway-Key": GATEWAY_KEY }
+  on fail { notify owner "no answer" abort }
+}
+api plain  { url: ECHO  key: PLAIN_KEY   tool see() -> Json reads get "/see" "What it was sent."  tool see_fail() -> Json reads get "/fail" "Fails with it." }
+api named  { url: ECHO  basic { user: "shop-17"  password: BASIC_PASSWORD }  tool see_basic() -> Json reads get "/basic" "What it was sent." }
+api quoted { url: ECHO  key: ODD_KEY     query: "api_key"  tool see_query() -> Json reads get "/query" "What it was sent." }
+api headed { url: ECHO  headers { "X-Secret": QUOTE_KEY }  tool see_head() -> Json reads get "/head" "What it was sent." }
+
+main() -> Text {
+  access { run: [owner] }
+  call see() -> a: Json
+  call see_basic() -> b: Json
+  call see_query() -> c: Json
+  call see_head() -> d: Json
+  say "{a} {b} {c} {d}"
+  return "{a}"
+}
+
+workflow fails_with_it() -> Text { access { run: [owner] } call see_fail() -> e: Json  return "{e}" }
+workflow model_fails() -> Text { access { run: [owner] } task t -> x: Text { by: clerk goal: "Say hello" ensure x.words > 0 } return x }
+
+test "the program is played with no key at all" {
+  run main() as owner
+  tool see returns { ok: true }  tool see_basic returns { ok: true }  tool see_query returns { ok: true }  tool see_head returns { ok: true }
+  expect done
+}

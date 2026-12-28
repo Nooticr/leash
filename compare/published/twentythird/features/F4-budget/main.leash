@@ -1,0 +1,30 @@
+// a budget over candidates, a judge, a best-of, a summed talk, a sub-agent in a task, and one that is given up on in time
+use roles { owner }
+agent w { provider: anthropic model: "claude-haiku-5-5" price { input: "1.00" output: "5.00" currency: USD } }
+agent judge_j { provider: anthropic model: "claude-haiku-5-5" price { input: "1.00" output: "5.00" currency: USD } }
+workflow three() -> Text {
+  budget { cost: 0.03 USD }
+  agent: w
+  on fail { notify owner "{failure_reason}" abort }
+  task line -> l: Text? { goal: "A line" explore: 3 at least 1 pick: "the best" ensure l == none || l.len > 2 on fail { notify owner "dropped: {failure_reason}" skip } }
+  return l ?? "nothing"
+}
+workflow inner() -> Text { agent: w on fail { notify owner "{failure_reason}" abort } task i -> x: Text { goal: "I" ensure x != "" } return x }
+workflow nested() -> Text {
+  budget { cost: 0.03 USD }
+  a = try { run inner() -> r yield r } on fail { notify owner "set aside" skip }
+  b = try { run inner() -> r yield r } on fail { notify owner "set aside" skip }
+  c = try { run inner() -> r yield r } on fail { notify owner "set aside" skip }
+  return "{a ?? "-"}{b ?? "-"}{c ?? "-"}"
+}
+test "the budget ends while candidates are written: is it a candidate less, or the end?" {
+  run three() as owner
+  task line costs 0.02 USD returns "good line"
+  expect failed "budget"
+}
+test "nested runs, each set aside by a try" {
+  run nested() as owner
+  task i costs 0.02 USD returns "A"
+  expect failed "budget"
+  expect !notified owner "set aside"
+}

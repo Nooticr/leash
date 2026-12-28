@@ -1,0 +1,60 @@
+// Control 25, the page's example: stop any task of the prosecution that reads the evidence database, wherever it stands; all else goes on.
+// Two lines of work, each with a task of the region in its middle; `exhibits` has not begun when the region is cancelled.
+use roles { owner, clerk, judge }
+signal sealed: Text
+api evidence { url: EVIDENCE
+  tool pull(case: Text, what: Text) -> Text reads get "/pull/{case}/{what}" "Reads the evidence database."
+  tool lock_record(case: Text) -> Text once post "/lock/{case}" "Locks the record."
+  tool unlock_record(case: Text) -> Text once post "/unlock/{case}" "Unlocks it."
+}
+workflow lab(case: Text) -> Text {
+  on cancel { notify clerk "lab stopped: {failure_reason}" }
+  call lock_record(case: case) -> r: Text undo { call unlock_record(case: case) }
+  call pull(case: case, what: "blood") -> b: Text
+  return b
+}
+main(case: Text = "K-9") -> Text {
+  access { run: [owner] }
+  parallel charge { ask clerk -> charge: Text { label: "The charge?" } }
+  and blood after charge { run lab(case) -> found }                                    // region
+  and brief after blood { ask clerk -> brief: Text { label: "The brief?" show: found ?? "no lab" } }
+  and witness { ask clerk -> heard: Text { label: "What did they say?" } }
+  and photos { ask judge -> photo: Text { label: "Which photos?" } }                    // region: a person has it open
+  and exhibits after witness { call pull(case: case, what: "exhibits") -> ex: Text }    // region: not begun yet
+  and bundle after exhibits { let bundle = "{heard} + {ex ?? "nothing"}" }
+  and seal while blood, photos, exhibits {
+    wait for signal sealed where s == case -> s
+    stop blood, photos, exhibits
+    say "sealed"
+  }
+  return "{charge}/{found ?? "-"}/{brief}/{photo ?? "-"}/{bundle}"
+}
+test "the region is withdrawn, the rest goes on" {
+  run main() as owner
+  answer charge with provide "theft"
+  tool lock_record returns "locked"
+  tool unlock_record returns "unlocked"
+  tool pull when what == "blood" takes 2h returns "O+"
+  later 1h
+  signal sealed("K-9")
+  answer photo with provide "late" refused "withdrawn"
+  answer heard with provide "a dog"
+  answer brief with provide "short"
+  expect called unlock_record 1 times
+  expect !called pull(case: "K-9", what: "exhibits")
+  expect notified clerk "lab stopped"
+  later 2h
+  expect result == "theft/-/short/-/a dog + nothing"
+}
+test "nobody seals it" {
+  run main() as owner
+  answer charge with provide "theft"
+  tool lock_record returns "locked"
+  tool pull when what == "blood" returns "O+"
+  tool pull when what == "exhibits" returns "knife"
+  answer photo with provide "p1"
+  answer heard with provide "a dog"
+  answer brief with provide "short"
+  expect result == "theft/O+/short/p1/a dog + knife"
+  expect !called unlock_record
+}

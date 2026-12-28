@@ -1,0 +1,55 @@
+// P30: people sign in (authorization code + PKCE), a program signs in for itself, and each way a client says who it is.
+use roles { member }
+
+oauth office {                       // endpoints written out, secret in the form, refresh and revocation elsewhere
+  account: per person
+  token: TOKEN_URL  authorize: AUTH_AUTHORIZE  renew: AUTH_REFRESH  revoke: AUTH_REVOKE
+  client: OFFICE_ID  secret: OFFICE_SECRET  secret_in: form
+  scopes: ["events", "mail"]  resource: "https://api.example.com"
+  redirect: "/oauth/callback"
+}
+oauth jwt { account: per person  issuer: AUTH  client: JWT_ID  signs: JWT_KEY  kid: "k1"  scopes: ["events"]  pkce: required }
+oauth registered { account: per person  issuer: AUTH  client: register  scopes: ["events"] }
+oauth by_document { account: per person  issuer: AUTH  client: DOCUMENT_ID  scopes: ["events"] }   // the id is the https address of the client's document
+oauth program { issuer: AUTH  client: OFFICE_ID  secret: OFFICE_SECRET  scopes: ["events"] }
+
+api calendar { url: API  oauth: office  tool book(title: Text) -> Text post "/events" once "Books."  tool me() -> Json get "/me" "Who it is: the UserInfo endpoint." }
+api second   { url: API  oauth: jwt  tool book2(title: Text) -> Text post "/events" once "Books." }
+api third    { url: API  oauth: registered  tool book3(title: Text) -> Text post "/events" once "Books." }
+api fourth   { url: API  oauth: by_document  tool book4(title: Text) -> Text post "/events" once "Books." }
+api own      { url: API  oauth: program  tool book5(title: Text) -> Text post "/events" once "Books." }
+
+main(user: Text) -> List<Text> {
+  access { run: [member] }
+  expose "/book" as member { key: BOOK_KEY }
+  connect office for user "To book" timeout 1h
+  call book(title: "a") -> a: Text
+  call me() -> who: Json
+  wait 5s                                     // the token is over: it is renewed
+  call book(title: "b") -> b: Text
+  connect jwt for user "To book" timeout 1h
+  call book2(title: "c") -> c: Text
+  connect registered for user "To book" timeout 1h
+  call book3(title: "d") -> d: Text
+  connect by_document for user "To book" timeout 1h
+  call book4(title: "e") -> e: Text
+  call book5(title: "f") -> f: Text
+  return [a, who.at("email")?.text ?? "?", b, c, d, e, f]
+}
+
+test "nothing is called for somebody who does not sign in" {
+  given office for "u-7" not connected
+  run main(user: "u-7") as member
+  later 1h
+  expect failed "did not sign in"
+  expect !called book
+}
+test "each sign-in is asked for where it is not there" {
+  given jwt for "u-7" not connected
+  tool book returns "x"
+  tool me returns { email: "ana@example.com" }
+  tool book2 returns "x"  tool book3 returns "x"  tool book4 returns "x"  tool book5 returns "x"
+  run main(user: "u-7") as member
+  connect jwt for "u-7"
+  expect result.len == 7
+}

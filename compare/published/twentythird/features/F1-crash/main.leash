@@ -1,0 +1,59 @@
+use roles { owner }
+type Sale { id: Text, cents: Int }
+db books { url: BOOKS tenant: none
+  tool insert_sale(id: Text, cents: Int) -> Int acts sql "insert into sales values ({id}, {cents})" "Writes a sale."
+  tool take(id: Text) -> Int acts sql "update stock set n = n - 1 where id = {id}" "Takes one."
+  tool sales(id: Text) -> List<Sale> reads sql "select id, cents from sales where id = {id}" "Reads."
+}
+workflow sell(id: Text) -> Text {
+  call insert_sale(id: id, cents: 100) -> n: Int
+  call take(id: id) -> m: Int
+  return "sold {n} {m}"
+}
+test "one row, one less" {
+  given db books holds "create table sales (id text, cents int); create table stock (id text primary key, n int); insert into stock values ('mug', 3)"
+  run sell(id: "mug") as owner
+  expect result == "sold 1 1"
+  expect db books "select count(*) n from sales" == [{ n: 1 }]
+  expect db books "select n from stock" == [{ n: 2 }]
+}
+// ---- everything else that is kept or sent, in one run
+api till { url: TILL tool charge(id: Text) -> Text acts post "/c" "Charges." }
+type Person { id: Text, seen: Int, log: List<Text> }
+memory people: Person by id { keep 30d }
+type Fix { id: Text, what: Text }
+queue fixes: Fix by id
+notes tally { n: Int = 0, last: Text = "", all: List<Text> = [] }
+signal sold: Text
+agent w { provider: anthropic model: "claude-haiku-5-5" }
+workflow many(id: Text) -> Text {
+  agent: w
+  on fail { notify owner "x" abort }
+  let at = now()
+  remember people(id) { seen: people.seen + 1, log: [...people.log, "seen"] }
+  note tally.n += 1
+  note tally.all += id
+  task greet -> t: Text { goal: "Greet" tools: [charge] ensure t != "" }
+  emit sold(id)
+  ask owner -> x: Text { label: "?" }
+  for i in range(1, 3) { note tally.n += i  notify owner "step {i}" }
+  a = try { call charge(id: id) -> c: Text fail "no" yield c } on fail { notify owner "gone" skip }
+  add fixes (Fix { id: id, what: "x" }) "new"
+  wait 1h
+  spawn sell(id: id)
+  return "{tally.n} {t} {x} {a ?? "none"}"
+}
+test "everything once" {
+  given people("p") = Person { id: "p", seen: 4, log: ["a"] }
+  run many(id: "p") as owner
+  task greet calls charge(id: "p") then returns "hi"
+  tool charge returns "c"
+  answer x with provide "yes"
+  expect result == "7 hi yes none"
+  expect people.first.seen == 5 && people.first.log == ["a", "seen"]
+  expect tally.all == ["p"]
+  expect notified owner "step" 3 times
+  expect emitted sold 1 times
+  expect begun sell 1 times
+  expect fixes.len == 1
+}

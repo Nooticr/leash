@@ -129,7 +129,7 @@ fn one(
         Fails(code) => whole(code, "{}".into()),
         Streams(events, breaks) => {
             // In pieces of HTTP/1.1, so that an end is told from a break.
-            write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n").ok()?;
+            write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n").ok()?;
             for (wait, e) in events {
                 std::thread::sleep(Duration::from_millis(wait));
                 let data = format!(

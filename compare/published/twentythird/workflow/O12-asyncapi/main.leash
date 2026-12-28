@@ -1,0 +1,69 @@
+// O12: publish by an operation of an AsyncAPI document, and subscribe for a number, a time, while or until something holds; do something with each.
+use roles { owner, bus }
+type Said from "chat.yaml#/components/schemas/Said"
+type Order { id: Text, total: Int }
+type Heard { room: Text, by: Text, text: Text, n: Int, lang: Text, reply: Text }
+signal said: Heard
+signal placed: Order
+events chat {
+  asyncapi: "chat.yaml"
+  server: "near" { port: "30530" }
+  key: MQ_KEY
+  form: plain
+  send placed o to operation "placeOrder" { city: "lyon" } headers { "x-kind": "new", "correlation-id": o.id }
+  hear operation "hearRoom" as bus {
+    on any m: Said emit said(Heard { room: m.room, by: m.by, text: m.text, n: m.n ?? 0, lang: received(m).attributes.get("xlang") ?? "", reply: received(m).attributes.get("correlationid") ?? "" })
+  }
+}
+// with: { operation: placeOrder, message: { payload, headers } } and the task ends when the broker has it, or fails
+workflow order(id: Text) -> Text {
+  access { run: [owner] }
+  emit placed(Order { id: id, total: 5 }) { id: id } sent within 5s
+  return "sent"
+}
+// subscription.filter + consume.amount + foreach { item, at, do, output }
+workflow amount(room: Text, n: Int = 3) -> List<Text> {
+  access { run: [owner] }
+  all = listen from now timeout 10m {
+    on said where m.room == room -> m { say "{round}: {m.text}"  yield "{round} {m.by}/{m.lang}/{m.reply}" }
+    until all.len >= n
+  }
+  return all
+}
+// consume.for
+workflow period(room: Text, long: Duration = 4s) -> List<Text> {
+  access { run: [owner] }
+  all = listen from now timeout long { on said where m.room == room -> m { yield m.text } }
+  return all
+}
+// consume.while: asked after each message; the one that ends it is consumed too
+workflow whiles(room: Text) -> List<Text> {
+  access { run: [owner] }
+  all = listen from now timeout 1h { on said where m.room == room -> m { yield m.text  if m.n >= 3 { break } } }
+  return all
+}
+// consume.until: asked before each message; the one that ends it is not handled
+workflow untils(room: Text) -> List<Text> {
+  access { run: [owner] }
+  all = listen from now timeout 1h { on said where m.room == room -> m { if m.text == "bye" { break }  yield m.text } }
+  return all
+}
+fn one(room: Text, text: Text, n: Int = 0) -> Heard { Heard { room: room, by: "ana", text: text, n: n, lang: "fr", reply: "" } }
+test "a number, filtered" {
+  run amount(room: "a", n: 2) as owner
+  signal said(one("b", "no"))
+  signal said(one("a", "x"))
+  expect waiting
+  signal said(one("a", "y"))
+  expect result == ["1 ana/fr/", "2 ana/fr/"]
+}
+test "for a time" {
+  run period(room: "a", long: 1m) as owner
+  signal said(one("a", "x"))
+  later 1m
+  expect result == ["x"]
+}
+test "while" { run whiles(room: "a") as owner signal said(one("a", "x", 1)) signal said(one("a", "y", 3)) expect result == ["x", "y"] }
+test "until" { run untils(room: "a") as owner signal said(one("a", "x", 1)) signal said(one("a", "bye")) expect result == ["x"] }
+test "the broker is down" { events chat fails "503" run order(id: "A1") as owner expect failed "503" }
+test "from the topic to the signal" { run amount(room: "a", n: 1) as owner events chat "rooms/a/said" Said { room: "a", by: "bo", text: "hi" } expect result == ["1 bo//"] }

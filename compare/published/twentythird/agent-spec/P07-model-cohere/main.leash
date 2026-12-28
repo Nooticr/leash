@@ -1,0 +1,20 @@
+use roles { owner }
+agent on_demand {
+  provider: openai  interface: oci  url: OCI_URL  model: "cohere.command-a-03-2025"
+  oci { identity: machine }
+  headers { "opc-compartment-id": ORACLE_COMPARTMENT }
+  on fail { notify owner "no answer" abort }
+}
+// a dedicated cluster that holds a COHERE model: the page's `provider: COHERE` with DEDICATED
+agent dedicated from on_demand { model: "ocid1.generativeaiendpoint.oc1..coheremine"  parameters: { apiFormat: "COHERE" } }
+workflow ask_one(who: Agent) -> Text {
+  access { run: [owner] }
+  task greet -> note: Text { by: who  goal: "One friendly sentence to Ana"  ensure note.contains("Ana") }
+  return note
+}
+main() -> Text {
+  access { run: [owner] }
+  run ask_one(who: on_demand) -> a
+  run ask_one(who: dedicated) -> b
+  return b
+}

@@ -117,7 +117,7 @@ first refusal ends the attempt:
    choice type's, a field missing from a record: refused.
 2. **The engine's own refusals.** A text with nothing in it (unless the task
    says `empty: ok`, or the result is a `Text?`: it is `none` then); a text that is the task's goal said back, one of its
-   checks said back, its system text, or a placeholder such as `<note>`.
+   checks said back, its system text, the name of the result itself (`note`), or a placeholder such as `<note>`.
    These are never results, in any program.
 3. **The fixes**, in order.
 4. **The `ensure` lines**, in the order written: those the engine computes,
