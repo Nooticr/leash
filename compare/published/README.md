@@ -815,6 +815,7 @@ have besides is a run that goes on after a crash, and a check before it starts.
   `fifth/temporal-claim-check` and `fifth/inngest-coding-agent` gave an id that no step makes, and `ninth/langsmith-goals` kept two records in the order in which they
   would be read, where the last kept is now the newest.
   `seventh/pydantic-sql-gen` sent a history whose `role` was any text, which was always refused and had slipped through: it has a type of two now.
+  `twentieth/agent-spec/29-version` looked for "Leash 2.8" in its result, the version of that day: it looks for "Leash 2." now.
 - The texts, prompts and styles in these programs are those of the pages they follow, and belong to their authors.
 
 ## Play them again
