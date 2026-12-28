@@ -11407,7 +11407,7 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
 - *Taken, not shared.* Taking an item is one transaction: two runs side by
   side never take the same one, each takes what the other left. A taken item
   is held by the run; one the run does not close is let go as the run ends
-  (done or cancelled; where the process dies just then, as soon as the run or a server of the program is begun again), ready again with the reason on its history, its
+  (done or cancelled, just before its last line is written), ready again with the reason on its history, its
   attempts one more. One the run failed on waits first (*Failed*, below). A run parked on a `wait` or a question keeps what it
   took. A run that died without ending holds it until it is resumed, or until
   a person says `leash carried <program> fixes release ID`.
@@ -11835,7 +11835,7 @@ asks for it again, on record, before it plays the rest of the block.
 **On record.** `lock.waiting` (which locks, who holds them, until when),
 `lock.taken`, `lock.timeout` and `lock.released` are lines of the journal, at
 the step's own address. `lock.released` is written once the block has ended, and the lock is let go of right after: a process that dies between
-the two lets go when the run is taken up, or when a server of the program starts or looks around. A finished run played again asks the board nothing. A
+the two lets go as the run is taken up, which a server does at its start. A finished run played again asks the board nothing. A
 wait is not a run standing still for nothing: under `leash serve`, a run that
 has waited five seconds is parked, gives its place among the runs played at
 once to another (at once, where another waits for it: `--max-runs`, a quota's

@@ -277,20 +277,31 @@ fn a_run_taken_up_in_the_middle_tells_nothing_twice() {
     let v = done(play(&p, &at));
     let whole = std::fs::read_to_string(&at).unwrap();
     // The process died once the first two were told, and the model is asked
-    // again for the whole.
-    let mut n = 0;
-    let kept: Vec<&str> = whole
-        .lines()
-        .take_while(|l| {
-            n += usize::from(l.contains("\"kind\":\"call.done\""));
-            n < 3 && !l.contains("\"kind\":\"agent.turn\"")
-        })
-        .collect();
-    assert!(n >= 2, "{whole}");
-    std::fs::write(&at, format!("{}\n", kept.join("\n"))).unwrap();
-    said.lock().unwrap().clear();
-    assert_eq!(done(play(&p, &at)), v);
-    assert_eq!(told(&said), ["Three.", "Four.", "Five."], "{kept:?}");
+    // again for the whole; or as the answer to the third had come, before the
+    // step was done.
+    let cuts = [
+        (false, &["Three.", "Four.", "Five."][..]),
+        (true, &["Four.", "Five."][..]),
+    ];
+    for (heard, left) in cuts {
+        let mut n = 0;
+        let mut kept: Vec<&str> = vec![];
+        for l in whole.lines() {
+            n += usize::from(l.contains("\"kind\":\"tool.returned\""));
+            assert!(!l.contains("\"kind\":\"agent.turn\""), "{whole}");
+            if n < 3 || heard {
+                kept.push(l);
+            }
+            if n == 3 {
+                break;
+            }
+        }
+        assert_eq!(n, 3, "{whole}");
+        std::fs::write(&at, format!("{}\n", kept.join("\n"))).unwrap();
+        said.lock().unwrap().clear();
+        assert_eq!(done(play(&p, &at)), v);
+        assert_eq!(told(&said), left, "{kept:?}");
+    }
 }
 
 #[test]
