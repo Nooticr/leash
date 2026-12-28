@@ -259,6 +259,7 @@ fn written(src: &str, dir: &Path, root: Option<&Path>) -> Result<Read, (usize, S
             .map(|(r, a)| (r.clone(), a.name.clone()))
             .collect(),
         choices: HashMap::new(),
+        untold: HashSet::new(),
         cleared: false,
         types: BTreeMap::new(),
         next: 0,

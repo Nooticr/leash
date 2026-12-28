@@ -982,6 +982,56 @@ components:
     );
 }
 
+/// What has a name in the document and no type: any JSON where it is sent,
+/// and any JSON or `null` in an answer, whichever of the two is met first.
+#[test]
+fn a_named_value_of_no_type_may_be_null_in_an_answer() {
+    let doc = r##"
+openapi: 3.0.0
+info: { title: Bench, version: "1" }
+servers: [{ url: "https://bench.example" }]
+paths:
+  /marks:
+    get:
+      operationId: marks
+      responses: { "200": { content: { application/json: { schema: { type: object, additionalProperties: { $ref: "#/components/schemas/Any" } } } } } }
+    post:
+      operationId: mark
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Mark" } } } }
+      responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Any" } } } } }
+  /sheets:
+    post:
+      operationId: sheet
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [first, only], properties: { first: { $ref: "#/components/schemas/Mark" }, only: { $ref: "#/components/schemas/Only" } } } } } }
+      responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Mark" } } } } }
+components:
+  schemas:
+    Any: { description: "Text, number, list or nothing" }
+    Mark: { type: object, required: [value, either], properties: { value: { $ref: "#/components/schemas/Any" }, either: { oneOf: [{ type: string }, { type: integer }] } } }
+    Only: { type: object, required: [value], properties: { value: { $ref: "#/components/schemas/Any" } } }
+"##;
+    let turned = {
+        // The answers first.
+        let (a, rest) = doc.split_once("  /marks:\n").unwrap();
+        let (marks, rest) = rest.split_once("  /sheets:\n").unwrap();
+        let (sheets, rest) = rest.split_once("components:\n").unwrap();
+        format!("{a}  /sheets:\n{sheets}  /marks:\n{marks}components:\n{rest}")
+    };
+    for doc in [doc, &turned] {
+        let w = written(doc, &[]);
+        passes(&w.text);
+        has(
+            &w.text,
+            &[
+                "  tool marks() -> Map<Text, Json?>\n",
+                "    value: Json,\n    either: Json,\n  ) -> Json?\n",
+                "type Mark {\n  /// Text, number, list or nothing\n  value: Json?,\n  either: Json,\n}\n",
+                "type Only {\n  /// Text, number, list or nothing\n  value: Json,\n}\n",
+            ],
+        );
+    }
+}
+
 /// What goes over the wire: one `Accept`, the tool's own where it has one; a
 /// `POST` without a body says that it has none.
 #[test]

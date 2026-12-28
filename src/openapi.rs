@@ -515,6 +515,9 @@ struct Writer<'a> {
     named: HashMap<String, String>,
     /// The types of few words that have a name, by their words.
     choices: HashMap<String, String>,
+    /// The fields of what is sent that the document says nothing about, by
+    /// their type: where that type is answered too, one may be `null`.
+    untold: HashSet<(String, String)>,
     /// Whether a field is met that takes an empty text beside its own type.
     cleared: bool,
     types: BTreeMap<usize, String>,
@@ -636,8 +639,14 @@ impl<'a> Writer<'a> {
             false => format!("{name}{}", if sent.is_empty() { "" } else { " input" }),
         };
         let (ty, null) = self.shape(v, &near, Some(&whole));
-        let mark = if null { "?" } else { "" };
-        self.named.insert(whole, format!("{ty}{mark}"));
+        // (Any JSON is another type in an answer, where `null` is one too.)
+        let inner = ty
+            .trim_start_matches("List<")
+            .trim_start_matches("Map<Text, ");
+        if self.held || inner.trim_end_matches(['>', '?']) != "Json" {
+            let mark = if null { "?" } else { "" };
+            self.named.insert(whole, format!("{ty}{mark}"));
+        }
         (ty, null)
     }
 
@@ -927,6 +936,9 @@ impl<'a> Writer<'a> {
             if null && must.contains(k.as_str()) {
                 self.musts.push((name.clone(), k.clone()));
             }
+            if self.sending && ty == "Json" && !may_miss && says_no_type(own) {
+                self.untold.insert((name.clone(), field_named(k)));
+            }
             let says = self.told(v, own);
             if self.held {
                 rules.extend(self.rules(k, own, &ty, may_miss));
@@ -1142,6 +1154,14 @@ impl<'a> Writer<'a> {
         }
         for line in self.types.values_mut() {
             let Some(own) = its(line) else { continue };
+            let untold = (self.untold.iter()).filter(|(t, _)| *t == own && seen.contains(t));
+            for (_, field) in untold {
+                *line = line.replacen(
+                    &format!("\n  {field}: Json,\n"),
+                    &format!("\n  {field}: Json?,\n"),
+                    1,
+                );
+            }
             if !seen.contains(&own) {
                 *line = in_place(line, false, &mut give);
             }
@@ -2346,6 +2366,22 @@ impl Writer<'_> {
     }
 }
 
+/// Whether a shape says nothing of what a value is.
+fn says_no_type(v: &Value) -> bool {
+    let says = [
+        "type",
+        "enum",
+        "const",
+        "not",
+        "properties",
+        "items",
+        "allOf",
+        "oneOf",
+        "anyOf",
+    ];
+    says.iter().all(|k| v.get(k).is_none_or(Value::is_null))
+}
+
 fn mark(ty: String, may: bool) -> String {
     if may {
         format!("{ty}?")
@@ -2752,6 +2788,7 @@ fn written(
         names,
         named: HashMap::new(),
         choices: HashMap::new(),
+        untold: HashSet::new(),
         cleared: false,
         types: BTreeMap::new(),
         next: 0,
