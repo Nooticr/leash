@@ -195,12 +195,11 @@ impl<'a> Contest<'_, 'a> {
     /// come in wins, or a branch goes on with the first few.
     fn order_counts(&self) -> bool {
         self.first_counts()
+            || self.stops.is_some()
             || match &self.of {
                 Of::Ways => true,
                 Of::Items(f, _) => f.counted,
-                Of::Branches(_, counts) => {
-                    self.stops.is_some() || counts.iter().any(Option::is_some)
-                }
+                Of::Branches(_, counts) => counts.iter().any(Option::is_some),
             }
     }
 
@@ -448,6 +447,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // One within another has no more than is left of it.
             self.until = Some(until.map_or(own, |around| around.min(own)));
         }
+        let stops = (r.deep).then(|| {
+            let at = format!("{addr}{idx}");
+            Arc::new(stops::Stops::around(r.seq, (addr, path), at, false))
+        });
+        self.stops.extend(stops.clone());
         let came = self.contest(
             &Contest {
                 lanes: Mutex::new(lanes),
@@ -458,13 +462,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 racing: true,
                 seq: r.seq,
                 def: r.def,
-                stops: None,
+                stops,
                 timed: r.limit.is_some(),
             },
             addr,
             path,
             idx,
         );
+        if r.deep {
+            self.stops.pop();
+        }
         self.apart = around;
         self.until = until;
         let came = came?;
@@ -633,6 +640,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if f.isolated.is_some() {
             self.apart = Some(self.hooks.len());
         }
+        let stops = (f.deep).then(|| {
+            let at = format!("{addr}{idx}");
+            Arc::new(stops::Stops::around(f.seq, (addr, path), at, true))
+        });
+        self.stops.extend(stops.clone());
         let contest = Contest {
             lanes: Mutex::new(lanes),
             need: need.unwrap_or(usize::MAX),
@@ -642,10 +654,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             racing: true,
             seq: f.seq,
             def: f.def,
-            stops: None,
+            stops,
             timed: false,
         };
         let came = self.contest(&contest, addr, path, idx);
+        if f.deep {
+            self.stops.pop();
+        }
         self.apart = around;
         let mut came = came?;
         let count = contest.count();
@@ -1216,6 +1231,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let its = its.iter().map(String::as_str);
                     self.notes_left(its, |a| ahead.iter().any(|j| at.of(*j, a)));
                 }
+                self.closed_by(c, at, lane, &idx);
                 let r = self.steps(steps, at.addr, at.path, &idx);
                 back = c.told(lane);
                 match back {
@@ -1735,7 +1751,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     continue;
                 }
                 let whole = matches!(r, Ok(Flow::Next));
-                if !waits && !(whole && w.ends(c, at, lane) || !whole && !of.told(lane)) {
+                if !waits && !(whole && w.ends(c, lane) || !whole && !of.told(lane)) {
                     // Told as it came to its end: once more, to be undone.
                     if !back && undo::any(c.lane_steps(lane)) {
                         b.waiting.push((lane, Instant::now(), LOOK_MS.0));

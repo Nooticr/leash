@@ -3963,6 +3963,8 @@ pub struct EgressLine {
 
 #[derive(Debug, Clone)]
 pub struct Workflow {
+    /// One written among the steps of another, with an `undo` right after it.
+    pub undone: bool,
     pub name: String,
     pub params: Vec<Param>,
     pub out_name: Option<String>,
@@ -4514,6 +4516,9 @@ pub struct Run {
     /// It goes back to a workflow it may stand in (`depth`): what is drawn
     /// of the program stops there. Filled once the program is whole.
     pub deeper: bool,
+    /// An `undo` stands right after it: what puts right all that it did, once
+    /// it has come to its end.
+    pub undone: bool,
     /// `person: clerk(handler)` of the workflow it stands in: whom a question
     /// to that role is for in what it plays, where that says nothing itself.
     pub whom: Whom,
@@ -4783,6 +4788,8 @@ pub struct For {
     /// `} once 3 as early { ... }` follows it: which items came in, and in
     /// what order, is asked by the branch beside it.
     pub counted: bool,
+    /// A `stop` in an item of a loop side by side names a step of the others.
+    pub deep: bool,
     pub steps: Vec<Step>,
     pub line: usize,
     pub seq: usize,
@@ -4930,22 +4937,23 @@ pub struct StopStep {
 /// What a `stop` names.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StopAt {
-    /// No `parallel` around the step has a branch of that name, nor a step in
-    /// another of its branches.
+    /// Nothing that goes on beside the step has that name.
     Unknown,
     /// The step stands in it itself.
     Own,
     /// The block by its number in the workflow, and the branch of it.
     Branch { seq: usize, lane: usize },
-    /// Steps, or branches of blocks, inside other branches of the block `seq`
-    /// around this step.
+    /// Steps, or branches of blocks, in what goes on beside this step in the
+    /// block `seq` around it: other branches of a `parallel`, other ways of a
+    /// `race`, the other items of a `for ... parallel`.
     Deep { seq: usize, of: Vec<Deep> },
 }
 
 /// One place that a `stop` reaches from another branch.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Deep {
-    /// The branch around it, of the block that the `stop` is in too.
+    /// The branch, or the way, around it, of the block that the `stop` is in
+    /// too. (The items of a loop share their steps: it is any but its own.)
     pub within: usize,
     /// Its own block, and which branch of it.
     pub seq: usize,
@@ -5056,6 +5064,8 @@ pub struct Race {
     /// `try within 10m { ... }`: the steps of the `try` against a wait that
     /// ends in a failure. How long it is, as written.
     pub limit: Option<String>,
+    /// A `stop` in one of its ways names a step, or a branch, inside another.
+    pub deep: bool,
     pub line: usize,
     /// Which block of its workflow this is, as for an `if`.
     pub seq: usize,

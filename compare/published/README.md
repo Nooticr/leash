@@ -771,7 +771,7 @@ What the last reader of each called partly met, all rounds together, and why it 
 
 | What | From | Why it stands |
 |---|---|---|
-| A step is stopped by its name wherever it stands | pattern 25 | `stop exam` ends a step in another branch of a `parallel`, and what reads it says what it does without. One in the same line, in another way of the same `race` or inside a workflow that is `run` it does not reach: the compiler could not say there what is still to come |
+| A step is stopped by its name wherever it stands | pattern 25 | `stop exam` ends a step in another branch of a `parallel`, and what reads it says what it does without. When it was rated it did not reach another way of the same `race`, nor the other items of a loop: it does since. One in the same line or inside a workflow that is `run` it does not reach: the compiler could not say there what is still to come |
 | A branch goes back to a place in another, in any shape of loops | pattern 38 | A program is made of blocks, and that is what lets the compiler say what is held, undone and paid at each line. A net can be written, with signals, as the reader did |
 | Any step takes a copy of a source and gives it back at its end | data pattern 29 | It is so for a memory and a task. For a database or a service the program writes the two halves, for only it knows what to do when somebody else wrote between them |
 | Sound that comes and goes while it is made | AWS, speech | No model is asked over a line that stays open both ways |

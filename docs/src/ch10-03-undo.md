@@ -306,6 +306,9 @@ booked, and nobody wants it. So its answer is waited for, and its `undo` is play
   [lock](ch12-04-locks.md), though the race is over or the time of a `try within` has run out.
 - One thing is not waited for: a call whose own time is over, by a `within` on it or a `try within` around it. An `undo` below that call is not
   reached. Write it [ahead](#when-the-answer-never-came) there. `leash analyze` shows you where (`late-undo`).
+- A workflow that a way `run`s puts right what it did if it is stopped in the middle, in its last step too. If it came to its end a moment before the race was
+  over, it has nothing left to undo. Write an `undo` right after the `run`: it is played then, and never together with the workflow's own.
+  `leash analyze` shows you where one is missing (`run-undo`).
 
 `undo` is refused in a `follow` and in a `watch`, which play their steps again at each look. Put the steps, with their `undo`,
 in a workflow, and `run` it there.

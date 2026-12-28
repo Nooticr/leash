@@ -9031,13 +9031,13 @@ impl<'a> Checker<'a> {
             tasks.into_iter().find(|t| t.out_name == name)
         });
         if of.contains(&name) {
-            return "it stands in the same line of work as this step, or in no `parallel` with it: what comes before this step has ended, and what comes after it is left out with an `if`. A `stop` ends what goes on in another branch of a `parallel` around it".into();
+            return "it does not go on beside this step: what comes before it in the same line of work has ended, and what comes after it is left out with an `if`. A `stop` ends what goes on in another branch of a `parallel` around it, in another way of a `race`, or in the other items of a `for ... parallel`".into();
         }
         if let Some(t) = task {
             return format!("that is what the task `{}` gives, and a task is stopped by its own name: `stop {}`", t.name, t.name);
         }
         let hint = near(name, of.into_iter());
-        format!("no `parallel` around this step has a branch of that name, nor a step in another of its branches{hint}. A branch is given its name where it begins, `parallel news {{ ... }} and watch {{ ... stop news }}`; a task has its own, and another step that of what it gives: `call store(id: id) -> kept` is ended by `stop kept`")
+        format!("nothing that goes on beside this step has that name: no branch of a `parallel` around it, and no step in another branch, in another way of a `race` or in the other items of a loop{hint}. A branch is given its name where it begins, `parallel news {{ ... }} and watch {{ ... stop news }}`; a task has its own, and another step that of what it gives: `call store(id: id) -> kept` is ended by `stop kept`")
     }
 
     fn branches(&mut self, b: &'a Branches, scopes: &mut Scopes, inh: &Inherited<'a>) {
@@ -10435,6 +10435,9 @@ impl<'a> Checker<'a> {
                     );
                     if f.parallel.is_some() && !f.trip.is_empty() && crate::ast::leaves(&f.steps) {
                         self.err(f.line, "a `return` in the items of this loop and its `trip` both say when it stops: keep one".into());
+                    }
+                    if f.deep && !f.trip.is_empty() {
+                        self.err(f.line, "a loop with `trip` counts the items that fail, and a `stop` in one item ends steps of the others: keep one".into());
                     }
                     self.piece_by_piece(f, scopes, |own, scopes| {
                         own.steps(&f.steps, scopes, inh, true)

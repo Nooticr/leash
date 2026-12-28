@@ -1342,7 +1342,7 @@ fn lost_race(file: &File, journal: &Journal, name: &str) -> bool {
                     Step::Branches(b) => {
                         (b.list.iter()).any(|b| b.stopped || crate::ast::leaves(&b.steps))
                     }
-                    Step::For(f) => f.parallel.is_some() && crate::ast::leaves(&f.steps),
+                    Step::For(f) => f.deep || f.parallel.is_some() && crate::ast::leaves(&f.steps),
                     _ => false,
                 };
                 let racing = racing || ends_others;

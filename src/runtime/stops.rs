@@ -14,7 +14,8 @@
 //! those have ended.
 //!
 //! A `stop` may also name a step, or a branch, somewhere inside another
-//! branch. Each time such a place is played it is a block of its own
+//! branch, inside another way of a `race`, or in the other items of a loop
+//! side by side. Each time such a place is played it is a block of its own
 //! (`Branches::lone`), which says so to the blocks around it. What was said is
 //! written down first (`stop.said`); then every one of them that is under way
 //! is told, and writes that it was stopped. One that begins later finds it
@@ -27,9 +28,13 @@ use crate::ast::{Deep, StopAt, StopStep};
 use crate::host::Finish;
 use std::sync::MutexGuard;
 
-/// The branches of one `parallel`, as a `stop` inside it reaches them.
+/// The branches of one `parallel`, as a `stop` inside it reaches them; or the
+/// ways of a `race`, or the items of a loop, for what is inside them.
 pub(super) struct Stops {
     pub seq: usize,
+    /// They are the items of a loop: what a `stop` in one of them says is of
+    /// all the others.
+    items: bool,
     /// Where the block is played, the places of its steps, and the names of
     /// its branches.
     at: String,
@@ -45,15 +50,39 @@ pub(super) struct Stops {
     deep: Mutex<Under>,
 }
 
+/// Who said it: the item of the loop it stands in, and the step.
+type Said = (Option<usize>, String);
+
 /// What the `stop`s in one branch say of what is inside the others.
 #[derive(Default)]
 struct Under {
     /// The blocks in it now that a `stop` may reach.
     going: Vec<Arc<Stops>>,
-    /// Of which block which branch, and by which step.
-    said: HashMap<(usize, usize), String>,
+    /// Of which block which branch, by which step, and in which item of the
+    /// loop that one stands: its own goes on.
+    said: HashMap<(usize, usize), Vec<Said>>,
     /// The branches that hold one, to be looked at again.
     look: HashSet<usize>,
+    /// The items that said one: all the others hold it, those begun by now.
+    from: Vec<usize>,
+}
+
+impl Under {
+    fn say(&mut self, what: (usize, usize), from: Option<usize>, by: &str) {
+        let all = self.said.entry(what).or_default();
+        if !all.iter().any(|(_, x)| x == by) {
+            all.push((from, by.to_string()));
+        }
+    }
+
+    /// By which step this branch is meant, in the item it is played in.
+    fn means(&self, seq: usize, lane: usize, item: Option<usize>) -> Option<&str> {
+        let all = self.said.get(&(seq, lane))?;
+        let other = |from: &Option<usize>| from.is_none() || *from != item;
+        all.iter()
+            .find(|(f, _)| other(f))
+            .map(|(_, by)| by.as_str())
+    }
 }
 
 #[derive(Default)]
@@ -73,18 +102,37 @@ impl Stops {
     ) -> Option<Arc<Stops>> {
         (b.deep || b.list.iter().any(|b| b.stopped)).then(|| {
             Arc::new(Stops {
-                seq: b.seq,
-                at,
                 shown,
                 names: b.list.iter().map(|b| b.name.clone()).collect(),
                 words: b.list.iter().map(|_| Finish::default()).collect(),
-                stands: Mutex::default(),
-                wf: wf.to_string(),
-                path: path.to_string(),
                 defs: b.list.iter().map(|b| b.def).collect(),
-                deep: Mutex::default(),
+                ..Stops::around(b.seq, (wf, path), at, false)
             })
         })
+    }
+
+    /// Of a block of which only what is inside is ever stopped: the ways of a
+    /// `race`, the items of a loop.
+    pub(super) fn around(seq: usize, (wf, path): (&str, &str), at: String, items: bool) -> Stops {
+        Stops {
+            seq,
+            items,
+            at,
+            shown: Value::Null,
+            names: vec![],
+            words: vec![],
+            stands: Mutex::default(),
+            wf: wf.to_string(),
+            path: path.to_string(),
+            defs: vec![],
+            deep: Mutex::default(),
+        }
+    }
+
+    /// In which item of this loop something is played.
+    fn item_of(&self, at: &str) -> Option<usize> {
+        let rest = at.strip_prefix(&self.at).filter(|_| self.items)?;
+        rest.strip_prefix('[')?.split(']').next()?.parse().ok()
     }
 
     fn stands(&self) -> MutexGuard<'_, Stands> {
@@ -114,7 +162,7 @@ impl Stops {
     }
 
     pub(super) fn halt(&self, lane: usize) -> crate::host::Halt {
-        self.words[lane].halt()
+        self.words.get(lane).map(Finish::halt).unwrap_or_default()
     }
 }
 
@@ -133,6 +181,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     ) -> R<()> {
         let a = format!("{addr}.{}{idx}", s.num);
         let p = format!("{path}/stop{idx}");
+        let here = format!("{addr}{idx}");
         let block = |seq: usize| self.stops.iter().rev().find(|x| x.seq == seq).cloned();
         let mut deep: Vec<(Arc<Stops>, &[Deep])> = vec![];
         let mut near: Vec<(Arc<Stops>, usize)> = vec![];
@@ -190,7 +239,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .collect();
             let places: Vec<Value> = (deep.iter())
                 .flat_map(|(b, of)| {
-                    let one = |d: &Deep| json!([b.at, b.seq, d.within, d.seq, d.lane]);
+                    // Of a loop, the item it is said in.
+                    let from = b.item_of(&here);
+                    let one = move |d: &Deep| {
+                        let within = from.unwrap_or(d.within);
+                        json!([b.at, b.seq, within, d.seq, d.lane])
+                    };
                     of.iter().map(one)
                 })
                 .collect();
@@ -218,19 +272,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // It is all written: now they are told.
         for (of, places) in &deep {
             let under = &mut unders[place(of, &blocks).unwrap_or(0)];
+            let from = of.item_of(&here);
+            under.from.extend(from);
             for one in *places {
-                under.look.insert(one.within);
-                under.said.insert((one.seq, one.lane), a.clone());
+                if from.is_none() {
+                    under.look.insert(one.within);
+                }
+                under.say((one.seq, one.lane), from, &a);
             }
         }
         for (i, lane) in then {
             own[i].tell(&mut stands[i], lane);
         }
         drop(stands);
-        for under in &unders {
+        for (under, around) in unders.iter().zip(&blocks) {
             for block in &under.going {
+                let item = around.item_of(&block.at);
                 for lane in 0..block.names.len() {
-                    if under.said.contains_key(&(block.seq, lane)) {
+                    if under.means(block.seq, lane, item).is_some() {
                         self.tell_deep(block, lane, &a);
                     }
                 }
@@ -260,9 +319,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         for around in self.stops.clone().iter().filter(|x| x.wf == of.wf) {
             let mut under = around.under();
             under.going.push(of.clone());
-            for ((seq, lane), by) in &under.said {
-                if *seq == of.seq {
-                    self.tell_deep(of, *lane, by);
+            let item = around.item_of(&of.at);
+            for lane in 0..of.names.len() {
+                if let Some(by) = under.means(of.seq, lane, item) {
+                    self.tell_deep(of, lane, by);
                 }
             }
         }
@@ -300,8 +360,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let its = |one: &&Value| one[0] == of.at && one[1] == of.seq;
                 for one in list(&e["data"]["of"]).filter(its) {
                     let n = |i: usize| one[i].as_u64().unwrap_or(0) as usize;
-                    under.look.insert(n(2));
-                    under.said.insert((n(3), n(4)), by.to_string());
+                    let from = of.items.then_some(n(2));
+                    match from {
+                        Some(item) => under.from.push(item),
+                        None => _ = under.look.insert(n(2)),
+                    }
+                    under.say((n(3), n(4)), from, by);
                 }
             }
         });
@@ -390,6 +454,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // One that waits, and has in it what a `stop` spoke of, is played once
         // more: what was stopped there is wound up, and it goes on after it.
         let mut under = of.under();
+        for item in std::mem::take(&mut under.from) {
+            let others = b.begun.iter().copied().filter(|l| *l != item);
+            under.look.extend(others);
+        }
         under.look.retain(|lane| {
             let at = b.waiting.iter().position(|w| w.0 == *lane);
             if let Some(i) = at {
@@ -420,23 +488,53 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// A branch has come to its end. Of one that may be stopped it is written
     /// down, before anybody goes by it: whether it had not been stopped.
-    pub(super) fn ends(&mut self, c: &Contest, at: &Place, lane: usize) -> bool {
+    pub(super) fn ends(&mut self, c: &Contest, lane: usize) -> bool {
         let (Some(of), Of::Branches(list, _)) = (&c.stops, &c.of) else {
             return true;
         };
+        self.ended(of, lane, list[lane].stopped)
+    }
+
+    fn ended(&mut self, of: &Stops, lane: usize, write: bool) -> bool {
         let mut stands = of.stands();
         if stands.told.contains(&lane) {
             return false;
         }
-        let key = key_of(&[&c.seq.to_string(), &lane.to_string()]);
-        let own = at.own();
-        if list[lane].stopped && self.journal.recorded(&own, "branch.ended", key).is_none() {
-            let d = json!({"seq": c.seq, "def": list[lane].def, "branch": lane, "of": list.len(),
-                "name": list[lane].name});
-            self.emit(&own, at.path, "branch.ended", key, d);
+        let key = key_of(&[&of.seq.to_string(), &lane.to_string()]);
+        if write && self.journal.recorded(&of.at, "branch.ended", key).is_none() {
+            let d = json!({"seq": of.seq, "def": of.defs[lane], "branch": lane,
+                "of": of.names.len(), "name": of.names[lane]});
+            self.emit(&of.at, &of.path, "branch.ended", key, d);
         }
         stands.ended.insert(lane);
         true
+    }
+
+    /// The last step of a branch that may be stopped is a workflow: it ends
+    /// with it, or was stopped before and has yet to put right what it did.
+    pub(super) fn closed_by(&mut self, c: &Contest<'_, 'a>, at: &Place, lane: usize, idx: &str) {
+        let (Some(of), Of::Branches(list, _)) = (&c.stops, &c.of) else {
+            return;
+        };
+        let mut steps = list[lane].steps.iter().rev();
+        let last = steps.find(|s| !matches!(s, Step::Undo(_)));
+        let num = match last {
+            Some(Step::Run(r)) if !r.background => r.num,
+            Some(Step::Workflow(w)) => w.num,
+            _ => return,
+        };
+        if list[lane].stopped {
+            self.closes = Some((format!("{}.{num}{idx}", at.addr), of.clone(), lane));
+        }
+    }
+
+    /// A workflow has come to its end. Whether it stands: where it is the end
+    /// of a branch, that one had not been stopped.
+    pub(super) fn closes_branch(&mut self, addr: &str) -> bool {
+        match self.closes.clone().filter(|(its, ..)| its == addr) {
+            Some((_, of, lane)) => self.ended(&of, lane, true),
+            None => true,
+        }
     }
 
     /// A branch whose turn would come now, had it not been stopped: it is over

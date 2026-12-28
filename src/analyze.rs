@@ -89,6 +89,10 @@ pub const CODES: &[(&str, &str)] = &[
         "a call that a time limit may give up before its `undo` is written down",
     ),
     (
+        "run-undo",
+        "a workflow with an `undo` of its own, played where it may come too late, and none after its `run`",
+    ),
+    (
         "incomplete-call",
         "a call in a test that lacks what its tool needs: it is refused, and not made",
     ),
@@ -1947,6 +1951,90 @@ fn lints(f: &ast::File, report: &mut Report) {
             Severity::Hint,
             "late-undo",
             format!("`{tool}` is given up {limit}, and may have been done all the same: the `undo` below it is not reached then. Written ahead of the call, with a key the program chose (`uuid()`), it is played whatever became of it"),
+        ));
+    }
+
+    // A workflow that came to its end has nothing left to undo, though the
+    // race it is in is lost a moment later: an `undo` after the `run` is
+    // played in both cases.
+    fn undoes(f: &ast::File, name: &str, seen: &mut Vec<String>) -> bool {
+        if seen.iter().any(|s| s == name) {
+            return false;
+        }
+        seen.push(name.to_string());
+        fn within(f: &ast::File, steps: &[Step], seen: &mut Vec<String>) -> bool {
+            steps.iter().any(|s| match s {
+                Step::Undo(_) => true,
+                Step::Run(r) => !r.background && undoes(f, &r.target, seen),
+                s => s.blocks().into_iter().any(|b| within(f, b, seen)),
+            })
+        }
+        let wf = f.workflows.iter().find(|w| w.name == name);
+        wf.is_some_and(|w| within(f, &w.body.steps, seen))
+    }
+    fn given_up<'a>(
+        f: &ast::File,
+        steps: &'a [Step],
+        late: Option<&'static str>,
+        out: &mut Vec<(usize, &'a str, &'static str)>,
+    ) {
+        for s in steps {
+            match s {
+                Step::Run(r) => {
+                    if let (Some(late), false, false) = (late, r.undone, r.background) {
+                        if undoes(f, &r.target, &mut vec![]) {
+                            out.push((r.line, &r.target, late));
+                        }
+                    }
+                }
+                Step::Workflow(w) => given_up(f, &w.body.steps, None, out),
+                Step::Undo(_) => {}
+                Step::Race(r) if r.limit.is_none() => {
+                    for way in &r.ways {
+                        given_up(
+                            f,
+                            way,
+                            Some("another way of the `race` comes in first"),
+                            out,
+                        );
+                    }
+                }
+                Step::For(l) if l.first.is_some() => {
+                    given_up(f, &l.steps, Some("the loop has enough"), out);
+                }
+                Step::Branches(b) => {
+                    for one in &b.list {
+                        // The end of a branch is that of its last step.
+                        let rest = match one.steps.as_slice() {
+                            [rest @ .., Step::Run(_)] => rest,
+                            all => all,
+                        };
+                        match one.stopped {
+                            true => given_up(f, rest, Some("the branch is stopped"), out),
+                            false => given_up(f, &one.steps, late, out),
+                        }
+                    }
+                }
+                s => s
+                    .blocks()
+                    .into_iter()
+                    .for_each(|b| given_up(f, b, late, out)),
+            }
+        }
+    }
+    let mut late = vec![];
+    for w in &f.workflows {
+        given_up(f, &w.body.steps, None, &mut late);
+    }
+    late.sort();
+    late.dedup();
+    for (line, name, when) in late {
+        out.push((
+            line,
+            None,
+            Severity::Hint,
+            "run-undo",
+            format!("where `{name}` has come to its end before {when}, what it did stands: its own `undo` is for what it had not finished. An `undo` right after this `run` is played in both cases, and its own is not played as well"),
         ));
     }
 

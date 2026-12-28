@@ -380,15 +380,15 @@ fn what_it_cannot_mean_is_said_when_it_is_written() {
         ),
         (
             format!("parallel {{ {x} }} and {{ {y}  stop y }}"),
-            "`stop y`: it stands in the same line of work as this step",
+            "`stop y`: it does not go on beside this step",
         ),
         (
             format!("{x}\n  parallel {{ {y} }} and {{ stop x }}"),
-            "`stop x`: it stands in the same line of work as this step, or in no `parallel` with it",
+            "`stop x`: it does not go on beside this step: what comes before it in the same line of work has ended",
         ),
         (
             format!("parallel {{ {x} }} and {{ stop ex }}"),
-            "nor a step in another of its branches",
+            "nothing that goes on beside this step has that name",
         ),
         (
             "parallel { task go -> text: Text { by: writer  goal: \"x\"  ensure text.len > 2 } } and { stop text }".into(),
@@ -541,5 +541,165 @@ test "one that was not begun is left out" { run main() as owner  answer go with 
     refused(
         "main() -> Text { parallel pause if 1 == 1 { wait 3d } return \"x\" }",
         "this `parallel` has one branch",
+    );
+}
+
+/// One way of a `race` ends a step in another way, which goes on without it:
+/// who comes in first is still open.
+#[test]
+fn a_step_in_another_way_of_the_race_is_stopped() {
+    holds(
+        r#"
+workflow care(id: Text) -> Text {
+  got = race {
+    ask doctor -> exam: Text { show: "The exam" }
+    parallel {
+      ask clerk -> looked: Text { show: "Looked at" }
+    } and {
+      call pay(id: id) -> paid: Text
+    }
+    yield "way 1: {exam ?? "no exam"}, {looked ?? "not looked"}, {paid}"
+  } or {
+    wait for signal cancelled where c.id == id timeout 3d -> c
+    if c != none { stop exam, looked }
+    wait 2d
+    yield "way 2"
+  }
+  return got
+}
+test "it goes on without them" {
+  tool pay returns "ok"
+  run care(id: "c1") as owner
+  signal cancelled({ id: "c1" })
+  expect result == "way 1: no exam, not looked, ok"
+  expect event stop.said 1 times
+  expect event branch.stopped 2 times
+}
+test "nobody stops them, and the time is over" {
+  run care(id: "c1") as owner
+  later 6d
+  expect result == "way 2"
+}
+test "what had ended stands" {
+  tool pay returns "ok"
+  answer exam with provide "fine" as doctor
+  run care(id: "c1") as owner
+  signal cancelled({ id: "c1" })
+  expect result == "way 1: fine, not looked, ok"
+}
+workflow undone(id: Text) -> Text {
+  got = race isolated as _lost {
+    ask doctor -> exam: Text { show: "The exam" }
+    call pay(id: "after") -> last: Text
+    yield "way 1 {last}"
+  } or {
+    call pay(id: "before") -> first: Text
+    undo { call back(id: "before") }
+    stop exam
+    fail "it is over"
+  }
+  return got
+}
+test "the way that stopped it fails, and it stays stopped" {
+  tool pay returns "ok"
+  tool back returns "ok"
+  run undone(id: "c1") as owner
+  expect result == "way 1 ok"
+  expect called back 1 times
+}
+"#,
+    );
+}
+
+/// An item of a loop ends a step in all the others: those that wait, those
+/// that begin later; its own has ended, and the items go on.
+#[test]
+fn a_step_in_the_other_items_of_a_loop_is_stopped() {
+    holds(
+        r#"
+workflow buy(from: List<Text>, wide: Int) -> Text {
+  all = for who in from parallel wide {
+    ask buyer -> bid: Int { show: "What does {who} ask?" }
+    if low(bid ?? 0) { stop bid }
+    yield "{who} {bid ?? 0}"
+  }
+  return all.join(", ")
+}
+fn low(n: Int) -> Bool = n > 0 && n < 100
+test "nobody is low" {
+  answer bid with provide 300 as buyer
+  answer bid with provide 200 as buyer
+  answer bid with provide 400 as buyer
+  run buy(from: ["a", "b", "c"], wide: 3) as owner
+  expect result == "a 300, b 200, c 400"
+}
+test "the second is" {
+  answer bid with provide 300 as buyer
+  answer bid with provide 20 as buyer
+  run buy(from: ["a", "b", "c", "d"], wide: 4) as owner
+  expect result == "a 300, b 20, c 0, d 0"
+  expect event stop.said 1 times
+  expect event branch.stopped 2 times
+}
+test "one at a time: those after it never begin it" {
+  answer bid with provide 20 as buyer
+  run buy(from: ["a", "b", "c"], wide: 1) as owner
+  expect result == "a 20, b 0, c 0"
+}
+"#,
+    );
+}
+
+/// Two items stop the same step of each other: neither has it any more.
+/// And with `first`, `isolated` and a loop within the loop.
+#[test]
+fn items_that_stop_each_other() {
+    holds(
+        r#"
+workflow both() -> Text {
+  all = for n in [1, 2, 3] parallel 3 {
+    rounds = for r in [1, 2] {
+      ask clerk -> x: Text { show: "x{n}{r}" }
+      stop x
+      yield x ?? "-"
+    }
+    yield rounds.join("")
+  }
+  return all.join(" ")
+}
+test "each is stopped by another" {
+  run both() as owner
+  answer x with provide "a" as clerk
+  expect result == "a- -- --"
+}
+workflow one(n: Int) -> Text {
+  all = for i in [0, 1, 2] parallel 3 first n isolated as lost {
+    if i == 0 { fail "never" }
+    if i == 1 { stop ok  yield "one" }
+    for r in [1, 2] { ask clerk -> ok: Text { show: "{i} {r}" }  say "{i}{r} {ok ?? "-"}" }
+    if i != 1 { yield "two" }
+  }
+  return "{all.join(" ")} {lost.len}"
+}
+test "rounds of a loop in the item" {
+  answer ok with provide "a" as clerk
+  answer ok with provide "b" as clerk
+  run one(n: 2) as owner
+  expect result == "one two 1"
+  expect said "21 -"
+  expect said "22 -"
+}
+"#,
+    );
+}
+
+#[test]
+fn a_loop_that_trips_has_no_stop_between_its_items() {
+    refused(
+        r#"main() -> Text {
+  for n in [1, 2] parallel 2 isolated as lost trip 2 { ask clerk -> x: Text { show: "?" }  stop x }
+  return "a"
+}"#,
+        "a loop with `trip` counts the items that fail",
     );
 }

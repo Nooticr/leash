@@ -617,6 +617,7 @@ fn probe(file: &File) -> Vec<String> {
         .map(|(i, t)| {
             let line = t.line;
             Workflow {
+                undone: false,
                 name: format!("house_probe_{i}"),
                 params: vec![],
                 out_name: None,

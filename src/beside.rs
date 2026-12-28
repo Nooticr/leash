@@ -91,6 +91,7 @@ fn lanes(steps: &[Step], num: usize, base: &str, rounds: &[usize], deep: usize) 
         }
         // One of them ends steps in others: nothing in it stands by itself.
         Step::Branches(b) if b.deep => return vec![],
+        Step::For(f) if f.deep => return vec![],
         Step::Branches(b) => {
             let its = b.list.iter().position(|one| holds(&one.steps, num));
             // What stops another, or goes on while it does, ends it at a time

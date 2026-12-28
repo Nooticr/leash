@@ -5292,6 +5292,8 @@ there once the block ends, by its name.
   `on cancel`, its locks are let go of, its questions are withdrawn. One that had ended stands as it is.
 - `stop exam`, with the name of what a step gives, ends that step inside another branch, and `stop b` a branch of a `parallel` in there. The step gives
   `none`, what follows it is played, and it is not begun again until the `parallel` around the `stop` has ended. A task has its own name there.
+- In a way of a `race` it ends a step in another way so, and in a loop with `parallel` the step of that name in all the other items, those that begin later too.
+  Not inside a workflow that is `run`. Refused in a loop with `trip`.
 - `parallel pause { wait 3d }`, a single branch with a name, gives a stretch of steps a name for a `stop` elsewhere; it is refused where none names it.
 - `and watch while price, witness { … }`: this branch is stopped once those have all ended, unless it stopped one of them itself.
 - A wait in a branch that another one stops, or that goes on `while` others do, needs no `timeout`.

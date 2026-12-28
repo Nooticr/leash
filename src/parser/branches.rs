@@ -219,7 +219,8 @@ impl Parser<'_> {
         for b in list.iter_mut().filter(|b| !b.during.is_empty()) {
             b.stopped = true;
         }
-        let deep = self.reach(&mut list, seq);
+        let mut lines: Vec<&mut Vec<Step>> = list.iter_mut().map(|b| &mut b.steps).collect();
+        let deep = self.reach(&mut lines, seq, false);
         Step::Branches(Branches {
             list: settled(list),
             line,
@@ -230,21 +231,22 @@ impl Parser<'_> {
         })
     }
 
-    /// The `stop`s of each branch that name a step, or a branch, inside
-    /// another one. Whether there is any.
-    fn reach(&mut self, list: &mut [Branch], seq: usize) -> bool {
+    /// The `stop`s in each of these lines of work, which go on side by side,
+    /// that name a step, or a branch, inside another one. Whether there is
+    /// any. `items`: there is one, that every item of a loop plays.
+    pub(super) fn reach(&mut self, lines: &mut [&mut Vec<Step>], seq: usize, items: bool) -> bool {
         let mut any = false;
-        for own in 0..list.len() {
-            for name in unknown(&list[own].steps) {
+        for own in 0..lines.len() {
+            for name in unknown(lines[own]) {
                 let mut of = vec![];
-                for (within, one) in list.iter_mut().enumerate() {
-                    if within != own {
-                        self.reached(&mut one.steps, &name, within, &mut of);
+                for (within, steps) in lines.iter_mut().enumerate() {
+                    if items || within != own {
+                        self.reached(steps, &name, within, &mut of);
                     }
                 }
                 if !of.is_empty() {
                     any = true;
-                    aim_deep(&mut list[own].steps, &name, &StopAt::Deep { seq, of });
+                    aim_deep(lines[own], &name, &StopAt::Deep { seq, of });
                 }
             }
         }

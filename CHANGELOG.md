@@ -78,6 +78,7 @@ one was in no trace, and a trace told `chat` begun and ended in one moment. Now 
 had to be moved to a branch of its own. `stop exam, blood` now names what a step gives, wherever it stands in another branch, or a branch of a `parallel` in there. The step gives `none`, what follows it goes on, and it is
 not begun again until the `parallel` has ended. A wait that another branch ends so needs no `timeout`.
 `parallel pause { wait 3d }`, one branch with a name, gives any stretch of steps a name that a `stop` can use. A block with a name is ended whole: a loop, a `try`, an `if`.
+It reaches a step in another way of a `race` too, and in the other items of a loop with `parallel`: `if price < enough { stop price }` lets every other dealer off, and each item goes on.
 
 **`let x = try { … }`** is read as `x = try { … }` is, like `let x = race { … }` before it.
 
@@ -99,6 +100,8 @@ ended with no word: its `on cancel` was not played, nor the `undo` that this ver
 - *`on error`* of a workflow that was stopped was played each time the run was taken up again. It is not played: that workflow did not fail.
 - *A loop with `and each signal`* wrote that it waits again every half second for as long as it did, and `leash status` went on showing the wait once the loop had lost its race.
 - *`leash analyze`* gives a hint, `late-undo`, where a time limit can cut off a call before its `undo` is reached.
+- *A workflow that was stopped in the middle of its last step* ended as if nothing had been said, and what it had booked stayed booked, though nobody was given it. In a trial against a slow
+  stand-in service, 10 races of 90 left one. Its `undo` and `on cancel` are played. A hint, `run-undo`, shows where one that ended just before is not covered.
 
 **Fixed: a `try` that goes through a queue found it empty the second time.** Its first try still held the items, so the second did nothing and the workflow ended as if all were done. Work that is given up
 gives back what it had taken, and the run goes on: a `try` or a `run` that is tried again or skipped, an item of an `isolated` loop, a way that lost its `race`, a branch that was stopped, a workflow an

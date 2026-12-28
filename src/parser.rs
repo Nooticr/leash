@@ -10863,6 +10863,7 @@ impl<'s> Parser<'s> {
         self.expect_sym("}")?;
         let def = self.fingerprint(start);
         Ok(Workflow {
+            undone: false,
             name,
             params,
             out_name,
@@ -11013,6 +11014,7 @@ impl<'s> Parser<'s> {
             ..Default::default()
         };
         Ok(Workflow {
+            undone: false,
             name,
             params,
             out_name: None,
@@ -11271,6 +11273,7 @@ impl<'s> Parser<'s> {
             ..Default::default()
         };
         Ok(Workflow {
+            undone: false,
             name,
             params: vec![],
             out_name: None,
@@ -14748,6 +14751,7 @@ impl<'s> Parser<'s> {
             background,
             again: false,
             deeper: false,
+            undone: false,
             whom: self.whom(),
             metadata: None,
         };
@@ -14907,6 +14911,7 @@ impl<'s> Parser<'s> {
             isolated: None,
             isolated_with: Lost::Why,
             limit: Some(limit.time),
+            deep: false,
             line,
             seq: self.next_block(),
             def,
@@ -14942,6 +14947,7 @@ impl<'s> Parser<'s> {
             coming: false,
             more: None,
             counted: false,
+            deep: false,
             steps,
             line,
             seq: self.next_block(),
@@ -17067,6 +17073,7 @@ impl<'s> Parser<'s> {
             background: false,
             again: false,
             deeper: false,
+            undone: false,
             whom: self.whom(),
             metadata: None,
         });
@@ -17150,6 +17157,7 @@ impl<'s> Parser<'s> {
             background: true,
             again: true,
             deeper: false,
+            undone: false,
             whom: vec![],
             metadata: None,
         }))
@@ -17466,6 +17474,7 @@ impl<'s> Parser<'s> {
                 open[0].0, open[0].1
             ));
         }
+        let deep = self.reach(&mut ways.iter_mut().collect::<Vec<_>>(), seq, false);
         Ok(Step::Race(Race {
             bind,
             ways,
@@ -17473,6 +17482,7 @@ impl<'s> Parser<'s> {
             isolated,
             isolated_with,
             limit: None,
+            deep,
             line,
             seq,
             // The whole of it: once a way has won, the race is history.
@@ -17928,6 +17938,7 @@ impl<'s> Parser<'s> {
             .collect();
         steps.splice(0..0, apart);
         let def = self.fingerprint(start);
+        let deep = parallel.is_some() && self.reach(&mut [&mut steps], seq, true);
         let lp = Step::For(For {
             bind,
             var,
@@ -17942,6 +17953,7 @@ impl<'s> Parser<'s> {
             coming,
             more,
             counted: false,
+            deep,
             steps,
             line,
             seq,
@@ -18636,6 +18648,7 @@ impl<'s> Parser<'s> {
             coming: false,
             more: None,
             counted: false,
+            deep: false,
             steps: vec![
                 Step::Task(candidate),
                 Step::Yield(Expr::Var(out.clone()), line),
@@ -20838,12 +20851,28 @@ fn a_count(inner: &str) -> bool {
         .is_some_and(|(from, to)| !from.is_empty() && digits(from) && digits(to))
 }
 
+/// An `undo` stands after this step: it is of the workflow it plays, one with
+/// `within:` or `on fail` of its own too, that ends as it does.
+fn undone(s: &mut Step) {
+    let within = match s {
+        Step::Run(r) => return r.undone = true,
+        Step::Workflow(w) => return w.undone = true,
+        Step::For(f) if f.again.is_some() => &mut f.steps,
+        Step::Race(r) if r.limit.is_some() => &mut r.ways[0],
+        _ => return,
+    };
+    if let [one] | [one, Step::Yield(..)] = within.as_mut_slice() {
+        undone(one);
+    }
+}
+
 /// An `undo` alone, the last of these steps, is of the one above it: what the
 /// engine keeps itself it can put back, and nobody else's.
 fn puts_back(steps: &mut [Step]) -> PResult<()> {
     let Some((Step::Undo(u), above)) = steps.split_last_mut() else {
         return Ok(());
     };
+    above.last_mut().into_iter().for_each(undone);
     if u.back.is_empty() {
         return Ok(());
     }

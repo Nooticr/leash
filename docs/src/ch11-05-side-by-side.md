@@ -390,13 +390,14 @@ A stopped step gives `none`, and the steps after it in its branch go on. That is
 what they do without it: `exam ?? "not examined"`. In the first test the doctor's question is withdrawn, the blood test, which had not
 begun, never is, and the file says so.
 
-- **It stays stopped** until the `parallel` has ended. `looked` is not asked for the door, nor for the hood.
+- **It stays stopped** until the `parallel` (or the loop, or the `race`) has ended. `looked` is not asked for the door, nor for the hood.
 - A step that had ended stands, with what it gave.
 - An `undo` right after a step goes with the step: it is played where the step was done, and not where it never began.
 - A task is stopped by its own name, `stop write`, and not by the name of what it gives.
 - A block that has a name is stopped whole, with what it had begun inside: a loop, a `try`, a `race`, and an `if` too, `e = if big { … yield … } else { … }`.
 - A branch of a `parallel` inside another branch is stopped by its name in the same way.
 - A name is looked for among the branches around the `stop` first, and then inside the others.
+- A workflow that is stopped in the middle of its last step has not ended: its `undo`s and its `on cancel` are played.
 
 **Several steps, or one with no name**, are given one with a `parallel` of a single branch:
 
@@ -418,8 +419,63 @@ parallel {
 `stop pause` ends the wait, and the customer is reminded at once. `stop visit` ends the visit wherever it stands, and sends the expert home if one was
 booked. A `parallel` of one branch is for this only, and is refused where no `stop` names it.
 
-A `stop` does not reach everything. Not a step in another way of the same `race`, nor one in the items of the loop it stands in, nor one inside a
-workflow that is `run`: stop the `run` itself. What comes later in its own line of work is left out with an `if`.
+**In a loop with `parallel`**, `stop price` ends the step `price` of all the *other* items. Here every dealer is asked for a door, and the first
+price that will do lets the others off. Each of them still gets a word:
+
+*Listing 11-33e: one offer that will do (offers/main.leash)*
+
+```leash
+use roles { owner, dealer }
+
+tools post {
+  url: "https://post.example"
+  tool thank(who: Text, words: Text) -> Text once "Writes to a dealer."
+}
+
+main(dealers: List<Text> = ["north", "south", "east"], enough: Int = 40000) -> Text {
+  offers = for who in dealers parallel 10 {
+    ask dealer -> price: Int { show: "The door of claim C-7, {who}: your price, in cents" }
+    if price != none && price < enough { stop price }
+    let words = if price == none { "The door is found, thank you." } else { "Your price: {price} cents." }
+    call thank(who: who, words: words)
+    yield if price == none { "{who}: let off" } else { "{who}: {price}" }
+  }
+  return offers.join(", ")
+}
+
+test "the second price will do" {
+  run main() as owner
+  tool thank returns "sent"
+  answer price with provide 52000
+  answer price with provide 38000
+  expect result == "north: 52000, south: 38000, east: let off"
+  expect called thank(who: "east", words: "The door is found, thank you.")
+}
+
+test "none will" {
+  run main() as owner
+  tool thank returns "sent"
+  answer price with provide 52000
+  answer price with provide 47000
+  answer price with provide 61000
+  expect result == "north: 52000, south: 47000, east: 61000"
+}
+```
+
+```text
+ok    the second price will do  (29 events)
+ok    none will  (29 events)
+2 test(s), 0 failed
+```
+
+The question to the east is withdrawn, its `price` is `none`, and it goes on to its thanks. An item that begins later never puts the question.
+Use `first 1` instead where nothing is left to do for the others: that stops them whole. An item is not told apart by its number,
+and a loop that counts failures, with `trip`, has no such `stop`.
+
+**In a `race`** a step in another way is ended in the same way, and that way goes on without it. It may still come in first.
+
+A `stop` does not reach everything. Not a step inside a workflow that is `run`: stop the `run` itself. And what comes later in its own line of work is
+left out with an `if`.
 
 ### As many as an input says
 

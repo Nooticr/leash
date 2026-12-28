@@ -1248,6 +1248,11 @@ pub struct Runtime<'a, 'h> {
     levels: Vec<Level<'a>>,
     /// The blocks around whose branches a `stop` may name, the innermost last.
     stops: Vec<Arc<stops::Stops>>,
+    /// The workflow whose end is that of the branch played here, by its
+    /// address: which of its block it is.
+    closes: Option<(String, Arc<stops::Stops>, usize)>,
+    /// An `undo` stands after the step that plays the next workflow.
+    undone_next: bool,
     autonomy: Vec<Autonomy>,
     decide: Vec<Vec<String>>,
     /// The workflows being played, the innermost last: where a call is
@@ -1550,6 +1555,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             hooks: vec![],
             levels: vec![],
             stops: vec![],
+            closes: None,
+            undone_next: false,
             autonomy: vec![Autonomy::Auto],
             decide: vec![vec![]],
             flows: vec![],
@@ -2011,6 +2018,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             hooks: self.hooks.clone(),
             levels: self.levels.clone(),
             stops: self.stops.clone(),
+            closes: None,
+            undone_next: false,
             autonomy: self.autonomy.clone(),
             decide: self.decide.clone(),
             flows: self.flows.clone(),
@@ -5378,6 +5387,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn workflow_played(&mut self, wf: &'a Workflow, addr: &str, path: &str) -> R<Value> {
         let b = &wf.body;
         let facts = self.facts.take();
+        let undone_after = std::mem::take(&mut self.undone_next);
         // Forked past: what it hands in was given, and it is not played.
         if let Some(v) = self.given_by_fork(addr) {
             return Ok(v);
@@ -5535,20 +5545,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
             None => played,
         };
         let result = played.and_then(|flow| {
+            let over = self.journal.recorded(addr, "workflow.done", 0).is_some();
             // Told to stop during its last step: the run has not ended, and
-            // stops as it would have before any other.
-            if addr == "1" && self.halted().is_some() {
-                let over = self.journal.recorded(addr, "workflow.done", 0).is_some();
-                if !over {
-                    return Err(Stop::Cancelled);
-                }
+            // stops as it would have before any other. So does a workflow it
+            // plays that says how it is wound up. One that does not has ended,
+            // and one with an `undo` after its `run`, which puts it all right.
+            let on_cancel = |h: &Hook| matches!(h, Hook::OnCancel(_));
+            let says = undo::any(&b.steps) || b.hooks.iter().any(on_cancel);
+            let winds = addr == "1" || says && !undone_after;
+            if winds && !over && self.whole.is_none() && self.halted().is_some() {
+                return Err(Stop::Cancelled);
             }
             // Paused during its last step: it ends once it goes on.
-            if addr == "1" && self.held_back() && !crate::serve_ops::no_new_step() {
-                let over = self.journal.recorded(addr, "workflow.done", 0).is_some();
-                if !over {
-                    return Err(Stop::Waiting);
-                }
+            let pauses = addr == "1" && self.held_back() && !crate::serve_ops::no_new_step();
+            if !over && pauses {
+                return Err(Stop::Waiting);
             }
             let v = match flow {
                 Flow::Return(v) => v,
@@ -5572,7 +5583,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut v = self.handed_by_fork(addr).unwrap_or(v);
             expr::fit(&mut v, &wf.out_type, self.file)
                 .map_err(|m| Stop::Failed(format!("`{}` returned the wrong type: {m}", wf.name)))?;
-            Ok(v)
+            match over || !winds || self.closes_branch(addr) {
+                true => Ok(v),
+                false => Err(Stop::Cancelled),
+            }
         });
         let of = undo::Over {
             addr,
@@ -6073,11 +6087,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         own.insert(input.name.clone(), v);
                     }
                     self.scopes.push(own);
+                    self.undone_next = w.undone;
                     let r = match self.nested_unmet(w, &a) {
                         Ok(None) => self.workflow(w, &a, &p),
                         Ok(Some(m)) => Err(Stop::Failed(format!("`{}`: {m}", w.name))),
                         Err(stop) => Err(stop),
                     };
+                    self.undone_next = false;
                     self.scopes.pop();
                     let v = r?;
                     if let Some(n) = &w.out_name {
@@ -6265,7 +6281,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         )
                     });
                     self.facts = r.metadata.clone();
+                    self.undone_next = r.undone;
                     let res = self.workflow(target, &a, &p);
+                    self.undone_next = false;
                     self.whom.truncate(around_it);
                     if let Some(of) = loops {
                         (self.rounds, self.round_reads, self.round_measures) = of;
@@ -6797,6 +6815,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let need = self.first_of(f)?;
                     let beside = need.is_some()
                         || f.counted
+                        || f.deep
                         || f.more.is_some()
                         || crate::ast::leaves(&f.steps);
                     if let (true, Some(width)) = (beside, wide) {

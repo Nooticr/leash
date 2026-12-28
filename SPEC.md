@@ -8102,13 +8102,15 @@ none. (Elsewhere this is called a saga, or compensation.)
   calls must do no harm then, as a cancel by a key does none.
 - **When it is played.** Before the workflow's `on cancel`, `on error` and `on
   finalize`. A workflow begun with `run` that ended well has nothing left to undo:
-  if what comes after it must undo it too, the caller writes the `undo`.
+  if what comes after it must undo it too, the caller writes the `undo`. One that is told to stop while its last step is under way has not ended: its own are played, as
+  its `on cancel` is. But with an `undo` right after its `run` it is let come to its end, and that one is played alone. One that says neither ends as it would have.
 - **In a loop** each item writes its own. In an `isolated` loop an item that fails
   plays its own before it is set aside, and the others keep what they did.
 - **In what is given up while the workflow goes on.** The `undo`s of a way that lost its `race`, of an item that a
   loop with `first` stopped, of a branch that a `stop` or a `while` ended, and of what stood beside a `return`, are played before the
   steps after the block begin, with `stopped` true. What the way that won did stands, and so does an item of a `first` loop
-  that ended with no `yield`. `undo.stands` says so on the journal.
+  that ended with no `yield`. `undo.stands` says so on the journal. A workflow that was `run` there and had come to its end stands as well, unless an `undo` follows the
+  `run` (`leash analyze`: `run-undo`).
 - **A call that is out** as its work is given up is let finish first, whatever its tool says of itself: what has an `undo` does something. One that a time
   limit of its own or of a `try within` cuts off is not, and an `undo` below it is not reached: write it ahead of the call (`leash analyze`: `late-undo`).
 - **It is not cut short.** An `undo` may take its time, be tried again and wait for a lock, though the time of a `try within` is over or the
@@ -8473,19 +8475,22 @@ and watch while price, witness {
 - **`stop a, b`** is a step. It ends branches of a `parallel` around it by their names (the innermost that has the name), from however deep in
   another branch of it: an `if`, a loop, a `parallel` of its own. A branch does not stop itself, and a step after the block
   has nothing to stop. Which branch it means is known when the program is checked.
-- **It ends a step as well**, by the name of what the step gives, wherever it stands in another branch: `stop exam` where that branch says
+- **It ends a step as well**, by the name of what the step gives, wherever it stands in what goes on beside it: in another branch, in another way
+  of a `race`, in another item of a loop with `parallel`. `stop exam` where that one says
   `ask doctor -> exam: Text`. So it ends a branch of a `parallel` inside another branch. Branches around the `stop` are looked for
-  first, then what the other branches hold, from the innermost block to the outermost. What follows the step in its branch is played,
+  first, then what goes on beside it, from the innermost block to the outermost. What follows the step in its branch is played,
   with `none` for what it would have given. For a task, the name is the task's own (`stop write`), not that of what it gives.
 - **It ends a stretch of steps** that was given a name: `parallel pause { wait 3d }`, `parallel booking { call … ask … }`. One branch alone is
   written for this only, and refused where no `stop` names it. So a loop, or a wait that gives nothing, has a name.
-- **What it does not reach**: a step in another way of the same `race`, one in the items of the loop it stands in, one inside a workflow that is `run`
+- **In a loop with `parallel`** it ends the step of that name in all the other items, those that begin later too. That of its own item has ended, or is still to come and is
+  played. Which items is not said. A loop with `trip` has no such `stop`: it is refused.
+- **What it does not reach**: a step inside a workflow that is `run`
   (stop the `run`), and what comes after it in its own line (`if`).
-- **A step that is stopped stays so** until the `parallel` around the `stop` has ended: one that had not begun never does, in a later
+- **A step that is stopped stays so** until the `parallel`, the `race` or the loop around the `stop` has ended: one that had not begun never does, in a later
   round of its loop neither. One that had ended stands. An `undo` right after the step goes with it, and is played only where the
   step was done.
 - **What a stopped branch leaves.** It begins nothing new: a question is withdrawn, a wait ends, a model that writes is cut off, a lock is
-  let go of, a call that acts and was sent is waited for. A workflow under way in it is cancelled, with its `undo` and `on cancel`. A
+  let go of, a call that acts and was sent is waited for. A workflow under way in it is cancelled, with its `undo` and `on cancel`, in the middle of its last step too. A
   signal it had taken in a wait and done nothing with is there for the next. What it would have made is `none`, whole, and its type says so (`Int?`).
 - **For the others it has ended**: one that comes `after` it begins. It is not counted by `after 2 of`. One that had not begun is never
   played, and has ended once its own turn would have come: what is `after` it still waits for what it was waiting for, and reads what that made. One that had come to its end stands, with what it made, and the `stop` does nothing.
@@ -16706,6 +16711,7 @@ characters of the line it is about.
 | hint | `undescribed` | an endpoint with no `describe`, `///` lines or `label` |
 | hint | `untested` | a workflow no test plays, alone or through another; a program with no test |
 | hint | `late-undo` | a `call` with a time limit, on it or around it (`try within`), and an `undo` below it: cut off, it may have been done, and the `undo` is not reached. Write it ahead of the call (§11) |
+| hint | `run-undo` | a `run`, in a way of a `race`, a loop with `first` or a branch that a `stop` ends, of a workflow with an `undo`, and none after the `run`: where that workflow has ended just before, what it did stands (§11) |
 | hint | `unsaid-rounds` | a task in a `repeat` that is told the rounds by the engine, where its goal could say so with `{rounds}` (§11) |
 | hint | `unbounded` | a `repeat until` with no `up to`, or `stages` that can come back to one another with no `at most`, that calls a model, a tool or a person, where the program says no `limit rounds`, `limit turns` or `limit money` (§6) |
 

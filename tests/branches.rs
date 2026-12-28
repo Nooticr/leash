@@ -1253,9 +1253,9 @@ fn what_cannot_be_stopped_is_said_when_it_is_written() {
     for (body, why) in [
         (
             "  parallel a { let x = 1 } and b { stop c }",
-            "`stop c`: no `parallel` around this step has a branch of that name",
+            "`stop c`: nothing that goes on beside this step has that name",
         ),
-        ("  stop a", "no `parallel` around this step"),
+        ("  stop a", "no branch of a `parallel` around it"),
         (
             "  parallel a { let x = 1  stop a } and { let y = 1 }",
             "`stop a`: this step is in that branch itself",

@@ -393,6 +393,79 @@ test "it plays" {
 }
 
 #[test]
+fn a_workflow_that_ended_before_the_race_did() {
+    let src = r#"use roles { owner }
+tools t {
+  url: "http://127.0.0.1:1"
+  tool book(key: Text) -> Text once "Books."
+  tool free(key: Text) -> Text once "Frees."
+}
+workflow place(key: Text) -> Text {
+  call book(key: key) -> a: Text
+  undo { call free(key: a) }
+  return a
+}
+workflow outer(key: Text) -> Text {
+  run place(key: key) -> a
+  return a
+}
+workflow plain(key: Text) -> Text {
+  call book(key: key) -> a: Text
+  return a
+}
+main() -> Text {
+  got = race {
+    run place(key: "1") -> a
+    yield a
+  } or {
+    run place(key: "2") -> a
+    undo { call free(key: "2") }
+    yield a
+  } or {
+    run plain(key: "3") -> a
+    yield a
+  }
+  some = for k in ["4", "5"] parallel 2 first 1 {
+    if k == "4" { run outer(key: k) -> a  yield a }
+  }
+  all = for k in ["6", "7"] parallel 2 {
+    run place(key: k) -> a
+    yield a
+  }
+  parallel early {
+    run place(key: "8") -> b
+    say b
+  } and last {
+    run place(key: "9") -> c
+  } and {
+    stop early, last
+  }
+  return "{got} {some.len} {all.len} {c ?? "none"}"
+}
+test "it plays" {
+  run main() as owner
+  tool book returns "B"
+  tool free returns "F"
+  expect called book(key: "1")
+}
+"#;
+    let all = said(&program("run-undo", src));
+    assert_eq!(all.len(), 3, "{all:#?}");
+    has(
+        &all,
+        "hint run-undo 22:9 where `place` has come to its end before another way of the `race` comes in first",
+    );
+    has(
+        &all,
+        "hint run-undo 33:23 where `outer` has come to its end before the loop has enough",
+    );
+    has(
+        &all,
+        "hint run-undo 40:9 where `place` has come to its end before the branch is stopped",
+    );
+}
+
+#[test]
 fn a_program_with_no_test_is_told_once() {
     let path = program("untested", &CLEAN[..CLEAN.find("test \"plays\"").unwrap()]);
     let all = said(&path);
