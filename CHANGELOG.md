@@ -142,6 +142,10 @@ said why. The server now waits up to two seconds for it to have read the answer.
 
 **`return [..]` in an `fn`** is answered with what to write (an `fn` gives the value it ends with), as `return x` was.
 
+**An answer no run can take up is refused.** `POST /runs/{id}/answers` said `recorded` for a run whose version was not kept, or no longer
+reads with this engine, and nothing ever came of the answer: it is a `410` now, with the reason, and nothing is written. The caller of an exposed workflow is refused in the same way
+(on its route, its page, over MCP and A2A), and is not told the reason, which may quote the program.
+
 **A server with runs on an earlier version always comes up.** A kept version that this engine refuses was read again for each run on
 it, before the port was opened: with a large program and a few dozen waiting runs, nothing answered for as long as anyone waited. It is
 read once, and the runs on it stay where they are, each said once. A test in it that this engine refuses no longer stops its runs.

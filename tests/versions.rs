@@ -922,4 +922,61 @@ fn a_version_this_engine_refuses_is_read_once_and_the_server_answers() {
     assert_eq!(code, 201, "{started}");
     let (_, s) = call("GET", &format!("{base}/runs/r0"), None);
     assert_eq!(s["state"], "waiting", "{s}");
+    // An answer that no run would take up is not said to be recorded: neither
+    // on a version refused, nor on one that is gone.
+    let ask = &s["pending"][0];
+    let answer = json!({"ask": ask["id"], "n": ask["n"], "answer": "approve", "as": "owner"});
+    let before = std::fs::read_to_string(at.journal("r0")).unwrap();
+    let url = format!("{base}/runs/r0/answers");
+    let (code, said) = call("POST", &url, Some(answer.clone()));
+    assert_eq!(code, 410, "{said}");
+    assert!(said
+        .to_string()
+        .contains("no longer reads with this engine"));
+    std::fs::remove_dir_all(at.runs.join(".versions").join(&p1.plan)).unwrap();
+    let (code, said) = call("POST", &url, Some(answer));
+    assert_eq!(code, 410, "{said}");
+    assert!(said.to_string().contains("was not kept"), "{said}");
+    assert_eq!(std::fs::read_to_string(at.journal("r0")).unwrap(), before);
+}
+
+/// The caller of an exposed workflow is refused in the same way, and not told
+/// why: that may quote the program.
+#[test]
+fn a_caller_is_told_that_its_answer_is_not_taken() {
+    let at = place("refused-caller");
+    let src = |said: &str| {
+        format!(
+            r#"
+use roles {{ owner, visitor }}
+main() -> Text {{
+  expose "/quote" as visitor {{ open: yes }}
+  say "{said}"
+  ask visitor -> ok: Bool {{ label: "ok?" }}
+  return "{said}"
+}}
+"#
+        )
+    };
+    let one = serve(&src("one"), &at.runs, &at.prog);
+    let (_, run) = call("POST", &format!("{one}/quote"), Some(json!({})));
+    let id = run["id"].as_str().unwrap_or_else(|| panic!("{run}"));
+    let (_, run) = call("GET", &format!("{one}/quote/runs/{id}?wait=5"), None);
+    let answer = json!({"ask": run["asks"][0]["ask"], "answer": "provide", "value": true});
+    let kept: Vec<_> = std::fs::read_dir(at.runs.join(".versions"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    let two = serve(&src("two"), &at.runs, &at.prog);
+    for dir in &kept {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    let journal = || std::fs::read_to_string(at.journal(id)).unwrap();
+    let before = journal();
+    let url = format!("{two}/quote/runs/{id}/answers");
+    let (code, said) = call("POST", &url, Some(answer));
+    assert_eq!(code, 410, "{said}");
+    let why = "this run can no longer go on, so the answer was not taken";
+    assert_eq!(said, json!({"error": why}));
+    assert_eq!(journal(), before);
 }

@@ -5362,6 +5362,15 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             if let Err(m) = crate::staff::says(file, role, b["who"].as_str().unwrap_or("")) {
                 return respond(&stream, 403, &json!({"error": m}));
             }
+            // An answer nothing can act on is not taken: written down and said to be
+            // recorded, it left its giver waiting for what would never be done.
+            if let Some(why) = crate::versions::stuck(&server.program, &path) {
+                return respond(
+                    &stream,
+                    410,
+                    &json!({"error": format!("this run can no longer go on, so the answer was not taken: {why}")}),
+                );
+            }
             // What is done with a question besides answering it.
             if crate::people::HANDS.contains(&answer) {
                 let me = crate::people::Person::new(role, b["who"].as_str());
@@ -9731,6 +9740,9 @@ fn exposed(
                 }
                 match answer_exposed(server, &path, id, e, b) {
                     Ok(()) => respond_with(stream, 200, &json!({"recorded": true}), &headers),
+                    Err(m) if m == GONE => {
+                        respond_with(stream, 410, &json!({"error": m}), &headers)
+                    }
                     Err(m) => {
                         let ask = b["ask"].as_str().unwrap_or("");
                         let answer = b["answer"].as_str().unwrap_or("");
@@ -9849,6 +9861,10 @@ fn by_name(e: &Expose) -> Option<&str> {
     e.who.as_ref().map(|w| w.subject.as_str())
 }
 
+/// What a caller is told whose answer nothing can take up any more. Why is for
+/// the owner, who reads it in the run: it may quote the program.
+const GONE: &str = "this run can no longer go on, so the answer was not taken";
+
 /// What a run asked of its caller is answered, as the endpoint's role: a
 /// question for anyone else is not this caller's to answer.
 fn answer_exposed(
@@ -9861,6 +9877,9 @@ fn answer_exposed(
     let (Some(ask), Some(answer)) = (b["ask"].as_str(), b["answer"].as_str()) else {
         return Err("an answer is {\"ask\": ..., \"answer\": ..., \"value\": ...}".into());
     };
+    if crate::versions::stuck(&server.program, path).is_some() {
+        return Err(GONE.into());
+    }
     let value = given_with(b, answer);
     let who = by_name(e);
     if b["edits"].is_null() {
