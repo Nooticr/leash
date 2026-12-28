@@ -15903,6 +15903,8 @@ DELETE /sdr/runs/{id}            the same
 GET  /sdr/socket                 all of it on one WebSocket
 ```
 
+An answer to a run that can no longer go on (its version was not kept, or does not read with this engine) is refused with 410 here as on `/runs/{id}/answers`, and nothing is written. The caller is not told why.
+
 **The card** gives `contract`, `name`, `title` (its `label:`), `describe`,
 `plan`, `auth` (`bearer` or `none`), `input` and `output` as JSON Schemas
 worked out from the workflow's inputs and its result's type, `limit`,

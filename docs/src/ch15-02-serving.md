@@ -288,6 +288,9 @@ curl -H "Authorization: Bearer s3cret" -X POST localhost:7700/runs/r1a2761af59c0
 Where the question starts from a [`draft`](ch09-01-ask.md#an-answer-that-starts-from-what-is-there-draft) (`draft`, in its
 `context`), `{"ask": "1.2", "answer": "provide", "value": {"copies": 2}}` says what is another, and the rest of the record stays.
 
+A `410` says that the answer was not taken, since this run can no longer go on: [the version it began on](ch15-03-versions.md) was not kept, or does not read
+with this Leash. Nothing is written then. A caller of an [exposed workflow](#a-door-for-others-expose) gets the same `410`, without the reason.
+
 Unlike the command line, the server goes on with the run by itself: the
 feed sent five more events (`ask.answered`, `ask.done`, `said`,
 `workflow.done`, `run.done`) and the run is `done` with its result,
