@@ -143,6 +143,15 @@ main(how: Text) -> List<Text> {
       }
     } or { wait 1h }
   }
+  if how == "one item paid, in a branch" {
+    parallel taken_in {
+      _w2 = for c in ["a"] and each signal claim parallel 5 {
+        if c == "C1" { call pay(id: c) -> _f2: Text }
+        ask clerk -> ok6: Text { label: "ok" show: c }
+        yield ok6
+      }
+    } and { wait 1h  stop taken_in }
+  }
   if how == "a branch had ended" {
     _x = try { parallel { wait for signal claim timeout 9d -> _s6 } and { wait 1h  fail "no" }  yield "x" } on fail { skip }
   }
@@ -188,6 +197,7 @@ test "noted" { run main(how: "noted") as owner  signal claim("C")  later 61m  la
 test "beside" { run main(how: "beside") as owner  tool pay returns "P"  signal claim("C")  later 61m  later 2d  expect result == ["C"]  expect called pay 1 times }
 test "after the block" { run main(how: "after the block") as owner  tool pay returns "P"  signal claim("C")  later 61m  later 2d  expect result == []  expect called pay 1 times }
 test "one item paid" { run main(how: "one item paid") as owner  tool pay returns "P"  signal claim("C1")  signal claim("C2")  later 61m  later 2d  expect result == ["C2"]  expect called pay 1 times }
+test "one item paid, in a branch" { run main(how: "one item paid, in a branch") as owner  tool pay returns "P"  signal claim("C1")  signal claim("C2")  later 61m  later 2d  expect result == ["C2"]  expect called pay 1 times }
 test "a branch had ended" { run main(how: "a branch had ended") as owner  signal claim("C")  later 61m  later 2d  expect result == ["C"] }
 test "it failed itself" { run main(how: "it failed itself") as owner  signal claim("C")  later 61m  later 2d  expect result == [] }
 test "an item beside" { run main(how: "an item beside") as owner  signal claim("C")  later 61m  later 2d  expect result == ["C"] }

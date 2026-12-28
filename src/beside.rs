@@ -120,13 +120,7 @@ fn lanes(steps: &[Step], num: usize, base: &str, rounds: &[usize], deep: usize) 
         }
         _ => {}
     }
-    // One deeper in a loop or a race: its steps have a round of their own.
-    let deeper = match s {
-        Step::For(_) | Step::Repeat(_) | Step::Race(_) | Step::Follow(_) | Step::Watch(_) => 1,
-        // Which round it is, and which of its kinds of signal, or its stages.
-        Step::Listen(_) | Step::Stages(_) => 2,
-        _ => 0,
-    };
+    let deeper = rounds_of(s);
     let Some(inner) = s.blocks().into_iter().find(|b| holds(b, num)) else {
         return out;
     };
@@ -135,6 +129,22 @@ fn lanes(steps: &[Step], num: usize, base: &str, rounds: &[usize], deep: usize) 
         out.extend(lanes(inner, num, base, rounds, deep + deeper));
     }
     out
+}
+
+/// How many rounds the addresses of the steps in this one have more than its
+/// own: which item it is, which way of a race, which branch with a name.
+fn rounds_of(s: &Step) -> usize {
+    match s {
+        Step::For(_)
+        | Step::Repeat(_)
+        | Step::Race(_)
+        | Step::Branches(_)
+        | Step::Follow(_)
+        | Step::Watch(_) => 1,
+        // Which round it is, and which of its kinds of signal, or its stages.
+        Step::Listen(_) | Step::Stages(_) => 2,
+        _ => 0,
+    }
 }
 
 /// The place of a step: its number, and the rounds of the blocks it is in.
@@ -170,7 +180,7 @@ fn between(steps: &[Step], a: &Spot, b: &Spot, deep: usize, item: Option<usize>)
     }
     let differ = a.1.get(deep) != b.1.get(deep);
     let child = |list: &[Step], num: usize| list.iter().position(|s| holds(s, num));
-    let mut deeper = deep;
+    let deeper = deep + rounds_of(s);
     match s {
         Step::Parallel(list, _) => {
             if child(list, a.0) != child(list, b.0) {
@@ -189,10 +199,6 @@ fn between(steps: &[Step], a: &Spot, b: &Spot, deep: usize, item: Option<usize>)
         }
         Step::Race(_) if differ => return true,
         Step::For(f) if differ => return f.parallel.is_some() || f.more.is_some(),
-        Step::For(_) | Step::Race(_) | Step::Repeat(_) | Step::Follow(_) | Step::Watch(_) => {
-            deeper += 1
-        }
-        Step::Listen(_) | Step::Stages(_) => deeper += 2,
         _ => {}
     }
     if a.1.get(deep..deeper) != b.1.get(deep..deeper) {

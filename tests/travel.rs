@@ -514,6 +514,53 @@ test "another result for either" {
     }
 }
 
+/// What was done beside the step stands, also where all of it is inside a
+/// branch with a name, whose steps have its number in their addresses.
+#[test]
+fn a_fork_keeps_what_was_done_beside_the_step_in_a_branch() {
+    let src = r#"
+use roles { owner }
+tools t {
+  url: "https://t.example"
+  tool pay(id: Text) -> Text acts "Pays."
+}
+workflow plain() -> Text {
+  all = for id in ["a", "b", "c"] parallel 3 { call pay(id: id) -> paid: Text  yield paid }
+  return all.join(",")
+}
+workflow named() -> Text {
+  parallel work {
+    all = for id in ["a", "b", "c"] parallel 3 { call pay(id: id) -> paid: Text  yield paid }
+  } and other { wait 1s }
+  return all.join(",")
+}
+workflow rounds() -> Text {
+  parallel work {
+    all = for n in [1, 2] {
+      two = for id in ["a", "b"] parallel 2 { call pay(id: "{id}{n}") -> paid: Text  yield paid }
+      yield two.join("")
+    }
+  } and other { wait 1s }
+  return all.join(",")
+}
+workflow inner() -> Text {
+  parallel work {
+    parallel one { call pay(id: "a") -> a: Text } and two { call pay(id: "b") -> b: Text }
+  } and other { wait 1s }
+  return "{a},{b}"
+}
+test "plain" { run plain() as owner tool pay returns "P" fork before "paid[1]" tool pay returns "Q" expect result == "P,Q,P" }
+test "named" { run named() as owner tool pay returns "P" fork before "paid[0][1]" tool pay returns "Q" expect result == "P,Q,P" }
+test "first round" { run rounds() as owner tool pay returns "P" fork before "paid[0][0][1]" tool pay returns "Q" expect result == "PQ,QQ" }
+test "second round" { run rounds() as owner tool pay returns "P" fork before "paid[0][1][0]" tool pay returns "Q" expect result == "PP,QP" }
+test "inner" { run inner() as owner tool pay returns "P" fork before "a" tool pay returns "Q" expect result == "Q,P" }
+"#;
+    let program = leash::Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for r in program.test() {
+        assert!(r.failures.is_empty(), "{}: {:?}", r.name, r.failures);
+    }
+}
+
 /// What a `run` is given in a fork is held to what it hands in.
 #[test]
 fn a_run_is_given_a_result_of_its_type_only() {
