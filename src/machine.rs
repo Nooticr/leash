@@ -64,7 +64,7 @@ pub(crate) fn inside(dir: &Path, a: &str) -> Option<String> {
     if !path.is_absolute() || a.contains("..") {
         return None;
     }
-    let whole = std::fs::canonicalize(dir).ok()?;
+    let whole = crate::real::path(dir).ok()?;
     let rest = path
         .strip_prefix(dir)
         .or_else(|_| path.strip_prefix(&whole));
@@ -133,8 +133,16 @@ pub fn arguments_in(args: &Value, dir: Option<&Path>) -> Result<Vec<String>, Str
             let after = s.strip_prefix('\\');
             after.is_some_and(|r| cfg!(windows) || r.starts_with(['/', '\\', '~', '.']))
         };
+        // `D:notes.txt` is a file of another drive, on Windows.
+        let drive = |s: &str| {
+            let b = s.as_bytes();
+            cfg!(windows) && b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+        };
         let rooted = |s: &&str| {
-            s.starts_with('~') || back(s) || (s.starts_with('/') && !s.starts_with("/* "))
+            s.starts_with('~')
+                || back(s)
+                || drive(s)
+                || (s.starts_with('/') && !s.starts_with("/* "))
         };
         let outside = climbs(a) || a.contains('\0') || starts.iter().any(rooted);
         if outside {
@@ -218,17 +226,12 @@ pub(crate) fn stop_marked(mark: &str) {
 
 /// Everything the program started, stopped: it and whatever it left behind.
 pub(crate) fn stop_group(child: &mut std::process::Child) {
-    #[cfg(unix)]
-    unsafe {
-        // The child leads a group of its own: the whole group goes.
-        libc::kill(-(child.id() as i32), libc::SIGKILL);
-    }
-    let _ = child.kill();
+    crate::started::stop(child);
     let _ = child.wait();
 }
 
 /// A program of the set, ready to start: its arguments checked, in the
-/// set's directory, in a group of its own, with only what it needs of the
+/// set's directory (`started::begin`), with only what it needs of the
 /// engine's environment and a mark of its own that whatever it starts
 /// inherits. Answers the command and the mark.
 pub(crate) fn command(
@@ -242,23 +245,18 @@ pub(crate) fn command(
         true => texts(args)?,
         false => arguments_in(args, Some(dir))?,
     };
-    let mut cmd = Command::new(program);
+    let mut cmd = crate::started::command(program);
     cmd.args(&argv)
         .current_dir(dir)
         .env_clear()
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     crate::reply::opens(&mut cmd, args);
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
     // What a program needs to find others and speak, and what the program
     // names (`env: [GITHUB_READ_TOKEN]`); nothing else of the engine's own
     // environment, its keys least of all.
-    let basic = ["PATH", "HOME", "LANG", "TERM", "TMPDIR"];
-    for name in basic.into_iter().chain(set.env.iter().map(String::as_str)) {
+    let basic = crate::started::BASIC.iter().copied();
+    for name in basic.chain(set.env.iter().map(String::as_str)) {
         if let Ok(v) = std::env::var(name) {
             cmd.env(name, v);
         }
@@ -325,7 +323,7 @@ pub fn run(
     set: &Endpoint,
 ) -> Result<Value, String> {
     let (mut cmd, mark) = command(dir, program, args, key, set)?;
-    let child = cmd.spawn().map_err(|e| not_started(dir, program, &e))?;
+    let child = crate::started::begin(&mut cmd).map_err(|e| not_started(dir, program, &e))?;
     let what = Awaited {
         program,
         limit,
@@ -512,19 +510,7 @@ fn finds(program: &str, args: &Value) -> bool {
 
 /// Whether a program can be found on this machine.
 pub fn found(program: &str) -> bool {
-    // On Windows a program is a file with an ending the system runs.
-    let names: Vec<String> = if cfg!(windows) && std::path::Path::new(program).extension().is_none()
-    {
-        ["exe", "cmd", "bat"]
-            .iter()
-            .map(|e| format!("{program}.{e}"))
-            .collect()
-    } else {
-        vec![program.to_string()]
-    };
-    std::env::var_os("PATH").is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|d| names.iter().any(|n| d.join(n).is_file()))
-    })
+    crate::started::on_path(program).is_some()
 }
 
 #[cfg(test)]

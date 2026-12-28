@@ -607,8 +607,11 @@ fn an_eval_loads_each_local_model_once_for_all_its_runs() {
     let serve = |who: &str| {
         format!(
             "python3 {} {{port}} {} {who}",
-            dir.join("llama.py").display(),
-            log.display()
+            dir.join("llama.py")
+                .display()
+                .to_string()
+                .replace('\\', "/"),
+            log.display().to_string().replace('\\', "/")
         )
     };
     let src = format!(
@@ -699,8 +702,11 @@ eval "taken once" {{
   score "positive": result == "positive" at least 100%
 }}
 "#,
-        dir.join("taken.py").display(),
-        log.display()
+        dir.join("taken.py")
+            .display()
+            .to_string()
+            .replace('\\', "/"),
+        log.display().to_string().replace('\\', "/")
     );
     std::fs::write(dir.join("main.leash"), &src).unwrap();
     let p = Program::load(dir.to_str().unwrap()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
@@ -766,8 +772,11 @@ eval "on its port" {{
   score "positive": result == "positive" at least 100%
 }}
 "#,
-            dir.join("llama.py").display(),
-            log.display()
+            dir.join("llama.py")
+                .display()
+                .to_string()
+                .replace('\\', "/"),
+            log.display().to_string().replace('\\', "/")
         )
     };
     // Held by another program: said, with the port, and not dodged.

@@ -683,11 +683,7 @@ fn a_run_that_has_just_ended_can_be_forked() {
     assert_eq!(code, Some(2), "{said}");
     // Somebody else has it in hand: a process that is there.
     let mut other = Command::new("sleep").arg("60").spawn().unwrap();
-    let host = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
-    let host = match host.trim() {
-        "" => std::env::var("HOSTNAME").unwrap_or_default(),
-        h => h.to_string(),
-    };
+    let host = leash::alive::machine();
     let mark = app.join("run.jsonl.playing");
     let held = || std::fs::write(&mark, format!("{}\n{host}\n", other.id())).unwrap();
     held();

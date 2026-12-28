@@ -27,6 +27,7 @@ use crate::inbox::{About, Signal};
 use crate::mcp;
 use crate::mcp_sse;
 use crate::page_sign_in;
+use crate::real::Real as _;
 use crate::serve_ops::lock;
 use crate::serve_tls::Conn;
 use crate::transport::{self, Transport};
@@ -1260,13 +1261,13 @@ fn build(
     access: &str,
 ) -> Result<Arc<Server>, String> {
     let here = crate::tenant::of_dir(
-        &std::fs::canonicalize(runs).unwrap_or_else(|_| std::path::PathBuf::from(runs)),
+        &crate::real::path(runs).unwrap_or_else(|_| std::path::PathBuf::from(runs)),
     );
     if here != "default" {
         return Err(format!(
             "{runs} is the folder of tenant `{here}`: `leash serve` serves every tenant from the runs folder above it (`--runs {}`)",
             crate::tenant::root_of(
-                &std::fs::canonicalize(runs).unwrap_or_else(|_| std::path::PathBuf::from(runs))
+                &crate::real::path(runs).unwrap_or_else(|_| std::path::PathBuf::from(runs))
             )
             .display()
         ));
@@ -2555,7 +2556,7 @@ fn keep_held(clock: &Arc<Server>, st: &mut ClockState, now: i64) {
     let kept = if text.is_empty() {
         std::fs::remove_file(&path)
     } else {
-        crate::private::write(&tmp, &text).and_then(|_| std::fs::rename(&tmp, &path))
+        crate::private::write(&tmp, &text).and_then(|_| crate::durable::rename(&tmp, &path))
     };
     if let Err(e) = kept {
         eprintln!(
@@ -3446,7 +3447,7 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
                 .fold(began, i64::min);
             let tmp = mark.with_extension("tmp");
             if crate::private::write(&tmp, until.to_string()).is_ok() {
-                let _ = std::fs::rename(&tmp, &mark);
+                let _ = crate::durable::rename(&tmp, &mark);
             }
         }
     });
@@ -3885,20 +3886,8 @@ pub(crate) fn kept_secret(runs: &str) -> Vec<u8> {
 /// Bytes nobody else could have: what run ids are made from.
 fn secret() -> Vec<u8> {
     let mut bytes = vec![0u8; 32];
-    let read = std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .is_ok();
-    if !read {
-        // No such file on this machine: the moment, the process and where
-        // its memory happens to be, hashed.
-        use sha2::{Digest, Sha256};
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let here = &bytes as *const _ as usize;
-        bytes = Sha256::digest(format!("{now}:{}:{here}", std::process::id())).to_vec();
-    }
+    // A server whose ids could be guessed does not go on.
+    getrandom::fill(&mut bytes).expect("this system gives no random bytes");
     bytes
 }
 
@@ -7298,13 +7287,18 @@ fn launch_file(journal: &str) -> String {
     format!("{journal}.launch")
 }
 
+/// This server, as a file says who has a run to begin.
+fn this_server() -> Value {
+    let (pid, host, began) = crate::journal::here();
+    json!({"pid": pid, "host": host, "began": began})
+}
+
 /// Keeps what an accepted run is begun with, and which server will begin it.
 fn keep_launch(journal: &str, mut with: Value) -> bool {
-    let (pid, host) = crate::journal::here();
-    with["by"] = json!({"pid": pid, "host": host});
+    with["by"] = this_server();
     let tmp = format!("{}.tmp", launch_file(journal));
     crate::private::write(&tmp, with.to_string()).is_ok()
-        && std::fs::rename(&tmp, launch_file(journal)).is_ok()
+        && crate::durable::rename(&tmp, launch_file(journal)).is_ok()
 }
 
 /// How long ago a server last said that it has a run to begin.
@@ -7342,8 +7336,8 @@ fn nobody_begins(journal: &str) -> bool {
         return begins_since(file).is_some_and(|a| a >= crate::journal::ABANDONED);
     };
     // An earlier process may have had this one's number.
-    (pid as u32, host.to_string()) == crate::journal::here()
-        || crate::journal::there(pid as u32, host, file).is_none()
+    let began = by["began"].as_str().unwrap_or("");
+    *by == this_server() || crate::journal::there(pid as u32, host, began, file).is_none()
 }
 
 /// How long a run that was accepted and cannot begin (its tenant has no key
@@ -7493,8 +7487,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 }
                 let _ = crate::private::create_new(&path);
                 // This server's to begin from now on.
-                let (pid, host) = crate::journal::here();
-                if l["by"] != json!({"pid": pid, "host": host}) {
+                if l["by"] != this_server() {
                     keep_launch(&path, l.clone());
                 }
                 if let Some(who) = l["who"].as_str() {
@@ -10228,7 +10221,7 @@ fn tool_message(
 /// What the program is called outside: the folder that holds it.
 fn program_name(server: &Server) -> String {
     let dir = &server.program.root;
-    let whole = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+    let whole = dir.real().unwrap_or_else(|_| dir.clone());
     let name = whole.file_name().map(|n| n.to_string_lossy().to_string());
     name.unwrap_or_default()
 }

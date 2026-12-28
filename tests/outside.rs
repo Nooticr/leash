@@ -443,7 +443,7 @@ fn what_is_drawn_may_be_missing_and_a_file_of_the_program_has_two_names() {
         "two_names",
         &[("main.leash", src), ("a.txt", "a"), ("b.txt", "b")],
     );
-    let whole = dir.canonicalize().unwrap().join("a.txt");
+    let whole = leash::real::path(&dir).unwrap().join("a.txt");
     let out = leash(
         &dir,
         &["run", ".", "put", &format!("at={}", whole.display())],

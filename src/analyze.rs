@@ -7,6 +7,7 @@
 
 use crate::ast::{self, Ensure, Expr, Part, Step};
 use crate::lexer::{join_paths, lex, Tok, Token};
+use crate::real::Real as _;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -512,7 +513,7 @@ pub fn refusal(path: &str, compiler: &[String]) -> Report {
         report.diagnostics.retain(|d| d.code != "internal");
     }
     let same = |a: &str, b: &str| {
-        let canon = |p: &str| std::path::Path::new(p).canonicalize().ok();
+        let canon = |p: &str| std::path::Path::new(p).real().ok();
         a == b || (canon(a).is_some() && canon(a) == canon(b))
     };
     for e in compiler {

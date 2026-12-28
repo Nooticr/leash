@@ -653,15 +653,8 @@ pub fn presence_info(member: &str, plan: &str, workflows: usize) -> Value {
 }
 
 fn hostname() -> String {
-    std::env::var("HOSTNAME")
-        .ok()
-        .filter(|h| !h.is_empty())
-        .or_else(|| {
-            std::fs::read_to_string("/etc/hostname")
-                .ok()
-                .map(|h| h.trim().to_string())
-        })
-        .unwrap_or_default()
+    let said = std::env::var("HOSTNAME").ok().filter(|h| !h.is_empty());
+    said.unwrap_or_else(crate::alive::machine)
 }
 
 // ---------------------------------------------------------------------------

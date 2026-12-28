@@ -1,3 +1,4 @@
+use leash::real::Real as _;
 use leash::{Engine, Outcome, Program, Value};
 use serde_json::json;
 use std::collections::HashMap;
@@ -1712,7 +1713,7 @@ fn cmd_fetch(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
         ));
     }
     let root = entry
-        .canonicalize()
+        .real()
         .ok()
         .and_then(|e| e.parent().map(std::path::Path::to_path_buf))
         .ok_or_else(|| format!("{path}: cannot be read"))?;
@@ -3922,9 +3923,7 @@ fn cmd_doc(path: &str, check: bool, flags: &HashMap<String, String>) -> Result<i
     };
     let index = leash::doc::write(&docs, format, &out, fresh)?;
     // From here when it is below here: what a person would type.
-    let here = std::env::current_dir()
-        .ok()
-        .and_then(|d| d.canonicalize().ok());
+    let here = std::env::current_dir().ok().and_then(|d| d.real().ok());
     let shown = here
         .and_then(|d| {
             index
@@ -8194,7 +8193,7 @@ fn cmd_mcp(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
             "{path} is a workspace: `leash mcp` takes one of its members, a program"
         ));
     }
-    let whole = std::fs::canonicalize(given).map_err(|e| format!("{path}: {e}"))?;
+    let whole = leash::real::path(given).map_err(|e| format!("{path}: {e}"))?;
     if std::io::stdin().is_terminal() {
         eprintln!(
             "leash: this is for an assistant to start, which then speaks to it here. Give yours this command: `leash mcp {}`",

@@ -110,7 +110,7 @@ pub fn of_journal(journal: &str) -> String {
     } else {
         dir
     };
-    let abs = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let abs = crate::real::path(dir).unwrap_or_else(|_| dir.to_path_buf());
     of_dir(&abs)
 }
 
@@ -334,7 +334,7 @@ pub fn set_keys(folder: &Path, keys: &serde_json::Map<String, Value>) -> Result<
     let path = folder.join(KEYS_FILE);
     let tmp = folder.join(format!("{KEYS_FILE}.tmp"));
     crate::private::write(&tmp, Value::Object(kept).to_string())
-        .and_then(|_| std::fs::rename(&tmp, &path))
+        .and_then(|_| crate::durable::rename(&tmp, &path))
         .map_err(|e| format!("keys: cannot keep them: {e}"))
 }
 

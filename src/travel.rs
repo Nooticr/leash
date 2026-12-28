@@ -509,7 +509,7 @@ pub fn fork_if(
     may(&kept, done.at)?;
     let tmp = format!("{to}.writing");
     crate::private::write(&tmp, text).map_err(|e| format!("{to}: {e}"))?;
-    std::fs::rename(&tmp, to).map_err(|e| format!("{to}: {e}"))?;
+    crate::durable::rename(&tmp, to).map_err(|e| format!("{to}: {e}"))?;
     if let Some(h) = head {
         crate::chain::keep_head(to, &h, signer.as_ref())?;
     }

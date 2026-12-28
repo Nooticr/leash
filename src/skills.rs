@@ -16,6 +16,7 @@
 //! nothing at all.
 
 use crate::ast::{Skill, SkillFile};
+use crate::real::Real as _;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -384,7 +385,7 @@ pub fn load(name: &str, dir: &str, from: &Path, root: &Path, at: &str) -> Result
         )));
     }
     let canon = target
-        .canonicalize()
+        .real()
         .map_err(|e| wrong(format!("\"{dir}\": {e}")))?;
     if !canon.starts_with(root) {
         return Err(wrong(format!(

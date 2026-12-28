@@ -1406,7 +1406,7 @@ pub(crate) fn scrub_journals(dir: &std::path::Path, memory: &str, key: &str) -> 
         };
         let Some(new) = rewrite(&text) else { continue };
         let tmp = std::path::PathBuf::from(format!("{name}.scrubbing"));
-        if crate::private::write(&tmp, new).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+        if crate::private::write(&tmp, new).is_ok() && crate::durable::rename(&tmp, &path).is_ok() {
             n += 1;
         } else {
             let _ = std::fs::remove_file(&tmp);

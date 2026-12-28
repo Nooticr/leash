@@ -15,6 +15,7 @@ use crate::ast::{Step, Type};
 use crate::expr::type_name;
 use crate::host::{Call, Host, ToolSpec, Turn, TurnRequest};
 use crate::lexer::{lex, Tok};
+use crate::real::Real as _;
 use crate::Program;
 use serde_json::Value;
 use std::io::{BufRead, IsTerminal, Write};
@@ -949,7 +950,7 @@ fn where_of(e: &str) -> (Option<String>, usize, String) {
 
 fn same_file(a: &str, b: &Path) -> bool {
     let a = Path::new(a);
-    a == b || (a.canonicalize().ok().is_some() && a.canonicalize().ok() == b.canonicalize().ok())
+    a == b || (a.real().ok().is_some() && a.real().ok() == b.real().ok())
 }
 
 /// `leash repl [program]`: the session, on standard input and output.

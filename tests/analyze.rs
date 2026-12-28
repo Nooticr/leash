@@ -522,7 +522,7 @@ test "plays" {
     let helper = leash::lsp::uri_of(&dir.join("lib/helper.leash"));
     assert_eq!(
         leash::lsp::path_of(&uri).unwrap(),
-        dir.join("main.leash").canonicalize().unwrap()
+        leash::real::path(&dir.join("main.leash")).unwrap()
     );
     let doc = json!({"uri": uri});
 
@@ -800,6 +800,12 @@ fn leash(args: &[&str], input: Option<&str>) -> (i32, String, String) {
     )
 }
 
+/// A file of a folder, as this system writes it.
+fn within(folder: &str, file: &str) -> String {
+    let at = std::path::Path::new(folder).join(file);
+    at.to_str().unwrap().to_string()
+}
+
 /// A mistake of the types in an `ensure`, and one of the rules lower down.
 const TWO_PASSES: &str = r#"use roles { owner }
 agent a { provider: http url: "http://agent.invalid" on fail { retry 1 notify owner "x" abort } }
@@ -824,7 +830,7 @@ fn check_says_every_error_where_it_is_written() {
     let p = program("check-place", TWO_PASSES);
     let (code, out, err) = leash(&["check", &p], None);
     assert_eq!(code, 1, "{out}{err}");
-    let main = format!("{p}/main.leash");
+    let main = within(&p, "main.leash");
     let want = format!(
         "{main}:9:16: a Text has no `.wrds` (did you mean `words`?)\n       9 |     ensure note.wrds <= 40 else \"at most forty words\"\n         |                ^^^^^\n{main}:11:11: `missing` is read before anything produces it\n      11 |   let z = missing + 1\n         |           ^^^^^^^\nnot checked until these are fixed: where each agent's failure goes, where text from outside goes\n2 error(s): nothing was run\n"
     );
@@ -884,7 +890,7 @@ fn a_file_alone_is_a_program_and_a_folder_without_main_is_not() {
         None,
     );
     let v: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(v["files"][0], format!("{prog}/main.leash"), "{v}");
+    assert_eq!(v["files"][0], within(&prog, "main.leash"), "{v}");
 }
 
 /// `leash fmt -` lays out its standard input on its standard output; `fmt`

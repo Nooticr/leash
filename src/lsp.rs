@@ -13,6 +13,7 @@
 use crate::analyze::{self, Report, Severity};
 use crate::ast;
 use crate::expr::type_name;
+use crate::real::Real as _;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
@@ -80,7 +81,7 @@ pub fn path_of(uri: &str) -> Option<PathBuf> {
 }
 
 pub fn uri_of(path: &Path) -> String {
-    let full = path.canonicalize().unwrap_or_else(|_| {
+    let full = path.real().unwrap_or_else(|_| {
         std::env::current_dir()
             .map(|d| d.join(path))
             .unwrap_or(path.to_path_buf())

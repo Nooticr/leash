@@ -430,7 +430,7 @@ impl FileInbox {
         let target = self.file_of(&s.id);
         let tmp = target.with_extension(format!("{}.tmp", std::process::id()));
         crate::private::write(&tmp, gone.to_json().to_string())
-            .and_then(|()| std::fs::rename(&tmp, &target))
+            .and_then(|()| crate::durable::rename(&tmp, &target))
             // For who remembers what the file said.
             .and_then(|()| crate::private::write(target.with_extension(BACK), ""))
             .map_err(|e| format!("{}: {e}", target.display()))

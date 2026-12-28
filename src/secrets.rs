@@ -133,7 +133,7 @@ pub fn keep(runs: Option<&Path>, run: &str, secret: &str) -> Result<String, Stri
     };
     let tmp = path.with_extension(format!("{}.tmp", crate::login::own_number()));
     crate::private::write(&tmp, v.to_string())
-        .and_then(|()| std::fs::rename(&tmp, &path))
+        .and_then(|()| crate::durable::rename(&tmp, &path))
         .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(name)
 }

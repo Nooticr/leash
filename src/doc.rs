@@ -10,6 +10,7 @@
 //! sorted.
 
 use crate::ast::{Type, EVERY};
+use crate::real::Real as _;
 use crate::{Program, FILE_SPAN};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -109,23 +110,18 @@ struct Source {
 /// `public` too.
 pub fn collect(program: &Program, all: bool) -> Docs {
     let f = &program.file;
-    let root = program.root.canonicalize().unwrap_or(program.root.clone());
+    let root = program.root.real().unwrap_or(program.root.clone());
     let mounts: Vec<(String, PathBuf)> = f
         .packages_used
         .iter()
-        .map(|p| {
-            (
-                p.name.clone(),
-                p.dir.canonicalize().unwrap_or(p.dir.clone()),
-            )
-        })
+        .map(|p| (p.name.clone(), p.dir.real().unwrap_or(p.dir.clone())))
         .collect();
     let sources: Vec<Source> = program
         .files
         .iter()
         .map(|shown| {
             let p = Path::new(shown);
-            let canon = p.canonicalize().unwrap_or(p.to_path_buf());
+            let canon = p.real().unwrap_or(p.to_path_buf());
             let home = mounts
                 .iter()
                 .filter(|(_, d)| canon.starts_with(d))

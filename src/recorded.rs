@@ -10,6 +10,7 @@
 use crate::ast::{Ensure, File, Step, TestStep, Type};
 use crate::expr;
 use crate::journal::Journal;
+use crate::real::Real as _;
 use crate::testing::step_name;
 use crate::Program;
 use serde_json::{json, Map, Value};
@@ -2489,7 +2490,7 @@ pub fn written(
     let target = match into {
         None => program.files.first().cloned().unwrap_or_default(),
         Some(want) => {
-            let there = |p: &Path| p.canonicalize().ok();
+            let there = |p: &Path| p.real().ok();
             let asked = [program.root.join(want), Path::new(want).to_path_buf()];
             program
                 .files

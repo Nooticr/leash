@@ -29,8 +29,8 @@ fn var(name: &str) -> Option<String> {
 
 /// A path as a variable or a file says it: `~/.oci/key.pem`.
 fn path(said: &str) -> PathBuf {
-    match (said.strip_prefix("~/"), var("HOME")) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+    match (said.strip_prefix("~/"), crate::started::home()) {
+        (Some(rest), Some(home)) => home.join(rest),
         _ => PathBuf::from(said),
     }
 }

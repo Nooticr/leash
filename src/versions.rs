@@ -27,6 +27,7 @@
 //! they import, and its locks. The data it works on (the files its tools read
 //! and write) stay where they are.
 
+use crate::real::Real as _;
 use crate::Program;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -62,7 +63,7 @@ fn sha(bytes: &[u8]) -> String {
 
 /// A path inside a program, as it is written inside its folder.
 pub(crate) fn relative(root: &Path, file: &Path) -> Option<String> {
-    let canon = file.canonicalize().ok()?;
+    let canon = file.real().ok()?;
     let rel = canon.strip_prefix(root).ok()?;
     Some(
         rel.components()
@@ -77,16 +78,14 @@ pub(crate) fn relative(root: &Path, file: &Path) -> Option<String> {
 fn members(program: &Program) -> Result<Vec<String>, String> {
     let root = program
         .root
-        .canonicalize()
+        .real()
         .map_err(|e| format!("{}: {e}", program.root.display()))?;
     // A package's files are kept with the package, whole (`build`).
     let own: Vec<String> = program
         .files
         .iter()
         .filter(|f| {
-            let canon = Path::new(f)
-                .canonicalize()
-                .unwrap_or_else(|_| PathBuf::from(f));
+            let canon = Path::new(f).real().unwrap_or_else(|_| PathBuf::from(f));
             !program
                 .file
                 .packages_used
@@ -229,7 +228,7 @@ pub fn keep(program: &Program, journal: &str) -> Result<Kept, String> {
     let dir = store.join(&program.plan);
     let root = program
         .root
-        .canonicalize()
+        .real()
         .map_err(|e| format!("{}: {e}", program.root.display()))?;
     if dir.join(MANIFEST).is_file() {
         refresh_locks(&dir, &root);
@@ -246,7 +245,7 @@ pub fn keep(program: &Program, journal: &str) -> Result<Kept, String> {
     let tmp = store.join(format!(".keeping-{}-{stamp}-{nth}", std::process::id()));
     let built = build(program, &root, &tmp);
     let result = match built {
-        Ok(()) => match std::fs::rename(&tmp, &dir) {
+        Ok(()) => match crate::durable::rename(&tmp, &dir) {
             Ok(()) => Ok(Kept::New),
             // Another process kept it in the meantime: the same version.
             Err(_) if dir.join(MANIFEST).is_file() => Ok(Kept::Already),
@@ -760,13 +759,13 @@ fn take_away(dir: &Path, plan: &str, ended: bool) -> bool {
             &plan[..12.min(plan.len())]
         )),
     );
-    if std::fs::rename(&at, &aside).is_err() {
+    if crate::durable::rename(&at, &aside).is_err() {
         return false;
     }
     let needed = runs_in(dir)
         .iter()
         .any(|(_, on, over)| on == plan && !(*over && ended));
-    if needed && std::fs::rename(&aside, &at).is_ok() {
+    if needed && crate::durable::rename(&aside, &at).is_ok() {
         return false;
     }
     let _ = std::fs::remove_dir_all(&aside);
@@ -829,7 +828,7 @@ pub fn carry(from: &str, to: &str) -> Result<(), String> {
     ));
     let _ = std::fs::remove_dir_all(&tmp);
     copy(&a, &tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &b).map_err(|e| {
+    crate::durable::rename(&tmp, &b).map_err(|e| {
         let _ = std::fs::remove_dir_all(&tmp);
         format!("{}: {e}", b.display())
     })

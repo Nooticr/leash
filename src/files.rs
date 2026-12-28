@@ -8,6 +8,7 @@
 //! is absolute, that climbs out with `..`, or that a link carries outside is
 //! refused before anything is read or written.
 
+use crate::real::Real as _;
 use serde_json::{json, Value};
 use std::path::{Component, Path, PathBuf};
 
@@ -80,7 +81,7 @@ pub(crate) fn inside(root: &Path, given: &str) -> Result<PathBuf, String> {
     // What the engine kept for the program (a picture that was drawn, a file
     // a run was sent) is known by its whole path: the same as the path from
     // the directory it is in.
-    let whole = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let whole = crate::real::path(root).unwrap_or_else(|_| root.to_path_buf());
     let path = Path::new(given);
     let rel = path
         .strip_prefix(root)
@@ -91,6 +92,16 @@ pub(crate) fn inside(root: &Path, given: &str) -> Result<PathBuf, String> {
     let rel = rel.unwrap_or(path);
     if given.is_empty() {
         return Err("give a path from the program's directory, like \"notes/today.md\"".into());
+    }
+    // `main.leash::$DATA` is `main.leash` by another name, on Windows.
+    if cfg!(windows)
+        && rel
+            .components()
+            .any(|c| c.as_os_str().to_string_lossy().contains(':'))
+    {
+        return Err(format!(
+            "`{given}` holds a `:`, which no name of a file does on Windows"
+        ));
     }
     if rel.is_absolute()
         || given.starts_with('~')
@@ -106,7 +117,7 @@ pub(crate) fn inside(root: &Path, given: &str) -> Result<PathBuf, String> {
         ));
     }
     let root = root
-        .canonicalize()
+        .real()
         .map_err(|e| format!("the program's directory: {e}"))?;
     // No link on the way, whether it leads out or not: a path is read the
     // way it is written, so what is checked is what is used.
@@ -124,9 +135,9 @@ pub(crate) fn inside(root: &Path, given: &str) -> Result<PathBuf, String> {
     let full = root.join(rel);
     // Through links: what exists must really be inside; what does not yet
     // exist is judged by the folder it would be in.
-    let real = match full.canonicalize() {
+    let real = match full.real() {
         Ok(p) => p,
-        Err(_) => match full.parent().map(Path::canonicalize) {
+        Err(_) => match full.parent().map(Path::real) {
             Some(Ok(parent)) => parent.join(full.file_name().unwrap_or_default()),
             _ => full.clone(),
         },
@@ -278,7 +289,7 @@ pub(crate) fn docx_text(bytes: &[u8]) -> Option<String> {
 }
 
 pub(crate) fn relative(root: &Path, p: &Path) -> String {
-    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let root = root.real().unwrap_or_else(|_| root.to_path_buf());
     p.strip_prefix(&root)
         .unwrap_or(p)
         .to_string_lossy()
@@ -339,7 +350,7 @@ pub fn put(p: &Path, given: &str, body: impl AsRef<[u8]>) -> Result<(), String> 
     if let Ok(was) = std::fs::metadata(p) {
         let _ = std::fs::set_permissions(&part, was.permissions());
     }
-    std::fs::rename(&part, p).map_err(|e| {
+    crate::durable::rename(&part, p).map_err(|e| {
         let _ = std::fs::remove_file(&part);
         format!("`{given}`: {e}")
     })
@@ -358,9 +369,19 @@ fn kept_said(given: &str) -> String {
     format!("`{given}` is written by no tool, for an agent or for a step: {what}")
 }
 
-/// Why a path is not written by an agent, if it is one it never writes.
-pub(crate) fn refused_write(given: &str) -> Option<String> {
-    kept(Path::new(given)).then(|| kept_said(given))
+/// The place of what an agent writes, moves or deletes, inside `root`, or why
+/// it may not: judged by the path it gives, and by the one that is really
+/// meant (`MAIN~1.LEA` is `main.leash`, on Windows).
+pub(crate) fn changed(root: &Path, given: &str) -> Result<PathBuf, String> {
+    let real = match kept(Path::new(given)) {
+        true => return Err(kept_said(given)),
+        false => inside(root, given)?,
+    };
+    let top = root.real().unwrap_or_default();
+    match real.strip_prefix(&top).is_ok_and(kept) {
+        true => Err(kept_said(given)),
+        false => Ok(real),
+    }
 }
 
 /// What a test says when a tool that writes was not scripted.
@@ -587,11 +608,8 @@ pub fn call(
         }
         "write_file" => {
             let given = text("path");
-            if let Some(why) = refused_write(&given) {
-                return Err(why);
-            }
-            let p = inside(root, &given)?;
-            if p.is_dir() || p == root.canonicalize().unwrap_or_default() {
+            let p = changed(root, &given)?;
+            if p.is_dir() || p == root.real().unwrap_or_default() {
                 return Err(format!("`{given}` is a folder: give a file's path"));
             }
             if let Some(dir) = p.parent() {
@@ -626,7 +644,7 @@ pub fn call(
         "find_files" => {
             let pattern = Pattern::new(&text("pattern"))?;
             let mut all = vec![];
-            walk(&root.canonicalize().map_err(|e| e.to_string())?, &mut all);
+            walk(&root.real().map_err(|e| e.to_string())?, &mut all);
             let found: Vec<String> = all
                 .iter()
                 .map(|p| relative(root, p))
@@ -648,11 +666,8 @@ pub fn call(
 /// a kept file, a folder, a path outside. For a tool that writes besides
 /// `write_file` (`download_file`).
 pub fn writable(root: &Path, given: &str) -> Result<PathBuf, String> {
-    if kept(Path::new(given)) {
-        return Err(kept_said(given));
-    }
-    let p = inside(root, given)?;
-    if p.is_dir() || p == root.canonicalize().unwrap_or_default() {
+    let p = changed(root, given)?;
+    if p.is_dir() || p == root.real().unwrap_or_default() {
         return Err(format!("`{given}` is a folder: give a file's path"));
     }
     Ok(p)

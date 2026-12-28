@@ -272,8 +272,10 @@ fn read(src: &str, out: &mut Vec<Token>) -> Result<(), String> {
                     }
                     // `\u{1F600}`: a character by its number.
                     b'\\' if b.get(i + 1) == Some(&b'u') => {
-                        let (c, long) = numbered(&src[i + 2..])
-                            .map_err(|(long, m)| fault::at(src, (i, i + 2 + long), line, m))?;
+                        let (c, long) = numbered(&src[i + 2..]).map_err(|(long, m)| {
+                            let m = if long == 0 && is_drive(&s) { DRIVE } else { m };
+                            fault::at(src, (i, i + 2 + long), line, m)
+                        })?;
                         s.push(match c {
                             '{' => OPEN,
                             '}' => CLOSE,
@@ -296,12 +298,11 @@ fn read(src: &str, out: &mut Vec<Token>) -> Result<(), String> {
                                     None | Some(b'\n') => 1,
                                     Some(_) => 1 + next.map_or(0, char::len_utf8),
                                 };
-                                return Err(fault::at(
-                                    src,
-                                    (i, i + long),
-                                    line,
-                                    "unknown escape in string (use \\n, \\t, \\r, \\\", \\\\, \\{, \\} or \\u{E9}, a character by its number)",
-                                ));
+                                let m = match is_drive(&s) {
+                                    true => DRIVE,
+                                    false => "unknown escape in string (use \\n, \\t, \\r, \\\", \\\\, \\{, \\} or \\u{E9}, a character by its number)",
+                                };
+                                return Err(fault::at(src, (i, i + long), line, m));
                             }
                         }
                         i += 2;
@@ -460,6 +461,14 @@ pub fn text_close(b: &[u8], from: usize) -> Option<usize> {
     }
     None
 }
+
+/// Whether a text begins as a path of Windows does: `C:`.
+fn is_drive(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() > 1 && b[0].is_ascii_alphabetic() && b[1] == b':'
+}
+
+const DRIVE: &str = "unknown escape in string: a path of Windows is written with `/`, which Windows reads too (\"C:/Users/ana/a.csv\"), or as a raw text (r\"C:\\Users\\ana\\a.csv\")";
 
 /// What `\u` is followed by: the character, and how long it is written. Or
 /// how much of it is wrong, and why.

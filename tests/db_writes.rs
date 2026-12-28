@@ -160,7 +160,10 @@ fn a_tool_writes_once_on_sqlite() {
         true => c.execute(q, []).unwrap() as i64,
         false => c.query_row(q, [], |r| r.get(0)).unwrap(),
     };
-    let url = format!("\"sqlite://{}\"", path.display());
+    let url = format!(
+        "\"sqlite://{}\"",
+        path.display().to_string().replace('\\', "/")
+    );
     scenario(&url, "sqlite", true, &ask);
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -321,7 +324,7 @@ fn another_database_is_written_to_too() {
         let c = rusqlite::Connection::open(&at).unwrap();
         c.execute_batch("create table payments (tenant text, ref text primary key, amount int);")
             .unwrap();
-        format!("sqlite:{}", at.display())
+        format!("sqlite:{}", at.display().to_string().replace('\\', "/"))
     };
     let rows = |name: &str| -> i64 {
         let c = rusqlite::Connection::open(d.join(name)).unwrap();

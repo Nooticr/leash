@@ -189,7 +189,13 @@ fn a_query_reads_the_tenants_own_rows_on_sqlite() {
         .unwrap();
     }
     drop(c);
-    scenario(&format!("\"sqlite://{}\"", path.display()), "sqlite");
+    scenario(
+        &format!(
+            "\"sqlite://{}\"",
+            path.display().to_string().replace('\\', "/")
+        ),
+        "sqlite",
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -376,15 +382,24 @@ fn a_database_per_tenant_is_each_tenants_own() {
     }
     std::env::set_var(
         "LEASH_TEST_OWN_DB__ACME",
-        format!("sqlite://{}", d.join("acme.db").display()),
+        format!(
+            "sqlite://{}",
+            d.join("acme.db").display().to_string().replace('\\', "/")
+        ),
     );
     std::env::set_var(
         "LEASH_TEST_OWN_DB__GLOBEX",
-        format!("sqlite://{}", d.join("globex.db").display()),
+        format!(
+            "sqlite://{}",
+            d.join("globex.db").display().to_string().replace('\\', "/")
+        ),
     );
     std::env::set_var(
         "LEASH_TEST_OWN_DB",
-        format!("sqlite://{}", d.join("acme.db").display()),
+        format!(
+            "sqlite://{}",
+            d.join("acme.db").display().to_string().replace('\\', "/")
+        ),
     );
     let runs = dir("per-tenant-runs");
     for (t, mine, theirs) in [
@@ -673,7 +688,7 @@ db docs {{
     drop(c);
     std::env::set_var(
         "LEASH_TEST_KIND_RUN",
-        format!("sqlite://{}", path.display()),
+        format!("sqlite://{}", path.display().to_string().replace('\\', "/")),
     );
     let (m, seen) = model(vec![
         call("a", json!({})),

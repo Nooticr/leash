@@ -13,6 +13,7 @@
 use crate::ast::{AgentDecl, DataLine, DataTo, DataVerb, Door, EvalDecl};
 use crate::evaluate::{micros_of, Played};
 use crate::lexer::{lex, Tok, CLOSE, OPEN};
+use crate::real::Real as _;
 use crate::runtime::Outcome;
 use crate::Program;
 use serde_json::{json, Map, Value};
@@ -148,7 +149,7 @@ fn source(file: &str) -> Option<String> {
 
 /// The module a file is, from the root of its program: `care::desk`.
 fn module_of(root: &Path, file: &str) -> String {
-    let whole = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let whole = |p: &Path| p.real().unwrap_or_else(|_| p.to_path_buf());
     let file = whole(Path::new(file)).with_extension("");
     let rel = file
         .strip_prefix(whole(root))

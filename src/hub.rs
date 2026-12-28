@@ -20,8 +20,7 @@ pub fn cache() -> PathBuf {
     }
     // Without a home, the system's temporary folder: never a folder named
     // after wherever the program happens to be started.
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
+    let home = crate::started::home()
         .filter(|h| h.is_absolute())
         .unwrap_or_else(|| std::env::temp_dir().join("leash"));
     home.join(".cache").join("leash").join("models")
@@ -835,7 +834,7 @@ fn fetch(repo: &str, pick: &Pick, path: &Path) -> Result<String, String> {
     }
     // Only a whole file takes the name: a download cut halfway is fetched
     // again, not mistaken for the model.
-    std::fs::rename(&part, path).map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::durable::rename(&part, path).map_err(|e| format!("{}: {e}", path.display()))?;
     if pick.sha256.is_some() {
         note(path, &sum);
     }

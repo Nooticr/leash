@@ -25,6 +25,7 @@
 //! Landlock, and is refused without it.
 
 use crate::ast::{ApiTool, Sandbox, Type};
+use crate::real::Real as _;
 use crate::way_out::Way;
 use serde_json::Value;
 use std::io::Read;
@@ -234,8 +235,8 @@ pub(crate) fn folder_of(
         ));
     }
     let (dir_c, base_c) = (
-        dir.canonicalize().map_err(|e| e.to_string())?,
-        base.canonicalize().map_err(|e| e.to_string())?,
+        dir.real().map_err(|e| e.to_string())?,
+        base.real().map_err(|e| e.to_string())?,
     );
     if dir_c == base_c || !dir_c.starts_with(&base_c) {
         return Err(format!(
@@ -876,16 +877,11 @@ fn tail_of(s: &str, most: usize) -> String {
 /// Where a program is, looked for in the system's folders first, then on
 /// the engine's own path.
 pub fn which(name: &str) -> Option<PathBuf> {
-    for d in ["/usr/local/bin", "/usr/bin", "/bin", "/opt/homebrew/bin"] {
-        let p = Path::new(d).join(name);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|d| d.join(name))
+    ["/usr/local/bin", "/usr/bin", "/bin", "/opt/homebrew/bin"]
+        .iter()
+        .map(|d| Path::new(d).join(name))
         .find(|p| p.is_file())
+        .or_else(|| crate::started::on_path(name))
 }
 
 /// What must stay open until the code has started.
@@ -1180,6 +1176,7 @@ fn kill_group(child: &mut std::process::Child) {
 /// them, so nothing is allocated between fork and exec.
 #[cfg(target_os = "linux")]
 mod landlock {
+    use crate::real::Real as _;
     use std::os::fd::{FromRawFd, OwnedFd};
     use std::path::{Path, PathBuf};
 
@@ -1373,7 +1370,7 @@ mod landlock {
         // The program that runs the code, where it lives: node is often
         // in a folder of its own (`~/.nvm/versions/node/v22/bin/node`).
         if let Some(home) = program
-            .canonicalize()
+            .real()
             .ok()
             .and_then(|p| p.parent().and_then(Path::parent).map(Path::to_path_buf))
         {

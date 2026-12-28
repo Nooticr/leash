@@ -694,8 +694,7 @@ fn new_id() -> String {
     static SALT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     let salt = *SALT.get_or_init(|| {
         let mut b = [0u8; 8];
-        let _ = std::fs::File::open("/dev/urandom")
-            .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b));
+        let _ = getrandom::fill(&mut b);
         u64::from_le_bytes(b) ^ (std::process::id() as u64).rotate_left(32)
     });
     let n = N.fetch_add(1, Ordering::SeqCst);

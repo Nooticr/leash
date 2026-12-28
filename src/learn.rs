@@ -1355,7 +1355,7 @@ fn patched(program: &Program, p: &Proposal) -> Result<(String, String, String), 
                 // The file and the root are each as the command named them,
                 // one relative and the other absolute at times: compared as
                 // the paths they are on disk.
-                let whole = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+                let whole = |p: &Path| crate::real::path(p).unwrap_or_else(|_| p.to_path_buf());
                 let file = whole(Path::new(f));
                 let root = whole(&program.root);
                 let rel = file.strip_prefix(&root).map_err(|e| format!("{f}: {e}"))?;

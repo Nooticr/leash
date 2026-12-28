@@ -7,6 +7,7 @@
 //! the program's values and the bytes of a message here (`encoded`, `read`).
 
 use crate::ast::{File, Type};
+use crate::real::Real as _;
 use prost_reflect::prost::Message;
 use prost_reflect::{
     Cardinality, DescriptorPool, DynamicMessage, FieldDescriptor, Kind, MessageDescriptor,
@@ -60,7 +61,7 @@ const MOST: u64 = 8 * 1024 * 1024;
 impl Finder {
     fn open(&self, name: &str, path: &Path) -> Result<protox::file::File, protox::Error> {
         let real = path
-            .canonicalize()
+            .real()
             .ok()
             .filter(|p| p.starts_with(&self.root) || crate::documents::keeps(p))
             .filter(|p| p.is_file())
@@ -129,8 +130,8 @@ pub fn read(path: &str, dir: &Path, root: &Path) -> Result<Read, String> {
         true => crate::documents::place(path)?,
         false => dir.join(path),
     };
-    let real = at.canonicalize().map_err(|e| format!("{path}: {e}"))?;
-    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let real = at.real().map_err(|e| format!("{path}: {e}"))?;
+    let root = root.real().unwrap_or_else(|_| root.to_path_buf());
     if !real.starts_with(&root) && !far {
         return Err(format!("{path} is outside the program's directory"));
     }

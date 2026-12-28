@@ -258,7 +258,7 @@ impl Ears {
         crate::private::create_dir_all(folder(&self.runs)).map_err(at)?;
         if std::fs::metadata(&path).is_ok_and(|x| x.len() > MOST) {
             let old = path.with_extension("old.jsonl");
-            std::fs::rename(&path, old).map_err(at)?;
+            crate::durable::rename(&path, old).map_err(at)?;
         }
         let mut line = json!({
             "at": crate::keep::stamp(crate::inbox::now_ms()),

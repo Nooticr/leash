@@ -6490,6 +6490,8 @@ JSON key (`"{\"for\": \"applicants\", \"n\": {n}}"` holds `n`'s value and
 its own braces). A brace opened elsewhere and never closed is still refused.
 The other escapes are `\"`, `\\`, `\n` (a new line), `\t` (a tab), `\r` (a carriage return) and `\u{E9}` (a character by its
 number, in one to six hexadecimal digits: é); any other backslash is refused.
+A path of Windows is written with `/`, which Windows reads too
+(`"C:/Users/ana/a.csv"`), or as a raw text.
 
 **A raw text**, `r"..."`, is read as it is written: no escape and no value
 between braces, as Rust's and Python's raw strings. Patterns are written

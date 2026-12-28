@@ -10,6 +10,7 @@ use crate::expr::{self, conform, Env};
 use crate::failure::{self, FailKind, Failure, GoesOn};
 use crate::host::{Call, Host, Msg, Said, ToolResult, ToolSpec, TurnRequest};
 use crate::journal::{as_it_was, key_of, Journal, Shared};
+use crate::real::Real as _;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -8033,7 +8034,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let _ = std::fs::create_dir_all(&out);
             showing.within = [root.clone(), out, root.join("out")]
                 .into_iter()
-                .filter_map(|p| p.canonicalize().ok())
+                .filter_map(|p| p.real().ok())
                 .collect();
             showing.skip_text = true;
         }

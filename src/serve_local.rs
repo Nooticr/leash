@@ -14,7 +14,7 @@
 use crate::ast::AgentDecl;
 use std::collections::HashMap;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -206,18 +206,15 @@ fn port_taken(said: &str) -> bool {
 /// A server and whatever it started: its whole group goes, then it is
 /// waited for, so nothing outlives the run and no zombie is left.
 fn stop(child: &mut Child) {
+    crate::started::stop(child);
     #[cfg(unix)]
     {
         use std::sync::atomic::Ordering;
         let pgid = child.id() as i32;
-        unsafe {
-            libc::kill(-pgid, libc::SIGKILL);
-        }
         for g in &GROUPS {
             let _ = g.compare_exchange(pgid, 0, Ordering::SeqCst, Ordering::SeqCst);
         }
     }
-    let _ = child.kill();
     let _ = child.wait();
 }
 
@@ -307,7 +304,7 @@ impl Servers {
             let out =
                 crate::private::create_new(&log).map_err(|e| format!("{}: {e}", log.display()))?;
             let err = out.try_clone().map_err(|e| e.to_string())?;
-            let mut cmd = Command::new(program);
+            let mut cmd = crate::started::command(&program.to_string_lossy());
             // The servers the engine knows are told where to listen, whatever
             // their defaults or the environment (`LLAMA_ARG_HOST`) say: this
             // machine's own address. A model server has no key of its own.
@@ -334,17 +331,11 @@ impl Servers {
                     }
                 }
             }
-            #[cfg(unix)]
-            {
-                use std::os::unix::process::CommandExt;
-                cmd.process_group(0);
-            }
-            let mut child = cmd
-                .args(args)
+            cmd.args(args)
                 .stdin(Stdio::null())
                 .stdout(Stdio::from(out))
-                .stderr(Stdio::from(err))
-                .spawn()
+                .stderr(Stdio::from(err));
+            let mut child = crate::started::begin(&mut cmd)
                 .map_err(|e| format!("agent `{}`: `{asked}` could not be started: {e}", a.name))?;
             #[cfg(unix)]
             watch(child.id() as i32);

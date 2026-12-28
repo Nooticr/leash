@@ -18,6 +18,7 @@ use crate::ast::{
     self, Borrowed, Expr, File, FnDecl, ImplDecl, LockDecl, RubricDecl, RuleDecl, SignalDecl, Step,
     TraitDecl, Type, TypeDecl, WorkspaceDecl,
 };
+use crate::real::Real as _;
 use crate::{Program, FILE_SPAN};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -165,7 +166,7 @@ fn around(root: &Path) -> Result<Option<(Layout, String)>, String> {
             let me = layout
                 .members
                 .iter()
-                .find(|m| m.dir.canonicalize().ok().as_deref() == Some(root))
+                .find(|m| m.dir.real().ok().as_deref() == Some(root))
                 .map(|m| m.name.clone());
             if let Some(me) = me {
                 return Ok(Some((layout, me)));
@@ -179,9 +180,7 @@ fn around(root: &Path) -> Result<Option<(Layout, String)>, String> {
 /// The workspace a program folder is a member of, and the name it goes by
 /// there: what a member served alone needs to know to talk to the others.
 pub fn membership(path: &str) -> Result<Option<(String, String)>, String> {
-    let root = Path::new(path)
-        .canonicalize()
-        .map_err(|e| format!("{path}: {e}"))?;
+    let root = Path::new(path).real().map_err(|e| format!("{path}: {e}"))?;
     Ok(around(&root)?.map(|(layout, me)| (layout.decl.name, me)))
 }
 
@@ -396,7 +395,7 @@ impl Drop for Sitting {
 }
 
 fn canonical(dir: &Path) -> PathBuf {
-    dir.canonicalize().unwrap_or(dir.to_path_buf())
+    dir.real().unwrap_or(dir.to_path_buf())
 }
 
 struct Reader<'a> {
@@ -1918,7 +1917,7 @@ pub(crate) fn vendored(program: &Program) -> Result<Vec<(String, Vec<u8>)>, Stri
     }
     let root = program
         .root
-        .canonicalize()
+        .real()
         .map_err(|e| format!("{}: {e}", program.root.display()))?;
     let at = locate_members(&root)?.ok_or("the program is not in a workspace any more")?;
     let _sitting = Sitting::new();
@@ -1954,7 +1953,7 @@ pub(crate) fn vendored(program: &Program) -> Result<Vec<(String, Vec<u8>)>, Stri
             .collect();
         todo.extend(uses);
         let dir = at.dirs[&m]
-            .canonicalize()
+            .real()
             .map_err(|e| format!("{}: {e}", at.dirs[&m].display()))?;
         let merged =
             crate::merge_with(&dir.to_string_lossy(), false, false).map_err(|e| e.join("; "))?;

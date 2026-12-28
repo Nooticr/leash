@@ -25,6 +25,7 @@
 
 use crate::ast::Endpoint;
 use crate::lexer::{lex, Tok};
+use crate::real::Real as _;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
@@ -239,8 +240,8 @@ fn held<T>(file: &Path, of: impl Fn(&str, &Locked) -> T) -> Option<T> {
         let h = h.borrow();
         let h = h.as_ref()?;
         let name = file.file_name()?.to_str()?;
-        let dir = h.dir.canonicalize().ok()?;
-        if file.parent()?.canonicalize().ok()? != dir {
+        let dir = h.dir.real().ok()?;
+        if file.parent()?.real().ok()? != dir {
             return None;
         }
         let one = h.lock.iter().find(|(a, _)| file_of(a) == name)?;
@@ -510,7 +511,7 @@ impl<'k> Asks<'k> {
         };
         let (mut seen, mut unread) = (HashSet::new(), vec![]);
         for f in files {
-            let real = f.canonicalize().unwrap_or_else(|_| f.clone());
+            let real = f.real().unwrap_or_else(|_| f.clone());
             if !seen.insert(real.clone()) {
                 continue;
             }
@@ -717,7 +718,7 @@ pub fn fetch(
         let Ok(src) = crate::read_source(f) else {
             continue;
         };
-        let real = f.canonicalize().unwrap_or_else(|_| f.clone());
+        let real = f.real().unwrap_or_else(|_| f.clone());
         let own = real.strip_prefix(root).unwrap_or(f).display().to_string();
         let folder = f.parent().unwrap_or(root);
         for (line, kind, path) in names(&src) {
@@ -872,7 +873,7 @@ pub fn fetch(
 
 /// The addresses that a schema of the program, or one beside it, names.
 fn beside(file: &Path, by: &str, seen: &mut HashSet<PathBuf>, todo: &mut VecDeque<Need>) {
-    let Ok(real) = file.canonicalize() else {
+    let Ok(real) = file.real() else {
         return;
     };
     if seen.len() > 500 || !seen.insert(real.clone()) {

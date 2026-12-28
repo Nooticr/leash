@@ -191,8 +191,8 @@ impl Tail {
 }
 
 /// The mark that one process is playing a run: a file beside the journal,
-/// holding that process's number and its machine's name, taken away when it
-/// stops. Its date is renewed each time the run writes.
+/// holding that process's number, its machine's name and when it began, taken
+/// away when it stops. Its date is renewed each time the run writes.
 struct Held(std::path::PathBuf);
 
 impl Held {
@@ -231,7 +231,8 @@ fn mark(path: &Path) -> std::io::Result<Option<Held>> {
             ours.push(path.to_path_buf());
             drop(ours);
             let held = Held(path.to_path_buf());
-            let _ = f.write_all(format!("{}\n{}\n", std::process::id(), machine()).as_bytes());
+            let (pid, host, began) = here();
+            let _ = f.write_all(format!("{pid}\n{host}\n{began}\n").as_bytes());
             Ok(Some(held))
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
@@ -297,6 +298,8 @@ pub fn take_turn(journal: &str) -> Result<Turn, String> {
     }
 }
 
+use crate::alive::machine;
+
 /// The marks this very process holds: its own number in a mark it does not
 /// hold is someone else's (another machine sharing the directory, where
 /// process numbers repeat), or what an earlier process left.
@@ -316,40 +319,6 @@ pub fn beat_marks() {
     }
 }
 
-fn machine() -> String {
-    std::fs::read_to_string("/etc/hostname")
-        .ok()
-        .or_else(|| std::env::var("HOSTNAME").ok())
-        .or_else(|| std::env::var("COMPUTERNAME").ok())
-        .map(|h| h.trim().to_string())
-        .unwrap_or_default()
-}
-
-/// Whether a process of this machine is still there.
-fn alive(pid: u32) -> bool {
-    let proc = std::path::Path::new("/proc");
-    if proc.is_dir() {
-        // A process that was killed stays listed until its parent has
-        // collected it: there, but dead. Found on a real run, killed and
-        // started again at once, which was refused for its own corpse.
-        return match std::fs::read_to_string(proc.join(pid.to_string()).join("stat")) {
-            // "123 (name) S ...": the state follows the name's closing bracket.
-            Ok(stat) => !matches!(
-                stat.rsplit_once(')')
-                    .and_then(|(_, rest)| rest.trim_start().chars().next()),
-                Some('Z' | 'X') | None
-            ),
-            Err(_) => false,
-        };
-    }
-    std::process::Command::new("kill")
-        .args(["-0", &pid.to_string()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-}
-
 /// How long what a process of another machine has in hand is left to it: its
 /// marks are renewed every minute while it lives.
 pub(crate) const ABANDONED: std::time::Duration = std::time::Duration::from_secs(15 * 60);
@@ -359,18 +328,24 @@ fn held_by_another(path: &std::path::Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     let mut lines = text.lines();
     let pid = lines.next()?.trim().parse::<u32>().ok()?;
-    let host = lines.next().unwrap_or("").trim().to_string();
-    there(pid, &host, path)
+    let host = lines.next().unwrap_or("").trim();
+    // (One of an earlier version does not say when it began.)
+    there(pid, host, lines.next().unwrap_or("").trim(), path)
 }
 
-/// Who took what a file of the folder is about in hand: this process.
-pub(crate) fn here() -> (u32, String) {
-    (std::process::id(), machine())
+/// Who took what a file of the folder is about in hand: this process, by its
+/// number, its machine, and when it began (`alive`).
+pub(crate) fn here() -> (u32, String, String) {
+    static BEGAN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let pid = std::process::id();
+    let began = BEGAN.get_or_init(|| crate::alive::since(pid).unwrap_or_default());
+    (pid, machine(), began.clone())
 }
 
-/// The process `pid` of `host`, where it is still there and has in hand what
-/// the file at `path` is about. Of its own files a process knows better.
-pub(crate) fn there(pid: u32, host: &str, path: &std::path::Path) -> Option<String> {
+/// The process `pid` of `host` that began then, where it is still there and
+/// has in hand what the file at `path` is about. Of its own files a process
+/// knows better.
+pub(crate) fn there(pid: u32, host: &str, began: &str, path: &std::path::Path) -> Option<String> {
     let who = format!(
         "process {pid}{}",
         if host.is_empty() {
@@ -397,7 +372,7 @@ pub(crate) fn there(pid: u32, host: &str, path: &std::path::Path) -> Option<Stri
             .any(|p| p == path)
             .then_some(who);
     }
-    alive(pid).then_some(who)
+    crate::alive::is(pid, began).then_some(who)
 }
 
 /// Whether whoever played this run last was cut off: its mark is still there,

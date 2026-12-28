@@ -264,7 +264,7 @@ pub fn keep_head(journal: &str, h: &str, signer: Option<&Signer>) -> Result<(), 
     }
     let tmp = file.with_extension(format!("head.{}", std::process::id()));
     crate::private::write(&tmp, v.to_string()).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &file).map_err(|e| {
+    crate::durable::rename(&tmp, &file).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("{}: {e}", file.display())
     })

@@ -302,7 +302,7 @@ workflow no() -> Text { call ls(args: ["a.mp4", "gone.mp4"]) -> d: Text  return 
 "#;
     let dir = folder("machine", src);
     std::fs::write(dir.join("a.mp4"), "x").unwrap();
-    let whole = dir.canonicalize().unwrap().join("a.mp4");
+    let whole = leash::real::path(&dir).unwrap().join("a.mp4");
     let out = leash(
         &dir,
         &["run", ".", "main", &format!("at={}", whole.display())],

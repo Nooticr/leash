@@ -10,17 +10,15 @@
 //! kept for every later one; it is stopped when the run is over.
 
 use crate::mcp::Speaks;
+use crate::started::BASIC;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-
-/// The variables of the machine every program is given.
-const BASIC: [&str; 5] = ["PATH", "HOME", "LANG", "TERM", "TMPDIR"];
 
 /// How this machine reaches the network: its proxy and the certificates it
 /// trusts. A package runner (`npx`, `uvx`) fetches the server through them,
@@ -70,7 +68,8 @@ enum Missed {
 /// One server, started and greeted.
 pub struct Server {
     child: Child,
-    stdin: ChildStdin,
+    /// Until it is asked to end.
+    stdin: Option<ChildStdin>,
     lines: Receiver<String>,
     /// The last lines it wrote to its standard error: what it says when it
     /// fails.
@@ -228,7 +227,7 @@ impl Server {
                 "{what}: there is no program `{command}` on this machine's PATH"
             ));
         }
-        let mut cmd = Command::new(command);
+        let mut cmd = crate::started::command(command);
         cmd.args(args)
             .current_dir(dir)
             .env_clear()
@@ -254,14 +253,8 @@ impl Server {
             };
             cmd.env(&h.name, h.value().ok_or_else(missing)?);
         }
-        // Its own process group: stopping it stops what it started.
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            cmd.process_group(0);
-        }
-        let mut child = cmd
-            .spawn()
+        // Stopping it stops what it started.
+        let mut child = crate::started::begin(&mut cmd)
             .map_err(|e| format!("{what}: could not start it: {e}"))?;
         let stdin = child.stdin.take().ok_or("no standard input")?;
         let stdout = child.stdout.take().ok_or("no standard output")?;
@@ -296,7 +289,7 @@ impl Server {
         });
         Ok(Server {
             child,
-            stdin,
+            stdin: Some(stdin),
             lines,
             said,
             drained,
@@ -310,8 +303,9 @@ impl Server {
     fn send(&mut self, v: &Value) -> Result<(), String> {
         let mut line = v.to_string();
         line.push('\n');
-        (self.stdin.write_all(line.as_bytes()))
-            .and_then(|_| self.stdin.flush())
+        let to = self.stdin.as_mut().ok_or(std::io::ErrorKind::BrokenPipe);
+        (to.map_err(std::io::Error::from))
+            .and_then(|to| to.write_all(line.as_bytes()).and_then(|_| to.flush()))
             .map_err(|e| self.failed(&format!("could not write to it ({e})")))
     }
 
@@ -447,25 +441,23 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
+        // Its input ends, which is how a server is asked to end; where there
+        // are signals, it is sent one too.
+        self.stdin = None;
+        // SAFETY: a signal sent to the group this server leads.
         #[cfg(unix)]
-        {
-            let pid = self.child.id() as i32;
-            // SAFETY: a signal sent to the group this server leads.
-            unsafe {
-                libc::kill(-pid, libc::SIGTERM);
-            }
-            let until = Instant::now() + Duration::from_millis(500);
-            while Instant::now() < until {
-                if matches!(self.child.try_wait(), Ok(Some(_))) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            unsafe {
-                libc::kill(-pid, libc::SIGKILL);
-            }
+        unsafe {
+            libc::kill(-(self.child.id() as i32), libc::SIGTERM);
         }
-        let _ = self.child.kill();
+        let until = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < until {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                crate::started::over(&self.child);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        crate::started::stop(&mut self.child);
         let _ = self.child.wait();
     }
 }

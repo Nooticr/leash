@@ -6,6 +6,7 @@
 //! its tools and the types they take and give, for a person to read, trim and
 //! keep. Nothing is read from the service when a program runs.
 
+use crate::real::Real as _;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -2062,8 +2063,8 @@ fn add_proto(
     only: &[String],
     taken: &HashSet<String>,
 ) -> Result<Written, String> {
-    let at = Path::new(from).canonicalize();
-    let own = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let at = Path::new(from).real();
+    let own = dir.real().unwrap_or_else(|_| dir.to_path_buf());
     let Some(path) = (at.as_ref().ok()).and_then(|p| p.strip_prefix(&own).ok()) else {
         // As the program would name it.
         let there = own.join(from);

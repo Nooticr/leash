@@ -53,7 +53,7 @@ pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
-        std::fs::rename(&tmp, path)
+        rename(&tmp, path)
     })();
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
@@ -69,6 +69,27 @@ pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         );
     }
     Ok(())
+}
+
+/// `from` moved to `to`, in place of what was there.
+///
+/// Windows refuses it while another program (a reader of an older kind, a
+/// scanner, a backup) has either of them open, which lasts for a moment: it is
+/// asked again for up to two seconds.
+pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> std::io::Result<()> {
+    let began = Instant::now();
+    loop {
+        let e = match std::fs::rename(&from, &to) {
+            Err(e) if cfg!(windows) => e,
+            done => return done,
+        };
+        // Access denied, or in use by another.
+        let held = matches!(e.raw_os_error(), Some(5 | 32 | 33));
+        if !held || began.elapsed() > Duration::from_secs(2) || !from.as_ref().exists() {
+            return Err(e);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// The temporary files of `name` that writers which died before their rename

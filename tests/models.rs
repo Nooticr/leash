@@ -513,8 +513,8 @@ fn a_memo_is_heard_answered_read_aloud_and_drawn_by_four_servers() {
     let serve = |mode: &str| {
         format!(
             "python3 {} {{port}} {} {mode}",
-            server.display(),
-            log.display()
+            server.display().to_string().replace('\\', "/"),
+            log.display().to_string().replace('\\', "/")
         )
     };
     let src = format!(
@@ -558,7 +558,7 @@ workflow main(memo: Audio) -> Card {{
     let spoken = std::path::Path::new(card["spoken"].as_str().unwrap());
     let cover = std::path::Path::new(card["cover"].as_str().unwrap());
     assert!(
-        spoken.starts_with(files.canonicalize().unwrap()),
+        spoken.starts_with(leash::real::path(&files).unwrap()),
         "{spoken:?}"
     );
     assert!(spoken
@@ -835,8 +835,11 @@ workflow main(line: Text) -> Audio {{
   ensure spoken.exists
   return spoken
 }}"#,
-            dir.join("serve.py").display(),
-            log.display()
+            dir.join("serve.py")
+                .display()
+                .to_string()
+                .replace('\\', "/"),
+            log.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();

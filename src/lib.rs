@@ -11,6 +11,7 @@ pub mod access;
 pub mod accounts;
 mod ag_ui;
 mod aim;
+pub mod alive;
 pub mod aloud;
 mod amount;
 pub mod analyze;
@@ -148,6 +149,7 @@ pub mod proto;
 mod questions;
 mod quiet;
 pub mod race;
+pub mod real;
 pub mod recorded;
 pub mod redact;
 pub mod repl;
@@ -183,6 +185,7 @@ pub mod snapshot;
 mod span;
 pub mod stackless;
 pub mod staff;
+mod started;
 pub mod stdio;
 pub mod steps;
 mod tables;
@@ -251,6 +254,7 @@ pub use runtime::Outcome;
 pub use serde_json::Value;
 pub use testing::TestReport;
 
+use crate::real::Real as _;
 use runtime::{Observer, Runtime};
 use std::path::{Path, PathBuf};
 
@@ -278,7 +282,7 @@ pub struct Program {
 /// A file as it stands from the program's folder; what stands elsewhere, by
 /// the name it was found under.
 fn from_folder(file: &str, root: &Path) -> String {
-    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let real = |p: &Path| p.real().unwrap_or_else(|_| p.to_path_buf());
     let (f, r) = (real(Path::new(file)), real(root));
     let from = f.strip_prefix(&r).map(|p| p.to_string_lossy().to_string());
     from.unwrap_or_else(|_| file.trim_start_matches("./").to_string())
@@ -451,7 +455,7 @@ static OVERLAY: std::sync::Mutex<Vec<(PathBuf, String)>> = std::sync::Mutex::new
 /// Says what a file holds for as long as it is open in an editor: the
 /// loader reads this in place of the disk. `None` forgets it.
 pub fn overlay(path: &Path, text: Option<String>) {
-    let key = path.canonicalize().unwrap_or(path.to_path_buf());
+    let key = path.real().unwrap_or(path.to_path_buf());
     let mut all = OVERLAY.lock().unwrap_or_else(|e| e.into_inner());
     all.retain(|(p, _)| p != &key);
     if let Some(text) = text {
@@ -531,7 +535,7 @@ fn with_texts(
             )]);
         }
         let target = dir.join(&path);
-        if target.exists() && !target.canonicalize().is_ok_and(|t| t.starts_with(root)) {
+        if target.exists() && !target.real().is_ok_and(|t| t.starts_with(root)) {
             return Err(vec![format!(
                 "{at}: import \"{path}\" is outside the program's directory"
             )]);
@@ -655,7 +659,7 @@ fn with_texts(
 }
 
 pub(crate) fn read_source(p: &Path) -> std::io::Result<String> {
-    let key = p.canonicalize().unwrap_or(p.to_path_buf());
+    let key = p.real().unwrap_or(p.to_path_buf());
     let held = OVERLAY
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -745,7 +749,7 @@ pub(crate) fn aside<T>(f: impl FnOnce() -> T) -> T {
 
 /// The text an editor holds for a file, when it holds one.
 pub(crate) fn overlaid(p: &Path) -> Option<String> {
-    let key = p.canonicalize().unwrap_or(p.to_path_buf());
+    let key = p.real().unwrap_or(p.to_path_buf());
     OVERLAY
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -809,7 +813,7 @@ fn merge_read(
     // From the entry's full path: `main.leash` alone has the empty path
     // for its folder, which names no folder at all.
     let root = entry
-        .canonicalize()
+        .real()
         .ok()
         .and_then(|e| e.parent().map(Path::to_path_buf))
         .or_else(|| {
@@ -823,7 +827,7 @@ fn merge_read(
     // read with the program's, under the package's name.
     let mounts = packages::resolve(&root, &entry).map_err(|e| vec![e])?;
     let _documents = documents::of(&root).map_err(|e| vec![e])?;
-    let entry_canon = entry.canonicalize().unwrap_or(entry.clone());
+    let entry_canon = entry.real().unwrap_or(entry.clone());
     // The packages the program itself names: the only ones its files reach.
     let direct: Vec<String> = packages::declared(&read_source(&entry).unwrap_or_default())
         .into_iter()
@@ -920,7 +924,7 @@ fn merge_read(
         for f in files {
             let Ok(src) = read_source(&f) else { continue };
             too_new = too_new.or_else(|| marks::too_new(&src).map(|w| (f.clone(), w)));
-            let canon = f.canonicalize().unwrap_or(f.clone());
+            let canon = f.real().unwrap_or(f.clone());
             let (module, _) = module_at(&canon);
             all.add(parser::Declares::of(&src), &module);
         }
@@ -959,7 +963,7 @@ fn merge_read(
             }
             continue;
         };
-        let canon = p.canonicalize().unwrap_or(p.clone());
+        let canon = p.real().unwrap_or(p.clone());
         if seen.contains(&canon) {
             continue;
         }
@@ -1162,9 +1166,7 @@ fn merge_read(
                 )]);
             }
             // A program is its directory: it does not reach outside it.
-            let inside = target
-                .canonicalize()
-                .is_ok_and(|t| t.starts_with(&file_root));
+            let inside = target.real().is_ok_and(|t| t.starts_with(&file_root));
             if target.exists() && !inside {
                 return Err(vec![format!(
                     "{at}: import \"{}\" is outside the program's directory",
@@ -4855,7 +4857,7 @@ pub fn program_of(file: &Path) -> PathBuf {
     let up = file
         .components()
         .any(|c| c == std::path::Component::ParentDir);
-    let whole = up.then(|| file.canonicalize().ok()).flatten();
+    let whole = up.then(|| file.real().ok()).flatten();
     let mut dir = whole.as_deref().unwrap_or(file).parent();
     while let Some(d) = dir {
         if d.join("main.leash").is_file() {
@@ -4872,11 +4874,16 @@ pub fn program_of(file: &Path) -> PathBuf {
 
 /// An error with the line it points at shown under it.
 pub fn with_source(err: &str) -> String {
-    let mut parts = err.splitn(3, ':');
-    let (Some(file), Some(line)) = (
-        parts.next(),
-        parts.next().and_then(|n| n.trim().parse::<usize>().ok()),
-    ) else {
+    // (The first `:` of `C:\work\main.leash:3: …` is of the drive.)
+    let drive = match err.as_bytes() {
+        [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic() => 2,
+        _ => 0,
+    };
+    let place = err[drive..].split_once(':').and_then(|(file, rest)| {
+        let line = rest.split(':').next()?.trim().parse::<usize>().ok()?;
+        Some((&err[..drive + file.len()], line))
+    });
+    let Some((file, line)) = place else {
         return err.to_string();
     };
     match std::fs::read_to_string(file)

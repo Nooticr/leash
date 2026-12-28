@@ -9,8 +9,9 @@
 //! a file change nothing (`files::call` refuses before they are reached).
 
 use crate::files::{
-    inside, kept, lines_of, number, put, read_text, refused_write, relative, MOST_BYTES, MOST_TEXT,
+    changed, inside, kept, lines_of, number, put, read_text, relative, MOST_BYTES, MOST_TEXT,
 };
+use crate::real::Real as _;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -44,11 +45,8 @@ pub fn call(name: &str, args: &Value, root: &Path) -> Result<Value, String> {
         "edit_file" => edit(root, args),
         "append_file" => {
             let given = text("path");
-            if let Some(why) = refused_write(&given) {
-                return Err(why);
-            }
-            let p = inside(root, &given)?;
-            if p.is_dir() || p == root.canonicalize().unwrap_or_default() {
+            let p = changed(root, &given)?;
+            if p.is_dir() || p == root.real().unwrap_or_default() {
                 return Err(format!("`{given}` is a folder: give a file's path"));
             }
             let body = text("text");
@@ -75,10 +73,7 @@ pub fn call(name: &str, args: &Value, root: &Path) -> Result<Value, String> {
         }
         "make_dir" => {
             let given = text("path");
-            if let Some(why) = refused_write(&given) {
-                return Err(why);
-            }
-            let p = inside(root, &given)?;
+            let p = changed(root, &given)?;
             if p.is_dir() {
                 return Ok(json!(format!("{given} is already a folder")));
             }
@@ -93,11 +88,8 @@ pub fn call(name: &str, args: &Value, root: &Path) -> Result<Value, String> {
         "move_file" => move_file(root, &text("from"), &text("to")),
         "delete_file" => {
             let given = text("path");
-            if let Some(why) = refused_write(&given) {
-                return Err(why);
-            }
-            let p = inside(root, &given)?;
-            if p == root.canonicalize().unwrap_or_default() {
+            let p = changed(root, &given)?;
+            if p == root.real().unwrap_or_default() {
                 return Err("the program's directory itself is not deleted".into());
             }
             let meta = std::fs::symlink_metadata(&p).map_err(|e| format!("`{given}`: {e}"))?;
@@ -225,9 +217,7 @@ fn places(body: &str, part: &str) -> Vec<usize> {
 fn edit(root: &Path, args: &Value) -> Result<Value, String> {
     let text = |k: &str| args[k].as_str().unwrap_or("").to_string();
     let given = text("path");
-    if let Some(why) = refused_write(&given) {
-        return Err(why);
-    }
+    let p = changed(root, &given)?;
     let (mut old, mut new) = (text("old_text"), text("new_text"));
     let all = args["all"].as_bool().unwrap_or(false);
     if old.is_empty() {
@@ -238,7 +228,6 @@ fn edit(root: &Path, args: &Value) -> Result<Value, String> {
     if old == new {
         return Err("`old_text` and `new_text` are the same: nothing would change".into());
     }
-    let p = inside(root, &given)?;
     let meta = std::fs::metadata(&p).map_err(|e| format!("`{given}`: {e}"))?;
     if !meta.is_file() {
         return Err(format!("`{given}` is not a file"));
@@ -301,21 +290,16 @@ fn edit(root: &Path, args: &Value) -> Result<Value, String> {
 /// `move_file`: a file, or a folder with nothing kept in it, to a place
 /// where nothing is.
 fn move_file(root: &Path, from: &str, to: &str) -> Result<Value, String> {
-    for given in [from, to] {
-        if let Some(why) = refused_write(given) {
-            return Err(why);
-        }
-    }
-    let a = inside(root, from)?;
-    let b = inside(root, to)?;
-    let top = root.canonicalize().unwrap_or_default();
+    let a = changed(root, from)?;
+    let b = changed(root, to)?;
+    let top = root.real().unwrap_or_default();
     if a == top || b == top {
         return Err("the program's directory itself is not moved, nor replaced".into());
     }
     let meta = std::fs::symlink_metadata(&a).map_err(|e| format!("`{from}`: {e}"))?;
     // The same file under another case of its name, on a system that does
     // not tell them apart, is a rename; any other is refused.
-    let same = b.canonicalize().is_ok_and(|c| c == a) && from != to;
+    let same = b.real().is_ok_and(|c| c == a) && from != to;
     if std::fs::symlink_metadata(&b).is_ok() && !same {
         return Err(format!(
             "`{to}` already exists: a move replaces nothing; delete it first, or choose another name"
@@ -337,7 +321,7 @@ fn move_file(root: &Path, from: &str, to: &str) -> Result<Value, String> {
     if let Some(dir) = b.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("`{to}`: {e}"))?;
     }
-    std::fs::rename(&a, &b).map_err(|e| format!("`{from}` to `{to}`: {e}"))?;
+    crate::durable::rename(&a, &b).map_err(|e| format!("`{from}` to `{to}`: {e}"))?;
     Ok(json!(format!("moved {from} to {to}")))
 }
 

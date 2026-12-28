@@ -18,6 +18,7 @@
 //! these.
 
 use crate::ast::{File, Step, Type, Workflow};
+use crate::real::Real as _;
 use serde_json::{json, Map, Value};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -298,7 +299,7 @@ fn place(root: Option<&Path>, name: &str, bytes: &[u8], t: &Type) -> Result<Path
     };
     let dir = crate::seen::out_dir(root);
     let dir = dir
-        .canonicalize()
+        .real()
         .or_else(|_| std::path::absolute(&dir))
         .unwrap_or(dir);
     let digest = &crate::seen::sha256(bytes)[..16];
@@ -334,7 +335,7 @@ pub(crate) fn is_private(rel: &Path) -> bool {
 /// The path with its `.` and `..` worked out, its links followed as far as
 /// it exists.
 fn real(p: &Path) -> PathBuf {
-    if let Ok(p) = p.canonicalize() {
+    if let Ok(p) = p.real() {
         return p;
     }
     let mut out = PathBuf::new();
@@ -348,7 +349,7 @@ fn real(p: &Path) -> PathBuf {
         }
     }
     // What is not there yet is judged by the folder it would be in.
-    match (out.parent().map(Path::canonicalize), out.file_name()) {
+    match (out.parent().map(Path::real), out.file_name()) {
         (Some(Ok(dir)), Some(name)) => dir.join(name),
         _ => out,
     }
@@ -364,7 +365,7 @@ pub fn is_ours(path: &str, f: &File) -> bool {
 }
 
 fn is_in(path: &str, root: &Path, works_in: &[&Path]) -> bool {
-    let root = root.canonicalize().unwrap_or(root.to_path_buf());
+    let root = root.real().unwrap_or(root.to_path_buf());
     let given = Path::new(path);
     // Read as the engine reads it: from where it was started if there is
     // such a file there, else from the program's folder.
@@ -376,7 +377,7 @@ fn is_in(path: &str, root: &Path, works_in: &[&Path]) -> bool {
     let found = real(&found);
     let out = crate::seen::out_dir(Some(&root));
     let out = out.parent().unwrap_or(&out);
-    if found.starts_with(out.canonicalize().unwrap_or(out.to_path_buf())) {
+    if found.starts_with(out.real().unwrap_or(out.to_path_buf())) {
         return !is_private(Path::new(found.file_name().unwrap_or_default()));
     }
     let let_in = std::env::var_os("LEASH_FILES").unwrap_or_default();
@@ -384,7 +385,7 @@ fn is_in(path: &str, root: &Path, works_in: &[&Path]) -> bool {
     std::iter::once(root.clone())
         .chain(works_in.iter().map(|d| root.join(d)))
         .chain(let_in)
-        .filter_map(|d| d.canonicalize().ok())
+        .filter_map(|d| d.real().ok())
         .any(|d| found.strip_prefix(&d).is_ok_and(|rel| !is_private(rel)))
 }
 
@@ -397,7 +398,7 @@ fn may_leave(path: &str, f: &File, folders: &[String]) -> bool {
     let made = made.parent().unwrap_or(&made).to_path_buf();
     std::iter::once(made)
         .chain(folders.iter().map(|d| root.join(d)))
-        .filter_map(|d| d.canonicalize().ok())
+        .filter_map(|d| d.real().ok())
         .any(|d| at.strip_prefix(&d).is_ok_and(|rel| !is_private(rel)))
 }
 
@@ -441,7 +442,7 @@ pub fn handed(
         });
     }
     let made = crate::seen::out_dir(f.root.as_deref());
-    let made = made.canonicalize().unwrap_or(made);
+    let made = made.real().unwrap_or(made);
     let shows = view["asks"].as_array().into_iter().flatten();
     for v in shows.map(|q| &q["context"]["show"]).chain([&view["shown"]]) {
         every_text(v, &mut |s| {

@@ -13,6 +13,7 @@ use crate::ast::{File, Heard, Webhook};
 use crate::attributes::About;
 use crate::coded::{Got, Raw, Sort};
 use crate::inbox::Signal;
+use crate::real::Real as _;
 use base64::Engine as _;
 use ring::hmac;
 use serde_json::{json, Map, Value};
@@ -1009,9 +1010,9 @@ pub(crate) fn beside(file: &File, at: &str) -> Result<std::path::PathBuf, String
     let root = file.root.clone().unwrap_or_else(|| ".".into());
     let found = root
         .join(at)
-        .canonicalize()
+        .real()
         .map_err(|_| format!("there is no file \"{at}\" in the program's folder"))?;
-    let inside = root.canonicalize().is_ok_and(|r| found.starts_with(r));
+    let inside = root.real().is_ok_and(|r| found.starts_with(r));
     match inside {
         true => Ok(found),
         false => Err(format!("\"{at}\" is not in the program's folder")),
