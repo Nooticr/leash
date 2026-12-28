@@ -638,7 +638,7 @@ impl Told {
         let (calls, asks): (Vec<&Value>, Vec<&Value>) = asks.iter().partition(|a| self.is_tool(a));
         for a in calls {
             let id = name(&self.id, a);
-            let with = match &a["context"]["show"] {
+            let with = match crate::people::looked_at(&a["context"]) {
                 Value::Null => json!({}),
                 v @ Value::Object(_) => v.clone(),
                 v => json!({"value": v}),
@@ -659,7 +659,7 @@ impl Told {
                 json!({"id": name(&self.id, a),
                     "reason": if yes { "confirmation" } else { "input_required" },
                     "message": crate::mcp::worded(a, None), "responseSchema": form(a),
-                    "metadata": {"leash": {"message": a["message"], "show": a["context"]["show"]}}})
+                    "metadata": {"leash": {"message": a["message"], "show": crate::people::looked_at(&a["context"])}}})
             })
             .collect();
         let outcome = match left.is_empty() {

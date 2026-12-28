@@ -646,12 +646,18 @@ pub fn worded(ask: &Value, again: Option<&str>) -> String {
     if let Some(why) = context["not_taken"].as_str() {
         out.push_str(&format!("\n\nThe last answer was not taken: {why}"));
     }
-    if !context["show"].is_null() {
-        out.push_str(&format!("\n\n{}", written(&context["show"])));
+    let shown = crate::people::looked_at(context);
+    if !shown.is_null() {
+        out.push_str(&format!("\n\n{}", written(shown)));
+    }
+    if let Some(v) = crate::people::starts_as(context) {
+        out.push_str(&format!("\n\nIt starts as: {}", written(v)));
     }
     // What else goes with it, but for what only says how to draw it.
     let hints = [
         "show",
+        "draft",
+        "in_parts",
         "backup",
         "options",
         "text",
@@ -703,6 +709,12 @@ fn form(ask: &Value) -> Value {
             (other, _) => json!({"type": "string", "description": other}),
         };
         field["title"] = json!("Answer");
+        // Filled in with what it starts as: one of no plain type as its JSON.
+        match &context["draft"] {
+            Value::Null => {}
+            v if v.is_object() || v.is_array() => field["default"] = json!(v.to_string()),
+            v => field["default"] = v.clone(),
+        }
         ("value", field)
     } else {
         (
@@ -1015,6 +1027,15 @@ mod tests {
             json!({"ask": "1.2", "n": 1, "answer": "provide", "value": [1, 2]})
         );
         assert!(worded(&yes, None).contains("\"total\": 3"));
+        // One that starts from a draft is filled in with it, and told once.
+        let of = |context: Value| json!({"ask": "1.3", "n": 0, "choices": ["provide"], "message": "Right?", "context": context});
+        let kept = of(json!({"wants": "Letter", "draft": {"to": "Bo"}, "in_parts": ["to"]}));
+        let filled = &form(&kept)["properties"]["value"]["default"];
+        assert_eq!(filled, &json!("{\"to\":\"Bo\"}"));
+        assert_eq!(worded(&kept, None), "Right?\n\n{\n  \"to\": \"Bo\"\n}");
+        let two = of(json!({"wants": "Int", "show": "an order", "draft": 2}));
+        assert_eq!(form(&two)["properties"]["value"]["default"], 2);
+        assert_eq!(worded(&two, None), "Right?\n\nan order\n\nIt starts as: 2");
         // Who leads a talk says whom they give the floor to, and why.
         let talk = json!({"ask": "1.1#floor1", "n": 0, "choices": ["ecology", "finish"], "message": "Who speaks next?", "context": {"says": true}});
         assert_eq!(form(&talk)["required"], json!(["answer"]));

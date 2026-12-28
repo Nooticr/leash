@@ -494,6 +494,47 @@ A session has the same three: `recall chat(id) -> turns`, `remember chat(id) { u
 Each is on the journal, so a run that was stopped and goes on reads there what it had read, and writes nothing twice. What
 came from outside is held as in a task: it is written only to fields marked `untrusted`, and names no subject.
 
+### A person corrects what is kept
+
+A person who corrects a record should not type it again. The question starts from what was
+recalled (`draft`), and what comes back is remembered:
+
+*Listing 12-5c: a new number for a customer (main.leash)*
+
+```leash
+use roles { clerk }
+
+type Customer { id: Text, name: Text, phone: Text?, tags: List<Text> }
+
+memory customers: Customer by id { keep 365d }
+
+workflow correct(id: Text) -> Text {
+  recall customers(id) -> before
+  if before == none { return "nobody is kept as {id}" }
+  ask clerk -> after: Customer {
+    label: "Is this still right?"
+    draft: before
+    ensure after.id == id else "the id stays {id}"
+  }
+  remember customers(id) { name: after.name  phone: after.phone  tags: after.tags }
+  return "{after.name}: {after.phone ?? "no number"}"
+}
+
+test "a new number, and the rest stays" {
+  given customers("c-1") = Customer { id: "c-1", name: "Ana", phone: "12 34", tags: ["vip"] }
+  run correct(id: "c-1") as clerk
+  answer after with provide { phone: "56 78" }
+  expect result == "Ana: 56 78"
+  expect customers.first.tags == ["vip"]
+}
+```
+
+The record stays free while the person thinks. If another run writes one of these fields meanwhile, the
+`remember` fails and says so, and neither is lost; `hold` a [lock](ch12-04-locks.md) around the three where nobody
+else should write it for that long. [More on `draft`](ch09-01-ask.md#an-answer-that-starts-from-what-is-there-draft).
+
+### A memory used as a value
+
 A memory is not a value, and the compiler says what to write when it is used as one:
 
 *Listing 12-5b: a memory used as a value (main.leash)*

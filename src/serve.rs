@@ -5481,8 +5481,8 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                         && same_person(&by, role, b["who"].as_str())
                         && match always {
                             // What it set is kept beside its words.
-                            true => v["always"] == *said && v["reason"] == json!(value),
-                            false => v == json!(value),
+                            true => v[0]["always"] == *said && v[0]["reason"] == json!(value),
+                            false => v.contains(&json!(value)),
                         } =>
                     {
                         respond(&stream, 200, &json!({"recorded": true, "again": true}))
@@ -5965,7 +5965,7 @@ fn asking_mismatch(
     Some(match given {
         Some(e)
             if e["data"]["answer"] == answer
-                && e["data"]["value"] == *value
+                && its_values(&e["data"]).contains(value)
                 && e["data"]["edits"] == *edits
                 && same_person(&e["data"], role, who) =>
         {
@@ -5982,10 +5982,20 @@ fn asking_mismatch(
     })
 }
 
+/// What an answer on record says, and what was given of it where the rest is
+/// the question's own draft: either, sent again, is the same answer.
+fn its_values(answered: &Value) -> Vec<Value> {
+    let given = answered.get("given");
+    std::iter::once(&answered["value"])
+        .chain(given)
+        .cloned()
+        .collect()
+}
+
 /// The last answer recorded to a question no longer open.
 struct Before {
     answer: String,
-    value: Value,
+    value: Vec<Value>,
     edits: Value,
     /// `{"by": role, "who": name}`.
     by: Value,
@@ -6014,7 +6024,7 @@ fn answered_before(journal: &str, ask: &str) -> Option<Before> {
         .rfind(|e| e["kind"] == "ask.answered" && e["data"]["id"] == ask)
         .map(|e| Before {
             answer: e["data"]["answer"].as_str().unwrap_or("").to_string(),
-            value: e["data"]["value"].clone(),
+            value: its_values(&e["data"]),
             edits: e["data"]["edits"].clone(),
             by: json!({"by": e["data"]["by"], "who": e["data"]["who"]}),
         })
@@ -9724,7 +9734,7 @@ fn exposed(
                         match answered_before(&path, ask) {
                             Some(was)
                                 if was.answer == answer
-                                    && was.value == json!(given_with(b, answer))
+                                    && was.value.contains(&json!(given_with(b, answer)))
                                     && was.edits == b["edits"]
                                     && same_person(&was.by, &e.role, by_name(e)) =>
                             {

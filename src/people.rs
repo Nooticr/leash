@@ -447,6 +447,20 @@ pub fn in_hand(hands: &HashMap<&str, Vec<&Value>>, ask: &mut Value) {
     }
 }
 
+/// What a question is about: what it shows, or the draft it starts from.
+pub fn looked_at(context: &Value) -> &Value {
+    match &context["show"] {
+        Value::Null => &context["draft"],
+        v => v,
+    }
+}
+
+/// The draft of a question that shows something else.
+pub fn starts_as(context: &Value) -> Option<&Value> {
+    let draft = &context["draft"];
+    (!draft.is_null() && draft != looked_at(context)).then_some(draft)
+}
+
 /// Whether an open question is put to one person alone.
 pub fn to_one(d: &Value) -> bool {
     the_one(d).is_some()
@@ -939,7 +953,8 @@ pub fn asked(
         out.push(json!({
             "ask": d["id"], "n": d["n"], "yours": mine, "helps": helps,
             "early": context["early"] == true, "step": q["path"], "message": d["message"],
-            "roles": roles, "answered_by": able, "choices": d["choices"], "show": context["show"],
+            "roles": roles, "answered_by": able, "choices": d["choices"], "show": looked_at(context),
+            "starts_as": starts_as(context),
             "wants": context["wants"], "declines": context["declines"], "optional": context["optional"],
             "must": context["must"], "for": people["only"], "not": not,
             "claimed": d["claimed"], "notes": d["notes"], "draft": d["draft"],

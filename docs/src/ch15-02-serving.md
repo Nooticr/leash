@@ -285,6 +285,9 @@ curl -H "Authorization: Bearer s3cret" -X POST localhost:7700/runs/r1a2761af59c0
 {"recorded":true}
 ```
 
+Where the question starts from a [`draft`](ch09-01-ask.md#an-answer-that-starts-from-what-is-there-draft) (`draft`, in its
+`context`), `{"ask": "1.2", "answer": "provide", "value": {"copies": 2}}` says what is another, and the rest of the record stays.
+
 Unlike the command line, the server goes on with the run by itself: the
 feed sent five more events (`ask.answered`, `ask.done`, `said`,
 `workflow.done`, `run.done`) and the run is `done` with its result,

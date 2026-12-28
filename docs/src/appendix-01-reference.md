@@ -4798,6 +4798,7 @@ test "one that runs is stopped" {
 ask <role>[(<person>, ... | not <person>, not starter, ...)][, <role>[(...)]] ... -> <name>: <type> {
   label: "<the question, fixed text>"
   [show: <value>]
+  [draft: <what the answer starts as>]
   [ensure <condition> [else "<what it must be>"]] ...
   [teaches: <task>]
   [priority <urgent | high | normal | low>]  [due [by] <date> | due in <duration>]
@@ -4817,7 +4818,9 @@ person provides a value of that type; one that cannot be an answer (a word not a
 choices, a text for a number) is refused to them, and the question stays open. An answer
 its `ensure` does not hold for is asked for again, with the words after `else`. A `T?` may be
 declined, and is then `none`. `label` is fixed text; values go in
-`show`. After `timeout`, what follows `then` happens once and the question
+`show`. `draft: before` is what the answer starts as: the person says what is another
+(`provide {"phone": "2"}`), what they leave out stays as it is there, and `provide` alone takes all of it
+([more](ch09-01-ask.md#an-answer-that-starts-from-what-is-there-draft)). After `timeout`, what follows `then` happens once and the question
 stays open, or the run stops with `abort`. For a `T?`, `then skip` goes on with `none`, and nobody can answer it any more. `leash answer` and the server's
 `POST /runs/{id}/answers` answer it. Unanswered after so long, `else manager after 4h` puts it to
 that role too. `teaches: describe` keeps what the person
@@ -4830,7 +4833,7 @@ the task `describe`, which must `learn` from a [lessons](#lessons) store.
 - `ask clerk(case.handler), manager` puts it to several roles from the start, and the first answer is the answer. With [`people`](ch11-08-people.md#who-the-people-are), one that nobody of
   them can answer, and that goes to no other role in time, is refused by the compiler or fails the step.
 - `work(<name>)` reads the answer: `.who`, `.role`, `.at`, `.reason`, `.asked`.
-- An open question is taken in hand (`claim`, `begin`), passed on (`pass`), given back (`release`), written about (`note`), half answered (`draft`)
+- An open question is taken in hand (`claim`, `begin`), passed on (`pass`), given back (`release`), written about (`note`), half answered (`draft`; it stands over the question's own `draft:`)
   and shared with somebody who helps (`share`), by `leash answer`, `POST /runs/{id}/answers` and, in a test, `answer <name> with claim as <role>
   who <person>`. While one person has it, no other answers it, but those it is shared with. `leash worklist` and `GET /worklist` list what waits for a
   person, by `priority` and `due`; `leash next` and `POST /worklist/next` hand out the first.

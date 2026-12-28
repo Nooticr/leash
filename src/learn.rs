@@ -391,7 +391,7 @@ pub(crate) fn facts(run: &RunLog, into: &mut Facts) {
                 }
                 // A question about a result: the `show` value matches the
                 // output of a task that finished before it.
-                let show = text_of(&d["context"]["show"]);
+                let show = text_of(crate::people::looked_at(&d["context"]));
                 if show.trim().is_empty() {
                     continue;
                 }

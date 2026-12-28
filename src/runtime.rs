@@ -17443,6 +17443,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         let approval = s.out_type == Type::Approval;
         let mut context = json!({"show": show});
+        if let Some(e) = &s.draft {
+            let draft = self.ev(e)?;
+            if !draft.is_null() {
+                context["draft"] = draft;
+                if let Some(fields) = self.its_fields(&s.out_type) {
+                    context["in_parts"] = json!(fields);
+                }
+            }
+        }
         if s.early {
             context["early"] = json!(true);
         }
@@ -17548,6 +17557,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok(context)
     }
 
+    /// The names of what a value of this type has, where it is a record.
+    fn its_fields(&self, t: &Type) -> Option<Vec<&'a str>> {
+        let plain = match t {
+            Type::Optional(t) => t,
+            t => t,
+        };
+        let Type::Named(n) = self.file.under(plain) else {
+            return None;
+        };
+        let of = self.file.type_decl(n)?;
+        let plain = of.choices.is_empty() && of.variants.is_empty() && !of.fields.is_empty();
+        plain.then(|| of.fields.iter().map(|(n, _)| n.as_str()).collect())
+    }
+
     fn ask_step(&mut self, s: &'a AskStep, addr: &str, path: &str, idx: &str) -> R<()> {
         let a = format!("{addr}.{}{idx}", s.num);
         let p = format!("{path}/{}{idx}", s.out_name);
@@ -17560,7 +17583,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         let approval = s.out_type == Type::Approval;
         let mut context = self.question(s, &a, &p)?;
-        let show = context["show"].clone();
+        // What they were given to say yes or no to, or to change.
+        let show = crate::people::looked_at(&context).clone();
         let optional = matches!(s.out_type, Type::Optional(_));
         let mut asked = 0;
         loop {
@@ -17700,9 +17724,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.bind(&s.out_name, value);
                     return Ok(());
                 }
-                // Asked again, and the journal says why.
+                // Asked again, and the journal says why. They go on from what
+                // they wrote.
                 Err(m) => {
                     context["not_taken"] = json!(m);
+                    let its = conform(&value, &s.out_type, self.file).is_ok();
+                    if its && s.draft.is_some() && !value.is_null() {
+                        context["draft"] = value.clone();
+                    }
                     self.emit(&a, &p, "output.rejected", asked, json!({"reason": m}));
                 }
             }

@@ -667,10 +667,17 @@ function one(id, place, ends) {
     if (q.choices.includes("provide")) {
       const s = q.schema || { type: "string" };
       if (s.enum) {
-        row.push(...s.enum.map((v) => button(v, () => send("provide", v))));
+        row.push(...s.enum.map((v) => button(v, () => send("provide", v), v === c.draft)));
       } else {
-        const f = field("Your answer", s, true);
-        read = f.read;
+        // What it starts as is in the boxes; one that is emptied is sent empty,
+        // since what is not said of a draft stays as it was.
+        const { default: _, ...of } = s, was = c.draft === null ? undefined : c.draft;
+        const f = field("Your answer", of, true, was);
+        read = !c.in_parts ? f.read : () => {
+          const got = f.read();
+          for (const k of Object.keys(was)) if (got && got[k] === undefined && was[k] !== null) got[k] = null;
+          return got;
+        };
         inside.push(f.node);
         row.push(button("Send", null, true));
       }
@@ -688,7 +695,7 @@ function one(id, place, ends) {
       const got = read && taken(read, bad);
       if (got) send("provide", got.value);
     } }, el("h2", { tabindex: "-1" }, q.message),
-    c.show !== null && c.show !== undefined && el("div", { class: "result" }, drawn(c.show)),
+    c.show !== null && c.show !== undefined && !(read && JSON.stringify(c.show) === JSON.stringify(c.draft)) && el("div", { class: "result" }, drawn(c.show)),
     q.n > 0 && el("p", { class: "quiet" }, "It is asked again."),
     (c.must || []).map((m) => el("p", { class: "quiet" }, m)),
     inside, bad, el("div", { class: "row" }, row));

@@ -428,7 +428,7 @@ function one(id) {
     const c = q.context || {}, bad = el("p", { class: "wrong", role: "alert", hidden: true });
     // What only says how to ask is left out; what this page does not know of
     // is shown as it is, never dropped: a person says yes to what they see.
-    const drawn = ["show", "tool", "args", "task", "step", "untrusted", "last_error", "options", "text", "wants", "declines", "optional", "not_taken", "must", "edits", "timeout_ms", "backup", "call", "rule", "arm", "queued", "duty", "kind", "refused", "always", "says"];
+    const drawn = ["show", "tool", "args", "task", "step", "untrusted", "last_error", "options", "text", "wants", "declines", "optional", "not_taken", "must", "edits", "timeout_ms", "backup", "call", "rule", "arm", "queued", "duty", "kind", "refused", "always", "says", "draft", "in_parts"];
     const others = Object.entries(c).filter(([k, v]) => !drawn.includes(k) && v !== null);
     const shown = (v) => (typeof v === "object" && !Array.isArray(v) ? facts(v) : el("pre", null, words(v)));
     const wants = `This takes a value of the type ${c.wants}`;
@@ -466,11 +466,19 @@ function one(id) {
       const asked = q.choices.filter((x) => x !== "provide"), row = [];
       if (q.choices.includes("provide")) {
         if (c.options) {
-          row.push(...c.options.map((o) => button(o, () => send("provide", o))));
+          row.push(...c.options.map((o) => button(o, () => send("provide", o), o === c.draft)));
         } else {
           const box = el("textarea", { "aria-label": q.message });
+          // What somebody wrote of it so far, or what the question starts as.
+          const kept = q.draft && q.draft.value, was = c.in_parts && kept && typeof kept === "object" ? { ...c.draft, ...kept } : kept === undefined || kept === null ? c.draft : kept;
+          if (was !== undefined && was !== null) box.value = typeof was === "string" && (c.text || /^Text\??$/.test(c.wants || "")) ? was : JSON.stringify(was, null, 2);
           const give = () => {
-            try { return send("provide", read(c.text ? "Text" : c.wants || "", box.value)); } catch (e) {
+            try {
+              const got = read(c.text ? "Text" : c.wants || "", box.value);
+              // A line taken out of a draft is one that is empty now.
+              if (c.in_parts && got && typeof got === "object") for (const k of Object.keys(c.draft)) if (got[k] === undefined && c.draft[k] !== null) got[k] = null;
+              return send("provide", got);
+            } catch (e) {
               bad.textContent = e.message;
               bad.hidden = false;
             }
@@ -488,10 +496,13 @@ function one(id) {
         c.always && asked.includes("approve") && button("Approve, and let calls like it go for the rest of this run", () => send("approve", undefined, "run")),
         c.always === true && asked.includes("approve") && button("Approve, and let calls like it go from now on, in every run", () => send("approve", undefined, true))));
     }
+    const boxed = q.roles.includes(at.role) && q.choices.includes("provide") && !c.options;
     const kind = c.tool ? `Allow this call to ${c.tool}?` : q.message;
     const section = el("section", { class: "ask" }, el("h3", null, kind),
       el("p", { class: "quiet" }, `asked of ${q.roles.join(" or ")} at ${new Date(q.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}${c.task || c.step ? `, for the step ${c.task || c.step}` : ""}`),
-      c.show !== null && c.show !== undefined && shown(c.show),
+      c.show !== null && c.show !== undefined && !(boxed && JSON.stringify(c.show) === JSON.stringify(c.draft)) && shown(c.show),
+      // What it starts as, where there is no box here that has it.
+      c.draft !== null && c.draft !== undefined && !boxed && JSON.stringify(c.show) !== JSON.stringify(c.draft) && [el("p", null, el("b", null, "It starts as:")), shown(c.draft)],
       (c.must || []).map((m) => el("p", { class: "quiet" }, m)),
       // What is said yes to, whole: the question itself cuts it short.
       c.tool && [el("p", null, el("b", null, "The call, with all it would send:")), facts(c.args), el("p", { class: "quiet" }, q.message)],

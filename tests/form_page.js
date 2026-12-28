@@ -29,6 +29,15 @@ type Address { street: Text  city: Text  country: Text? }
 enum Way { Post(to: Text)  Mail(address: Text, copies: Int)  Nothing }
 type Report { title: Text  points: List<Text>  sources: List<Source>  cost: Money  page: Url  way: Way  kinds: List<Kind>  notes: Map<Text, Text>  limit: Money?  near: Address? }
 type State { round: Int  of: Int }
+type Card { to: Text  body: Text  copies: Int  note: Text?  kind: Kind }
+
+workflow card(to: Text) -> Text {
+  expose "/card" as client { open: yes  page: yes }
+  ask client -> sent: Card { draft: Card { to: to, body: "Thank you.", copies: 1, note: "by hand", kind: "science" }  label: "Send this?" }
+  ask client -> kind: Kind { draft: sent.kind  label: "Of this kind?" }
+  ask client -> last: Text { draft: "Bye, {sent.to}"  label: "And the last word?" }
+  return "{sent.to}: {sent.body} x{sent.copies}, {sent.note ?? "no note"}, {sent.kind}, {kind}. {last}"
+}
 
 workflow research(
   /// What to look into, in a sentence or two
@@ -593,6 +602,29 @@ async function main() {
     await there.close();
     await day.getByText("ana@example.com: a walk").waitFor();
     assert.equal(await day.getByRole("heading", { name: "Sign in to diary" }).count(), 0);
+
+    // An answer that starts as what there is: the boxes are filled in, what
+    // is not touched stays, and one that is emptied is empty.
+    const card = await locked.context().newPage();
+    await card.goto(`${base}/card?to=Bo`);
+    await card.getByRole("button", { name: "Start" }).click();
+    await card.getByRole("heading", { name: "Send this?" }).waitFor();
+    const of = (name) => card.locator(".ask").getByLabel(name, { exact: true });
+    assert.equal(await of("Body").inputValue(), "Thank you.");
+    assert.equal(await of("Copies").inputValue(), "1");
+    assert.equal(await of("Kind").inputValue(), "science");
+    assert.equal(await of("Note").inputValue(), "by hand");
+    await shot(card, "starts-as");
+    await of("Copies").fill("3");
+    await of("Note").fill("");
+    await card.locator(".ask").getByRole("button", { name: "Send" }).click();
+    await card.getByRole("heading", { name: "Of this kind?" }).waitFor();
+    assert.match(await card.getByRole("button", { name: "science" }).getAttribute("class"), /main/);
+    await card.getByRole("button", { name: "history" }).click();
+    await card.getByRole("heading", { name: "And the last word?" }).waitFor();
+    assert.equal(await of("Your answer").inputValue(), "Bye, Bo");
+    await card.locator(".ask").getByRole("button", { name: "Send" }).click();
+    await card.getByText("Bo: Thank you. x3, no note, science, history. Bye, Bo").waitFor();
 
     const next = await locked.context().newPage();
     await next.goto(`${base}/hello`);

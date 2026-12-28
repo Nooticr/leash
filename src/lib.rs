@@ -3759,16 +3759,25 @@ pub fn answer_to(
         if on.is_some() || its().is_some_and(|p| p == own.plan) {
             let open = pending(journal)?;
             let asked = open.iter().find(|q| q["data"]["id"] == id);
-            let context = asked.map_or(&Value::Null, |q| &q["data"]["context"]);
+            let asked = asked.map_or(&Value::Null, |q| &q["data"]);
+            let context = &asked["context"];
+            // What is left out of a draft is there already.
+            let whole = journal::on_the_draft(asked, asked, Some(v))?;
+            let all = whole.as_ref().unwrap_or(v);
             // (What is wrong with a plain value, `answer_as` says shorter.)
             let ty = endpoint::answer_type(&own.file, context);
-            let ty = ty.filter(|_| journal::fits_question(context, v).is_ok());
+            let ty = ty.filter(|_| journal::fits_question(context, all).is_ok());
             if let Some(ty) = ty {
                 // An enum's shape by its name alone, a record as JSON text.
-                given = expr::read_as(v, &ty, &own.file);
-                if let Err(why) = expr::conform(given.as_ref().unwrap_or(v), &ty, &own.file) {
+                given = expr::read_as(all, &ty, &own.file);
+                if let Err(why) = expr::conform(given.as_ref().unwrap_or(all), &ty, &own.file) {
                     let wants = context["wants"].as_str().unwrap_or("");
                     return Err(format!("the question wants {wants}: {why}"));
+                }
+                // What they gave stays what they gave: the rest is laid
+                // under it as the answer is recorded.
+                if let (Some(Value::Object(all)), Some(of)) = (&mut given, v.as_object()) {
+                    all.retain(|k, _| whole.is_none() || of.contains_key(k));
                 }
             }
         }

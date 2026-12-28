@@ -1683,7 +1683,8 @@ impl<'v> Draw<'v> {
             self.lines.push(l);
         }
         // What the person is shown: a list item by item, else the value.
-        let shown = ctx.get("show").or_else(|| ctx.get("value"));
+        let of = Some(crate::people::looked_at(ctx)).filter(|v| !v.is_null());
+        let shown = of.or_else(|| ctx.get("value"));
         if let Some(v) = shown {
             match v {
                 Value::Array(items) => {
@@ -1735,6 +1736,13 @@ impl<'v> Draw<'v> {
                     self.lines.push(l);
                 }
             }
+        }
+        if let Some(v) = crate::people::starts_as(ctx) {
+            let mut l = Line::default();
+            bar(&mut l);
+            l.push("starts as: ", C::Dim);
+            l.push(short(v, w.saturating_sub(13)), C::Plain);
+            self.lines.push(l);
         }
         let mut blank = Line::default();
         bar(&mut blank);

@@ -846,10 +846,13 @@ pub(crate) fn question(ask: &Value) -> Value {
             listed(&ask["choices"]).replace(", ", " or ")
         )
     };
-    let show = match &ask["context"]["show"] {
+    let mut show = match crate::people::looked_at(&ask["context"]) {
         Value::Null => String::new(),
         v => format!("\n\n{}", crate::expr::text(v)),
     };
+    if let Some(v) = crate::people::starts_as(&ask["context"]) {
+        show.push_str(&format!("\n\nIt starts as: {}", crate::expr::text(v)));
+    }
     json!([
         {"text": format!("{label}{how}{show}"), "mediaType": "text/plain"},
         {"data": {"ask": ask["ask"], "n": ask["n"], "message": ask["message"],

@@ -86,6 +86,63 @@ pub(crate) fn fits_question(context: &Value, given: &Value) -> Result<(), String
     }
 }
 
+/// An answer to a question that came with a `draft`: with nothing said it is
+/// the draft, and of a record, what is left out stays as it is there. What
+/// somebody wrote of the answer so far (`ask.drafted`) stands over the draft.
+/// None where the answer is what was given, or the question had no draft.
+/// `was`: the question with its keys in their places (`as_it_was`), where
+/// what is shown has their names. A name that is no field of the record is
+/// refused: its value would be left out, and nobody told.
+pub(crate) fn on_the_draft(
+    asked: &Value,
+    was: &Value,
+    given: Option<&Value>,
+) -> Result<Option<Value>, String> {
+    let context = &asked["context"];
+    let (shown, draft) = (&context["draft"], &was["context"]["draft"]);
+    if draft.is_null() {
+        return Ok(None);
+    }
+    let fields = context["in_parts"].as_array();
+    // Laid over what stands there: sent back as it was shown, it is what it was.
+    let over = |all: &Value, v: &Value| -> Result<Value, String> {
+        if v == shown {
+            return Ok(draft.clone());
+        }
+        // A record may be written as the text of one.
+        let read = (v.as_str().filter(|_| fields.is_some()))
+            .and_then(|t| serde_json::from_str::<Value>(t).ok());
+        let v = read.as_ref().unwrap_or(v);
+        let parts = (all.as_object(), v.as_object());
+        let (Some(all), Some(of), Some(fields)) = (parts.0, parts.1, fields) else {
+            return Ok(v.clone());
+        };
+        if let Some(k) = of.keys().find(|k| !fields.iter().any(|f| f == *k)) {
+            return Err(format!(
+                "`{k}` is no field of the answer, which has {}",
+                list(&context["in_parts"]).replace(" | ", ", ")
+            ));
+        }
+        let mut all = all.clone();
+        for (k, one) in of {
+            let one = if *one == shown[k] { &draft[k] } else { one };
+            all.insert(k.clone(), one.clone());
+        }
+        Ok(Value::Object(all))
+    };
+    let so_far = &was["draft"]["value"];
+    let stands = match so_far.is_null() {
+        true => draft.clone(),
+        // (Half an answer is of any shape: what is no part of one is left.)
+        false => over(draft, so_far).unwrap_or_else(|_| draft.clone()),
+    };
+    // (`null` is an answer where there may be none.)
+    match given.filter(|v| !v.is_null() || context["optional"] == true) {
+        Some(v) => over(&stands, v).map(Some),
+        None => Ok(Some(stands)),
+    }
+}
+
 /// Whether a line's value is an event, and not something else that happens to
 /// be JSON.
 fn is_event(v: &Value) -> bool {
@@ -1816,9 +1873,16 @@ impl Journal {
                 }
             ));
         }
+        let mut value = value;
+        let mut given = None;
         if answer == "provide" {
-            let given = value.as_ref().ok_or("`provide` needs a value")?;
-            fits_question(&d["context"], given)?;
+            let was = as_it_was(ask);
+            let whole = on_the_draft(d, &was["data"], value.as_ref())?;
+            if let Some(whole) = whole.filter(|w| Some(w) != value.as_ref()) {
+                given = Some(value.replace(whole));
+            }
+            let all = value.as_ref().ok_or("`provide` needs a value")?;
+            fits_question(&d["context"], all)?;
         }
         if edits.is_some() {
             if answer != "approve" {
@@ -1881,6 +1945,10 @@ impl Journal {
             }
             if let Some(e) = edits {
                 data["edits"] = e.clone();
+            }
+            // What they said of it, where the rest is the draft's.
+            if let Some(said) = given {
+                data["given"] = json!(said);
             }
             data
         });

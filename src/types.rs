@@ -3089,6 +3089,27 @@ impl<'a> Typer<'a> {
 
     /// A text written out where one of a few texts is expected must be one
     /// of them.
+    /// `draft: before`, in a question: what its answer may be.
+    fn draft_of(&mut self, a: &crate::ast::AskStep, e: &Expr, scopes: &Scopes) {
+        let of = self.expr(e, scopes, &mut vec![], a.line);
+        self.unsaid(&of, a.line, "a question");
+        let of_type = crate::expr::type_name(&a.out_type);
+        if a.out_type == Type::Approval {
+            return self.err(a.line, format!("`draft` is what an answer starts as, for a person to correct, and `{}: Approval` is a yes or a no: what it is about goes in `show`, and one that may be corrected is asked for as its type, `ask {} -> {}: Text {{ draft: … }}`", a.out_name, a.role, a.out_name));
+        }
+        if crate::sent::holds_a_file(&a.out_type, self.f) {
+            return self.err(a.line, format!("`draft` starts an answer that is written, and `{}: {of_type}` holds a file, which is sent: `show` shows the one there is", a.out_name));
+        }
+        // One that may be none starts nothing where it is.
+        let want = match &a.out_type {
+            Type::Optional(_) => a.out_type.clone(),
+            t => Type::Optional(Box::new(t.clone())),
+        };
+        self.member(e, &Some(want.clone()), a.line);
+        let what = format!("the `draft` of `{}`", a.out_name);
+        self.fits(&of, &want, a.line, &what);
+    }
+
     fn member(&mut self, e: &Expr, want: &Ty, line: usize) {
         if let Some(want) = want {
             self.mix_for(e, want);
@@ -8083,6 +8104,9 @@ impl<'a> Typer<'a> {
                 if let Some(e) = &a.show {
                     let of = self.expr(e, scopes, &mut vec![], a.line);
                     self.unsaid(&of, a.line, "a question");
+                }
+                if let Some(e) = &a.draft {
+                    self.draft_of(a, e, scopes);
                 }
                 if let Some((_, acts)) = &a.timeout {
                     self.actions(acts, scopes, a.line);

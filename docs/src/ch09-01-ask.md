@@ -91,6 +91,7 @@ The form of the step:
 ask <role> -> <name>: <type> {
   label: "<the question>"
   [show: <value>]
+  [draft: <value>]
   [timeout <duration> then <notify <role> "<message>" | abort>]
   [teaches: <task>]
 }
@@ -102,7 +103,7 @@ ask <role> -> <name>: <type> {
 - `label` is the question. It is fixed text, the same for every run, so
   that a person (and a dashboard) can tell questions apart.
 - `show` is the value the person decides on: here, the note itself.
-- `timeout` and `teaches` are below.
+- `draft`, `timeout` and `teaches` are below.
 
 A value written into the label is refused, with the place values go:
 
@@ -326,6 +327,76 @@ test "nine nights are not free, and no number is given" {
 The words after `else` are shown with the question. An answer that does not hold is asked
 for again, with those words. A question that gives a `T?` may be declined: it is `none`, and
 the run goes on.
+
+### An answer that starts from what is there: `draft`
+
+Often the answer is there already, but for one thing: a letter an agent wrote, a customer's
+record with an old number. `draft` is what the answer starts as. The person changes what is
+wrong in it, and what they leave out stays as it was:
+
+*Listing 9-4c: a letter that is right but for the copies (main.leash)*
+
+```leash
+use roles { clerk }
+
+type Letter { to: Text, body: Text, copies: Int, note: Text? }
+
+main(to: Text = "Ana") -> Letter {
+  ask clerk -> sent: Letter {
+    label: "Is the letter right?"
+    draft: Letter { to: to, body: "Thank you for your order.", copies: 1, note: "by hand" }
+    ensure sent.copies >= 1 else "at least one copy"
+  }
+  return sent
+}
+
+test "two copies, and nothing else is another" {
+  run main() as clerk
+  answer sent with provide { copies: 2 }
+  expect result.copies == 2
+  expect result.body == "Thank you for your order."
+}
+
+test "it is right as it is" {
+  run main() as clerk
+  answer sent with provide
+  expect result.copies == 1
+}
+
+test "the note is taken out" {
+  run main() as clerk
+  answer sent with provide { note: none }
+  expect result.note == none
+}
+```
+
+On the command line, `--value` says what is another, and with no `--value` the draft is the answer:
+
+```bash
+leash run . --as clerk --journal run.jsonl --quiet yes
+leash answer run.jsonl 1.1 provide --as clerk --value '{"copys": 2}'
+leash answer run.jsonl 1.1 provide --as clerk --value '{"copies": 2}'
+```
+
+```text
+-- waiting for a human
+   1.1  clerk: Is the letter right?  [provide | reject]
+`copys` is no field of the answer, which has to, body, copies, note
+recorded: clerk answered `provide` to 1.1. Run again with the same journal to continue.
+```
+
+On a page, the boxes are filled in with it; at a terminal, Enter alone takes it.
+
+- It is of the type that is asked for. A record is corrected field by field; a list, a text or a number is the draft's or a new
+  one. A field that may be none is taken out with `none` (`null` over HTTP).
+- An answer that its `ensure` does not hold for is asked for again, and starts from what the person had written.
+- Where it may be `none` (`draft: before`, of a `Customer?`), nothing is filled in when it is.
+- What nobody corrected is nobody's new words. A draft made of untrusted text gives an untrusted answer; with `show`, what the
+  person types is their own.
+- An `Approval` has no draft: it is a yes or a no to what `show` shows. Nor has a file, which is sent and not written.
+
+`show` beside it is for something else that helps, the order the letter is about. With a memory, `draft` is
+[how a person corrects what is kept](ch12-01-memory.md#a-person-corrects-what-is-kept).
 
 ## When nobody answers: `timeout`
 

@@ -5642,7 +5642,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let named = a.named().filter_map(|(_, p)| p.who.as_ref());
-            for e in named.chain(&a.show).chain(a.press.exprs()) {
+            for e in named.chain(a.seen()).chain(a.press.exprs()) {
                 let mut read = vec![];
                 crate::expr::reads(e, &mut vec![], &mut read);
                 crate::expr::work_read(e, &mut read);
@@ -9507,7 +9507,11 @@ impl<'a> Checker<'a> {
                         self.names(e, scopes, &mut vec![], a.line);
                     }
                     self.ty(&a.out_type, a.line);
-                    for e in a.named().filter_map(|(_, p)| p.who.as_ref()).chain(&a.show) {
+                    for e in a
+                        .named()
+                        .filter_map(|(_, p)| p.who.as_ref())
+                        .chain(a.seen())
+                    {
                         self.names(e, scopes, &mut vec![], a.line);
                     }
                     if !a.ensures.is_empty() {

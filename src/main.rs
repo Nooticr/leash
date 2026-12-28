@@ -6413,6 +6413,8 @@ fn value_hint(context: &Value) -> String {
     match context["wants"].as_str() {
         Some("Text" | "Text?") => "your answer".into(),
         Some("Bool" | "Bool?") => "yes or no".into(),
+        // Of a record it is enough to say what is another.
+        Some(_) if context["in_parts"].is_array() => "what changes, as JSON".into(),
         Some(other) => format!("your answer ({})", other.trim_end_matches('?')),
         None => "the value (JSON, or plain text)".into(),
     }
@@ -6434,8 +6436,13 @@ fn ask_by_key(
         let _ = std::io::stdout().flush();
     };
     let optional = context["optional"] == true;
+    let begun = !context["draft"].is_null();
     let choice = if choices == ["provide"] {
-        let none = if optional { "enter alone: none; " } else { "" };
+        let none = match (begun, optional) {
+            (true, _) => "enter alone: as it is; ",
+            (_, true) => "enter alone: none; ",
+            _ => "",
+        };
         show(&format!(
             "\x1b[35m?\x1b[0m {id}  {}  \x1b[2m({none}esc: later)\x1b[0m › ",
             value_hint(context)
@@ -6494,7 +6501,7 @@ fn ask_by_key(
         }
         choice
     };
-    let optional = optional || context["says"] == true;
+    let optional = optional || begun || context["says"] == true;
     let mut line = String::new();
     loop {
         match kb.next()? {
@@ -6518,7 +6525,7 @@ fn ask_by_key(
     }
     show("\n");
     match line.trim() {
-        "" if choice != "provide" => Some((choice, None)),
+        "" if choice != "provide" || begun => Some((choice, None)),
         "" => Some(("reject".into(), None)),
         v => Some((choice, Some(v.to_string()))),
     }
@@ -6540,6 +6547,7 @@ fn ask_here(
     }
     use std::io::{BufRead, Write};
     let stdin = std::io::stdin();
+    let begun = !context["draft"].is_null();
     loop {
         let keys: Vec<String> = choices
             .iter()
@@ -6581,14 +6589,15 @@ fn ask_here(
         };
         let talks = choice != "provide" && context["says"] == true;
         let value = if choice == "provide" || talks {
-            match talks {
-                true => print!("  {WORDS} › "),
-                false => print!("  {} › ", value_hint(context)),
+            match (talks, begun) {
+                (true, _) => print!("  {WORDS} › "),
+                (_, true) => print!("  {}, enter alone: as it is › ", value_hint(context)),
+                _ => print!("  {} › ", value_hint(context)),
             }
             let _ = std::io::stdout().flush();
             let mut v = String::new();
             stdin.lock().read_line(&mut v).map_err(|e| e.to_string())?;
-            Some(v.trim().to_string()).filter(|v| !(talks && v.is_empty()))
+            Some(v.trim().to_string()).filter(|v| !((talks || begun) && v.is_empty()))
         } else {
             None
         };

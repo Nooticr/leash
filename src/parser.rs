@@ -8107,6 +8107,8 @@ impl<'s> Parser<'s> {
                 // "..."`, `with pass "bo"`: what is said, and to whom.
                 let words = matches!(self.peek(), Tok::Str(_));
                 let value = match choice.as_str() {
+                    // With nothing after it, the question's own `draft`.
+                    "provide" if self.line() != l || self.is_kw("as") || self.is_sym("}") => None,
                     "provide" | "draft" => Some(self.expr()?),
                     "share" if !words => return self.stop(&format!(
                         "`answer {n} with share` is followed by a text: who helps, `with share \"cy\" as clerk who ana`"
@@ -8758,8 +8760,9 @@ impl<'s> Parser<'s> {
             } else if self.eat_kw("answer") {
                 let n = self.ident()?;
                 self.expect_kw("with")?;
+                let on = self.line();
                 let choice = self.ident()?;
-                let value = if choice == "provide" {
+                let value = if choice == "provide" && self.line() == on && !self.is_sym("}") {
                     Some(self.expr()?)
                 } else {
                     None
@@ -19395,6 +19398,7 @@ impl<'s> Parser<'s> {
             out_type,
             label: None,
             show: None,
+            draft: None,
             timeout: None,
             backup: None,
             moves: vec![],
@@ -19416,6 +19420,8 @@ impl<'s> Parser<'s> {
                 a.label = Some(self.label()?);
             } else if self.setting("show")? {
                 a.show = Some(self.expr()?);
+            } else if self.setting("draft")? {
+                a.draft = Some(self.expr()?);
             } else if self.is_kw("ensure") {
                 let l = self.line();
                 let en = self.ensure()?;
@@ -19451,9 +19457,10 @@ impl<'s> Parser<'s> {
                     };
                     return self.stop(&habits::nobody_answered(&word, &d));
                 }
-                const SETTINGS: [&str; 14] = [
+                const SETTINGS: [&str; 15] = [
                     "label",
                     "show",
+                    "draft",
                     "ensure",
                     "teaches",
                     "conversation",
@@ -19506,10 +19513,10 @@ impl<'s> Parser<'s> {
                 a.suspend = Some(self.so_long("`suspend up to`")?);
             } else if self.pressing(&mut a.press)? {
             } else {
-                if let Some(why) = self.no_colon(&["label", "show", "teaches", "early"]) {
+                if let Some(why) = self.no_colon(&["label", "show", "draft", "teaches", "early"]) {
                     return self.stop(&why);
                 }
-                return self.err("an ask takes `label`, `show`, `ensure`, `teaches`, `conversation: none`, `early`, `priority`, `due`, `timeout`, `else <role> after <duration>`, `pass to <role> after <duration>`, `release after <duration>`, `suspend up to <duration>` (a minute or more) and `begin at once`");
+                return self.err("an ask takes `label`, `show`, `draft`, `ensure`, `teaches`, `conversation: none`, `early`, `priority`, `due`, `timeout`, `else <role> after <duration>`, `pass to <role> after <duration>`, `release after <duration>`, `suspend up to <duration>` (a minute or more) and `begin at once`");
             }
         }
         self.expect_sym("}")?;

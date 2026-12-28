@@ -1011,6 +1011,7 @@ impl Step {
                 let named = a.people.iter_mut().chain(also).chain(later);
                 out.extend(named.filter_map(|p| p.who.as_mut()));
                 out.extend(a.show.iter_mut());
+                out.extend(a.draft.iter_mut());
                 out.extend(a.press.exprs_mut());
                 for (e, _) in &mut a.ensures {
                     e.exprs_mut(&mut out);
@@ -4555,6 +4556,9 @@ pub struct AskStep {
     pub out_type: Type,
     pub label: Option<String>,
     pub show: Option<Expr>,
+    /// `draft: before`: what the answer starts as. The person changes what is
+    /// wrong in it, and what they leave out stays as it is there.
+    pub draft: Option<Expr>,
     pub timeout: Option<(String, Vec<Action>)>,
     /// `else admin after 4h`: unanswered that long, the question is put to
     /// this role as well, on record, once.
@@ -4621,6 +4625,11 @@ impl AskStep {
     pub fn named(&self) -> impl Iterator<Item = (&str, &AskedOf)> {
         self.groups()
             .flat_map(|(role, people)| people.iter().map(move |p| (role, p)))
+    }
+
+    /// What the person is given to look at.
+    pub fn seen(&self) -> impl Iterator<Item = &Expr> {
+        self.show.iter().chain(&self.draft)
     }
 
     /// The roles it is put to from the start, and who of each.

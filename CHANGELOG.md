@@ -2358,6 +2358,13 @@ Every agent it may ask needs a `price` in that currency, which `leash check` loo
 In a test, `task draft costs 0.10 USD returns …` says what a turn costs: a `limit money` of the policy can be tried there too. The reason of a task that reached a
 budget of `credits` or `time` now says which: *budget exceeded: the workflow's time is spent*.
 
+**A person corrects a value instead of typing it again: `ask clerk -> after: Customer { draft: before }`.** A question could `show` an agent's letter or a customer's record, and whoever wanted
+one word of it changed wrote the whole of it anew, in a page's empty boxes or as JSON. `draft` is what the answer starts as: the boxes of both pages are filled in, `--value '{"phone": "2"}'` or the same over HTTP says what is another, what is
+left out stays, and Enter alone (or `provide` with no value) takes it as it is. A misspelled field is refused, and asked again, the question starts from what the person had written.
+An untrusted draft gives an untrusted answer. ([An answer that starts from what is there](docs/src/ch09-01-ask.md#an-answer-that-starts-from-what-is-there-draft);
+[correcting what is remembered](docs/src/ch12-01-memory.md#a-person-corrects-what-is-kept).)
+- The operators' page fills its box with what somebody wrote so far of an answer (`leash answer RUN ID draft …`), which only `leash worklist` showed.
+
 **A run waits for another to end, and hears how it went: `wait until !archive.status(id).alive timeout 1d -> over`.** A run that `spawn` begins goes on by itself, and tells its own people
 when it fails; the one that began it could look (`archive.status(id)`), and not wait. The condition of a `wait until` now reads another run, by its id or by what its workflow is `one per`: any field of it, `alive`,
 `state`, `asks` or `shown`. Then `let a = archive.status(id)` has its result, or why it failed. Under `leash serve` whoever waits goes on as the other ends, in that server or in another

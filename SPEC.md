@@ -9691,6 +9691,25 @@ answer (a person who presses Enter may mean it): `ensure name.trim != ""` is
 for one that is not. Of a question that may be declined (below), it holds the
 answer that is given.
 
+**An answer that starts from what is there** has a `draft`:
+
+```
+recall customers(id) -> before
+ask clerk -> after: Customer { label: "Is this still right?"  draft: before  ensure after.id == id else "the id stays" }
+remember customers(id) { name: after.name  phone: after.phone }
+```
+
+- *Its type* is the answer's. One that is `none` starts nothing (a `Customer?` for a `Customer`). An `Approval` has none, nor has a type that holds a file: refused by the compiler.
+- *What is given.* Of a record (a type with fields, no `enum`), the fields that are given replace those of the draft, each whole, and the others stay; `null` takes out one that may be none, and a name that is
+  no field of it is refused (`400`). Any other answer is the draft's or a new one. `provide` with no value is the draft as it stands. Where the answer may be none, a `null` that is given is an answer, `none`.
+- *Half an answer* that somebody kept with the question (`draft` as an answer, *In whose hands*) stands over the draft of the question; what is given stands over both.
+- *Asked again* (its `ensure` does not hold), the question starts from the answer that was not taken.
+- *On record.* `ask.waiting` has it in its context (`draft`; for a record also `in_parts`, the names of its fields); `ask.answered` has the whole answer (`value`), and what was given where it is less (`given`). The same
+  given again is the same answer (200, `again`).
+- *Where it is seen.* Filled in on the pages, in an MCP client's form and in the `schema` a caller of an `expose` is given (`default`); at a terminal Enter alone takes it. With no `show`, it is what the question is about:
+  `leash worklist` orders by it, and `teaches` keeps it as what was corrected.
+- *Trust.* The answer has the marks of the draft: what a person let stand is what a stranger wrote. An answer to a question that only `show`s such a text is the person's own.
+
 **A question that may go unanswered** gives a `T?`: `ask customer -> phone:
 Text? { ... }`. To decline it (`reject`, "Rather not say" on a page, Enter
 alone at a terminal) gives `none`, and the run goes on. Declining any other
@@ -15226,7 +15245,8 @@ POST /runs/{id}/answers         {ask, answer, value, reason, as, always, when, n
                                 `always`: true, or "run" for the rest of this one: §8, Rules the
                                 owner can adjust);
                                 the same answer sent again is 200 `again: true`, another one 409; `n`: the
-                                asking it answers, as `pending` lists it (one not waiting is 409)
+                                asking it answers, as `pending` lists it (one not waiting is 409); where the question
+                                has a `draft`, `value` is what is another in it (§8)
 GET  /rules                     the policy's rules: the code, what is set now, the history
 POST /rules/{name}              {level, when, as, reason} or {reset: true, as}
 POST /runs/{id}/migrate         {as, dry_run}   carry a parked run to the newest version (§11)
