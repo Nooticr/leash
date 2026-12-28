@@ -254,6 +254,34 @@ test "with nothing to start from" {{
     of("provide { days: 5 }", "5 in Rome");
 }
 
+/// Nothing was there to start from, and what they wrote was not taken: they
+/// go on from that, one field at a time.
+#[test]
+fn asked_again_it_starts_from_what_was_written() {
+    all_pass(
+        r#"
+use roles { clerk }
+type Card { name: Text, year: Int }
+main(kept: Card? = none) -> Text {
+  ask clerk -> card: Card { draft: kept  label: "Who is it?"  ensure card.year > 1900 else "a year of four digits" }
+  return "{card.name} {card.year}"
+}
+test "nothing kept" {
+  run main() as clerk
+  answer card with provide { name: "Ana", year: 80 }
+  answer card with provide { year: 1980 }
+  expect result == "Ana 1980"
+}
+test "something kept" {
+  run main(kept: Card { name: "Bo", year: 1970 }) as clerk
+  answer card with provide { year: 81 }
+  answer card with provide { name: "Bea", year: 1981 }
+  expect result == "Bea 1981"
+}
+"#,
+    );
+}
+
 #[test]
 fn a_draft_is_what_the_answer_may_be() {
     let of = |ask: &str| {

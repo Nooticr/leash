@@ -17446,10 +17446,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(e) = &s.draft {
             let draft = self.ev(e)?;
             if !draft.is_null() {
-                context["draft"] = draft;
-                if let Some(fields) = self.its_fields(&s.out_type) {
-                    context["in_parts"] = json!(fields);
-                }
+                self.starts_from(&mut context, draft, &s.out_type);
             }
         }
         if s.early {
@@ -17555,6 +17552,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         Ok(context)
+    }
+
+    /// A question starts from this draft: a record field by field.
+    fn starts_from(&self, context: &mut Value, draft: Value, wants: &Type) {
+        context["draft"] = draft;
+        if let Some(fields) = self.its_fields(wants) {
+            context["in_parts"] = json!(fields);
+        }
     }
 
     /// The names of what a value of this type has, where it is a record.
@@ -17730,7 +17735,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     context["not_taken"] = json!(m);
                     let its = conform(&value, &s.out_type, self.file).is_ok();
                     if its && s.draft.is_some() && !value.is_null() {
-                        context["draft"] = value.clone();
+                        self.starts_from(&mut context, value.clone(), &s.out_type);
                     }
                     self.emit(&a, &p, "output.rejected", asked, json!({"reason": m}));
                 }
