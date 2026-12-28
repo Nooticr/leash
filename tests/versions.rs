@@ -835,3 +835,88 @@ fn a_run_resumed_on_its_own_version_is_on_the_model_the_server_was_put_on() {
     let big = plain.file.agents.iter().find(|a| a.name == "big").unwrap();
     assert_eq!(big.provider, "anthropic");
 }
+
+/// Puts `text` in a file of the kept copy, as if it had been kept so: what an
+/// engine stricter than the one that kept it reads there.
+fn kept_as(at: &Place, plan: &str, file: &str, text: &str) {
+    use sha2::Digest;
+    let dir = at.runs.join(".versions").join(plan);
+    std::fs::write(dir.join("tree").join(file), text).unwrap();
+    let path = dir.join("version.json");
+    let mut m: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let sum = sha2::Sha256::digest(text.as_bytes());
+    let hex: String = sum.iter().map(|b| format!("{b:02x}")).collect();
+    m["files"][file] = json!(hex);
+    std::fs::write(&path, m.to_string()).unwrap();
+}
+
+/// An engine refuses more than the one before it did. A test it refuses in an
+/// earlier version keeps no run from going on: tests are nothing to a run.
+#[test]
+fn a_test_this_engine_refuses_does_not_stop_the_runs_of_an_earlier_version() {
+    let at = place("stricter-test");
+    let test = "test \"t\" {\n  run main() as owner\n  expect waiting\n}\n";
+    let refused = test.replace("run main", "run gone");
+    std::fs::write(at.prog.join("t.leash"), test).unwrap();
+    at.write(&v1());
+    let p1 = at.load();
+    let plan = |test: &str| leash::plan::plan_hash_of(&[&v1(), test], &[]);
+    assert_eq!(plan(test), p1.plan);
+    let j = at.journal("r1");
+    assert!(matches!(play(&p1, &j, &Rec::default()), Outcome::Waiting));
+    at.write(&v2());
+    let p2 = at.load();
+    // As an engine that took this test would have kept it, and begun the run.
+    kept_as(&at, &p1.plan, "t.leash", &refused);
+    let versions = at.runs.join(".versions");
+    std::fs::rename(versions.join(&p1.plan), versions.join(plan(&refused))).unwrap();
+    let begun = std::fs::read_to_string(&j).unwrap();
+    std::fs::write(&j, begun.replace(&p1.plan, &plan(&refused))).unwrap();
+    let on = leash::versions::on(&p2, &j)
+        .unwrap()
+        .expect("its own version");
+    assert_eq!(on.plan, plan(&refused));
+}
+
+/// A version whose steps this engine refuses is read once for all its runs,
+/// and the server that has them answers all the same.
+#[test]
+fn a_version_this_engine_refuses_is_read_once_and_the_server_answers() {
+    let at = place("refused");
+    // Its own text: the versions held are this whole process's.
+    at.write(&v1().replace("closing one", "closing refused"));
+    let p1 = at.load();
+    for n in 0..5 {
+        let j = at.journal(&format!("r{n}"));
+        assert!(matches!(play(&p1, &j, &Rec::default()), Outcome::Waiting));
+    }
+    at.write(&v2());
+    let p2 = at.load();
+    kept_as(
+        &at,
+        &p1.plan,
+        "main.leash",
+        "workflow main() { run gone() }\n",
+    );
+    let why = |n: usize| {
+        let got = leash::versions::on_shared(&p2, &at.journal(&format!("r{n}")));
+        got.err().expect("refused")
+    };
+    let first = why(0);
+    assert!(
+        first.contains("no longer reads with this engine"),
+        "{first}"
+    );
+    // What it was refused for is held, and given to the others.
+    (1..5).for_each(|n| assert_eq!(why(n), first));
+    assert_eq!(leash::versions::held(&p1.plan), 1);
+    let base = serve(&v2(), &at.runs, &at.prog);
+    let (code, started) = call(
+        "POST",
+        &format!("{base}/runs"),
+        Some(json!({"as": "owner"})),
+    );
+    assert_eq!(code, 201, "{started}");
+    let (_, s) = call("GET", &format!("{base}/runs/r0"), None);
+    assert_eq!(s["state"], "waiting", "{s}");
+}

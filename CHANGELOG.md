@@ -61,6 +61,10 @@ What stopped the others, and what else a program may meet:
 server does not list is left out of what the agent is offered, where the task would fail. For a server that lists a service's tools
 only to the tenants who connected it.
 
+**A server with runs on an earlier version always comes up.** A kept version that this engine refuses was read again for each run on
+it, before the port was opened: with a large program and a few dozen waiting runs, nothing answered for as long as anyone waited. It is
+read once, and the runs on it stay where they are, each said once. A test in it that this engine refuses no longer stops its runs.
+
 **Security: a caller of an exposed workflow could have any file of the server read.** Where an
 `expose`d workflow had an input of a file type (`Image`, `Audio`, `Video`, `Document`, `Model3D`, `File`),
 or asked its caller for one, a caller could give the path of any file the server can read, its `.env`
