@@ -1016,6 +1016,11 @@ struct Still {
     flags: libc::c_ulong,
 }
 
+/// `libc` has this one for glibc and not for musl, which the released archives
+/// are built with. It is the kernel's own number, the same on both.
+#[cfg(target_os = "linux")]
+const ST_RELATIME: libc::c_ulong = 0x1000;
+
 #[cfg(target_os = "linux")]
 impl Still {
     fn of(dir: &Path) -> Result<Still, String> {
@@ -1036,7 +1041,7 @@ impl Still {
             (libc::ST_NOEXEC, libc::MS_NOEXEC),
             (libc::ST_NOATIME, libc::MS_NOATIME),
             (libc::ST_NODIRATIME, libc::MS_NODIRATIME),
-            (libc::ST_RELATIME, libc::MS_RELATIME),
+            (ST_RELATIME, libc::MS_RELATIME),
         ] {
             if fs.f_flag & has != 0 {
                 flags |= keeps;
