@@ -742,6 +742,10 @@ test "it gives up after ten minutes" {
 }
 ```
 
+Whether a lock is held for long enough is a question for
+[`leash test --orders`](ch14-01-tests.md#in-every-order---orders): it plays what is side by side in one run in many orders, and names the line where one came in
+between.
+
 In a test, `uuid()`, `random` and `run_id()` give the same every time the test is played, so a
 [snapshot](ch14-01-tests.md#snapshots-expect-snapshot) of a result that holds
 one does not change. `given n = 2` says what one of them gives.

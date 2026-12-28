@@ -1393,6 +1393,9 @@ pub struct Runtime<'a, 'h> {
     whole: Option<whole::Whole>,
     /// In a test, time is said, not spent: a `wait` returns at once.
     pub no_sleep: bool,
+    /// Whose turn it is among those that play side by side, in `leash test
+    /// --orders`.
+    pub(crate) orders: Option<Arc<crate::orders::Orders>>,
     /// How many waits of a test were slept through.
     naps: usize,
     /// The test says itself how time goes by (a `later` line): nothing is
@@ -1596,6 +1599,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             unsaid: false,
             whole: None,
             no_sleep: false,
+            orders: None,
             naps: 0,
             timed: false,
             reached: 0,
@@ -2052,6 +2056,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             unsaid: self.unsaid,
             whole: None,
             no_sleep: self.no_sleep,
+            orders: self.orders.clone(),
             naps: 0,
             timed: self.timed,
             reached: self.skew_ms,
@@ -3613,7 +3618,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let turn = self.noting.clone();
                 // (A `together` has its turn for all its steps.)
                 let alone = self.whole.is_none();
-                let turn = alone.then(|| turn.lock().unwrap_or_else(|e| e.into_inner()));
+                let turn = alone.then(|| crate::orders::gesture(&turn, &self.orders));
                 let of = set.clone().unwrap_or_else(|| self.holder.clone());
                 let expect = if *anyway {
                     None
@@ -4818,6 +4823,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let (Some(d), Some(ev)) = (self.debug.clone(), &event) {
             d.event(&self.here(addr, path, ""), ev);
         }
+        if let (true, Some(o)) = (new, &self.orders) {
+            o.wrote(self.skew_ms, || crate::crash::line(kind, path));
+        }
         match &event {
             _ if self.in_hook => {}
             Some(ev) => self.hooks_on(ev),
@@ -5145,7 +5153,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// cannot both spend the last credit.
     fn reserve(&self) -> Result<(), &'static str> {
         // One till for the whole run: looking and paying are one gesture.
-        let _till = self.till.lock().unwrap_or_else(|e| e.into_inner());
+        let till = self.till.clone();
+        let _till = crate::orders::gesture(&till, &self.orders);
         for b in &self.budgets {
             let b = b.lock().unwrap();
             if b.credits.is_some_and(|c| b.used + 1 > c) {
@@ -5194,7 +5203,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // The same question already put to a person, by another step: one
         // answer is every step's (a lapsed credential is asked after once).
         let asking = self.asking.clone();
-        let _asking = asking.lock().unwrap_or_else(|e| e.into_inner());
+        let _asking = crate::orders::gesture(&asking, &self.orders);
         let put = self.journal.with(|j| j.was_put(id, idx));
         if put
             && !self.journal.with(|j| {
@@ -6145,6 +6154,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let ends: Mutex<Vec<(u64, Vec<Word>)>> = Mutex::new(vec![]);
                         let seeds: Vec<Runtime> =
                             forks.iter().map(|_| self.worker(race::nobody())).collect();
+                        let orders = self.orders.clone();
+                        let turns = (orders.as_deref())
+                            .map(|o| (o, o.open(seeds.len(), self.skew_ms, false)));
                         std::thread::scope(|sc| {
                             let hosts = forks.iter_mut();
                             for (i, (seed, host)) in seeds.into_iter().zip(hosts).enumerate() {
@@ -6152,6 +6164,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     (&slots, &over, &looks, &lane, &stop, &ends);
                                 let sides = &sides;
                                 let at_work = sc.spawn(move || {
+                                    let _word = turns.map(|(o, g)| o.enter(g, i));
                                     let _unwinding = LetGoOnPanic(stop);
                                     let mut next = Some(looks::Waits::new(i));
                                     while let Some(mut it) = next {
@@ -6179,13 +6192,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 });
                                 // And one after the other: who takes a lock
                                 // first, or the next answer of the script.
-                                if !stops {
+                                if !stops && turns.is_none() {
                                     if let Err(panic) = at_work.join() {
                                         std::panic::resume_unwind(panic);
                                     }
                                 }
                             }
                         });
+                        if let Some((o, _)) = turns {
+                            o.close();
+                        }
                         for (clock, words) in ends.into_inner().unwrap() {
                             self.skew_ms = self.skew_ms.max(clock);
                             self.words.extend(words);
@@ -6578,7 +6594,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if width > 1 {
                         // In a test, one after the other in the order of the
                         // list: the same item is first each time it is played.
-                        let at_once = if self.no_sleep { 1 } else { width };
+                        // (In `--orders`, as a run plays them.)
+                        let alone = self.no_sleep && self.orders.is_none();
+                        let at_once = if alone { 1 } else { width };
                         for _ in 0..at_once {
                             match self.host.fork() {
                                 Some(h) => forks.push(h),
@@ -6670,14 +6688,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let looks = looks::Looks::new(stops, 0, &stop);
                         let places = crate::race::Places::of([f.steps.as_slice()], addr, idx);
                         let lane = |a: &str| places.lane(a);
+                        let orders = self.orders.clone();
+                        let turns =
+                            (orders.as_deref()).map(|o| (o, o.open(workers.len(), starts, true)));
                         std::thread::scope(|sc| {
-                            for w in workers.iter_mut() {
+                            for (nth, w) in workers.iter_mut().enumerate() {
                                 let (next, stop, slots, cancelled, run_wide, breaker) =
                                     (&next, &stop, &slots, &cancelled, &run_wide, &breaker);
                                 let (front, begun, begun_then) = (&front, &begun, &begun_then);
                                 let (over, looks, lane) = (&over, &looks, &lane);
                                 let began_of = &began_of;
                                 sc.spawn(move || {
+                                    let _word = turns.map(|(o, g)| o.enter(g, nth));
                                     // A worker that panics leaves its item's
                                     // slot empty and the front where it is:
                                     // the others are let go, or the scope
@@ -6709,6 +6731,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                                 None => break,
                                             }
                                         };
+                                        if let Some((o, _)) = turns {
+                                            o.took(i);
+                                        }
                                         if again.is_some() {
                                         } else if let Some(b) = begun_then {
                                             if !b.contains(&i) {
@@ -6738,6 +6763,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                                     stop.store(true, Ordering::SeqCst);
                                                 }
                                                 polls = polls.wrapping_add(1);
+                                                if turns.is_some_and(|(o, _)| o.stuck()) {
+                                                    continue;
+                                                }
                                                 std::thread::sleep(
                                                     std::time::Duration::from_millis(2),
                                                 );
@@ -6854,6 +6882,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 });
                             }
                         });
+                        if let Some((o, _)) = turns {
+                            o.close();
+                        }
                         let clocks = workers.iter().map(|w| w.reached.max(w.skew_ms));
                         self.skew_ms = clocks.fold(self.skew_ms, u64::max);
                         let words: Vec<Word> = workers.into_iter().flat_map(|w| w.words).collect();
@@ -11407,7 +11438,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // cannot both take the last turn the policy allows.
                 loop {
                     let till = self.till.clone();
-                    let till = till.lock().unwrap_or_else(|e| e.into_inner());
+                    let till = crate::orders::gesture(&till, &self.orders);
                     if let Some(why) = self.over_limit() {
                         return Err(Fault::Policy(why));
                     }
@@ -12796,7 +12827,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Counting and recording are one gesture: two tasks side
                     // by side cannot both make the last call allowed.
                     let till = self.till.clone();
-                    let _till = till.lock().unwrap_or_else(|e| e.into_inner());
+                    let _till = crate::orders::gesture(&till, &self.orders);
                     // Checked again under the lock, told the same way: a task
                     // beside this one may have made the last call meanwhile.
                     if let Some(why) = self.over_calls(&full, &key, &call.args).or_else(|| {
@@ -16921,7 +16952,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .unwrap_or(Value::Null);
         let until = waiting["until"].as_u64().unwrap_or(0);
         {
-            let _one_at_a_time = CLAIM.lock().unwrap_or_else(|e| e.into_inner());
+            let _one_at_a_time = crate::orders::gesture(&CLAIM, &self.orders);
             if let Some((s, with)) = self.there_for(w, &waiting)? {
                 return Ok(Some((self.takes(a, p, round, w.def, s), with)));
             }

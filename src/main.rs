@@ -48,6 +48,10 @@ const USAGE: &str = "leash: a workflow language for agents
                                        program's snapshots/ (a new or changed one fails and
                                        is written beside as .snap.new); `accept`: write them
                                        for each test that passes, and remove the unused ones
+  leash test   [program] --orders [--filter TEXT[,TEXT]]
+                                         each test again and again, what plays side by
+                                         side in another order each time: what it expects
+                                         must hold in all of them
   leash test   [program] --crash [--filter TEXT[,TEXT]]
                                          play each test again and again, its process killed at one
                                          line of its record after the other, just before the line
@@ -545,7 +549,7 @@ fn known_flag(name: &str) -> bool {
 }
 
 /// Flags that say yes by being there, and never take the word after them.
-const SWITCHES: [&str; 5] = ["verify", "figures", "list", "failed", "crash"];
+const SWITCHES: [&str; 6] = ["verify", "figures", "list", "failed", "crash", "orders"];
 
 fn real_main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -1305,8 +1309,11 @@ fn cmd_test_workspace(path: &str, ask: &TestAsk) -> Result<i32, String> {
     for m in &ws.members {
         say!("{}:", m.name);
         all += m.program.file.tests.len();
-        if ask.crash {
-            let (ran, bad) = test_crashed(&m.program, ask, "  ");
+        if ask.crash || ask.orders {
+            let (ran, bad) = match ask.crash {
+                true => test_crashed(&m.program, ask, "  "),
+                false => test_ordered(&m.program, ask, "  "),
+            };
             total.0 += ran;
             total.1 += bad;
             if m.program.file.tests.is_empty() {
@@ -4123,6 +4130,8 @@ struct TestAsk {
     accept: bool,
     /// `--crash`: each test ended at every line of its record, and taken up.
     crash: bool,
+    /// `--orders`: each test played with what is side by side in other orders.
+    orders: bool,
 }
 
 impl TestAsk {
@@ -4190,7 +4199,16 @@ impl TestAsk {
             "coverage-min",
             "snapshots",
         ];
+        let orders = flags.contains_key("orders");
+        if crash && orders {
+            return Err("--crash and --orders each play the tests in their own way: run one, then the other".into());
+        }
         let beside = others.iter().find(|f| flags.contains_key(**f));
+        if let (true, Some(f)) = (orders, beside) {
+            return Err(format!(
+                "--orders plays the tests for what another order does to them, and says nothing for --{f}: run it by itself"
+            ));
+        }
         if let (true, Some(f)) = (crash, beside) {
             return Err(format!(
                 "--crash plays the tests for what a crash does to them, and says nothing for --{f}: run it by itself"
@@ -4204,6 +4222,7 @@ impl TestAsk {
             min,
             accept,
             crash,
+            orders,
         })
     }
 
@@ -4350,8 +4369,11 @@ fn cmd_test(path: &str, ask: &TestAsk) -> Result<i32, String> {
     );
     let program = load(path)?;
     let all = program.file.tests.len();
-    if ask.crash {
-        let (ran, bad) = test_crashed(&program, ask, "");
+    if ask.crash || ask.orders {
+        let (ran, bad) = match ask.crash {
+            true => test_crashed(&program, ask, ""),
+            false => test_ordered(&program, ask, ""),
+        };
         match all {
             0 => say!("no test in this program"),
             _ => say!("{}", tests_said(ran, bad, all)),
@@ -4449,6 +4471,66 @@ fn test_crashed(program: &leash::Program, ask: &TestAsk, indent: &str) -> (usize
             again.join(", ")
         );
     }
+    (ran, bad)
+}
+
+/// `leash test --orders`.
+fn test_ordered(program: &leash::Program, ask: &TestAsk, indent: &str) -> (usize, usize) {
+    let (mut ran, mut bad) = (0, 0);
+    program.ordered(&|name| ask.keeps(name), &mut |o| {
+        ran += 1;
+        let o = match o {
+            Err(r) => {
+                bad += 1;
+                say!("{indent}FAIL  {}  (in the order written)", r.name);
+                let indent = format!("{indent}        ");
+                return r.failures.iter().for_each(|f| say_failure(&indent, f));
+            }
+            Ok(o) => o,
+        };
+        if o.lost > 0 {
+            say!(
+                "{indent}      {} of the orders of the next test could not be kept to: a step of it waits for another in a way that is not on record",
+                o.lost
+            );
+        }
+        if o.played == 0 {
+            say!("{indent}ok    {}  (nothing side by side)", o.name);
+            return;
+        }
+        let played = match o.played {
+            1 => "1 order".to_string(),
+            n if o.tried > 0 && o.tried < o.single => {
+                format!("{n} orders, {} of the {} with one switch", o.tried, o.single)
+            }
+            n => format!("{n} orders"),
+        };
+        if o.broken.is_empty() {
+            say!("{indent}ok    {}  ({played})", o.name);
+            return;
+        }
+        bad += 1;
+        let n: usize = o.broken.iter().map(|b| 1 + b.more).sum();
+        say!("{indent}FAIL  {}  ({n} of {played})", o.name);
+        for b in &o.broken {
+            let more = match b.more {
+                0 => String::new(),
+                n => format!(" (and {n} more the same)"),
+            };
+            if b.switches.is_empty() {
+                say!("{indent}        begun together, each as far as it goes{more}:");
+            }
+            for (i, (after, came)) in b.switches.iter().enumerate() {
+                let end = if i + 1 == b.switches.len() { format!("{more}:") } else { ",".into() };
+                match after.is_empty() {
+                    true => say!("{indent}        first came `{came}`{end}"),
+                    false => say!("{indent}        after `{after}` came `{came}`{end}"),
+                }
+            }
+            let indent = format!("{indent}          ");
+            b.failures.iter().for_each(|f| say_failure(&indent, f));
+        }
+    });
     (ran, bad)
 }
 
@@ -7401,6 +7483,9 @@ fn cmd_status(
     }
     if let Some(o) = s["origin"].as_object() {
         println!("begun by: {}", origin_line(o));
+    }
+    for (trial, agent) in s["trials"].as_object().into_iter().flatten() {
+        println!("trial {trial}: {}", agent.as_str().unwrap_or(""));
     }
     if let Some(by) = s["cancelled"]["by"].as_str() {
         match s["cancelled"]["reason"].as_str().filter(|r| !r.is_empty()) {

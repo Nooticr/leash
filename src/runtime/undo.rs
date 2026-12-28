@@ -368,7 +368,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             };
             let key = format!("{}:{at}#back{n}", self.run_id);
             let turn = self.noting.clone();
-            let turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+            let turn = crate::orders::gesture(&turn, &self.orders);
             let res = self.kept_where(set, &key, &op);
             let res = res.map_err(|m| Stop::Failed(format!("`note {full}`: {m}")))?;
             let mut now = json!({"note": full, "add": false, "value": res["value"], "now": res["value"],

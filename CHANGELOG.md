@@ -2342,6 +2342,19 @@ done. ([Killed at every line](docs/src/ch14-01-tests.md#killed-at-every-line---c
   an agent began and that waited.
 - `lock.kept` is a line of its own now: a lock of a workspace that could not be let go of, since nobody answered. It was the `unsaid` of `lock.released`.
 
+**A test in every order: `leash test --orders`.** `leash test` plays what is side by side one after the other, so it cannot see what goes wrong when one branch comes in between two steps of another. With `--orders` each
+test is played again with one switch from one to another at each line, then with several, and what it expects must hold in all of those orders. The switch that breaks it is named: ``after `lock.taken in main/book[0]/desk`
+came `notes.read in main/book[1]` ``. ([In every order](docs/src/ch14-01-tests.md#in-every-order---orders).)
+- It finds, for one, a lock that is let go of between looking and writing: `leash test` says `ok` to such a program, and a run sells the last room twice.
+- `ok` says that none of the orders played breaks the test. What takes several switches at the right places may be missed. The ways of a `race`, `first n` loops, the calls of one turn and runs beside each other are not turned around.
+- Played over the 222 programs of this repository (3,321 orders of the 87 tests that have anything side by side) and over the book's listings, it found no fault of the engine, and one test of the book that said who came
+  first where nothing decides it. That test is mended.
+
+**Smaller faults, mended.**
+- A retry with `jitter A to B` close to its `up to` could wait less than its first wait: `backoff 500ms up to 1s jitter 0s to 900ms` could wait a tenth of a second. It waits between half a second and one now.
+- `url: "sqlite::memory:"` was taken for the name of a file. `leash check` refuses it, and says that such a database is empty at each query.
+- `leash status` says which agent each `trial` gave the run, as text and in its JSON (`trials`).
+
 **What the twenty-first round's readers found.**
 - *Keys.* A key or a password that opens two services is cut out of what each of them says back, not the first one's only. So is a header of any name whose variable is called `*KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD`.
 - *Sign-ins.* One turned down by the service is a failure of the kind `auth`. `issuer: discover` works in a program with an `egress allow`. The private key of `oauth signs` and `oci` may be the path of its file.

@@ -39,12 +39,25 @@ pub fn kind_named(w: &str) -> Option<Kind> {
     }
 }
 
+/// Whether an SQLite address names no file: `sqlite::memory:`, `file::memory:`,
+/// `?mode=memory`, or nothing at all.
+fn in_memory(dsn: &str) -> bool {
+    let rest = dsn.split_once(':').map_or("", |(_, rest)| rest);
+    let (file, how) = rest.split_once('?').unwrap_or((rest, ""));
+    let file = file.trim_start_matches('/');
+    file.is_empty() || file == ":memory:" || how.split('&').any(|p| p == "mode=memory")
+}
+
 /// Which database a connection string is for.
 pub fn kind(dsn: &str) -> Result<Kind, String> {
     let scheme = dsn.split(':').next().unwrap_or("").to_ascii_lowercase();
     match scheme.as_str() {
         "postgres" | "postgresql" => Ok(Kind::Postgres),
         "mysql" | "mariadb" => Ok(Kind::MySql),
+        "sqlite" | "file" if in_memory(dsn) => Err(
+            "a database in memory is a new and empty one at each query: name a file (`sqlite:data/shop.db`)"
+                .to_string(),
+        ),
         "sqlite" | "file" => Ok(Kind::Sqlite),
         _ => Err(
             "its connection string starts with `postgres://`, `mysql://` or `sqlite:`".to_string(),

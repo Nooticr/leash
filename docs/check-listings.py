@@ -13,18 +13,19 @@ A fenced block in docs/src/**/*.md is checked by its info string:
                         the nearest block above it that is no program and
                         no output holds
 
-    python3 docs/check-listings.py [--crash] [LEASH] [FILE.md ...]
+    python3 docs/check-listings.py [--crash | --orders] [LEASH] [FILE.md ...]
 
 With --crash each test is played with its process killed at each line of its
-record too (`leash test --crash`).
+record too (`leash test --crash`), with --orders with what is side by side in
+other orders (`leash test --orders`).
 """
 import re, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 args = sys.argv[1:]
-crash = ["--crash"] if "--crash" in args else []
-args = [a for a in args if a != "--crash"]
+more = [a for a in args if a in ("--crash", "--orders")]
+args = [a for a in args if a not in more]
 leash = args.pop(0) if args and not args[0].endswith(".md") else str(ROOT / "target/release/leash")
 files = [Path(a).resolve() for a in args] or sorted((ROOT / "docs/src").rglob("*.md"))
 FENCE = re.compile(r"^```(\S*)\s*$")
@@ -60,7 +61,7 @@ for f in files:
             r = subprocess.run([leash, "check", d], capture_output=True, text=True)
             if plays and r.returncode == 0:
                 played += 1
-                r = subprocess.run([leash, "test", *crash, d], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                r = subprocess.run([leash, "test", *more, d], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         said = (r.stdout + r.stderr).replace(d + "/", "").replace(d, ".")
         where = f"{f.relative_to(ROOT)}:{line}"
         if "fails" in kind:

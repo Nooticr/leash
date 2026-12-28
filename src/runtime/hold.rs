@@ -654,6 +654,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
             self.stop_here()?;
+            // In `--orders`, whoever holds it goes on first; where nobody can,
+            // each of them waits for another.
+            if let Some(o) = &self.orders {
+                if o.stuck() {
+                    continue;
+                }
+                match self.lock_op(at, take(Some(now + crate::lock::PARKED))) {
+                    Err(m) if at.is_none() => return Err(fail(m)),
+                    _ => return Err(Stop::Waiting),
+                }
+            }
             match self.no_sleep {
                 true => std::thread::sleep(Duration::from_millis(1)),
                 // Woken when a run of this process lets go of one: what it

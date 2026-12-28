@@ -792,7 +792,7 @@ test "a note that is too long goes up to the owner" {
   `random(1, 6)` (`given n = 4`, a number it could draw), for `random(team)`, `in_turn(team)`, `least_busy(team)` and `hold desk(one of team) -> who` (`given who = "ana"`, one of the list), for `run_id()`, `run_version()` and `env("NAME")`, and for what `unseal`, `signed`, `seal` and `sign` give (`given ours = false`). An id, a number or a run's id that
   no step made fails the test: it speaks of another way through the program than the one that was played.
 - What a run does side by side (the items of a `for … parallel`, the branches of a `parallel`) a test plays one after the other, in the
-  order written, so that it comes out the same each time.
+  order written, so that it comes out the same each time. [`--orders`](#in-every-order---orders) plays it in other orders too.
 - `given account("A") held` says that another run holds a [lock](ch12-04-locks.md#testing)
   as the run begins (`held shared`, `held for 5m`);
 - `given refund("A-17") = "refunded"` says that a tool done `once by` an
@@ -1375,6 +1375,90 @@ looked at. The mug is sold once, the note goes up by one and the owner is told o
   This one said `expect !event once.found`: it counted on a process that never ends. If your test counts on no such thing, the fault is Leash's: tell us.
 - **A long test** is killed at 200 of its lines at the most: the first of each kind in each place, then some from the first to the last. The line says so.
 - `--filter` chooses among the tests, and a workspace is played member by member. `--holes`, `--coverage` and `--snapshots` are for a run of their own.
+
+## In every order: `--orders`
+
+Two agents work side by side, and either may be faster today. A test plays them one after the other, in the order written, so it cannot see what goes
+wrong when one comes in between two steps of the other. Here is a hotel with one room left:
+
+*Listing 14-7d: two guests, one room (hotel/main.leash)*
+
+```leash
+use roles { owner }
+
+notes hotel { rooms: Int = 1 }
+
+lock desk guards hotel
+
+workflow book(who: Text) -> Text {
+  free = hold desk { yield hotel.rooms }
+  if free == 0 { return "no room for {who}" }
+  hold desk { note hotel.rooms -= 1 }
+  return "{who} has a room"
+}
+
+main() -> List<Text> {
+  all = for who in ["ana", "bo"] parallel 2 {
+    run book(who) -> r
+    yield r
+  }
+  return all
+}
+
+test "one room, two guests" {
+  run main() as owner
+  expect result.filter(r => r.contains("has a room")).len == 1
+  expect hotel.rooms == 0
+}
+```
+
+There is a lock, and `leash test` says `ok`. `leash run` gives the room to both of them. `--orders` says why:
+
+```text
+$ leash test hotel --orders
+FAIL  one room, two guests  (3 of 11 orders)
+        after `lock.taken in main/book[0]/desk` came `notes.read in main/book[1]` (and 2 more the same):
+          hotel/main.leash:24: expected result.filter(r => r.contains("has a room")).len == 1, it is false
+          hotel/main.leash:25: expected hotel.rooms == 0: hotel.rooms is -1
+1 test(s), 1 failed
+```
+
+Ana, item `[0]`, has looked at how many rooms are free. Before she takes one, Bo comes in and looks too, and sees the same room. The lock is let go
+between looking and taking, so it does not help. It has to be held for both:
+
+```leash,fragment
+workflow book(who: Text) -> Text {
+  hold desk {
+    if hotel.rooms == 0 { return "no room for {who}" }
+    note hotel.rooms -= 1
+  }
+  return "{who} has a room"
+}
+```
+
+```text
+$ leash test hotel --orders
+ok    one room, two guests  (29 orders)
+1 test(s), 0 failed
+```
+
+The test is played as it is first. Then it is played again and again, and each time one of those side by side is interrupted at another line of the
+record, and the other goes on from there. If all of that holds, it is played twenty times more with several switches: the last one first, each a line in
+turn, and eighteen drawn orders, the same every time you play the test.
+
+What to know:
+
+- **`ok` means that none of these orders breaks the test.** What goes wrong with one switch is found. What takes several of them, at the right places, may
+  not be.
+- **Say what must hold, not who was first.** `expect result.at(2) == "no room for bo"` holds in the order written and in no other. Say how many have a room.
+  If it must be Ana who has it, let the program see to that, one after the other.
+- **An answer nobody asks for** in one of the orders is no mistake there. The first item that fails stops the others, and some of them had not begun.
+- **A long test** is played in 200 of the orders with one switch at the most, from its first line to its last. The line says so:
+  `(221 orders, 200 of the 288 with one switch)`.
+- **What it does not turn around:** the ways of a `race`, the items of a loop that takes the `first n`, the tool calls of one turn of a model, and two runs
+  beside each other. They are played as `leash test` plays them.
+- `--filter` chooses among the tests, and a workspace is played member by member. `--crash`, `--holes`, `--coverage` and `--snapshots` are for a run of
+  their own.
 
 ## Tests in a build
 

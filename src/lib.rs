@@ -132,6 +132,7 @@ pub mod offers;
 pub mod on_model;
 pub mod once;
 pub mod openapi;
+pub mod orders;
 pub mod org;
 pub mod others;
 pub mod packages;
@@ -2888,6 +2889,32 @@ impl Program {
         }
     }
 
+    /// Plays each test again, what is side by side in other orders:
+    /// `leash test --orders`. A test that does not hold as written is an `Err`.
+    pub fn ordered(
+        &self,
+        keep: &dyn Fn(&str) -> bool,
+        each: &mut dyn FnMut(Result<orders::Ordered, Box<TestReport>>),
+    ) {
+        for t in self.file.tests.iter().filter(|t| keep(&t.name)) {
+            let said = |all: &mut Vec<String>| {
+                for f in all {
+                    *f = locate(f, &self.files);
+                }
+            };
+            each(match orders::every_order(&self.file, &self.plan, t) {
+                Ok(mut o) => {
+                    o.broken.iter_mut().for_each(|b| said(&mut b.failures));
+                    Ok(o)
+                }
+                Err(mut r) => {
+                    said(&mut r.failures);
+                    Err(r)
+                }
+            });
+        }
+    }
+
     /// Compares what the tests' `expect snapshot` took with the files of
     /// the program's `snapshots/`, and writes them under `accept`: what
     /// differs is put in the reports' failures.
@@ -4613,6 +4640,11 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     });
     if run == "failed" {
         shown["failure"] = run_failure;
+    }
+    // Which agent each `trial` gave it.
+    let trials = j.events[0]["data"]["trials"].as_object();
+    for (trial, took) in trials.into_iter().flatten() {
+        shown["trials"][trial] = took["agent"].clone();
     }
     if let Some(next) = j.goes_on() {
         shown["goes_on"] = json!(next);

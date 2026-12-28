@@ -70,6 +70,14 @@ thread_local! {
 /// What a thread of an ended process unwinds with.
 struct Ended;
 
+/// A line of the record, as a person is told of it.
+pub(crate) fn line(kind: &str, path: &str) -> String {
+    match path {
+        "" => kind.to_string(),
+        _ => format!("{kind} in {path}"),
+    }
+}
+
 impl Crash {
     fn new(at: usize, before: bool) -> Arc<Crash> {
         Arc::new(Crash {
@@ -97,10 +105,7 @@ impl Crash {
             return self.end();
         }
         let n = self.lines.fetch_add(1, SeqCst) + 1;
-        let line = || match path {
-            "" => kind.to_string(),
-            _ => format!("{kind} in {path}"),
-        };
+        let line = || line(kind, path);
         if self.at == 0 {
             let mut said = self.said.lock().unwrap_or_else(|e| e.into_inner());
             said.push(line());

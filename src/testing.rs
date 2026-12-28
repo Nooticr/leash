@@ -2464,7 +2464,7 @@ pub(crate) fn run_recorded(
     test: &TestDecl,
     tape: Arc<Mutex<crate::recorded::Tape>>,
 ) -> TestReport {
-    play(file, plan, test, None, Some(tape), None)
+    play(file, plan, test, None, Some(tape), Trial::None)
 }
 
 /// A test whose process ends at one line, and whose run is taken up again:
@@ -2477,7 +2477,27 @@ pub(crate) fn run_test_ended(
 ) -> TestReport {
     let spelled = crate::whole::of_test(file, test);
     let file = spelled.as_ref().unwrap_or(file);
-    play(file, plan, test, None, None, Some(crash))
+    play(file, plan, test, None, None, Trial::Crash(crash))
+}
+
+/// A test, what plays side by side in it in one order of many: `leash test
+/// --orders`.
+pub(crate) fn run_test_in_order(
+    file: &File,
+    plan: &str,
+    test: &TestDecl,
+    orders: Arc<crate::orders::Orders>,
+) -> TestReport {
+    let spelled = crate::whole::of_test(file, test);
+    let file = spelled.as_ref().unwrap_or(file);
+    play(file, plan, test, None, None, Trial::Orders(orders))
+}
+
+/// What is tried with a test besides whether it holds.
+enum Trial {
+    None,
+    Crash(Arc<crate::crash::Crash>),
+    Orders(Arc<crate::orders::Orders>),
 }
 
 /// A test played with a debugger told of each step and event: `leash dap`.
@@ -2487,7 +2507,7 @@ pub fn run_test_debugged<'f>(
     test: &'f TestDecl,
     debug: Option<Arc<dyn crate::runtime::Debugger + 'f>>,
 ) -> TestReport {
-    play(file, plan, test, debug, None, None)
+    play(file, plan, test, debug, None, Trial::None)
 }
 
 /// What the runs of one test share: what each leaves is what the next finds.
@@ -2518,6 +2538,8 @@ struct World {
     dbs: Dbs,
     /// Where the process ends, in `leash test --crash`.
     crash: Option<Arc<crate::crash::Crash>>,
+    /// Who goes on, in `leash test --orders`.
+    orders: Option<Arc<crate::orders::Orders>>,
 }
 
 /// A run of the test that waited when the next one began. It goes on as a
@@ -2568,6 +2590,7 @@ struct With<'a, 'f> {
     timed: bool,
     dbs: Dbs,
     crash: Option<Arc<crate::crash::Crash>>,
+    orders: Option<Arc<crate::orders::Orders>>,
 }
 
 /// Whether another run of the test told this one to stop: as whom, and why.
@@ -2661,6 +2684,7 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
         rt.origin = one.origin.clone();
         rt.skew_ms = now.saturating_sub(one.began).max(one.skew);
         rt.no_sleep = true;
+        rt.orders = with.orders.clone();
         rt.nth = Some(one.nth);
         rt.timed = with.timed;
         // Another of the test's runs told it to stop.
@@ -3001,10 +3025,16 @@ fn play<'f>(
     test: &'f TestDecl,
     debug: Option<Arc<dyn crate::runtime::Debugger + 'f>>,
     tape: Option<Arc<Mutex<crate::recorded::Tape>>>,
-    crash: Option<Arc<crate::crash::Crash>>,
+    trial: Trial,
 ) -> TestReport {
+    let (crash, orders) = match trial {
+        Trial::None => (None, None),
+        Trial::Crash(c) => (Some(c), None),
+        Trial::Orders(o) => (None, Some(o)),
+    };
     let mut world = World {
         crash,
+        orders,
         last: test.then.is_empty(),
         snapshots: crate::snapshot::of_test(test),
         ..Default::default()
@@ -3646,6 +3676,7 @@ fn play_run<'f>(
         timed: world.timed,
         dbs: world.dbs.clone(),
         crash: world.crash.clone(),
+        orders: world.orders.clone(),
     };
     // The `later` under way: its line, what is left of it, and how often time
     // has stopped on the way, and what the run waited for as it began.
@@ -3722,6 +3753,7 @@ fn play_run<'f>(
         rt.halt_on(stopper.halt());
         rt.skew_ms = skew;
         rt.no_sleep = true;
+        rt.orders = world.orders.clone();
         rt.nth = Some(world.nth);
         rt.timed = world.timed;
         let out = crate::crash::until_it_ends(&world.crash, || {
@@ -3802,6 +3834,7 @@ fn play_run<'f>(
             rt.origin = child.0.origin.clone();
             rt.skew_ms = skew;
             rt.no_sleep = true;
+            rt.orders = world.orders.clone();
             rt.timed = world.timed;
             let out = crate::crash::until_it_ends(&world.crash, || {
                 rt.launch(wf, &json!({}), &json!({}), &child.0.role)
@@ -4532,7 +4565,13 @@ fn play_run<'f>(
                 && (full == tool || full.rsplit('.').next() == Some(tool))
         })
     };
-    for (i, s) in test.steps.iter().enumerate() {
+    // In another order (`--orders`) one may end before its neighbour asked for
+    // what the test has for it: that is no mistake of the test.
+    let lines = match world.orders.is_some() {
+        true => &[][..],
+        false => &test.steps[..],
+    };
+    for (i, s) in lines.iter().enumerate() {
         if let (TestStep::Signal(s), false) = (s, used[i]) {
             let name = &s.signal;
             report.failures.push(format!(

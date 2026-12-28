@@ -52,7 +52,7 @@ test "the best sellers are put before the model, and it may look up one" {
 
 <span class="caption">Listing 8-40: the shop's best sellers, for a workflow and for an agent (main.leash)</span>
 
-- **`url:`** says which database. A file of SQLite is written out, `"sqlite:data/shop.db"`, from the program's folder. For a server it is the name of a
+- **`url:`** says which database. A file of SQLite is written out, `"sqlite:data/shop.db"`, from the program's folder (`sqlite::memory:` is refused: it is empty at each query). For a server it is the name of a
   variable, `url: SHOP_DB`, whose value is the connection string (`postgres://user:password@host/shop`): it holds a password, so `leash check` refuses it
   in the program.
 - **Each tool is one query**, after `sql`, with the words an agent reads. `{min}` stands where an input goes.

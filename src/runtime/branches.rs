@@ -495,8 +495,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             e["data"]["nth"].as_u64().map(|n| n as usize)
         };
         let shared = self.counted.clone();
-        let mut all = shared.lock().unwrap_or_else(|e| e.into_inner());
-        let tally = all.entry((own.clone(), c.seq)).or_insert_with(|| {
+        let mut all = crate::orders::gesture(&shared, &self.orders);
+        let tally = all.it().entry((own.clone(), c.seq)).or_insert_with(|| {
             let before = (0..c.count()).filter_map(|l| place(self, l)).max();
             Tally {
                 so_far: before.map_or(0, |n| n + 1),

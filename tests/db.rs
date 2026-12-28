@@ -360,6 +360,19 @@ db shop {{
         let e = refused(ok, url);
         assert!(e.contains("is a secret"), "{url}: {e}");
     }
+    // One in memory is empty each time it is opened.
+    for url in [
+        "sqlite::memory:",
+        "sqlite://:memory:",
+        "sqlite:",
+        "sqlite:x?mode=memory",
+    ] {
+        let e = refused(ok, &format!("\"{url}\""));
+        assert!(
+            e.contains("a database in memory is a new and empty one"),
+            "{url}: {e}"
+        );
+    }
     // A database each tenant has to itself, or data that is no tenant's,
     // need not name the tenant.
     let all = r#"tool a() -> List<Sale> sql "select name from sales" "A.""#;

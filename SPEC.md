@@ -2938,7 +2938,8 @@ the SQL.
   it, read like a key; written out, it may only be a file (`url:
   "sqlite:data/shop.db"`, from the program's directory; `sqlite:///var/...`
   from the root): `leash check` refuses a server's written out, since it holds
-  a password one way or another (`user:pass@`, `?password=`).
+  a password one way or another (`user:pass@`, `?password=`). `sqlite::memory:` is refused: each query would find
+  a new and empty database.
   `url: SHOP_DB per tenant` gives each tenant its own: given by `PUT
   /tenants/{id}` (`{"keys": {"SHOP_DB": "postgres://..."}}`) or in
   `SHOP_DB__<TENANT>`, as a key per tenant is (§8, *One program, many client businesses: tenants*); a
@@ -9367,7 +9368,8 @@ The program has the type once it has such a tool, or a route. A tool may be a `h
   the whole of each, which spreads them the widest. `backoff 1s by 3 up to 1m jitter decorrelated` goes by the wait
   before instead of by how many there were: anything from the first wait (1s) to `by` times the last one, and it has no
   `plus`. `backoff 2s jitter 1s to 5s` adds between one and five seconds to each. `up to` is the longest wait there is,
-  with what a jitter adds: for `backoff 10s up to 30s jitter 1s to 5s` the longest are of 26 to 30 seconds.
+  with what a jitter adds: for `backoff 10s up to 30s jitter 1s to 5s` the longest are of 26 to 30 seconds. None is
+  shorter than the first wait: `backoff 500ms up to 1s jitter 0s to 900ms` waits between half a second and one.
   A run played again waits as it did. Each
   is written in the journal as it begins (`wait.started` at `<step>#retry<n>`,
   with the kind, the retry and `ms`), so a run killed while it holds waits
@@ -12775,7 +12777,7 @@ races with it).
 `answer` lines are given in the order written, each to the first open question
 of that name. Questions open side by side (in a `parallel` loop) are taken in
 the order of the plan, item 1 before item 2: a test reads the same on every run. (What a run does side by side, the items of a `for … parallel` and the
-branches of a `parallel`, a test plays one after the other, in the order written, so that a lock, a note or a turn they share comes out one way.) With a `when`, a line
+branches of a `parallel`, a test plays one after the other, in the order written, so that a lock, a note or a turn they share comes out one way. `leash test --orders` plays it in others too.) With a `when`, a line
 answers each question it holds for: it reads what stands where the question is
 asked (the loop's item, `round`, what earlier steps made), as a `task`'s does, and the inputs of the
 call the question is about (`answer settle when order == 2 with reject "too old"`). A
@@ -13118,6 +13120,37 @@ sent again, under the same key, after a crash before the answer: shop.charge
 
 What fails here and passes without is a test that counts on a process that never ends (`expect !event once.found`), or a fault of the engine.
 
+### In every order: `leash test --orders`
+
+A test plays what is side by side one after the other, in the order written. A run does not: any step of one branch may come between two steps of
+another. `leash test --orders` plays each test, then again in other orders, and what the test expects has to hold in all of them.
+
+```
+$ leash test hotel --orders
+FAIL  one room, two guests  (3 of 11 orders)
+        after `lock.taken in main/book[0]/desk` came `notes.read in main/book[1]` (and 2 more the same):
+          hotel/main.leash:24: expected result.filter(r => r.contains("has a room")).len == 1, it is false
+1 test(s), 1 failed
+```
+
+- **What is put in another order**: the branches of a `parallel` and the items of a `for ... parallel`, one within another too, with the workflows
+  they run. One of them has the word at a time, and gives it to another only where its run writes a line on record, or where it has to wait: for a
+  lock, a signal, a note another writes, an answer, a time that is later than where the others stand.
+- **Which orders.** One switch from one to another at each line, to each of those that could go on. Then, where all of these hold, twenty with several:
+  the last first; each a line in turn; and eighteen drawn, the same each time the test is played. So what takes one switch to go wrong is found, in a
+  test that is not too long; what takes several may be missed. `ok` says that no order of those played breaks it, and not that none does.
+- **A test that does not hold** is said with the switch, or the few of them, that it takes: the line one wrote last, and the line of another that came next. The
+  command exits with 1. One that fails in the order written is said to (`in the order written`), and is not played again.
+- **A line of the script that nobody asks for** in one of these orders is no mistake there: the first that fails ends the others, which had not all begun.
+- **A long test** is played in 200 of the orders with one switch at the most, and in fewer the longer it is, never under 10: spread from its first line to its last. It is said so: `(221 orders, 200 of the
+  288 with one switch)`.
+- **Not in another order**: the ways of a `race`, the items of a loop that stops at the `first n`, the calls of one turn of a model, and runs beside
+  one another. These are played as `leash test` plays them.
+- With `--filter`, and in a workspace. Not beside `--crash`, `--holes`, `--coverage` or `--snapshots`; an `expect snapshot` is not compared.
+
+What fails here and passes without is a program that has to hold something for longer (a lock let go between looking and writing), a test that says who was
+first where nothing decides it, or a fault of the engine.
+
 ### A run that happened, as a test: `leash test --from`
 
 `leash test <program> --from RUN.jsonl` writes the run of a journal as a
@@ -13414,7 +13447,7 @@ trial short_letters {
   the customers it had. `tries: a 10%, b 10%` tries several; what is left is
   the agent's own.
 - *On record.* The first line of the run says which agent each trial gave
-  it. A run played again, resumed or gone on with days later has the agent
+  it, and so does `leash status` (`trials`, in its JSON). A run played again, resumed or gone on with days later has the agent
   it began with, whatever the program says since. One whose variant is not in
   the program any more goes on with the agent itself.
 - *What changes, and what does not.* The variant gives its model, provider,
@@ -16357,6 +16390,7 @@ place of the same site, and is otherwise dropped; a picture is written as a link
 | `leash repl [program]` | Leash a line at a time: an expression is printed with its value and its type, `let` names a value for the lines after it, `fn`, `type` and `enum` are kept (declared again, replaced); the program's declarations are there. Nothing reaches a model, a tool or a person (below, *At the prompt*) |
 | `leash test [--holes fail\|off\|ask]` | plays the program's tests, then says which wrong results each task's checks would let through (§9); `ask` puts them to the program's judges, for real |
 | `leash test --crash [--filter TEXT]` | plays each test again with its process killed at each line of its record, before and after it, and its run taken up again: what the test expects must hold all the same; names the tools that act and are sent a second time (§9) |
+| `leash test --orders [--filter TEXT]` | plays each test again with what is side by side in other orders, one switch from one to another at each line, then with several: what the test expects must hold in all of them; names the switches it takes where it does not (§9) |
 | `leash test <program> --from RUN.jsonl [--name NAME] [--into FILE]` | writes the run of that journal as a `test`: what each agent, tool, judge and person answered, and what came of it. It is played before it is given, and one that does not pass is not kept (exit 1). `--into`: added at the end of that file of the program (§9) |
 | `leash test [--snapshots check\|accept]` | `expect snapshot`: compares each with its file of `snapshots/`; a new or changed one fails, and is written beside as `.snap.new`; `accept` writes them for every test that passes otherwise, and removes the files no test keeps (§9, *Snapshots*) |
 | `leash fmt <file-or-dir>... [--check yes]` | one layout for every program; only moves the start of lines. `leash fmt -` lays out its standard input on its standard output (with `--check yes`, prints nothing and ends with 1 if it would change) |

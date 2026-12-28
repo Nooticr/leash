@@ -93,7 +93,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             self.emit(a, p, "signal.waiting", k as u32, d);
         }
-        let _one_at_a_time = CLAIM.lock().unwrap_or_else(|e| e.into_inner());
+        let _one_at_a_time = crate::orders::gesture(&CLAIM, &self.orders);
         if let Some(set) = self.whole_set(w, a)? {
             self.takes_set(w, a, p, set);
             return Ok(());

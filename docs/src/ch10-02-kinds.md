@@ -278,7 +278,7 @@ What each `jitter` makes of a wait:
 | `backoff 1s by 3 up to 1m jitter decorrelated` | anything from the first wait to `by` times the wait before |
 | `backoff 10s up to 1m jitter 1s to 10s` | the wait, and between one and ten seconds more |
 
-None is longer than `up to`: there, a wait with `jitter 1s to 10s` is shortened so that what is added still fits. Each kind of failure may have its own:
+None is longer than `up to`: there, a wait with `jitter 1s to 10s` is shortened so that what is added still fits, though never under the first wait. Each kind of failure may have its own:
 `on fail quota { retry 6 backoff 30s jitter }  on fail transient { retry 5 backoff 1s jitter full }`.
 
 ### A used-up quota: `quota`
