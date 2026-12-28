@@ -5,7 +5,10 @@
 //! and not used, a file named by its whole path, an `expect waiting` above
 //! the line that ends the wait.
 
-use leash::{Program, Value};
+use leash::Program;
+#[cfg(unix)]
+use leash::Value;
+#[cfg(unix)]
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::Command;

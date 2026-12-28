@@ -10967,6 +10967,7 @@ workflow main(word: Text = "hello; ls /") -> Text {
     // A program that leaves its group (the `sleep 1` gives it the time to
     // leave) still carries the call's mark: on Linux it is stopped with the
     // call, and nothing of it is left running.
+    #[cfg(target_os = "linux")]
     let alive = |what: &str| {
         std::process::Command::new("pgrep")
             .args(["-f", what])

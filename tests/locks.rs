@@ -2,6 +2,7 @@
 //! at a time. Played on a real board file, with real journals, by several
 //! runs at once, as the command line and the server do.
 
+#[cfg(unix)]
 mod support_port;
 
 use leash::board::{Board, FileBoard};

@@ -392,6 +392,7 @@ test "said" {
     assert!(!Path::new(&dir).join("work/count.txt").exists());
 }
 
+#[cfg(unix)]
 const PROCS: &str = r#"
 use roles { owner }
 use tools { start_process, process_output, wait_process, stop_process }
@@ -499,6 +500,7 @@ fn a_process_keeps_running_while_the_run_works_and_is_stopped_when_it_ends() {
     assert!(text.matches("leash.start_process").count() >= 2, "{text}");
 }
 
+#[cfg(unix)]
 fn scratch_path(name: &str) -> String {
     std::env::temp_dir()
         .join(format!("leash-run-more-{}", std::process::id()))

@@ -89,6 +89,7 @@ fn in_base(dsn: &str, base: &str) -> String {
 /// A folder only this user reads.
 fn folder(name: &str) -> Result<PathBuf, String> {
     let at = std::env::temp_dir().join(name.replace('_', "-"));
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut how = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut how, 0o700);
