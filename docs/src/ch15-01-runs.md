@@ -436,6 +436,8 @@ paused: everything, by owner: the price list is wrong
 the program goes on: `leash serve`, if it plays these runs, does so within half a minute
 ```
 
+- **A run whose process was killed is not paused.** It goes on when it is run again as it was begun, with the same
+  `--journal`; `leash serve` does so by itself.
 - **One run**: `leash pause . runs/d4.jsonl --as support`. **One workflow**:
   `leash pause . --workflow refund --as owner`. Who may is who may stop it.
 - **It goes on from where it was.** What was under way when it was paused (a

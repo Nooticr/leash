@@ -14,6 +14,8 @@
   - A field that also takes an empty text, to clear it, has the type of its value. It was `Json`.
   - A request that the document has at a server of its own (Stripe's uploads) is a tool of a second `api` at that address. It was sent to the main one.
 - **gRPC: a word that the `.proto` has no name for**, because the service's own is newer, comes as its number in a text (`"7"`) and goes back as it came. It failed the call, unless the field was `Json`: there it was the number 7 and is now that text.
+- **The book shows how to read a list that a service gives page by page**, by a cursor, a token or the address in a `Link` header.
+- **`leash resume` on a run that is not paused** says how that run goes on: one whose process was killed is run again with the same `--journal`.
 - **`say` in an `on fail`** is answered with what tells a person there, `notify owner "..."`.
 - **Three messages of the compiler say where, and why.** A wait with no `timeout` on a line that holds more is pointed at itself, and not at the `parallel` before it. Two questions, tasks or workflows of one name are told why each has its own.
   And `parallel { money { ... } other { ... } }`, or the same in a `race`, is answered with the form Leash has: `parallel money { ... } and other { ... }`.

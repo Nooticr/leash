@@ -1849,6 +1849,87 @@ call there(id: 7) -> r: HttpReply
 say r.headers?.get("content-length") ?? "no size given"
 ```
 
+### A list that comes in pages
+
+A service with thousands of things gives a hundred at a time, and says how to ask for the next hundred. That is a
+[`repeat`](ch03-05-control-flow.md#repeat): a page a round, and `previous(…)` says where the last one ended. Here the
+next page begins after the last charge of this one, and `has_more` says whether there is one:
+
+*Listing 8-7b: every charge, a hundred at a time (main.leash)*
+
+```leash
+type Charge { id: Text, cents: Int }
+type Page { data: List<Charge>, has_more: Bool }
+
+api shop {
+  url: "https://api.shop.example/v1"
+  tool charges(after: Text? = none, limit: Int = 100) -> Page  get "/charges"  "One page of the charges, oldest first."
+}
+
+main() -> Text {
+  all = repeat until !page.has_more {
+    call charges(after: previous(page)?.data?.last?.id) -> page: Page
+    let so_far = (previous(so_far) ?? []) + page.data
+    yield so_far
+  }
+  return "{all.len} charges, {all.map(c => c.cents).sum.to_money} in all"
+}
+
+test "the second page begins after the last charge of the first" {
+  tool charges when after == none returns { data: [{ id: "c1", cents: 500 }, { id: "c2", cents: 250 }], has_more: true }
+  tool charges when after == "c2" returns { data: [{ id: "c3", cents: 100 }], has_more: false }
+  run main()
+  expect result == "3 charges, 8.50 in all"
+}
+```
+
+Other services put a word for the next page in their answer: `call orders(token: previous(page)?.next_token) -> page: Page`,
+until `page.next_token == none`. Others give the whole address of the next page, in the answer or in a `Link` header. A
+tool whose address comes with the call goes there, and `hosts` sees to it that the key goes nowhere else, whatever address
+the answer names:
+
+*Listing 8-7c: every open issue, by the address the service gives (main.leash)*
+
+```leash
+type Issue { title: Text }
+
+api tracker {
+  hosts: ["api.tracker.example"]
+  key: TRACKER_KEY
+  tool issues(at: Url) -> HttpReply  get "{at}"  "One page of the open issues."
+}
+
+/// The address a `Link` header calls `next`; `none` on the last page.
+fn next_of(r: HttpReply) -> Url? {
+  r.headers?.get("link")?.capture(r"<([^>]*)>;[^,]*rel=.?next")
+}
+
+main() -> List<Text> {
+  all = repeat until next == none {
+    call issues(at: previous(next) ?? "https://api.tracker.example/issues?state=open") -> r: HttpReply
+    let next = next_of(r)
+    let so_far = (previous(so_far) ?? []) + List<Issue>.from_json(r.body)
+    yield so_far
+  }
+  return all.map(i => i.title)
+}
+
+test "it goes where the header says, until there is no next" {
+  tool issues when at == "https://api.tracker.example/issues?state=open" returns {
+    status: 200
+    body: [{ title: "Door sticks" }].to_json
+    headers: { link: "<https://api.tracker.example/issues?p=2>; rel=\"next\", <https://api.tracker.example/issues?p=9>; rel=\"last\"" }
+  }
+  tool issues when at == "https://api.tracker.example/issues?p=2" returns { status: 200, body: [{ title: "Lamp is out" }].to_json }
+  run main()
+  expect result == ["Door sticks", "Lamp is out"]
+}
+```
+
+Each page is on record as it comes, so a run that is stopped halfway goes on at the page it had come to. A loop that calls a tool
+goes at most 1 000 rounds, unless the policy says `limit rounds 5000`. Where the things need not be held all together, do
+the work of a page in its round, and let the round yield only what is wanted of it, a count or a sum.
+
 ## A tool server: `tools`
 
 A tool on an MCP server is declared in a `tools` block:

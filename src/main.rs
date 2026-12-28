@@ -7404,7 +7404,14 @@ fn cmd_pause(
             (false, _) if s["state"] == "paused" => println!(
                 "it goes on when it is played: {served}; without one, run again with the same journal"
             ),
-            (false, _) => println!("not paused: {journal}"),
+            // Its process was killed, or it is under way: `resume` lifts a
+            // pause, and there is none.
+            (false, _) if s["state"] == "waiting" => {
+                println!("not paused: {journal}: it waits (`leash status {journal}` says for what)")
+            }
+            (false, _) => println!(
+                "not paused: {journal}: a run whose process was stopped goes on when it is run again as it was begun, with `--journal {journal}`"
+            ),
         }
         return Ok(0);
     }
