@@ -8700,7 +8700,7 @@ impl<'a> Checker<'a> {
             if !names.insert(name) {
                 self.err(
                     line,
-                    format!("workflow `{}` has two steps named `{name}`", w.name),
+                    format!("workflow `{}` has two steps named `{name}`: a task, a question and a workflow written in it are found by their names, by who answers and by a test, so each has one of its own, also in the branches of an `if` and the ways of a `race`", w.name),
                 );
             }
         }

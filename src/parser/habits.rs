@@ -499,6 +499,23 @@ impl Parser<'_> {
         ))
     }
 
+    /// `parallel` or `race`, when the braces this stands in are its first.
+    fn directly_in(&self) -> Option<&'static str> {
+        let mut deep = 0;
+        let open = (0..self.pos).rev().find(|i| {
+            match self.toks[*i].tok {
+                Tok::Sym("}") => deep += 1,
+                Tok::Sym("{") if deep == 0 => return true,
+                Tok::Sym("{") => deep -= 1,
+                _ => {}
+            }
+            false
+        })?;
+        let word = |i: usize, w: &str| matches!(&self.toks[i].tok, Tok::Ident(x) if x == w);
+        let before = open.checked_sub(1)?;
+        ["parallel", "race"].into_iter().find(|w| word(before, w))
+    }
+
     /// Where a step was expected and something else is there.
     #[cold]
     #[inline(never)]
@@ -555,6 +572,20 @@ impl Parser<'_> {
                 && matches!(self.peek_n(2), Tok::Ident(k) if k == "listen") =>
             {
                 format!("after `listen` stand `from now`, its times (`timeout 7d`, `quiet 1h`), and the braces, in which the kinds of signal and the `until` that ends it are written: `{w} = listen timeout 7d {{ on order -> o {{ ... }}  until {w}.len >= 3 }}`")
+            }
+            // `parallel { a { ... } b { ... } }`
+            _ if (matches!(next, Tok::Sym("{"))
+                || matches!((next, self.peek_n(2)), (Tok::Sym(":"), Tok::Sym("{"))))
+                && !STEPS.contains(&w)
+                && self.directly_in().is_some() =>
+            {
+                match self.directly_in() {
+                    Some("race") => "each way of a `race` is in braces of its own, with `or` between them, and has no name: `race { ... } or { ... }`; what the first to end gives has one: `x = race { ... yield a } or { ... yield b }`".into(),
+                    _ => {
+                        let other = if w == "other" { "third" } else { "other" };
+                        format!("each branch of a `parallel` is in braces of its own, with `and` between them, and its name stands before them: `parallel {w} {{ ... }} and {other} {{ ... }}`")
+                    }
+                }
             }
             // Whatever the word, it names a value, or something declared.
             _ if matches!(next, Tok::Sym("=")) && !STEPS.contains(&w) => format!(

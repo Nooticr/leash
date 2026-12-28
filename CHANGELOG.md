@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Three messages of the compiler say where, and why.** A wait with no `timeout` on a line that holds more is pointed at itself, and not at the `parallel` before it. Two questions, tasks or workflows of one name are told why each has its own.
+  And `parallel { money { ... } other { ... } }`, or the same in a `race`, is answered with the form Leash has: `parallel money { ... } and other { ... }`.
+
 ## 2.9.0 (2026-12-28)
 
 Work that is ended early and put right, worklists for people, money with its currency, links to many other
