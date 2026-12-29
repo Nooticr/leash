@@ -3,6 +3,7 @@
 //! stops where it is, begins nothing anew, sends nothing twice under another
 //! key, and goes on once it can.
 
+#[cfg(unix)]
 mod support_port;
 
 use serde_json::{json, Value};

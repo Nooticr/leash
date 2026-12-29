@@ -254,14 +254,13 @@ mod busy_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
     /// A program's file is read by whom it was, and stays where its link
     /// leads; nothing else is left beside it.
     #[test]
-    #[cfg(unix)]
     fn a_file_of_a_program_is_replaced_as_it_was() {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("leash-rewrite-{}", std::process::id()));
