@@ -1171,6 +1171,9 @@ impl Journal {
             if let Err(e) = self.write_line(&mut ev) {
                 self.broken = Some(e);
             }
+            if let (Some(path), "signal.waiting") = (&self.path, kind) {
+                crate::hearing::came_to_wait(path);
+            }
             if let Some(h) = &self.held {
                 h.beat();
             }

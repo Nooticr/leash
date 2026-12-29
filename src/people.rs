@@ -896,13 +896,13 @@ pub fn asked(
     is: &dyn Fn(&str) -> bool,
     seen: &dyn Fn(&str, &Value, bool) -> Option<bool>,
 ) -> Vec<Value> {
-    let Ok(j) = Journal::existing(journal) else {
+    let Some(page) = crate::read_once::page(journal) else {
         return vec![];
     };
+    let workflow = page.workflow();
     let now = crate::inbox::now_ms();
-    let ended = |q: &Value| j.of_kind("ask.timeout").any(|e| ended(e, q));
     let mut out = vec![];
-    for q in j.pending() {
+    for (q, ended) in page.asks() {
         let d = &q["data"];
         let roles: Vec<&str> = d["roles"]
             .as_array()
@@ -912,7 +912,7 @@ pub fn asked(
             .collect();
         let taken = d["claimed"].is_object();
         let rights = &d["context"]["rights"];
-        let seen = seen(j.workflow_name().unwrap_or(""), rights, taken);
+        let seen = seen(workflow.unwrap_or(""), rights, taken);
         // Asked for help, whatever their role.
         let me = Person::new(whose.role.unwrap_or(""), whose.who);
         let able = entitled(d);
@@ -961,13 +961,13 @@ pub fn asked(
             "must": context["must"], "for": people["only"], "not": not,
             "claimed": d["claimed"], "notes": d["notes"], "draft": d["draft"],
             "since": q["ts"].as_u64().map(crate::keep::show),
-            "timeout": d["timeout"], "workflow": j.workflow_name(),
+            "timeout": d["timeout"], "workflow": workflow,
             "priority": context["priority"].as_str().unwrap_or("normal"),
             "due": context["due"].as_u64().map(crate::keep::show),
             "overdue": context["due"].as_u64().is_some_and(|t| t < now),
             // Since when its time stands still.
             "suspended": d["suspended"].as_u64().filter(|_| stands_still(d, now)).map(crate::keep::show),
-            "next_change": next_change(&q, ended(&q)).map(crate::keep::show),
+            "next_change": next_change(&q, ended).map(crate::keep::show),
         }));
     }
     out

@@ -584,6 +584,15 @@ pub fn on_shared(now: &Program, journal: &str) -> Result<Option<Arc<Program>>, S
         return Ok(None);
     };
     drop(text);
+    on_plan(now, journal, plan)
+}
+
+/// The same, where it is known which version the run is on.
+pub(crate) fn on_plan(
+    now: &Program,
+    journal: &str,
+    plan: String,
+) -> Result<Option<Arc<Program>>, String> {
     if plan == now.plan || !is_kept(journal, &plan) {
         return Ok(None);
     }

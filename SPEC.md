@@ -15623,6 +15623,16 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   list, so a tick costs the names of the folder and the runs still going, not every
   journal it keeps. One that waits for a person or for a moment costs a look at the date of
   its file, and no more. Every journal is read at the start and every 10 minutes. `LEASH_SWEEP_SECS` and `LEASH_RESCAN_SECS` change the two.
+- **Many runs that wait.** A server knows which runs wait for a signal, by its name and by the values that the `where`
+  of each compares with (`where r.id == n`), so a signal is held against those it may be for and not against every
+  journal of the folder. A run that another process left waiting there (`leash run`, a second server) is found by a look
+  through the folder: at each signal while such a look takes under a thousandth of a second, some hundreds of journals,
+  and beyond that at most a twentieth of the time, and every two seconds or so at the longest. A signal that came in
+  between is held against what the next look finds, so the run hears it then; it is not among the `woke` of the
+  answer. What `GET /runs` and `GET /worklist` say of a run is kept for as long as its journal is as it was, up to
+  some 100 MB in all. On four processors with 20,000 runs that wait: a signal takes 2 ms of one of them, playing the
+  run included; the list of all runs is answered in 0.15 seconds (0.9 the first time after a start), and a list of
+  6,700 open questions in 0.25.
 
 ### What another service says: `webhook`
 

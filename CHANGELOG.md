@@ -6,6 +6,9 @@
   (three model calls each, then a lock) ended after 24 seconds with the binary of 2.9.0, and end after 4. It takes some more memory while they run (0.5 GB instead of 0.35; with 5,000 runs less, 0.8 instead of 1.3), and gives it back. On Linux, building from source now needs `make`.
 - **Thousands of runs at locks.** Each run that waited asked for its lock again every three seconds, and each question read the whole line of those waiting: with 5,000 runs at 50 locks, three in five had not ended after four minutes. Now they all end in
   some 16 seconds (four processors), and a lock is handed on in some thousandths of a second.
+- **Tens of thousands of runs that wait cost little.** Each signal was held against every journal of the folder, and each list read them all again. With 20,000 waiting runs on four processors, a signal took 52 ms of processor time and takes 2, so 6,000 of them
+  are heard and their runs ended in 10 seconds, where 500 took 7; `GET /runs` took 2 seconds and takes 0.15 (0.9 the first time after a start), and a worklist of 6,700 questions 1.2 seconds and takes 0.25. What is answered is the same, but for one thing: in a folder of many
+  hundred journals, a run that another process parked a moment ago may be missing from the `woke` of `POST /signals`. It hears the signal within some two seconds.
 - **`emit` in a `leash run` is quick.** Each event read the program from the disk again, to see whether a workflow begins with it: 4,000 of them took nine seconds, and take 0.3.
 - **A choice may have words you do not know yet:** `type Status = "open" | "closed" | Text`. Any text is of the type, so an answer with a status that a service added last week is an answer, and not a failed call after the
   payment was made. The words the program writes are still held to those listed (`order.status == "opne"` is refused before anything runs), a `match` ends with `_ => ...`, an agent is told the words, and a test may answer with any. Such a value

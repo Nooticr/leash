@@ -78,6 +78,7 @@ pub mod generic;
 mod grpc;
 pub mod guards;
 pub mod hardening;
+pub mod hearing;
 pub mod history;
 pub mod host;
 pub mod hosts;
@@ -151,6 +152,7 @@ pub mod proto;
 mod questions;
 mod quiet;
 pub mod race;
+pub mod read_once;
 pub mod real;
 pub mod recorded;
 pub mod redact;
@@ -6006,7 +6008,7 @@ pub(crate) fn received(
     }
     drop(turns);
     Ok(Received {
-        waiting: inbox::waiting_for(runs, &sig),
+        waiting: hearing::waiting_for(runs, &sig),
         lives,
         refused,
         signal: sig,

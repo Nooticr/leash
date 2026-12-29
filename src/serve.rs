@@ -1654,6 +1654,13 @@ fn start_member(server: &Arc<Server>, addr: &str) {
     // and those the policy and the compiler allow move to it (§11).
     let deployed = deploy_start(server, &tag);
     server.up.fetch_or(1, Ordering::SeqCst);
+    let of = Arc::downgrade(server);
+    crate::hearing::tells(std::path::Path::new(&server.runs), move |journal| {
+        let run = journal.file_stem().and_then(|s| s.to_str());
+        if let (Some(server), Some(run)) = (of.upgrade(), run) {
+            spawn_run(&server, run.to_string(), None);
+        }
+    });
     resume_unfinished(server);
     if server.remote.is_some() {
         start_remote(server);
@@ -4817,10 +4824,17 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                         Some((written, id))
                     })
                     .collect();
+            let there: Vec<String> = ids.iter().map(|(_, id)| format!("{id}.jsonl")).collect();
+            crate::read_once::only(&server.runs, &there.iter().map(String::as_str).collect());
             if last == usize::MAX {
                 ids.sort();
             } else {
                 ids.sort_by(|a, b| b.cmp(a));
+            }
+            if last == usize::MAX {
+                let all = ids.iter().filter(|(_, id)| safe_id(id));
+                let all = all.map(|(_, id)| format!("{}/{id}.jsonl", server.runs));
+                crate::read_once::ahead(&all.collect::<Vec<_>>());
             }
             let mut list = vec![];
             for (_, id) in ids {
@@ -4830,43 +4844,38 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 let Ok(path) = readable(server, &id, &req) else {
                     continue;
                 };
-                let Ok(s) = crate::status(&path) else {
+                let Some(page) = crate::read_once::page(&path) else {
                     continue;
                 };
-                if wanted.is_some_and(|w| s["state"] != w)
-                    || (tag.as_ref()).is_some_and(|t| !crate::marks::tagged(&s["marks"], t))
+                if wanted.is_some_and(|w| page.state != w)
+                    || (tag.as_ref()).is_some_and(|t| !crate::marks::tagged(&page.marks(), t))
                 {
                     continue;
                 }
-                let mut run = json!({
-                    "id": id, "workflow": s["workflow"], "state": s["state"], "events": s["events"],
-                    "plan": s["plan"], "newest": s["plan"] == server.program.plan,
-                    "waiting_on": s["pending"].as_array().map(|p| p.len()).unwrap_or(0), "cost": s["cost"],
-                    "started_at": s["started_at"], "ended_at": s["ended_at"],
-                });
-                for k in ["of", "shown", "marks"] {
-                    if !s[k].is_null() {
-                        run[k] = s[k].clone();
-                    }
-                }
+                let mut calls = Value::Null;
                 if let Some(name) = &called {
-                    let calls: Vec<Value> = crate::trace::read(&path)
+                    let its: Vec<Value> = crate::trace::read(&path)
                         .map(|evs| crate::offered::calls(&evs))
                         .unwrap_or_default()
                         .iter()
                         .filter(|c| crate::offered::is_of(c, name))
                         .map(|c| c.json())
                         .collect();
-                    if calls.is_empty() {
+                    if its.is_empty() {
                         continue;
                     }
-                    run["calls"] = json!(calls);
+                    calls = json!(its);
                 }
-                list.push(run);
+                let newest = page.is_on(&server.program.plan);
+                let calls = (!calls.is_null()).then_some(("calls", &calls));
+                let line = page.line(&id, newest, calls);
+                list.push((id, line));
             }
             // In the order they have without `last`.
-            list.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
-            respond(&stream, 200, &json!({"runs": list}))
+            list.sort();
+            let lines: Vec<String> = list.into_iter().map(|(_, line)| line).collect();
+            let text = format!("{{\"runs\":[{}]}}", lines.join(","));
+            respond_text(&stream, 200, "application/json", &text, &[])
         }
         // What waits for people: the questions that are open, and the items
         // of the queues people work.
@@ -6418,23 +6427,20 @@ fn listed_as(server: &Server, id: &str) -> Option<String> {
 /// The run's journal, if this caller's role may watch its workflow.
 fn readable(server: &Server, id: &str, req: &Request) -> Result<String, (u16, String)> {
     let path = journal_path(server, id).ok_or((404, "no such run".to_string()))?;
-    let first = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| {
-            t.lines()
-                .find(|l| !l.trim().is_empty())
-                .and_then(|l| serde_json::from_str::<Value>(l).ok())
-        })
-        .unwrap_or(Value::Null);
+    let whose = crate::read_once::whose(&path).unwrap_or_default();
     // A run just accepted has written nothing yet: the server remembers
     // which workflow it is. A file with no workflow to its name is not a run
     // anyone may be shown, whatever role they give.
-    let name = match first["data"]["workflow"].as_str() {
-        Some(n) if first["kind"] == "run.started" => Some(n.to_string()),
-        _ => lock(&server.starting).get(id).cloned(),
+    let name = match &whose.workflow {
+        Some(n) => Some(n.clone()),
+        None => lock(&server.starting).get(id).cloned(),
     };
     // The run's own version says what the workflow is and who may watch it.
-    let own = on_version(server, &path).ok();
+    let own = whose.plan.clone().map(|plan| {
+        let on = crate::versions::on_plan(&server.program, &path, plan);
+        on.ok().flatten()
+    });
+    let own = own.flatten();
     let program: &Program = own.as_deref().unwrap_or(&server.program);
     let wf = name.as_deref().and_then(|n| program.file.workflow(n));
     if wf.is_none() {
@@ -6558,8 +6564,12 @@ fn journals(server: &Arc<Server>) -> Vec<(String, String)> {
         .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".jsonl")?.to_string()))
         .collect();
     ids.sort();
-    let of = |id: String| journal_path(server, &id).map(|p| (id, p));
-    ids.into_iter().filter_map(of).collect()
+    ids.retain(|id| safe_id(id));
+    let of = |id: String| {
+        let path = format!("{}/{id}.jsonl", server.runs);
+        (id, path)
+    };
+    ids.into_iter().map(of).collect()
 }
 
 /// The runs a worklist goes through: the id and the journal of each.
@@ -6575,7 +6585,10 @@ fn runs_looked_at(
         Err((403, _)) if look.role.is_some() => Some((id, path)),
         Err(_) => None,
     };
-    journals(server).into_iter().filter_map(may).collect()
+    let all = journals(server);
+    let paths: Vec<String> = all.iter().map(|(_, path)| path.clone()).collect();
+    crate::read_once::ahead(&paths);
+    all.into_iter().filter_map(may).collect()
 }
 
 /// How long whoever has answered waits for the next question of their case:
@@ -7729,7 +7742,8 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     // What this run emits wakes the runs that wait for it.
                     .on_signal(move |sig| {
                         told.said_one();
-                        for p in crate::inbox::waiting_for(std::path::Path::new(&told.runs), sig) {
+                        for p in crate::hearing::waiting_for(std::path::Path::new(&told.runs), sig)
+                        {
                             if let Some(run) = p.file_stem().and_then(|s| s.to_str()) {
                                 spawn_run(&told, run.to_string(), None);
                             }

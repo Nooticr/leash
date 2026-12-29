@@ -371,6 +371,9 @@ sent again under the same id, it is a `duplicate` and begins nothing. `leash
 emit . refund_asked --as shop --value '{...}'` does the same from the command
 line.
 
+In a folder of many hundred journals, a run that *another* process parked there a moment ago (`leash run`, a
+second server) can be missing from `woke`: it is found within some two seconds, and hears the signal then.
+
 With `begun`, `woke` and `lives` all empty, nobody has heard it yet: the run it was meant for has ended, or
 never was, has not come to its wait yet (the signal is kept for it for seven days, or as long as it says: `kept 30d`), or is begun later: a run does not hear what was said before it was asked for. Where a caller should be told, give them a
 [`route`](#pages-and-calls-of-your-own-route) that asks first, and says the signal itself:

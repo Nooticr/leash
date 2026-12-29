@@ -5810,7 +5810,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 // What this run emits wakes the runs that wait for it, each in
                 // a process of its own, and begins what was gathered once its
                 // window is over.
-                for waiting in leash::inbox::waiting_for(&signal_dir, sig) {
+                for waiting in leash::hearing::waiting_for(&signal_dir, sig) {
                     let _ = wake(&waiting, &signal_program_path, signal_env.as_ref());
                 }
                 if let Some(p) = as_it_stands(&signal_program_path) {
@@ -7290,7 +7290,7 @@ fn wind_up_here(
     let wound = leash::wind_up_by(program, journal, move |engine| {
         let engine = engine.board(board).meet(meet).on_spawn(begin);
         engine.on_signal(move |sig| {
-            for waiting in leash::inbox::waiting_for(&beside, sig) {
+            for waiting in leash::hearing::waiting_for(&beside, sig) {
                 let _ = wake(&waiting, &path_of, env_file.as_ref());
             }
             if let Some(p) = as_it_stands(&path_of) {
