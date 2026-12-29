@@ -163,7 +163,8 @@ impl Parcel {
             }
             let dir = path.parent().unwrap_or(Path::new("."));
             crate::private::create_dir_all(dir)
-                .and_then(|_| crate::private::write(path, bytes))
+                // Whole or not there: one that is there is not written again.
+                .and_then(|_| crate::durable::replace(path, bytes))
                 .map_err(|e| format!("a file that was sent could not be kept: {e}"))?;
         }
         Ok(())

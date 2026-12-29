@@ -2352,7 +2352,8 @@ worked out rather than guessed. Files stay inside the program's directory:
 an absolute path, a `..` or a link is refused, and an agent never writes,
 moves or deletes the program itself, `.env` or a journal. The tools that
 change files are `acts`, and in a test they change nothing unless the test
-says what they answer. The policy names these tools `leash.calc`,
+says what they answer. A run that was stopped in the middle of such a call
+looks at the file when it goes on: a line that was added is not added again. The policy names these tools `leash.calc`,
 `leash.write_file`, `leash.delete_file`. A name the engine does not bring is
 refused, with the list of those it does.
 

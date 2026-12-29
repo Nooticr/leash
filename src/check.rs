@@ -202,9 +202,10 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 201] = [
+pub const EVENT_KINDS: [&str; 202] = [
     "account.asked",
     "tool.resent",
+    crate::changing::KIND,
     "run.shown",
     "run.looked",
     "run.stopped",

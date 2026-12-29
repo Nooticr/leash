@@ -263,8 +263,10 @@ pub fn keep_head(journal: &str, h: &str, signer: Option<&Signer>) -> Result<(), 
         crate::private::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let tmp = file.with_extension(format!("head.{}", std::process::id()));
-    crate::private::write(&tmp, v.to_string()).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    crate::durable::rename(&tmp, &file).map_err(|e| {
+    // Lost with the power, it is an older one, or none: the lines it stands
+    // for are on the disk.
+    crate::private::note(&tmp, v.to_string()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    crate::durable::moved(&tmp, &file).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("{}: {e}", file.display())
     })

@@ -64,7 +64,7 @@ fn salt(runs: Option<&Path>) -> Result<String, String> {
     crate::private::create_dir_all(&folder).map_err(said)?;
     let tmp = folder.join(format!("{}.tmp", crate::login::own_number()));
     crate::private::write(&tmp, crate::login::own_number()).map_err(said)?;
-    let there = std::fs::hard_link(&tmp, &path);
+    let there = crate::durable::link(&tmp, &path);
     let _ = std::fs::remove_file(&tmp);
     match there {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(said(e)),
@@ -181,7 +181,7 @@ fn hold(runs: &Path, run: &str, name: &str) -> Result<(), String> {
     let folder = holders(runs, name);
     let own = if run.is_empty() { "unnamed" } else { run };
     crate::private::create_dir_all(&folder)
-        .and_then(|()| crate::private::write(folder.join(own), ""))
+        .and_then(|()| crate::durable::replace(&folder.join(own), b""))
         .map_err(|e| format!("{}: {e}", folder.display()))
 }
 

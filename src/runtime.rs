@@ -2747,6 +2747,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             },
         );
         if let Some(told) = self.begun.take() {
+            self.journal.settle();
             told();
         }
         self.kept_wf = wf.name.clone();
@@ -5183,6 +5184,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             event: end.get("event").cloned(),
                             scope: self.snapshot(),
                         };
+                        self.journal.settle();
                         if let Err(m) = self.host.handler(&call) {
                             self.emit(
                                 addr,
@@ -8651,6 +8653,39 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     // ---- tasks ----
 
+    /// The answer of one of the engine's own tools, or nothing where another
+    /// answers for it. What the run did is on the disk before one that acts,
+    /// and a file is changed once however often its call is made again.
+    fn own_tool(
+        &mut self,
+        (a, p): (&str, &str),
+        agent: Option<&str>,
+        full: &str,
+        args: &Value,
+        reads: &Value,
+        call: (&str, u32, bool),
+    ) -> Option<Result<Value, String>> {
+        if self.host.answers_for(full) {
+            return None;
+        }
+        let name = full.strip_prefix("leash.")?;
+        let writes = self.host.writes_files();
+        let _changing = crate::files::WRITERS
+            .contains(&name)
+            .then(|| crate::changing::Changing::by(&self.journal, (a, p), call, self.unrecorded));
+        if writes && name.starts_with("run_") {
+            self.journal.settle();
+        }
+        crate::builtin::call_reading_in(
+            full,
+            args,
+            reads,
+            self.file.root.as_deref(),
+            writes,
+            crate::egress::sandbox_for(self.file, agent).as_ref(),
+        )
+    }
+
     /// A tool called by the host, told first which run, step and agent the
     /// call is for.
     pub(super) fn tool_from(
@@ -8695,6 +8730,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.host.resent();
         self.service_tried(a, full, key)?;
         self.host.on_account(acting.as_ref());
+        if !reads {
+            self.journal.settle();
+        }
         let answer = self.host.tool_keyed(full, args, key);
         self.host.on_account(None);
         let answer = answer.and_then(|v| self.secrets_apart(full, v));
@@ -12045,6 +12083,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let mut asked = asked_of(agent, &key);
                 asked["turn"] = json!(turn);
                 self.emit(a, p, "turn.asked", attempt, asked);
+                self.journal.settle();
                 self.host
                     .turn(&TurnRequest {
                         agent,
@@ -13452,16 +13491,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 let own = if early.is_some() {
                     early
-                } else if self.host.answers_for(&full) {
-                    None
                 } else {
-                    crate::builtin::call_reading_in(
+                    let args = sum_for(&full, &call.args, &t.out_name);
+                    self.own_tool(
+                        (a, p),
+                        Some(&agent.name),
                         &full,
-                        &sum_for(&full, &call.args, &t.out_name),
+                        &args,
                         &inputs,
-                        self.file.root.as_deref(),
-                        self.host.writes_files(),
-                        crate::egress::sandbox_for(self.file, Some(&agent.name)).as_ref(),
+                        (&key, attempt, replayed.is_some()),
                     )
                 };
                 let answered = match (own, self.file.offered_workflow(&full)) {
@@ -17260,6 +17298,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // or once the step has failed.
         let mut _told = None;
         if let Some(inbox) = self.inbox.clone() {
+            self.journal.settle();
             let put = inbox.put(&sig).inspect_err(|m| self.journal.cut_off(m));
             let fresh = put.map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
             // Another run said it already, by the id it has here: it is one

@@ -1284,7 +1284,7 @@ pub fn erase(
     if let Some(dir) = runs {
         // Written by the journal's own writer, like every other line.
         let path = dir.join("memory.erasures.journal");
-        if std::fs::create_dir_all(dir).is_ok() {
+        if crate::durable::create_dir_all(dir).is_ok() {
             let unsaid = |m: String| {
                 format!("`{key}` is erased from `{memory}`, but that is not written down, as it has to be: {m} (erase it once more when that is seen to)")
             };

@@ -32,7 +32,7 @@ use crate::cloudevents::Sent;
 use crate::transport::{emitted, own_id, said_in, Envelope};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -188,22 +188,7 @@ impl Ledger {
         if let Some(dir) = self.path.parent() {
             crate::private::create_dir_all(dir).map_err(at)?;
         }
-        let mut f = crate::private::options()
-            .read(true)
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .map_err(at)?;
-        // What a crash cut short is left as a line of its own.
-        let mut text = format!("{line}\n");
-        if f.seek(SeekFrom::End(-1)).is_ok() {
-            let mut last = [0u8; 1];
-            if f.read_exact(&mut last).is_ok() && last[0] != b'\n' {
-                text.insert(0, '\n');
-            }
-        }
-        f.write_all(text.as_bytes()).map_err(at)?;
-        f.sync_data().map_err(at)
+        crate::durable::add_line(&self.path, &line.to_string()).map_err(at)
     }
 }
 

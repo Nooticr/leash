@@ -447,7 +447,7 @@ impl FileInbox {
         crate::private::write(&tmp, gone.to_json().to_string())
             .and_then(|()| crate::durable::rename(&tmp, &target))
             // For who remembers what the file said.
-            .and_then(|()| crate::private::write(target.with_extension(BACK), ""))
+            .and_then(|()| crate::durable::replace(&target.with_extension(BACK), b""))
             .map_err(|e| format!("{}: {e}", target.display()))
     }
 
@@ -647,7 +647,7 @@ impl Inbox for FileInbox {
         })?;
         // Whole or not there at all, and only the first of two with the same
         // id: a link cannot replace what exists.
-        let linked = std::fs::hard_link(&tmp, &target);
+        let linked = crate::durable::link(&tmp, &target);
         let _ = std::fs::remove_file(&tmp);
         match linked {
             Ok(()) => {

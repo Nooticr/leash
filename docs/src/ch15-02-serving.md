@@ -1522,7 +1522,9 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
   machine down drains it too, for the few seconds that the system gives a program.
 - **Crashes.** After a `kill -9` the next start resumes every run that was
   under way; a tool call that was sent and not answered is sent again under
-  the same idempotency key.
+  the same idempotency key. The same goes for a machine that
+  [loses its power](ch15-01-runs.md#when-the-power-goes): what was answered with a 2xx is on the disk. What had no
+  answer, send again as it was, under the same `Idempotency-Key` or the same `id` of the signal: it is done once.
 - **A full disk.** What the server cannot write down, it does not do. A new run, a signal, an answer, a cancel gets a
   503 with `Retry-After: 30`, and can be sent again as it was; what only reads is still answered. The runs under way
   are [held](ch15-01-runs.md#when-the-disk-is-full) where they are, and go on by themselves within half a minute of

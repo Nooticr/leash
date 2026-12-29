@@ -207,7 +207,7 @@ pub fn sweep(
                 judge.prepare(agent)?;
                 prepared = true;
             }
-            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            crate::durable::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             let r = score_run(program, ev, agent, &run, &path, judge)?;
             out.scored.push((
                 ev.name.clone(),

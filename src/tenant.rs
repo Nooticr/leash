@@ -331,7 +331,7 @@ pub fn set_keys(folder: &Path, keys: &serde_json::Map<String, Value>) -> Result<
             _ => return Err(format!("keys: the value of `{name}` is not a key")),
         }
     }
-    std::fs::create_dir_all(folder).map_err(|e| format!("keys: {e}"))?;
+    crate::durable::create_dir_all(folder).map_err(|e| format!("keys: {e}"))?;
     let path = folder.join(KEYS_FILE);
     let tmp = folder.join(format!("{KEYS_FILE}.tmp"));
     crate::private::write(&tmp, Value::Object(kept).to_string())
@@ -461,7 +461,7 @@ pub fn admit_for(
     let keep_from = now.saturating_sub(32 * 86_400_000);
     seen.retain(|t| *t >= keep_from);
     let text: String = seen.iter().map(|t| format!("{t}\n")).collect();
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    crate::durable::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     crate::durable::replace(&starts_path(dir), text.as_bytes())
         .map_err(|e| format!("{}: {e}", dir.display()))?;
     Ok(())

@@ -245,7 +245,9 @@ pub fn keep(program: &Program, journal: &str) -> Result<Kept, String> {
     let tmp = store.join(format!(".keeping-{}-{stamp}-{nth}", std::process::id()));
     let built = build(program, &root, &tmp);
     let result = match built {
-        Ok(()) => match crate::durable::rename(&tmp, &dir) {
+        Ok(()) => match crate::durable::settle_tree(&tmp)
+            .and_then(|()| crate::durable::rename(&tmp, &dir))
+        {
             Ok(()) => Ok(Kept::New),
             // Another process kept it in the meantime: the same version.
             Err(_) if dir.join(MANIFEST).is_file() => Ok(Kept::Already),
@@ -938,7 +940,7 @@ pub fn carry(from: &str, to: &str) -> Result<(), String> {
     ));
     let _ = std::fs::remove_dir_all(&tmp);
     copy(&a, &tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    crate::durable::rename(&tmp, &b).map_err(|e| {
+    crate::durable::place(&tmp, &b).map_err(|e| {
         let _ = std::fs::remove_dir_all(&tmp);
         format!("{}: {e}", b.display())
     })

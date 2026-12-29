@@ -636,19 +636,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             json!({"tool": full, "args": args, "key": key, "by": "knowledge"}),
         );
         let began = Instant::now();
-        let own = if self.host.answers_for(&full) {
-            None
-        } else {
-            crate::builtin::call_reading_in(
-                &full,
-                &args,
-                &Value::Null,
-                self.file.root.as_deref(),
-                self.host.writes_files(),
-                crate::egress::sandbox_for(self.file, t.by.as_ref().map(|r| r.name.as_str()))
-                    .as_ref(),
-            )
-        };
+        let agent = t.by.as_ref().map(|r| r.name.as_str());
+        let own = self.own_tool((a, p), agent, &full, &args, &Value::Null, (&key, n, false));
         let result = match own {
             Some(own) => own,
             None => {

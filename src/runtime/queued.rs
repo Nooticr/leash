@@ -683,18 +683,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 );
                 let began = Instant::now();
                 let whole = crate::amount::Whole::when(spec["agent"].is_null());
-                let own = if self.host.answers_for(&full) {
-                    None
-                } else {
-                    crate::builtin::call_reading_in(
-                        &full,
-                        &args,
-                        &Value::Null,
-                        self.file.root.as_deref(),
-                        self.host.writes_files(),
-                        crate::egress::sandbox_for(self.file, spec["agent"].as_str()).as_ref(),
-                    )
-                };
+                let agent = spec["agent"].as_str();
+                let own =
+                    self.own_tool((a, &p), agent, &full, &args, &Value::Null, (&key, 0, false));
                 let result = match own {
                     Some(own) => own,
                     None => {

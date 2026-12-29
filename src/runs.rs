@@ -70,7 +70,12 @@ pub fn list(dir: &Path, w: &Wanted) -> (Vec<Value>, usize) {
         };
         // A run accepted a moment ago has nothing written yet; a file with
         // lines and no event in them is somebody's own.
-        if s["state"] == "starting" && path.metadata().is_ok_and(|m| m.len() > 0) {
+        // (Half a first line, of a run whose machine stopped, has beside it what
+        // the run will be begun with.)
+        if s["state"] == "starting"
+            && path.metadata().is_ok_and(|m| m.len() > 0)
+            && !std::path::Path::new(&format!("{journal}.launch")).exists()
+        {
             continue;
         }
         if w.state.as_ref().is_some_and(|x| s["state"] != x.as_str())

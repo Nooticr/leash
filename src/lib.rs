@@ -35,6 +35,7 @@ pub mod bus;
 mod by_provider;
 pub mod catalogue;
 pub mod chain;
+mod changing;
 pub mod check;
 pub mod choice;
 mod cloudevents;
@@ -131,6 +132,7 @@ pub mod number;
 pub mod oauth;
 pub mod offered;
 pub mod offers;
+mod on_disk;
 pub mod on_model;
 pub mod once;
 pub mod openapi;
@@ -3580,11 +3582,18 @@ impl<'a> Engine<'a> {
         rt.trials = self.trials;
         rt.kept_results = self.kept_results;
         rt.frozen = self.frozen;
-        if let Some(s) = self.spawner {
-            rt.spawner(s);
+        // A run is begun, and what the runs share is changed, by one whose own
+        // record is on the disk (`on_disk.rs`).
+        if let Some(begin) = self.spawner {
+            let journal = rt.journal.clone();
+            rt.spawner(std::sync::Arc::new(move |next: &runtime::Spawn| {
+                journal.settle();
+                begin(next)
+            }));
         }
-        if let Some(b) = self.board {
-            rt.board(b);
+        if let Some(board) = self.board {
+            let journal = rt.journal.clone();
+            rt.board(std::sync::Arc::new(on_disk::Shown { board, journal }));
         }
         rt.meet = self.meet;
         match (self.inbox, &self.journal) {
@@ -3630,7 +3639,11 @@ impl<'a> Engine<'a> {
         // nobody clears that version away: one cleared before is kept again.
         if let Some(path) = self.journal.clone().filter(|_| self.keep_version) {
             let program = self.program;
-            rt.begun = Some(Box::new(move || versions::hold(program, &path)));
+            rt.begun = Some(Box::new(move || {
+                versions::hold(program, &path);
+                // What it was begun with is on its first line now.
+                let _ = std::fs::remove_file(format!("{path}.launch"));
+            }));
         }
         // Told to stop by whoever embeds the engine, or by a word left
         // beside the journal (`cancel`), from this process or another.
@@ -3944,7 +3957,11 @@ fn stop(program: &Program, journal: &str, said: &host::Stopped) -> Result<Value,
     match crate::private::create_new(stop_path(journal)) {
         Ok(mut f) => {
             use std::io::Write;
-            f.write_all(said.to_string().as_bytes()).map_err(|e| {
+            let path = stop_path(journal);
+            let written = f.write_all(said.to_string().as_bytes());
+            let path = std::path::Path::new(&path);
+            let written = written.and_then(|()| crate::durable::appended(&f, path));
+            written.map_err(|e| {
                 // Half a word is none: the next one would think it was left.
                 let _ = std::fs::remove_file(stop_path(journal));
                 format!("cannot leave the word to stop the run: {e}")

@@ -458,7 +458,7 @@ pub fn fetch(tool: &Tool, package: &Package, home: &Path) -> Result<PathBuf, Str
     }
     std::fs::write(part.join(".whole"), format!("{url}\n{sum}\n")).map_err(|e| e.to_string())?;
     let folder = tool.folder(home);
-    if crate::durable::rename(&part, &folder).is_err() {
+    if crate::durable::place(&part, &folder).is_err() {
         // Another run put it there first: theirs is as good.
         let _ = std::fs::remove_dir_all(&part);
     }

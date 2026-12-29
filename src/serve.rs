@@ -2870,7 +2870,7 @@ fn clock_tick(
             // Begun already: before the hours were changed the same day, or
             // by the process before this one.
             let journal = std::path::Path::new(&clock.runs).join(format!("{}.jsonl", moment.run));
-            if std::fs::metadata(&journal).is_ok_and(|m| m.len() > 0) {
+            if crate::journal::begun(&journal) {
                 continue;
             }
             // Paused: the moment is passed over, as one whose `when` does not
@@ -3602,8 +3602,9 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
                 .filter_map(|st| st.waits.map(|t| t - 1))
                 .fold(began, i64::min);
             let tmp = mark.with_extension("tmp");
-            if crate::private::write(&tmp, until.to_string()).is_ok() {
-                let _ = crate::durable::rename(&tmp, &mark);
+            // (Lost with the power, the moments are looked at from further back.)
+            if crate::private::note(&tmp, until.to_string()).is_ok() {
+                let _ = crate::durable::moved(&tmp, &mark);
             }
         }
     });
@@ -4033,7 +4034,7 @@ pub(crate) fn kept_secret(runs: &str) -> Result<Vec<u8>, String> {
     if let Some(s) = read()? {
         return Ok(s);
     }
-    std::fs::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
+    crate::durable::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
     // Made once: of two processes that start together, the first one's is
     // the one both keep.
     let _turn = crate::journal::take_turn(&path.to_string_lossy())?;
@@ -6831,7 +6832,7 @@ fn resume_unfinished(server: &Arc<Server>) {
         }
         // Accepted and never begun (the server stopped while it waited for a
         // place): begun now, with what it was begun with.
-        if std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
+        if !crate::journal::begun(&path) {
             if std::path::Path::new(&launch_file(&path.to_string_lossy())).exists() {
                 println!("leash: beginning run {id}, accepted before the server stopped");
                 spawn_run(server, id, None);
@@ -6976,6 +6977,7 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
         // the other waits for it to be begun and is told it was. Across
         // processes, the journal created only once (`create_new`) decides.
         let _one_at_a_time = key_lock(&id);
+        let mut take_over = false;
         if std::path::Path::new(&path).exists() {
             let first = crate::journal::text(&path)
                 .ok()
@@ -6992,23 +6994,31 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
                         .map(|l| l["workflow"].clone())
                 })
                 .or_else(|| lock(&server.starting).get(&id).map(|w| json!(w)));
-            return match first {
-                Some(w) if w == json!(wf.name) => respond(
+            // Made for this key by a server that stopped before it wrote down
+            // what the run begins with: nobody was told of that run, and
+            // whoever asks again begins it.
+            take_over = first.is_none() && !being_begun(&path);
+            let done = match first {
+                _ if take_over => None,
+                Some(w) if w == json!(wf.name) => Some(respond(
                     stream,
                     200,
                     &json!({"id": id, "workflow": wf.name, "plan": server.program.plan, "new": false}),
-                ),
-                Some(w) => respond(
+                )),
+                Some(w) => Some(respond(
                     stream,
                     409,
                     &json!({"error": format!("this idempotency key began a run of `{}`, not of `{}`", w.as_str().unwrap_or("?"), wf.name), "id": id}),
-                ),
-                None => respond(
+                )),
+                None => Some(respond(
                     stream,
                     409,
                     &json!({"error": "this idempotency key is beginning a run: ask again in a moment", "id": id}),
-                ),
+                )),
             };
+            if let Some(done) = done {
+                return done;
+            }
         }
         if let Some(done) = answer_living(stream, server, wf, &inputs, &id) {
             return done;
@@ -7016,7 +7026,19 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
         if let Some(who) = b["who"].as_str().filter(|w| !w.is_empty()) {
             lock(&server.starters).insert(id.clone(), who.to_string());
         }
-        return match begin_once(server, &id, &wf.name, inputs, context, &role, Value::Null) {
+        let begun = begin_as(
+            server,
+            &id,
+            &wf.name,
+            inputs,
+            context,
+            &role,
+            Value::Null,
+            take_over,
+            true,
+            false,
+        );
+        return match begun {
             Err(e) => respond(stream, begin_code(&e), &json!({"error": e})),
             Ok(true) => respond(
                 stream,
@@ -7308,23 +7330,19 @@ fn go_ahead(server: &Arc<Server>, id: &str) {
     server.tenants.gate.hurry(&server.tenant, id);
 }
 
-/// As `begin_asked`, for a start under an idempotency key: a journal another call
-/// has just created, still empty, is that call's to begin, not this one's.
-/// Whether this call began the run.
-fn begin_once(
-    server: &Arc<Server>,
-    id: &str,
-    workflow: &str,
-    inputs: Value,
-    context: Value,
-    role: &str,
-    origin: Value,
-) -> Result<bool, String> {
-    begin_as(
-        server, id, workflow, inputs, context, role, origin, false, true, false,
-    )
+/// Whether another server of the folder has just made this journal and is about
+/// to write down what the run begins with: that takes it a moment, no more.
+fn being_begun(path: &str) -> bool {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_none_or(|age| age < Duration::from_secs(3))
 }
 
+/// `take_empty`: a journal that is there and still empty is this call's to
+/// begin. Without it (a start under an idempotency key) it is that of the call
+/// that has just created it. Whether this call began the run.
 #[allow(clippy::too_many_arguments)]
 fn begin_as(
     server: &Arc<Server>,
@@ -7355,7 +7373,7 @@ fn begin_as(
     let path = format!("{}/{id}.jsonl", server.runs);
     // Begun for good once its first line is written; a journal created and
     // still empty is a run that was about to begin, and begins now.
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
+    if crate::journal::begun(&path) {
         spawn_run(server, id.to_string(), None);
         return Ok(false);
     }
@@ -7426,7 +7444,7 @@ fn begin_as(
         // is begun and is picked up; if it is still empty (the server died
         // right after creating it), it begins now, with what it is given.
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
+            if crate::journal::begun(&path) {
                 spawn_run(server, id.to_string(), None);
                 return Ok(false);
             }
@@ -7597,7 +7615,7 @@ fn begin_within_ms() -> u64 {
 /// Since when the run of this journal has been accepted and not begun, if it
 /// is: what it was begun with is there, and no first line.
 fn accepted_since(journal: &str) -> Option<u64> {
-    if std::fs::metadata(journal).is_ok_and(|m| m.len() > 0) {
+    if crate::journal::begun(journal) {
         return None;
     }
     let file = launch_file(journal);
@@ -7716,7 +7734,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
             .map(|_| "it was accepted and could not begin in time".to_string());
         let launch = launch.or_else(|| {
             // Accepted, and not begun yet, or not before the server stopped.
-            if std::fs::metadata(&path).map_or(true, |m| m.len() == 0) {
+            if !crate::journal::begun(&path) {
                 let l: Value =
                     serde_json::from_str(&std::fs::read_to_string(launch_file(&path)).ok()?)
                         .ok()?;
@@ -7824,7 +7842,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 // the next one picks it up from its journal, or, for one
                 // accepted that has no first line yet, from what it was
                 // begun with, kept beside it.
-                let begun = std::fs::metadata(&path).is_ok_and(|m| m.len() > 0);
+                let begun = crate::journal::begun(&path);
                 let kept = begun || std::path::Path::new(&launch_file(&path)).exists();
                 if crate::serve_ops::draining() && kept {
                     break;
@@ -7908,12 +7926,10 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 }
                 // Refused before its first line, in either way.
                 let run = match run {
-                    Ok(r) if std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) => {
-                        match r.outcome {
-                            Outcome::Failed(m) => Err(m),
-                            _ => Ok(r),
-                        }
-                    }
+                    Ok(r) if !crate::journal::begun(&path) => match r.outcome {
+                        Outcome::Failed(m) => Err(m),
+                        _ => Ok(r),
+                    },
                     r => r,
                 };
                 // Accepted, so it is not dropped: it is tried again, and
@@ -7946,7 +7962,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     break;
                 }
                 lock(&server.unbegun).remove(&id);
-                if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
+                if crate::journal::begun(&path) {
                     let _ = std::fs::remove_file(launch_file(&path));
                 }
                 let waiting_on = match run {
@@ -7955,7 +7971,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     Err(m) => {
                         eprintln!("leash: run {id}: {m}");
                         // One that cannot even be written down as failed.
-                        if std::fs::metadata(&path).map_or(true, |m| m.len() == 0) {
+                        if !crate::journal::begun(&path) {
                             let _ = std::fs::remove_file(&path);
                             let _ = std::fs::remove_file(launch_file(&path));
                             lock(&server.starting).remove(&id);

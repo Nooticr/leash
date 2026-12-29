@@ -11,7 +11,6 @@
 //! a workspace's members.
 
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -112,9 +111,7 @@ fn write(dir: &Path, line: &Value) -> Result<(), String> {
     // As in the journal: no key of this machine is written down.
     let mut line = line.clone();
     crate::redact::value(&mut line);
-    let mut f = crate::private::append(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    f.write_all(format!("{line}\n").as_bytes())
-        .and_then(|_| f.sync_data())
+    crate::durable::add_line(&path, &line.to_string())
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 

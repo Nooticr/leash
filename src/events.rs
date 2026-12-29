@@ -303,7 +303,7 @@ fn create_once(path: &Path, text: &str) -> Result<bool, String> {
         N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
     ));
     crate::private::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    let linked = std::fs::hard_link(&tmp, path);
+    let linked = crate::durable::link(&tmp, path);
     let _ = std::fs::remove_file(&tmp);
     match linked {
         Ok(()) => Ok(true),

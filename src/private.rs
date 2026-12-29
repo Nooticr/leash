@@ -31,15 +31,25 @@ pub fn create_new(path: impl AsRef<Path>) -> std::io::Result<std::fs::File> {
     options().write(true).create_new(true).open(path)
 }
 
-/// A file written whole, made private if it is made.
+/// A file written whole and flushed to the disk, made private if it is made.
 pub fn write(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    written(path.as_ref(), bytes.as_ref())?.sync_all()
+}
+
+/// The same, for what may be lost with the power: nothing goes by it.
+pub fn note(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    written(path.as_ref(), bytes.as_ref()).map(|_| ())
+}
+
+fn written(path: &Path, bytes: &[u8]) -> std::io::Result<std::fs::File> {
     use std::io::Write;
     let mut f = options()
         .write(true)
         .create(true)
         .truncate(true)
         .open(path)?;
-    f.write_all(bytes.as_ref())
+    f.write_all(bytes)?;
+    Ok(f)
 }
 
 /// A folder and the ones above it that are missing, those made private.
@@ -51,7 +61,7 @@ pub fn create_dir_all(path: impl AsRef<Path>) -> std::io::Result<()> {
         use std::os::unix::fs::DirBuilderExt;
         b.mode(0o700);
     }
-    b.create(path)
+    crate::durable::make_dirs(path.as_ref(), |p| b.create(p))
 }
 
 /// Whether anyone but the owner can read the file, on a system that says.

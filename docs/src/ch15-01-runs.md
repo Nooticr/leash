@@ -350,6 +350,27 @@ does not let it write or read: too many files open, a disk that broke, a folder 
 What cannot be read is never taken for what is not there. If the journal is there and cannot be read, the run does not
 begin again from the start; if a pause or a signal cannot be read, the run is held and does not go on as if there were none.
 
+### When the power goes
+
+A system does not put on the disk at once what a program writes: it holds it in memory for some seconds. A process that dies loses
+nothing by that. A machine that loses its power does, and so does a virtual machine that is switched off. So Leash waits for the disk before
+anything leaves a run: before it calls a tool that acts, asks a model or a person, says a signal, takes a lock, or begins another
+run. After a power cut the same command goes on, and what is missing at the end of the journal is only what nobody outside had seen.
+
+You need to do nothing for this, but it has two consequences:
+
+- **Mark the tools that only read** (`reads`). They wait for no disk. Every other call waits until the disk has answered: less than a
+  thousandth of a second on a fast one, several on a slow one.
+- **Keep the runs on a real disk.** A folder in memory (`tmpfs`), or a container's own file system that goes with the container, is gone
+  with everything in it.
+
+A run that another one begins in the background (`spawn`, `begin again`, a signal) is not lost either. If the power went before it had begun, the next
+`leash run` or `leash tick` of that program in the same folder begins it, and says so:
+
+```text
+leash: run 1a2c0fd1e99-3455-0-r2 (main) had been promised and never began: begun now
+```
+
 ## Stopping a run: `leash cancel`
 
 A run that should not go on is told to stop, whoever plays it:

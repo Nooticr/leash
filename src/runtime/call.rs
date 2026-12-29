@@ -557,18 +557,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let all = crate::reply::Wanted::when(crate::reply::is(&c.out_type));
         // From here: what a person took to say yes is not of it.
         let due = crate::quiet::Due::of(limit);
-        let own = if self.host.answers_for(&full) {
-            None
-        } else {
-            crate::builtin::call_reading_in(
-                &full,
-                &args,
-                &Value::Null,
-                self.file.root.as_deref(),
-                self.host.writes_files(),
-                crate::egress::sandbox_for(self.file, None).as_ref(),
-            )
-        };
+        let own = self.own_tool((a, p), None, &full, &args, &Value::Null, (&key, n, false));
         let result = match own {
             Some(own) => own,
             None => self.tool_from(a, None, &full, &args, &key),

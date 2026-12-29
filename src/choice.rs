@@ -127,7 +127,7 @@ pub fn read(body: &Value) -> Result<Value, String> {
 /// Keeps what a tenant chose in its folder, in place of what was there.
 pub fn keep(folder: &Path, chosen: &Value) -> Result<(), String> {
     let said = |e: std::io::Error| format!("agents: cannot keep them: {e}");
-    std::fs::create_dir_all(folder).map_err(said)?;
+    crate::durable::create_dir_all(folder).map_err(said)?;
     let text = json!({ "agents": chosen }).to_string();
     crate::durable::replace(&folder.join(FILE), text.as_bytes()).map_err(said)
 }

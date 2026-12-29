@@ -4075,6 +4075,14 @@ line breaks. Only a text file is edited, and it keeps what it may do (an
 executable script stays one). `append_file` refuses to make a file over 10
 MB, which no file tool would read back.
 
+A file is changed once, wherever the process or the machine stops. A call whose answer is not on record is made again when the run goes on, and
+a file does not know the key of a call as a service does. So how the file was goes on record before it is changed (`file.changing`: the tool,
+the path, what the file held as a SHA-256, or how long it was, and the answer to come). Made again, `write_file`, `edit_file`, `append_file`,
+`move_file` and `delete_file` look at the file first: as it was, the change is made now; otherwise it was made, and the answer is the one on
+record. A file somebody else changed in that moment counts as changed. An agent whose attempt was cut off goes on from the turns on record, and
+none of the changes they made is made again; another attempt that asks for the same change makes it. What a tool wrote is on the disk before
+its answer is on record.
+
 `move_file` replaces nothing: where it goes must be free. It moves a file or
 a folder; a folder that holds anything an agent never writes (a `.git`, a
 program, a journal) is not moved. `delete_file` deletes a file, or a folder
@@ -14881,6 +14889,18 @@ nothing begins again; a pause that cannot be read is not lifted, a signal that c
 keys or of counts is not written over. Files are replaced whole: the old one stands until the new one is on the disk. A line of
 a journal that is damaged is left out by the commands that show it, and they say how many.
 
+**When the power goes.** A system keeps what is written in memory for some seconds before it is on the disk, and a machine
+that loses its power loses that. So nothing leaves a run before what the run did until then is on the disk: its journal is flushed
+(`fdatasync`, and its folder) before a call of a tool that is not marked `reads`, a question to a model, a message to a person, a signal, a
+change of the board (a lock, a note, a queue, a memory) or of a file by one of the engine's tools, code run in the sandbox, the beginning of
+another run, and before whoever began it is told that it is there. What a power cut takes is then what nobody outside has seen, and it is played again. A call that only reads waits for no flush,
+and steps between two calls share one. A flush that fails holds the run, as a line that cannot be written does. This rests on a disk that has
+what it says it has: one that answers before it does, and loses it, is not made safe by a program.
+
+What another run is begun with is on the disk before the one that begins it goes on (`<id>.jsonl.launch`, beside its journal, until it has a
+first line of its own). Where the machine stopped in between, the run is begun by whoever looks next in that folder: a server,
+`leash tick`, or a `leash run` of the same program, which says so.
+
 No failure is silent: if nothing told anyone on the way, the run tells those
 who decide as it ends, or failing that those named in its `on fail`.
 
@@ -15522,9 +15542,14 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   with is kept beside its journal (`<id>.jsonl.launch`) until its first line
   is written, and the next start begins it. A second signal exits at once
   (status 130).
-- **Crashes.** `kill -9`, a machine that stops: nothing is lost that a 2xx
-  was answered for. The next start resumes the runs that were walking, begins
+- **Crashes.** `kill -9`, a machine that stops or loses its power: nothing is
+  lost that a 2xx was answered for, since that is on the disk before it is
+  answered (§11). The next start resumes the runs that were walking, begins
   those accepted and not begun, and takes the signals that came meanwhile.
+  What had no answer is sent again by whoever sent it: under the same
+  `Idempotency-Key`, or the same `id` of a signal, it is done once. A key whose
+  server stopped as it took the request is answered `409`, "ask again in a
+  moment", for three seconds at most, and then begins the run.
 - **A full disk.** What the server cannot write down, it does not do: a run, a signal, an answer or a cancel is answered
   `503` with `Retry-After: 30` and `"the server cannot write or open its files at the moment (its disk may be full): nothing was
   done, send this again later"`, without naming a file, and the log says which file. What is read is still answered. A run under way is held (§11):

@@ -71,20 +71,122 @@ fn put(
         drop(f);
         rename(&tmp, path)
     })();
-    if let Err(e) = written {
+    written.inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    // Once renamed, the new bytes are what every reader sees: an error now
-    // would have a caller try again a write that is done (a second item where
-    // one was added). The folder not flushed is said, not returned.
-    if let Err(e) = sync_dir(dir) {
+    })
+}
+
+/// The folder `path` stands in is flushed: its name is there after a power
+/// cut. Once renamed, the new bytes are what every reader sees: an error now
+/// would have a caller try again a write that is done (a second item where
+/// one was added). The folder not flushed is said, not returned.
+fn stays(path: &Path) {
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
+    if let Err(e) = sync_dir(dir.unwrap_or(Path::new("."))) {
         eprintln!(
             "leash: {} was written, but its folder could not be flushed ({e}): a power cut now could lose the change",
             path.display()
         );
     }
+}
+
+/// A folder and those above it that are missing, each there to stay.
+pub fn create_dir_all(path: impl AsRef<Path>) -> std::io::Result<()> {
+    make_dirs(path.as_ref(), |p| std::fs::create_dir_all(p))
+}
+
+pub(crate) fn make_dirs(
+    path: &Path,
+    make: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    if path.is_dir() {
+        return Ok(());
+    }
+    let above = path.ancestors().filter(|p| !p.as_os_str().is_empty());
+    let mut missing: Vec<&Path> = above.take_while(|p| !p.exists()).collect();
+    make(path)?;
+    missing.reverse();
+    missing.into_iter().for_each(stays);
     Ok(())
+}
+
+/// What was added to a file is on the disk, and the file in its folder.
+pub fn appended(file: &std::fs::File, path: &Path) -> std::io::Result<()> {
+    file.sync_data()?;
+    stays(path);
+    Ok(())
+}
+
+/// Adds a line to a file, and it is on the disk when this returns. What a full
+/// disk or a power cut left of an earlier one is a line of its own: the new
+/// one would be lost with it.
+pub fn add_line(path: &Path, line: &str) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let mut f = crate::private::options()
+        .read(true)
+        .create(true)
+        .append(true)
+        .open(path)?;
+    let mut last = *b"\n";
+    if f.seek(SeekFrom::End(-1)).is_ok() {
+        f.read_exact(&mut last)?;
+    }
+    let ragged = if last == *b"\n" { "" } else { "\n" };
+    f.write_all(format!("{ragged}{line}\n").as_bytes())?;
+    appended(&f, path)
+}
+
+/// Puts a file, or a folder with all it holds, in its place, once it is on
+/// the disk: for what was written beside it by whoever does not flush (a
+/// download, a copy, an agent's file). A name that is there after a power cut
+/// with nothing under it would be taken for the whole.
+pub fn place(from: &Path, to: &Path) -> std::io::Result<()> {
+    settle_all(from)?;
+    rename(from, to)
+}
+
+fn settle_all(path: &Path) -> std::io::Result<()> {
+    let what = std::fs::symlink_metadata(path)?;
+    if what.is_dir() {
+        for e in std::fs::read_dir(path)? {
+            settle_all(&e?.path())?;
+        }
+        return sync_dir(path);
+    }
+    if !what.is_file() {
+        return Ok(());
+    }
+    // (Windows flushes only what is open to be written.)
+    let open = std::fs::File::options()
+        .read(cfg!(unix))
+        .write(!cfg!(unix))
+        .open(path);
+    match open {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Ok(()),
+        f => f?.sync_all(),
+    }
+}
+
+/// Every folder under `dir`, with it, is flushed.
+pub fn settle_tree(dir: &Path) -> std::io::Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        if e.file_type()?.is_dir() {
+            settle_tree(&e.path())?;
+        }
+    }
+    sync_dir(dir)
+}
+
+/// `to` made a second name of `from`, if there is no `to` yet. Of two that
+/// come at once, the one told that it is there may go by it as well.
+pub fn link(from: &Path, to: &Path) -> std::io::Result<()> {
+    let linked = std::fs::hard_link(from, to);
+    let there = |e: &std::io::Error| e.kind() == std::io::ErrorKind::AlreadyExists;
+    if linked.as_ref().err().is_none_or(there) {
+        stays(to);
+    }
+    linked
 }
 
 /// Removes a folder with all that is in it. Windows does not everywhere let
@@ -114,12 +216,38 @@ pub fn remove_dir_all(dir: &Path) -> std::io::Result<()> {
     std::fs::remove_dir_all(dir)
 }
 
-/// `from` moved to `to`, in place of what was there.
+/// `from` moved to `to`, in place of what was there, and there to stay.
+pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> std::io::Result<()> {
+    moved(from, &to)?;
+    stays(to.as_ref());
+    Ok(())
+}
+
+/// The same from one folder to another: gone from the first to stay gone.
+pub fn carry(from: &Path, to: &Path) -> std::io::Result<()> {
+    rename(from, to)?;
+    if from.parent() != to.parent() {
+        stays(from);
+    }
+    Ok(())
+}
+
+/// A file, or a folder with nothing in it, is gone and stays gone.
+pub fn remove(path: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(path)?.is_dir() {
+        true => std::fs::remove_dir(path)?,
+        false => std::fs::remove_file(path)?,
+    }
+    stays(path);
+    Ok(())
+}
+
+/// The same as `rename`, for what may be lost with the power: nothing goes by it.
 ///
 /// Windows refuses it while another program (a reader of an older kind, a
 /// scanner, a backup) has either of them open, which lasts for a moment: it is
 /// asked again for up to two seconds.
-pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> std::io::Result<()> {
+pub fn moved(from: impl AsRef<Path>, to: impl AsRef<Path>) -> std::io::Result<()> {
     let began = Instant::now();
     loop {
         let e = match std::fs::rename(&from, &to) {

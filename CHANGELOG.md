@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Fixed: after a power cut a run could pay a second time.** Leash writes down what a run does before the run goes on, and did not wait until the disk had it. A system keeps what is written in memory for some seconds, up to half a minute, and a machine that loses its power loses that
+  (a process that dies does not, so a crash of Leash alone did no harm). The run then went on from an earlier point, and did again what it had done since: a payment under a new idempotency key, where the end that was lost held the run's own id or a number it had made up. 2.8.0 and 2.9.0 have this. Now
+  what a run did is on the disk before anything leaves it: a call that acts, a question to a model or a person, a signal, a lock, a run it begins. A call marked `reads` does not wait.
+  - A run that another begins on the command line (`spawn`, `begin again`, a signal) is begun though the machine stops before it has a line of its own: by the next `leash run` or `leash tick` in that folder, or by a server.
+  - A request with an `Idempotency-Key` whose server stopped as it took it begins its run when it is sent again. It was answered `409`, "ask again in a moment", for ever.
+  - A pause or a word to an agent that was written after half a line, as a crash leaves it, was lost with that line.
+  - A signal that came for a run after it was accepted, and before its first line was on the disk, is heard by it. The run waited for one that was there.
+  - What an agent wrote (`write_file` and the others), a file a caller sent, a picture a model made and a package that was fetched are on the disk before anything goes by them.
+- **Fixed: an edit could be made twice.** A run whose process was stopped between a change to a file and the record of it made the change again when it went on: `append_file` added its line a second time, `edit_file`, `move_file` and `delete_file`
+  failed, since what they look for was gone. 2.8.0 and 2.9.0 have this. Now how the file was goes on record first (`file.changing`), and a change that was made is not made again.
 - **Fixed: a run could begin again from its first step, and pay a second time.** It took a journal whose last line was cut in the middle of a letter that is more than one byte (`é`, `€`, `日`), as a disk that is full or a power cut can leave it. Such a journal
   was read as an empty one, so the run was played anew under new idempotency keys. 2.8.0 and 2.9.0 have this. Until you upgrade: keep room on the disk of your runs, and after a power cut or a full disk run `leash audit . RUN.jsonl` on each run that was under way before you start the server
   again. One of which it says `stream did not contain valid UTF-8` is such a journal: take its last, unfinished line off first (`LC_ALL=C sed -i '$d' RUN.jsonl`).

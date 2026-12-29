@@ -2581,7 +2581,7 @@ fn begin_process(
     req: &leash::runtime::Spawn,
 ) -> Result<(), String> {
     let journal = runs.join(format!("{}.jsonl", req.id));
-    if std::fs::metadata(&journal).is_ok_and(|m| m.len() > 0) {
+    if leash::journal::begun(&journal) {
         return Ok(());
     }
     // The journal is made here, before the process that plays it starts:
@@ -2619,7 +2619,7 @@ fn begin_process(
     if let Some(f) = env_file {
         args.extend(["--env-file".to_string(), f.clone()]);
     }
-    detached(&args, &journal.with_extension("log").to_string_lossy())?;
+    promised(runs, req, &args)?;
     println!(
         "began {} as {}: {}",
         req.workflow,
@@ -2641,7 +2641,7 @@ fn wake(journal: &std::path::Path, program: &str, env_file: Option<&String>) -> 
     if let Some(f) = env_file {
         args.extend(["--env-file".to_string(), f.clone()]);
     }
-    detached(&args, &journal.with_extension("wake.log").to_string_lossy())
+    detached(&args, &journal.with_extension("wake.log").to_string_lossy()).map(|_| ())
 }
 
 /// The run kept here has ended: those beside it that wait for that (`wait
@@ -2692,7 +2692,53 @@ fn begins(
         if let Some(m) = &model {
             args.extend(["--model".to_string(), m.clone()]);
         }
-        detached(&args, &journal.with_extension("log").to_string_lossy())
+        promised(&beside, req, &args)
+    }
+}
+
+/// Begins a run in a process of its own. What it is begun with is on the disk
+/// first: if the machine stops before the run has a line of its own, it is
+/// begun by whoever looks next (`begin_left`, or a server of the folder).
+fn promised(
+    dir: &std::path::Path,
+    req: &leash::runtime::Spawn,
+    args: &[String],
+) -> Result<(), String> {
+    leash::others::accept(dir, req, leash::inbox::now_ms())?;
+    let log = dir.join(format!("{}.log", req.id));
+    match detached(args, &log.to_string_lossy()) {
+        Ok(pid) => leash::others::handed_to(dir, &req.id, pid),
+        Err(m) => {
+            leash::others::no_longer_left(dir, &req.id);
+            return Err(m);
+        }
+    }
+    Ok(())
+}
+
+/// The runs of the folder that another run, a signal or a schedule was to
+/// begin, and that have not begun because the machine stopped.
+fn begin_left(
+    program: &Program,
+    path: &str,
+    dir: &std::path::Path,
+    env: Option<&String>,
+    but: Option<&String>,
+) {
+    let but = but.map(std::path::Path::new);
+    let left = leash::others::left(&program.file, dir, but);
+    if left.is_empty() {
+        return;
+    }
+    let begin = begins(dir.to_path_buf(), path.to_string(), env.cloned(), None);
+    for run in left {
+        match begin(&run) {
+            Ok(()) => eprintln!(
+                "leash: run {} ({}) had been promised and never began: begun now",
+                run.id, run.workflow
+            ),
+            Err(m) => eprintln!("leash: run {}: {m}", run.id),
+        }
     }
 }
 
@@ -3334,6 +3380,7 @@ fn cmd_tick(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
     let program = load(path)?;
     let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
     let dir = std::path::Path::new(runs);
+    begin_left(&program, path, dir, flags.get("env-file"), None);
     let begun = tick_now(&program, path, dir, flags.get("env-file"))?;
     if begun.is_empty() {
         println!("nothing to begin");
@@ -5767,6 +5814,10 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         });
         leash::trace_out::begin(to.collect())?;
     }
+    if journal.is_some() {
+        let its = journal.as_ref();
+        begin_left(&program, &program_path, &beside, env_file.as_ref(), its);
+    }
     // The signals it was last played for, and may have refused.
     let mut heard: Vec<String> = vec![];
     let mut stood: Option<Value> = None;
@@ -6696,7 +6747,7 @@ fn ask_here(
 
 /// Starts this same program again with `args`, cut loose from this process:
 /// it goes on after we are gone, and what it prints goes to `log`.
-fn detached(args: &[String], log: &str) -> Result<(), String> {
+fn detached(args: &[String], log: &str) -> Result<u32, String> {
     use std::process::{Command, Stdio};
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let out = std::fs::File::create(log).map_err(|e| format!("{log}: {e}"))?;
@@ -6717,7 +6768,7 @@ fn detached(args: &[String], log: &str) -> Result<(), String> {
         const NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(NEW_PROCESS_GROUP | NO_WINDOW);
     }
-    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+    cmd.spawn().map(|c| c.id()).map_err(|e| e.to_string())
 }
 
 /// A journal of its own for a new run in `dir`: named for the workflow and

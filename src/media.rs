@@ -239,7 +239,12 @@ fn kept(bytes: &[u8], to: &Path, audio: bool, from: &str) -> Result<String, Stri
         "{}.{ending}",
         to.file_name().unwrap_or_default().to_string_lossy()
     ));
-    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::fs::File::create(&path)
+        .and_then(|mut f| {
+            std::io::Write::write_all(&mut f, bytes)?;
+            crate::durable::appended(&f, &path)
+        })
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path.to_string_lossy().to_string())
 }
 

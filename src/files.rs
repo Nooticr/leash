@@ -8,6 +8,7 @@
 //! is absolute, that climbs out with `..`, or that a link carries outside is
 //! refused before anything is read or written.
 
+use crate::changing;
 use crate::real::Real as _;
 use serde_json::{json, Value};
 use std::path::{Component, Path, PathBuf};
@@ -174,7 +175,7 @@ pub(crate) fn folder(root: Option<&Path>, given: &str, makes: bool) -> Result<Pa
     if !dir.exists() && !makes {
         return Err(said("is not there, and a test makes none"));
     }
-    std::fs::create_dir_all(&dir).map_err(|e| said(&format!("cannot be made: {e}")))?;
+    crate::durable::create_dir_all(&dir).map_err(|e| said(&format!("cannot be made: {e}")))?;
     // Made or not, what it is now is what was asked for.
     let dir = inside(root, given).map_err(|why| said(&format!("is refused: {why}")))?;
     if !dir.is_dir() {
@@ -338,7 +339,7 @@ pub(crate) fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 /// executable script stays one).
 pub fn put(p: &Path, given: &str, body: impl AsRef<[u8]>) -> Result<(), String> {
     if let Some(dir) = p.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("`{given}`: {e}"))?;
+        crate::durable::create_dir_all(dir).map_err(|e| format!("`{given}`: {e}"))?;
     }
     let mut part = p.to_path_buf().into_os_string();
     part.push(format!(
@@ -354,7 +355,7 @@ pub fn put(p: &Path, given: &str, body: impl AsRef<[u8]>) -> Result<(), String> 
     if let Ok(was) = std::fs::metadata(p) {
         let _ = std::fs::set_permissions(&part, was.permissions());
     }
-    crate::durable::rename(&part, p).map_err(|e| {
+    crate::durable::place(&part, p).map_err(|e| {
         let _ = std::fs::remove_file(&part);
         format!("`{given}`: {e}")
     })
@@ -616,16 +617,20 @@ pub fn call(
             if p.is_dir() || p == root.real().unwrap_or_default() {
                 return Err(format!("`{given}` is a folder: give a file's path"));
             }
+            if let Some(answer) = changing::made(|was| Ok(changing::stamp(&p) != *was)) {
+                return answer;
+            }
             if let Some(dir) = p.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| format!("`{given}`: {e}"))?;
+                crate::durable::create_dir_all(dir).map_err(|e| format!("`{given}`: {e}"))?;
             }
             let body = text("text");
-            put(&p, &given, &body)?;
-            Ok(json!(format!(
-                "wrote {} ({} characters)",
-                text("path"),
+            let answer = json!(format!(
+                "wrote {given} ({} characters)",
                 body.chars().count()
-            )))
+            ));
+            changing::begins(name, &given, changing::stamp(&p), &answer);
+            put(&p, &given, &body)?;
+            Ok(answer)
         }
         "list_files" => {
             let p = inside(root, &text("path"))?;
