@@ -1845,7 +1845,9 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
     if full {
         sweeper.unsaid.store(true, Ordering::SeqCst);
     }
+    crate::read_once::tidy(&sweeper.runs);
     let ids: Vec<String> = if full {
+        crate::hearing::tidy(std::path::Path::new(&sweeper.runs));
         let Ok(dir) = std::fs::read_dir(&sweeper.runs) else {
             return;
         };

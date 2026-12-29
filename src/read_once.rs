@@ -295,6 +295,27 @@ fn held<T: PartialEq + std::fmt::Debug>(
     }
 }
 
+/// Nothing is kept any more of the journals of this folder that are gone or
+/// were written anew: what was taken out of one (`leash prune`, `redact`) is
+/// not to stay here until somebody asks for a list.
+pub fn tidy(dir: &str) {
+    let trim = |d: &str| d.trim_end_matches(std::path::is_separator).to_string();
+    let its: Vec<(String, String, Stamp)> = {
+        let known = known();
+        let folders = known.iter().flatten().filter(|(f, _)| trim(f) == trim(dir));
+        folders
+            .flat_map(|(f, its)| its.iter().map(|(n, k)| (f.clone(), n.clone(), k.stamp)))
+            .collect()
+    };
+    for (folder, name, was) in its {
+        if Stamp::of(Path::new(&format!("{folder}{name}"))) != Some(was) {
+            let mut known = known();
+            let its = known.as_mut().and_then(|k| k.get_mut(&folder));
+            its.map(|its| its.remove(&name));
+        }
+    }
+}
+
 /// Nothing is kept of journals of this folder but of these, by the names of
 /// their files: the others are gone.
 pub fn only(dir: &str, names: &HashSet<&str>) {
@@ -305,5 +326,46 @@ pub fn only(dir: &str, names: &HashSet<&str>) {
         {
             its.retain(|name, _| names.contains(name.as_str()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_kept_of_a_journal_that_is_gone_or_was_written_anew() {
+        let dir = std::env::temp_dir().join(format!("leash-read-once-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = format!("{}/", dir.display());
+        let write = |name: &str, n: usize| {
+            let line = json!({"ts": 1, "plan": "p", "addr": "", "path": "", "kind": "run.started",
+                "k": "a", "data": {"workflow": "w", "inputs": {"n": "x".repeat(n)}}});
+            std::fs::write(dir.join(name), format!("{line}\n")).unwrap();
+        };
+        let kept = || -> Vec<String> {
+            let known = known();
+            let its = known.as_ref().and_then(|k| k.get(&folder));
+            let mut names: Vec<String> =
+                its.into_iter().flatten().map(|(n, _)| n.clone()).collect();
+            names.sort();
+            names
+        };
+        for (i, name) in ["a.jsonl", "b.jsonl", "c.jsonl"].into_iter().enumerate() {
+            write(name, i);
+            let of = page(&format!("{folder}{name}")).unwrap();
+            assert_eq!((of.state.as_str(), of.workflow()), ("running", Some("w")));
+        }
+        assert_eq!(kept(), ["a.jsonl", "b.jsonl", "c.jsonl"]);
+        tidy(&folder);
+        assert_eq!(kept().len(), 3, "what is as it was stays");
+        std::fs::remove_file(dir.join("a.jsonl")).unwrap();
+        write("b.jsonl", 0);
+        tidy(dir.to_str().unwrap());
+        assert_eq!(kept(), ["c.jsonl"]);
+        only(&folder, &HashSet::new());
+        assert!(kept().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

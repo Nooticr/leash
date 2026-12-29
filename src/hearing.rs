@@ -51,6 +51,20 @@ pub fn waiting_for(dir: &Path, s: &Signal) -> Vec<PathBuf> {
     folder.hearing(dir, s)
 }
 
+/// What is known of journals of `dir` that are gone, or were written anew, is
+/// let go of, where anything is known of it.
+pub fn tidy(dir: &Path) {
+    let known = lock(&KNOWN);
+    let here = known.as_ref().and_then(|k| k.get(&plain(dir))).cloned();
+    drop(known);
+    if let Some(here) = here {
+        let mut folder = lock(&here.folder);
+        if folder.looked.is_some() {
+            folder.look(dir, &here.came);
+        }
+    }
+}
+
 /// Whoever plays the runs of `dir` is told of those that are found to have
 /// waited for a signal that came a moment ago.
 pub fn tells(dir: &Path, tell: impl Fn(&Path) + Send + Sync + 'static) {
