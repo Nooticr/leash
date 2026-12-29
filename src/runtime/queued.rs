@@ -512,7 +512,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some(begin) => begin(&req),
             None => Err("nothing here can begin the run a queued call is handed to".to_string()),
         };
-        if let Err(m) = begun {
+        if let Err(m) = self.engines(begun) {
             if let Some(board) = self.board.clone() {
                 let of = |_: &Value| Some(vec![part(&[SECTION, &bkey])]);
                 let _ = board.keep_at(&of, &mut |doc| {

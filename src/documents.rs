@@ -815,7 +815,7 @@ pub fn fetch(
                 }
                 crate::private::create_dir_all(&dir)
                     .map_err(|e| format!("{}: {e}", dir.display()))?;
-                crate::private::write(&file, &got.bytes)
+                crate::durable::replace(&file, &got.bytes)
                     .map_err(|e| format!("{}: {e}", file.display()))?;
                 (got.bytes, one, "fetched")
             }

@@ -602,7 +602,7 @@ pub fn answer(f: &File, journal: &str, b: &Value) -> Result<(Value, Parcel), Str
     };
     // Whether it is open still or was answered: the same answer sent twice is
     // read the same way both times.
-    let text = std::fs::read_to_string(journal).unwrap_or_default();
+    let text = crate::journal::text(journal).unwrap_or_default();
     let asked = text
         .lines()
         .filter(|l| l.contains("\"ask.waiting\""))

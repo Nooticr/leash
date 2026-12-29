@@ -34,7 +34,7 @@ fn path(journal: &str) -> String {
 
 /// Every word said in a run, in order.
 pub fn said(journal: &str) -> Vec<Word> {
-    let text = std::fs::read_to_string(path(journal)).unwrap_or_default();
+    let text = crate::journal::text(path(journal)).unwrap_or_default();
     let read = |(n, l): (usize, &str)| {
         let v: Value = serde_json::from_str(l).ok()?;
         Some(Word {

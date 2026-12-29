@@ -86,7 +86,7 @@ pub fn finished(runs: &Path, only: &str) -> Vec<Finished> {
     files.sort();
     let mut out = vec![];
     for file in files {
-        let Ok(text) = std::fs::read_to_string(&file) else {
+        let Ok(text) = crate::journal::text(&file) else {
             continue;
         };
         let events: Vec<Value> = text
@@ -221,7 +221,7 @@ pub fn sweep(
 }
 
 fn is_scored(path: &Path) -> bool {
-    std::fs::read_to_string(path)
+    crate::journal::text(path)
         .map(|t| t.lines().any(|l| l.contains("\"kind\":\"score.done\"")))
         .unwrap_or(false)
 }
@@ -251,6 +251,8 @@ fn score_run(
     );
     let (mut passed, mut total) = (0, 0);
     for (i, c) in ev.criteria.iter().enumerate() {
+        // Nobody is asked, and paid, for what could not be kept.
+        j.written()?;
         let n = i as u32;
         if let Some(done) = j.recorded("1", "score.recorded", n) {
             total += 1;
@@ -329,7 +331,7 @@ pub fn report(program: &Program, runs: &Path) -> Value {
         let (mut input, mut output) = (0u64, 0u64);
         let mut spent: std::collections::BTreeMap<String, i64> = Default::default();
         for f in files {
-            let Ok(text) = std::fs::read_to_string(&f) else {
+            let Ok(text) = crate::journal::text(&f) else {
                 continue;
             };
             let events: Vec<Value> = text

@@ -262,7 +262,7 @@ pub fn approval_delays(file: &File, dir: &std::path::Path) -> Value {
         if p.extension().is_none_or(|x| x != "jsonl") {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&p) else {
+        let Ok(text) = crate::journal::text(&p) else {
             continue;
         };
         let lines: Vec<Value> = text

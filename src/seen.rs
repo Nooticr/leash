@@ -343,7 +343,7 @@ pub fn keep(root: Option<&Path>, label: &str, bytes: &[u8], mime: &str) -> Resul
     };
     let path = dir.join(name);
     if !path.is_file() {
-        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        crate::durable::rewrite(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok(path.to_string_lossy().to_string())
 }

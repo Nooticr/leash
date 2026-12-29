@@ -388,7 +388,8 @@ pub fn add(
         out.push('\n');
     }
     out.push_str(&block);
-    std::fs::write(&main, out).map_err(|e| format!("{}: {e}", main.display()))?;
+    crate::durable::rewrite(&main, out.as_bytes())
+        .map_err(|e| format!("{}: {e}", main.display()))?;
     Ok(Added {
         set,
         version,

@@ -1435,7 +1435,7 @@ fn as_it_stands(
         .collect();
     let mut said: Vec<Value> = vec![];
     let (mut held_up, mut given) = (String::new(), vec![]);
-    for l in std::fs::read_to_string(journal).unwrap_or_default().lines() {
+    for l in crate::journal::text(journal).unwrap_or_default().lines() {
         let Ok(e) = serde_json::from_str::<Value>(l) else {
             continue;
         };

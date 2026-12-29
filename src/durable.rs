@@ -28,6 +28,23 @@ const LEFTOVER: Duration = Duration::from_secs(600);
 /// Puts `bytes` at `path` in place of what was there, durably (the file's
 /// own mode for its owner alone, as `private` makes them).
 pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    put(path, bytes, crate::private::options(), None)
+}
+
+/// The same for a file of a program (its source, its locks), which people
+/// share: read by whom it was, and where a link leads.
+pub fn rewrite(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let whole = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let as_it_was = std::fs::metadata(&whole).ok().map(|m| m.permissions());
+    put(&whole, bytes, std::fs::OpenOptions::new(), as_it_was)
+}
+
+fn put(
+    path: &Path,
+    bytes: &[u8],
+    mut options: std::fs::OpenOptions,
+    may: Option<std::fs::Permissions>,
+) -> std::io::Result<()> {
     let dir = match path.parent() {
         Some(d) if !d.as_os_str().is_empty() => d,
         _ => Path::new("."),
@@ -45,12 +62,11 @@ pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     ));
     sweep(dir, &name);
     let written = (|| {
-        let mut f = crate::private::options()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&tmp)?;
+        let mut f = options.write(true).create(true).truncate(true).open(&tmp)?;
         f.write_all(bytes)?;
+        if let Some(may) = &may {
+            f.set_permissions(may.clone())?;
+        }
         f.sync_all()?;
         drop(f);
         rename(&tmp, path)
@@ -235,5 +251,35 @@ mod busy_tests {
         let m = hold(&dir, Duration::from_millis(1), "it").unwrap_err();
         assert!(!busy(&m), "{m}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program's file is read by whom it was, and stays where its link
+    /// leads; nothing else is left beside it.
+    #[test]
+    #[cfg(unix)]
+    fn a_file_of_a_program_is_replaced_as_it_was() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("leash-rewrite-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("shared")).unwrap();
+        let (real, link) = (dir.join("shared/main.leash"), dir.join("main.leash"));
+        std::fs::write(&real, "old").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o664)).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        rewrite(&link, b"new").unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
+        let mode = std::fs::metadata(&real).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o664);
+        assert_eq!(std::fs::read_dir(dir.join("shared")).unwrap().count(), 1);
+        // One that was not there is made.
+        rewrite(&dir.join("packages.lock"), b"{}").unwrap();
+        assert_eq!(std::fs::read(dir.join("packages.lock")).unwrap(), b"{}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

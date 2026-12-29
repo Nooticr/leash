@@ -165,7 +165,7 @@ pub fn last_run(runs: &std::path::Path, workflow: &str, i: usize, known: Option<
     }
     // The end is the last thing said, or near it; one that began again has
     // its work go on in the run that took its place.
-    let text = std::fs::read_to_string(runs.join(format!("{id}.jsonl"))).unwrap_or_default();
+    let text = crate::journal::text(runs.join(format!("{id}.jsonl"))).unwrap_or_default();
     let mut ended = Last::Never;
     for line in text.lines().rev().take(200) {
         let Ok(e) = serde_json::from_str::<serde_json::Value>(line) else {
@@ -429,12 +429,16 @@ fn its_runs(runs: &std::path::Path, workflow: &str, i: usize) -> Vec<String> {
 pub fn going(runs: &std::path::Path, id: &str) -> bool {
     let path = runs.join(format!("{id}.jsonl"));
     path.exists()
-        && crate::status(&path.to_string_lossy()).is_ok_and(|st| {
-            st["state"] != "done"
-                && st["state"] != "failed"
-                && st["state"] != "cancelled"
-                && !st["origin"]["queued"].is_object()
-        })
+        && match crate::status(&path.to_string_lossy()) {
+            Ok(st) => {
+                st["state"] != "done"
+                    && st["state"] != "failed"
+                    && st["state"] != "cancelled"
+                    && !st["origin"]["queued"].is_object()
+            }
+            // One that cannot be read just now is not known to be over.
+            Err(m) => crate::held_up::by_the_machine(&m),
+        }
 }
 
 /// Whether the last line of its journal says the run of this id has ended.

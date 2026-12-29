@@ -74,12 +74,12 @@ pub fn urgent(
 
 /// The batches of a workflow made in the last hour that `at most` counts:
 /// not those an urgent signal made.
-fn counted(runs: &Path, workflow: &str, now: u64) -> usize {
-    batches_of(runs, workflow)
+fn counted(runs: &Path, workflow: &str, now: u64) -> Result<usize, String> {
+    Ok(batches_of(runs, workflow)?
         .iter()
         .filter(|(_, b)| b["urgent"] != true)
         .filter(|(_, b)| b["at"].as_u64().unwrap_or(0) + 3_600_000 > now)
-        .count()
+        .count())
 }
 
 /// How many of those that wait are enough for a run, by the listener's
@@ -267,17 +267,29 @@ fn skipped_dir(runs: &Path) -> PathBuf {
 }
 
 /// The batches made for a workflow: (file, ids, made at).
-fn batches_of(runs: &Path, workflow: &str) -> Vec<(PathBuf, Value)> {
-    let Ok(dir) = std::fs::read_dir(batches_dir(runs)) else {
-        return vec![];
+///
+/// An error where they cannot be read: what they hold is not to be gathered
+/// a second time.
+fn batches_of(runs: &Path, workflow: &str) -> Result<Vec<(PathBuf, Value)>, String> {
+    let folder = batches_dir(runs);
+    let said = |e: std::io::Error| format!("{}: {e}", folder.display());
+    let dir = match std::fs::read_dir(&folder) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        dir => dir.map_err(said)?,
     };
-    dir.flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-        .filter_map(|e| {
-            let v: Value = serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()?;
-            (v["workflow"] == workflow).then_some((e.path(), v))
-        })
-        .collect()
+    let mut out = vec![];
+    for e in dir {
+        let path = e.map_err(said)?.path();
+        if path.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        let text = crate::journal::text_if_any(&path)?;
+        let v = text.and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        if let Some(v) = v.filter(|v| v["workflow"] == workflow) {
+            out.push((path, v));
+        }
+    }
+    Ok(out)
 }
 
 /// Writes a file whole, and only if there is none by that name.
@@ -317,7 +329,7 @@ fn waiting(
         now,
         &HashSet::new(),
     )?;
-    let batched: HashSet<String> = batches_of(runs, &w.name)
+    let batched: HashSet<String> = batches_of(runs, &w.name)?
         .iter()
         .flat_map(|(_, b)| b["ids"].as_array().cloned().unwrap_or_default())
         .filter_map(|i| i.as_str().map(String::from))
@@ -532,7 +544,7 @@ fn apart(
     l: &Listen,
     now: u64,
 ) -> Result<Vec<Vec<Signal>>, String> {
-    let given: HashSet<String> = batches_of(runs, &w.name)
+    let given: HashSet<String> = batches_of(runs, &w.name)?
         .iter()
         .flat_map(|(_, b)| b["ids"].as_array().cloned().unwrap_or_default())
         .filter_map(|i| i.as_str().map(String::from))
@@ -659,7 +671,7 @@ pub fn tick(
         }
         while let Some(first) = pending.first() {
             let due = first.at + window <= now;
-            let made = counted(runs, &w.name, now) as i64;
+            let made = counted(runs, &w.name, now)? as i64;
             let room = l.cap.is_none_or(|cap| made < cap);
             let enough = match room {
                 true => enough(&program.file, w, l, &pending)?,
@@ -694,7 +706,7 @@ pub fn tick(
         drop(turn);
         // Every batch of the workflow whose run has not begun, begins, in the
         // order they were made and their first signals came.
-        let mut made = batches_of(runs, &w.name);
+        let mut made = batches_of(runs, &w.name)?;
         made.sort_by_key(|(_, b)| (b["at"].as_u64(), b["origin"]["first"].as_u64()));
         for (path, b) in made {
             let at = b["at"].as_u64().unwrap_or(0);
@@ -737,8 +749,9 @@ pub fn held(program: &Program, runs: &Path, now: u64) -> Vec<Value> {
                 }));
             }
             let pending = waiting(program, runs, w, l, now).ok()?;
-            let made = counted(runs, &w.name, now);
+            let made = counted(runs, &w.name, now).ok()?;
             let urgent = batches_of(runs, &w.name)
+                .ok()?
                 .iter()
                 .filter(|(_, b)| b["urgent"] == true)
                 .filter(|(_, b)| b["at"].as_u64().unwrap_or(0) + 3_600_000 > now)

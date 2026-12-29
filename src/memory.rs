@@ -1276,14 +1276,21 @@ pub fn erase(
         now(),
     )?;
     let scrubbed = match runs {
-        Some(dir) => scrub_journals(dir, memory, key),
+        Some(dir) => scrub_journals(dir, memory, key).map_err(|m| {
+            format!("`{key}` is erased from `{memory}`, but not yet from what every run that has ended wrote down of it: {m} (erase it once more when that is seen to)")
+        })?,
         None => 0,
     };
     if let Some(dir) = runs {
         // Written by the journal's own writer, like every other line.
         let path = dir.join("memory.erasures.journal");
         if std::fs::create_dir_all(dir).is_ok() {
-            if let Ok(mut j) = crate::journal::Journal::open(path.to_str(), "memory", false) {
+            let unsaid = |m: String| {
+                format!("`{key}` is erased from `{memory}`, but that is not written down, as it has to be: {m} (erase it once more when that is seen to)")
+            };
+            {
+                let mut j = crate::journal::Journal::open(path.to_str(), "memory", false)
+                    .map_err(unsaid)?;
                 let n = j.events.len();
                 j.emit(
                     &format!("erase:{n}:{memory}:{key}"),
@@ -1293,6 +1300,7 @@ pub fn erase(
                     json!({"memory": memory, "key": key, "by": by, "version": r["version"],
                         "existed": r["existed"], "journals": scrubbed}),
                 );
+                j.written().map_err(unsaid)?;
             }
         }
     }
@@ -1309,16 +1317,34 @@ fn is_subject(d: &Value, memory: &str, key: &str) -> bool {
 /// What the journals of finished runs hold of a subject, taken out: the
 /// value on a `memory.read`, a `memory.written` or a `memory.recalled`, and
 /// on what a task proposed to write. The events stay, their order and addresses too.
-pub(crate) fn scrub_journals(dir: &std::path::Path, memory: &str, key: &str) -> usize {
-    fn journals(dir: &std::path::Path, depth: usize, out: &mut Vec<std::path::PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
+///
+/// An error where one of them could not be read or written: the others are
+/// done all the same.
+pub(crate) fn scrub_journals(
+    dir: &std::path::Path,
+    memory: &str,
+    key: &str,
+) -> Result<usize, String> {
+    fn journals(
+        dir: &std::path::Path,
+        depth: usize,
+        out: &mut Vec<std::path::PathBuf>,
+        left: &mut Option<String>,
+    ) {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    *left = Some(format!("{}: {e}", dir.display()));
+                }
+                return;
+            }
         };
         for e in entries.flatten() {
             let Ok(t) = e.file_type() else { continue };
             let p = e.path();
             if t.is_dir() && depth > 0 {
-                journals(&p, depth - 1, out);
+                journals(&p, depth - 1, out, left);
             } else if t.is_file() && p.extension().is_some_and(|x| x == "jsonl") {
                 out.push(p);
             }
@@ -1377,11 +1403,17 @@ pub(crate) fn scrub_journals(dir: &std::path::Path, memory: &str, key: &str) -> 
         changed.then_some(out)
     };
     let mut all = vec![];
-    journals(dir, 3, &mut all);
+    let mut left = None;
+    journals(dir, 3, &mut all, &mut left);
     let mut n = 0;
     for path in all {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
+        let text = match crate::journal::text_if_any(&path) {
+            Ok(Some(text)) => text,
+            Ok(None) => continue,
+            Err(m) => {
+                left = Some(m);
+                continue;
+            }
         };
         let ended = text
             .lines()
@@ -1398,21 +1430,29 @@ pub(crate) fn scrub_journals(dir: &std::path::Path, memory: &str, key: &str) -> 
             continue;
         }
         let name = path.to_string_lossy().to_string();
-        let Ok(_turn) = crate::journal::take_turn(&name) else {
-            continue;
-        };
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
+        let read = crate::journal::take_turn(&name)
+            .and_then(|turn| Ok((turn, crate::journal::text_if_any(&path)?)));
+        let (_turn, text) = match read {
+            Ok((turn, Some(text))) => (turn, text),
+            Ok((_, None)) => continue,
+            Err(_) if !path.exists() => continue,
+            Err(m) => {
+                left = Some(m);
+                continue;
+            }
         };
         let Some(new) = rewrite(&text) else { continue };
         let tmp = std::path::PathBuf::from(format!("{name}.scrubbing"));
-        if crate::private::write(&tmp, new).is_ok() && crate::durable::rename(&tmp, &path).is_ok() {
-            n += 1;
-        } else {
-            let _ = std::fs::remove_file(&tmp);
+        let put = crate::private::write(&tmp, new);
+        match put.and_then(|()| crate::durable::rename(&tmp, &path)) {
+            Ok(()) => n += 1,
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                left = Some(format!("{name}: {e}"));
+            }
         }
     }
-    n
+    left.map_or(Ok(n), Err)
 }
 
 /// `leash memory <program> [list MEMORY | show MEMORY KEY | erase MEMORY KEY]`

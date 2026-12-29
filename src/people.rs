@@ -872,7 +872,7 @@ impl Journal {
         }
         let of = |k: &str| ask[k].as_str().unwrap_or("").to_string();
         self.emit_next(&of("addr"), &of("path"), kind, key_of(&[id]), data);
-        Ok(())
+        self.written()
     }
 }
 

@@ -30,7 +30,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // Held under the name of the journal: it says when the run is over.
         let (runs, run) = self.journal.with(|j| (j.folder(), j.named()));
         let run = run.unwrap_or_default();
-        crate::secrets::answered(self.file, full, said, runs.as_deref(), &run)
+        self.engines(crate::secrets::answered(
+            self.file,
+            full,
+            said,
+            runs.as_deref(),
+            &run,
+        ))
     }
 
     /// Whether they are signed in there, with all the program asks for.

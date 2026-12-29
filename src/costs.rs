@@ -322,7 +322,7 @@ pub fn report(program: &Program, o: &Options) -> Value {
     let mut all = Spend::default();
     let mut skipped = 0u64;
     for (file, folder_tenant) in journals(&o.runs) {
-        let Ok(text) = std::fs::read_to_string(&file) else {
+        let Ok(text) = crate::journal::text(&file) else {
             continue;
         };
         let events: Vec<Value> = text
@@ -762,7 +762,7 @@ fn place(path: &str, addr: &str) -> String {
 /// says over how many it was played. A turn read back from the journal when
 /// a run goes on was paid for once, and is not here a second time.
 pub fn run_report(path: &str) -> Result<Value, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let text = crate::journal::text(path).map_err(|e| format!("{path}: {e}"))?;
     let events: Vec<Value> = text
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())

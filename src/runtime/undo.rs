@@ -550,7 +550,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let board = self.board.clone();
         let board = board.ok_or_else(|| fail("this run has nowhere to keep it".into()))?;
         let key = format!("{}:{at}#back", self.run_id);
-        crate::board::kept(&*board, &key, &op, self.clock()).map_err(fail)?;
+        self.kept(&*board, &key, &op, self.clock()).map_err(fail)?;
         self.wrote(at, p, crate::when::Wrote::Queues)
     }
 

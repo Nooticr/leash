@@ -741,7 +741,7 @@ pub fn verify_as(text: &str, key: Option<&[u8]>, required: bool) -> Verified {
 
 /// The same for a journal on disk.
 pub fn verify_file(path: &str, key: Option<&[u8]>) -> Result<Verified, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let text = crate::journal::text(path).map_err(|e| format!("{path}: {e}"))?;
     Ok(verify(&text, key))
 }
 

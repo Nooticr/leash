@@ -268,7 +268,8 @@ fn write_lock(
         whole["documents"] = crate::documents::lock_json(documents);
     }
     let text = serde_json::to_string_pretty(&whole).unwrap_or_default();
-    std::fs::write(&path, text + "\n").map_err(|e| format!("{}: {e}", path.display()))
+    crate::durable::rewrite(&path, (text + "\n").as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Where a package from git was found, and what it is.

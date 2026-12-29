@@ -47,9 +47,18 @@ pub struct Page {
 }
 
 impl Page {
-    fn of(path: &str) -> Option<Page> {
-        let j = Journal::existing(path).ok()?;
-        let s = crate::standing(&j, path).ok()?;
+    /// Nothing in it: it is not the journal of a run. An error: it could not
+    /// be read, and what it says is not known.
+    fn of(path: &str) -> Result<Option<Page>, String> {
+        match Journal::existing(path) {
+            Ok(j) => Ok(Page::from(&j, path)),
+            Err(m) if crate::held_up::by_the_machine(&m) => Err(m),
+            Err(_) => Ok(None),
+        }
+    }
+
+    fn from(j: &Journal, path: &str) -> Option<Page> {
+        let s = crate::standing(j, path).ok()?;
         let fields = |v: Value| {
             let text = v.to_string();
             text[1..text.len() - 1].to_string()
@@ -210,26 +219,30 @@ fn keep(path: &str, stamp: Stamp, size: usize, put: impl FnOnce(&mut Known)) {
     put(k);
 }
 
-/// Whose run the journal is of. Nothing where there is no such file.
-pub fn whose(path: &str) -> Option<Arc<Whose>> {
-    let stamp = Stamp::of(Path::new(path))?;
-    let read = || {
-        let text = std::fs::read_to_string(path).unwrap_or_default();
+/// Whose run the journal is of. Nothing where there is no such file; an
+/// error where it is there and could not be read.
+pub fn whose(path: &str) -> std::io::Result<Option<Arc<Whose>>> {
+    let Some(stamp) = Stamp::of(Path::new(path)) else {
+        return Ok(None);
+    };
+    let read = || -> std::io::Result<Whose> {
+        let bytes = std::fs::read(path)?;
+        let text = String::from_utf8_lossy(&bytes);
         let first = text.lines().find(|l| !l.trim().is_empty());
         let first = first.and_then(|l| serde_json::from_str::<Value>(l).ok());
         let first = first.filter(|e| e["kind"] == "run.started");
-        Whose {
+        Ok(Whose {
             workflow: first.and_then(|e| e["data"]["workflow"].as_str().map(String::from)),
             plan: crate::versions::plan_of(&text),
-        }
+        })
     };
     if let Some(had) = kept(path, &stamp, |k| k.whose.clone()) {
-        held(path, &stamp, &*had, read);
-        return Some(had);
+        held(path, &stamp, &*had, || read().ok());
+        return Ok(Some(had));
     }
-    let new = Arc::new(read());
+    let new = Arc::new(read()?);
     keep(path, stamp, 80, |k| k.whose = Some(new.clone()));
-    Some(new)
+    Ok(Some(new))
 }
 
 /// What the lists say of the run of this journal. Nothing where the file is
@@ -237,10 +250,12 @@ pub fn whose(path: &str) -> Option<Arc<Whose>> {
 pub fn page(path: &str) -> Option<Arc<Page>> {
     let stamp = Stamp::of(Path::new(path))?;
     if let Some(had) = kept(path, &stamp, |k| k.page.clone()) {
-        held(path, &stamp, &had, || Page::of(path).map(Arc::new));
+        held(path, &stamp, &had, || {
+            Some(Page::of(path).ok()?.map(Arc::new))
+        });
         return had;
     }
-    let new = Page::of(path).map(Arc::new);
+    let new = Page::of(path).ok()?.map(Arc::new);
     let size = new.as_ref().map_or(0, |p| p.size());
     keep(path, stamp, size, |k| k.page = Some(new.clone()));
     new
@@ -285,10 +300,10 @@ fn held<T: PartialEq + std::fmt::Debug>(
     path: &str,
     stamp: &Stamp,
     had: &T,
-    read: impl FnOnce() -> T,
+    read: impl FnOnce() -> Option<T>,
 ) {
     if cfg!(debug_assertions) {
-        let now = read();
+        let Some(now) = read() else { return };
         if Stamp::of(Path::new(path)).as_ref() == Some(stamp) {
             assert_eq!(had, &now, "{path}: what was kept of it is not what it says");
         }

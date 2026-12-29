@@ -88,11 +88,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .board
                 .as_ref()
                 .ok_or("this run has nowhere to keep it")?;
-            return crate::board::kept(&**board, key, op, self.clock());
+            return self.kept(&**board, key, op, self.clock());
         }
         // (Its board goes with this process: what a step was answered is on
         // the run's own record, and is not kept a second time by its key.)
-        let done = crate::board::kept(&self.case.board, "", op, self.clock())?;
+        let done = self.kept(&self.case.board, "", op, self.clock())?;
         if matches!(op, Op::Write { .. }) && self.case.watched.load(Ordering::SeqCst) {
             self.case.wrote.fetch_add(1, Ordering::SeqCst);
         }

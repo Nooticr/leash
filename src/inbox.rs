@@ -398,28 +398,36 @@ impl FileInbox {
     /// What `of` makes of the folder as it stands. A signal is written whole
     /// and once, so what a file says is read the first time it is met and
     /// remembered: a week of signals is not read again for each that comes.
-    fn folder<T>(&self, of: impl FnOnce(&Folder) -> T) -> Option<T> {
+    /// `None`: there is no such folder.
+    fn folder<T>(&self, of: impl FnOnce(&Folder) -> T) -> std::io::Result<Option<T>> {
         static KNOWN: Mutex<Option<HashMap<PathBuf, Folder>>> = Mutex::new(None);
         let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
         let known = known.get_or_insert_with(HashMap::new);
         if !known.contains_key(&self.0) {
             known.insert(self.0.clone(), Folder::default());
         }
-        let here = known.get_mut(&self.0)?;
-        here.read(&self.0)?;
-        Some(of(here))
+        let here = known.get_mut(&self.0).expect("just put there");
+        match here.read(&self.0) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            read => read.map(|()| Some(of(here))),
+        }
     }
 
     fn all(&self) -> Vec<Arc<Head>> {
-        self.folder(|f| f.heads.values().cloned().collect())
-            .unwrap_or_default()
+        let all = self.folder(|f| f.heads.values().cloned().collect());
+        all.ok().flatten().unwrap_or_default()
     }
 
-    fn whole(&self, h: &Head) -> Option<Arc<Signal>> {
-        match &h.whole {
+    /// `None`: it is not there any more.
+    fn whole(&self, h: &Head) -> Result<Option<Arc<Signal>>, String> {
+        Ok(match &h.whole {
             Some(s) => Some(s.clone()),
-            None => read(&self.0.join(&h.file)).map(Arc::new),
-        }
+            None => {
+                let text = crate::journal::text_if_any(self.0.join(&h.file))?;
+                let v = text.and_then(|t| serde_json::from_str(&t).ok());
+                v.and_then(|v| Signal::from_json(&v)).map(Arc::new)
+            }
+        })
     }
 
     /// Every signal that is kept, in no order.
@@ -512,16 +520,23 @@ impl Drop for Head {
 }
 
 impl Head {
-    fn of(dir: &std::path::Path, file: &OsString, back: bool) -> Option<Head> {
+    /// `None`: it is no signal, or not there any more.
+    fn of(dir: &std::path::Path, file: &OsString, back: bool) -> std::io::Result<Option<Head>> {
         use std::sync::atomic::Ordering::SeqCst;
-        let text = std::fs::read_to_string(dir.join(file)).ok()?;
-        let s = Signal::from_json(&serde_json::from_str(&text).ok()?)?;
+        let text = match std::fs::read(dir.join(file)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            read => read?,
+        };
+        let s = serde_json::from_slice(&text).ok();
+        let Some(s) = s.and_then(|v| Signal::from_json(&v)) else {
+            return Ok(None);
+        };
         let size = text.len();
         let small = size <= SMALL && REMEMBERS.load(SeqCst) + size <= REMEMBERED;
         if small {
             REMEMBERS.fetch_add(size, SeqCst);
         }
-        Some(Head {
+        Ok(Some(Head {
             file: file.clone(),
             name: s.name.clone(),
             moment: s.moment(),
@@ -529,7 +544,7 @@ impl Head {
             back,
             whole: small.then(|| Arc::new(s)),
             size,
-        })
+        }))
     }
 }
 
@@ -544,8 +559,9 @@ struct Folder {
 }
 
 impl Folder {
-    /// Reads what is new in it. `None`: there is no such folder.
-    fn read(&mut self, dir: &std::path::Path) -> Option<()> {
+    /// Reads what is new in it. An error where there is no such folder, or it
+    /// or a signal in it cannot be read: nobody is to take that for no signal.
+    fn read(&mut self, dir: &std::path::Path) -> std::io::Result<()> {
         // It is as it was, if its own time is and that was long past then:
         // two changes in one tick of the disk's clock have one time. And
         // it is read now and then whatever its time says.
@@ -553,15 +569,16 @@ impl Folder {
         let changed = std::fs::metadata(dir).and_then(|m| m.modified()).ok();
         if let (Some(at), Some((had, when))) = (changed, self.read) {
             if at == had && when.elapsed() < 2 * TICK {
-                return Some(());
+                return Ok(());
             }
         }
         self.read = None;
         let now = std::time::SystemTime::now();
-        let all = std::fs::read_dir(dir).ok()?;
+        let all = std::fs::read_dir(dir)?;
         let mut names: HashSet<OsString> = HashSet::new();
         let mut backs: HashSet<OsString> = HashSet::new();
-        for n in all.flatten().map(|e| e.file_name()) {
+        for n in all.map(|e| e.map(|e| e.file_name())) {
+            let n = n?;
             let path = std::path::Path::new(&n);
             if path.extension() == Some("json".as_ref()) {
                 names.insert(n);
@@ -588,7 +605,7 @@ impl Folder {
                 continue;
             }
             let back = backs.contains(&n);
-            let Some(h) = Head::of(dir, &n, back).map(Arc::new) else {
+            let Some(h) = Head::of(dir, &n, back)?.map(Arc::new) else {
                 continue;
             };
             let its = self.named.entry(h.name.clone()).or_default();
@@ -599,7 +616,7 @@ impl Folder {
         self.read = changed
             .filter(|at| old(*at))
             .map(|at| (at, std::time::Instant::now()));
-        Some(())
+        Ok(())
     }
 }
 
@@ -624,8 +641,10 @@ impl Inbox for FileInbox {
             N.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
             s.at
         ));
-        crate::private::write(&tmp, s.to_json().to_string())
-            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        crate::private::write(&tmp, s.to_json().to_string()).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("{}: {e}", target.display())
+        })?;
         // Whole or not there at all, and only the first of two with the same
         // id: a link cannot replace what exists.
         let linked = std::fs::hard_link(&tmp, &target);
@@ -665,6 +684,7 @@ impl Inbox for FileInbox {
         see: &mut dyn FnMut(&Signal) -> bool,
     ) -> Result<(), String> {
         self.tidy();
+        let said = |e: std::io::Error| format!("{}: {e}", self.0.display());
         let asked: Vec<Arc<Head>> = self
             .folder(|f| {
                 let its = f.named.get(name).into_iter();
@@ -674,10 +694,11 @@ impl Inbox for FileInbox {
                     .map(|(_, h)| h.clone())
                     .collect()
             })
+            .map_err(said)?
             .unwrap_or_default();
         for h in asked {
             // (One larger is read only now.)
-            let Some(s) = self.whole(&h) else { continue };
+            let Some(s) = self.whole(&h)? else { continue };
             if !see(&s) {
                 break;
             }

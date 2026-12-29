@@ -79,6 +79,7 @@ mod grpc;
 pub mod guards;
 pub mod hardening;
 pub mod hearing;
+mod held_up;
 pub mod history;
 pub mod host;
 pub mod hosts;
@@ -2980,6 +2981,11 @@ pub struct Run {
     pub handlers_failed: Vec<(String, String)>,
     /// Where a run that failed began to: `main.leash:12, in main/pay`.
     pub broke: Option<String>,
+    /// Why it is left where it is, neither over nor waiting for anything of
+    /// its own: its journal, or what it shares with other runs, could not be
+    /// written (a full disk). Nothing was done past what is on record, and
+    /// played again it goes on from there. `outcome` is `Waiting` then.
+    pub held: Option<String>,
 }
 
 /// Who is told of a run by its id.
@@ -3327,7 +3333,7 @@ impl<'a> Engine<'a> {
         // it finishes on it however the program changes (`versions.rs`).
         // Not for a run that is on another version than this program's.
         if let Some(path) = self.journal.as_deref().filter(|_| self.keep_version) {
-            let text = std::fs::read_to_string(path).unwrap_or_default();
+            let text = crate::journal::text(path).unwrap_or_default();
             let on = versions::plan_of(&text);
             if on.as_deref().is_none_or(|p| p == self.program.plan) {
                 if let Err(e) = versions::keep(self.program, path) {
@@ -3641,7 +3647,13 @@ impl<'a> Engine<'a> {
             rt.brake_on(pause::Brake::of(path, &wf.name));
             rt.hears(path);
         }
-        let outcome = rt.launch(wf, inputs, context, role);
+        rt.journal.with(|j| j.leaves = true);
+        let played = journal::lane(|| rt.launch(wf, inputs, context, role));
+        let held = rt.journal.with(|j| j.broken.clone());
+        let outcome = match (&held, played) {
+            (None, Some(outcome)) => outcome,
+            _ => Outcome::Waiting,
+        };
         // The word has been heard, or came too late: either way it is spent.
         if let (Some(path), false) = (&word, matches!(outcome, Outcome::Waiting)) {
             let _ = std::fs::remove_file(stop_path(path));
@@ -3670,6 +3682,7 @@ impl<'a> Engine<'a> {
             resumed_from,
             unchecked,
             handlers_failed,
+            held,
         })
     }
 }
@@ -3770,7 +3783,7 @@ pub fn answer_to(
     if let (true, Some(v)) = (answer == "provide", &value) {
         let on = versions::on_shared(program, journal)?;
         let own = on.as_deref().unwrap_or(program);
-        let its = || versions::plan_of(&std::fs::read_to_string(journal).ok()?);
+        let its = || versions::plan_of(&crate::journal::text(journal).ok()?);
         if on.is_some() || its().is_some_and(|p| p == own.plan) {
             let open = pending(journal)?;
             let asked = open.iter().find(|q| q["data"]["id"] == id);
@@ -3931,8 +3944,11 @@ fn stop(program: &Program, journal: &str, said: &host::Stopped) -> Result<Value,
     match crate::private::create_new(stop_path(journal)) {
         Ok(mut f) => {
             use std::io::Write;
-            f.write_all(said.to_string().as_bytes())
-                .map_err(|e| format!("cannot leave the word to stop the run: {e}"))?;
+            f.write_all(said.to_string().as_bytes()).map_err(|e| {
+                // Half a word is none: the next one would think it was left.
+                let _ = std::fs::remove_file(stop_path(journal));
+                format!("cannot leave the word to stop the run: {e}")
+            })?;
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(format!("cannot leave the word to stop the run: {e}")),
@@ -4160,6 +4176,7 @@ pub fn wind_up_by(
                 said["hooks"] = "not played: the program has changed since the run began".into();
                 let name = first["workflow"].as_str().unwrap_or("");
                 j.emit("1", name, "run.cancelled", 0, said);
+                j.written()?;
                 let run = first["id"].as_str().unwrap_or("");
                 // Nor does anybody play it to its end: what it took from the
                 // queues, and the locks it held, are let go of here.
@@ -4249,7 +4266,7 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     if j.events.is_empty() {
         let mut s = json!({"state": "starting", "events": 0, "steps": [], "pending": []});
         // It will stop before its first step: whoever paused it is told so.
-        if let Some(by) = pause::holding(journal, "") {
+        if let Some(by) = pause::holding(journal, "")? {
             s["paused"] = by;
         }
         return Ok(s);
@@ -4496,7 +4513,7 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
         pause::holding(
             journal,
             j.events[0]["data"]["workflow"].as_str().unwrap_or(""),
-        )
+        )?
     };
     if !parked.is_null() && matches!(run, "running" | "waiting") {
         run = "paused";

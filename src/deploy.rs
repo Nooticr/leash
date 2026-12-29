@@ -390,7 +390,7 @@ fn log_path(runs: &Path) -> PathBuf {
 
 /// The records of the log, oldest first.
 pub fn records(runs: &Path) -> Vec<Value> {
-    std::fs::read_to_string(log_path(runs))
+    crate::journal::text(log_path(runs))
         .unwrap_or_default()
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -438,7 +438,7 @@ fn moved_by(runs: &Path, plan: &str) -> usize {
         if p.extension().is_none_or(|x| x != "jsonl") {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&p) else {
+        let Ok(text) = crate::journal::text(&p) else {
             continue;
         };
         if text

@@ -175,7 +175,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             whole: self.file.roles.contains(&to),
             ..Default::default()
         });
-        let res = crate::board::kept(&*board, key, &op, self.clock()).map_err(fail)?;
+        let res = self.kept(&*board, key, &op, self.clock()).map_err(fail)?;
         let mut data = json!({"queue": queue, "id": id, "what": m.how.word(), "moved": res["moved"],
             "state": res["state"], "def": k.def});
         for (k, v) in [("to", &to), ("reason", &why)] {

@@ -287,7 +287,7 @@ impl<'a> Runtime<'a, '_> {
                 w.beside = true;
                 w.begun_ahead = begun.clone();
                 let (next, done, carried) = (&next, &done, carried.clone());
-                sc.spawn(move || {
+                let played = move || {
                     carried.here();
                     while let Some(k) = picks.get(next.fetch_add(1, Ordering::SeqCst)) {
                         let ahead = match k.plays {
@@ -299,9 +299,11 @@ impl<'a> Runtime<'a, '_> {
                             done.insert(k.key.clone(), ahead);
                         }
                     }
-                });
+                };
+                sc.spawn(|| crate::journal::lane(played));
             }
         });
+        self.journal.or_leave();
         let clocks = workers.iter().map(|w| w.skew_ms);
         self.skew_ms = clocks.fold(self.skew_ms, u64::max);
         let words: Vec<Word> = workers.into_iter().flat_map(|w| w.words).collect();

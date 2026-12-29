@@ -988,6 +988,13 @@ fn run(
         first = false;
         inputs = json!({});
         match ran.outcome {
+            Outcome::Waiting if ran.held.is_some() => {
+                let why = ran.held.unwrap_or_default();
+                out.say(&format!(
+                    "held: {why} (nothing was done past what is on its record)"
+                ));
+                return Ok(1);
+            }
             Outcome::Waiting if !ran.pending.is_empty() => {
                 let ask = &ran.pending[0]["data"];
                 let roles: Vec<&str> = ask["roles"]

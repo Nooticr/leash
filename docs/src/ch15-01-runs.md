@@ -334,6 +334,22 @@ A `budget` holds across pauses and crashes, since what a run spent is
 counted from its journal. What is not on it is not counted: a turn that was under way when the
 process ended, and one that a `race` no longer waited for. The provider may charge for these, so set a cap there too.
 
+### When the disk is full
+
+A run whose journal cannot be written stops there, and is *held*:
+
+```text
+-- held: the journal cannot be written: No space left on device (os error 28)
+   nothing was done past what is on its record: once that is seen to, the same command goes on from there
+```
+
+It has not failed: no `on fail` ran, and nothing was undone. The command exits 1. Make room, run it again with the same
+`--journal`, and it goes on after the last line it wrote. The same goes for any file the run needs that the machine
+does not let it write or read: too many files open, a disk that broke, a folder that somebody closed.
+
+What cannot be read is never taken for what is not there. If the journal is there and cannot be read, the run does not
+begin again from the start; if a pause or a signal cannot be read, the run is held and does not go on as if there were none.
+
 ## Stopping a run: `leash cancel`
 
 A run that should not go on is told to stop, whoever plays it:

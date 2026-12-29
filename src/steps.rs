@@ -492,7 +492,7 @@ pub fn report(program: &Program, o: &Options) -> Value {
         .unwrap_or(0);
     let mut versions: BTreeMap<String, Version> = BTreeMap::new();
     for f in files(&o.runs) {
-        let Ok(text) = std::fs::read_to_string(&f) else {
+        let Ok(text) = crate::journal::text(&f) else {
             continue;
         };
         let events: Vec<Value> = text

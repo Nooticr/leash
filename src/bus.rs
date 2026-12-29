@@ -273,7 +273,7 @@ pub fn all(
 
 /// The signals (by their ids) that this block has sent and that were taken.
 pub fn sent(runs: &Path, block: &str) -> HashSet<String> {
-    let text = std::fs::read_to_string(folder(runs).join(format!("{block}.jsonl")));
+    let text = crate::journal::text(folder(runs).join(format!("{block}.jsonl")));
     let text = text.unwrap_or_default();
     let lines = (text.lines()).filter_map(|l| serde_json::from_str::<Value>(l).ok());
     lines

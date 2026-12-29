@@ -67,7 +67,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 role: d.role.clone(),
                 origin,
             };
-            let of = self.one_of(w, &req.inputs, &req.id)?;
+            let of = self.engines(self.one_of(w, &req.inputs, &req.id))?;
             match &of {
                 others::Of::Lives(run) => return Ok(json!({ "lives": run })),
                 others::Of::New(run) => req.id = run.clone(),
@@ -77,6 +77,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Some(begin) => begin(&req).map(|()| json!({"run": req.id})),
                 None => Err("nothing here can begin it".to_string()),
             };
+            let begun = self.engines(begun);
             if let (Err(_), others::Of::Free(Some(place))) = (&begun, of) {
                 place.leave(&req.id);
             }

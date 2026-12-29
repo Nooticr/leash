@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Fixed: a run could begin again from its first step, and pay a second time.** It took a journal whose last line was cut in the middle of a letter that is more than one byte (`é`, `€`, `日`), as a disk that is full or a power cut can leave it. Such a journal
+  was read as an empty one, so the run was played anew under new idempotency keys. 2.8.0 and 2.9.0 have this. Until you upgrade: keep room on the disk of your runs, and after a power cut or a full disk run `leash audit . RUN.jsonl` on each run that was under way before you start the server
+  again. One of which it says `stream did not contain valid UTF-8` is such a journal: take its last, unfinished line off first (`LC_ALL=C sed -i '$d' RUN.jsonl`).
+- **When the machine fails, the runs wait.** A full disk, no more files to open, a folder that cannot be written ended runs as failed, or left them to try for ever; some of what could not be read was taken for not there. Now:
+  - A run whose journal, lock, signal or board cannot be written or read is *held* where it is: no `on fail`, no `undo`. `leash run` says `-- held:` and why, and exits 1; the same command goes on from there.
+  - `leash serve` answers `503` with `Retry-After: 30` to what it cannot write down (a run, a signal, an answer, a cancel) and has done nothing of it. The runs under way go on by themselves once there is room. `GET /runs/{id}` has `held_up`, and `leash_runs{state="held"}` counts them.
+  - The moment of a `schedule` that finds the disk full waits for room, for as long as it may be late. It was missed.
+  - What cannot be read is not taken for what is not there: a pause, a signal, a list of tenants' keys, a count of runs begun, a record of who is where.
+  - An `Idempotency-Key` holds after a restart also where the server first started on a full disk. It kept a secret of its own for each start, so the same request began a second run.
+  - An erasure that could not reach every journal is an error, and says which. It said it was done.
+  - Files are replaced whole, the source of a program by `leash tools add` and `leash learn` among them. A full disk could leave one cut or empty.
+  - Lines of a journal that cannot be read are left out by `leash trace`, `status` and the others with a word on it, on the error output.
+  - The server raises its own limit of open files as far as the system lets it: with the usual 1,024 a busy server could run out of them.
 - **A server with thousands of runs at once is many times faster.** The memory allocator of the Linux builds had every thread wait for the others, and `leash serve` plays each run on threads of its own. 1,000 runs begun together
   (three model calls each, then a lock) ended after 24 seconds with the binary of 2.9.0, and end after 4. It takes some more memory while they run (0.5 GB instead of 0.35; with 5,000 runs less, 0.8 instead of 1.3), and gives it back. On Linux, building from source now needs `make`.
 - **Thousands of runs at locks.** Each run that waited asked for its lock again every three seconds, and each question read the whole line of those waiting: with 5,000 runs at 50 locks, three in five had not ended after four minutes. Now they all end in

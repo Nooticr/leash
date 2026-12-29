@@ -141,16 +141,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let board = self.board.clone().ok_or_else(|| {
                         Stop::Failed(format!("{shown}: this run has nowhere to keep it"))
                     })?;
-                    let got = crate::board::kept(
-                        &*board,
-                        "",
-                        &crate::keep::Op::Memory(Mop::Get {
-                            memory: r.name.clone(),
-                            key: key.clone(),
-                        }),
-                        self.clock(),
-                    )
-                    .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
+                    let got = self
+                        .kept(
+                            &*board,
+                            "",
+                            &crate::keep::Op::Memory(Mop::Get {
+                                memory: r.name.clone(),
+                                key: key.clone(),
+                            }),
+                            self.clock(),
+                        )
+                        .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
                     (
                         got["value"].clone(),
                         got["version"].as_u64().unwrap_or(0),
@@ -238,15 +239,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .board
                 .clone()
                 .ok_or_else(|| Stop::Failed(format!("{shown}: this run has nowhere to keep it")))?;
-            let all = crate::board::kept(
-                &*board,
-                "",
-                &crate::keep::Op::Memory(Mop::List {
-                    memory: r.name.clone(),
-                }),
-                self.clock(),
-            )
-            .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
+            let all = self
+                .kept(
+                    &*board,
+                    "",
+                    &crate::keep::Op::Memory(Mop::List {
+                        memory: r.name.clone(),
+                    }),
+                    self.clock(),
+                )
+                .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
             let all: Vec<Value> = all
                 .as_array()
                 .into_iter()
@@ -329,7 +331,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let op = crate::keep::Op::Memory(Mop::List {
                         memory: r.name.clone(),
                     });
-                    let now = crate::board::kept(&*board, "", &op, self.clock());
+                    let now = self.kept(&*board, "", &op, self.clock());
                     shelf.still(remembered(decl, &now.unwrap_or_default()).iter());
                 }
                 let subjects: Vec<Value> = found
@@ -903,7 +905,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // records of finished runs forget it too.
                     let journals = match self.journal.folder() {
                         Some(dir) if crate::memory::erasable(self.file, name) => {
-                            crate::memory::scrub_journals(&dir, name, &key)
+                            let done = crate::memory::scrub_journals(&dir, name, &key);
+                            self.engines(done)
+                                .map_err(|m| Stop::Failed(format!("`forget {name}`: {m}")))?
                         }
                         _ => 0,
                     };
@@ -934,7 +938,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let fail = |m: String| Stop::Failed(format!("{shown}: {m}"));
         let board = self.board.clone();
         let board = board.ok_or_else(|| fail("this run has nowhere to keep it".into()))?;
-        crate::board::kept(&*board, id, &crate::keep::Op::Memory(op), self.clock()).map_err(fail)
+        self.kept(&*board, id, &crate::keep::Op::Memory(op), self.clock())
+            .map_err(fail)
     }
 
     /// `remember users(id) { visits: users.visits + 1 }`: these fields of the
@@ -1207,7 +1212,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     let id = format!("{}:{a}#remember{i}", self.run_id);
                     let op = crate::keep::Op::Memory(put(prop));
-                    let res = crate::board::kept(&*board, &id, &op, self.clock())
+                    let res = self
+                        .kept(&*board, &id, &op, self.clock())
                         .map_err(|m| fail(std::slice::from_ref(prop), m))?;
                     versions.push(res["version"].as_u64().unwrap_or(0));
                 }
@@ -1215,7 +1221,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             } else {
                 let id = format!("{}:{a}#remembers", self.run_id);
                 let op = crate::keep::Op::Memory(Mop::PutAll(proposals.iter().map(put).collect()));
-                let res = crate::board::kept(&*board, &id, &op, self.clock())
+                let res = self
+                    .kept(&*board, &id, &op, self.clock())
                     .map_err(|m| fail(proposals, m))?;
                 let all = res.as_array().into_iter().flatten();
                 all.map(|r| r["version"].as_u64().unwrap_or(0)).collect()

@@ -3487,6 +3487,7 @@ pub fn add(dir: &Path, from: &str, set: Option<&str>, only: &[String]) -> Result
             w.set
         ));
     }
-    std::fs::write(&to, &w.text).map_err(|e| format!("{}: {e}", to.display()))?;
+    crate::durable::rewrite(&to, w.text.as_bytes())
+        .map_err(|e| format!("{}: {e}", to.display()))?;
     Ok(w)
 }

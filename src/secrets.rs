@@ -196,6 +196,7 @@ pub fn sweep(runs: &Path) {
 /// The same, where `over` says of a run, and since when it holds one,
 /// whether it is over.
 fn sweep_by(runs: &Path, now: u64, over: impl Fn(&str, u64) -> bool) {
+    use std::io::ErrorKind::NotFound;
     let all = std::fs::read_dir(runs.join(FOLDER)).into_iter().flatten();
     for f in all.flatten() {
         let path = f.path();
@@ -204,8 +205,17 @@ fn sweep_by(runs: &Path, now: u64, over: impl Fn(&str, u64) -> bool) {
         }
         let folder = path.with_extension("runs");
         let (mut held, mut any) = (false, false);
-        for by in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+        let by = std::fs::read_dir(&folder);
+        // Who holds it is not known: it stays.
+        if by.as_ref().is_err_and(|e| e.kind() != NotFound) {
+            continue;
+        }
+        for by in by.into_iter().flatten() {
             any = true;
+            let Ok(by) = by else {
+                held = true;
+                continue;
+            };
             let at = by.metadata().and_then(|m| m.modified()).ok();
             let at = at.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
             let since = at.map_or(0, |d| d.as_millis() as u64);
@@ -215,7 +225,9 @@ fn sweep_by(runs: &Path, now: u64, over: impl Fn(&str, u64) -> bool) {
             }
         }
         let since = || {
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                return now;
+            };
             let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
             v["since"].as_u64().unwrap_or(0)
         };

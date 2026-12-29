@@ -425,7 +425,8 @@ impl Lock {
             .collect();
         let text = serde_json::to_string_pretty(&json!({ "models": models })).unwrap_or_default();
         let path = root.join(LOCK);
-        std::fs::write(&path, format!("{text}\n")).map_err(|e| format!("{}: {e}", path.display()))
+        crate::durable::rewrite(&path, format!("{text}\n").as_bytes())
+            .map_err(|e| format!("{}: {e}", path.display()))
     }
 
     pub fn get(&self, repo: &str, pattern: &str) -> Option<&Locked> {

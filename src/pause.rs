@@ -55,18 +55,17 @@ fn is_of(line: &Value, of: &Of) -> bool {
 }
 
 /// The lines of a folder's file. One cut short by a full disk is passed over.
-fn lines(dir: &Path) -> Vec<Value> {
-    std::fs::read_to_string(dir.join(FILE))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect()
+fn lines(dir: &Path) -> Result<Vec<Value>, String> {
+    let text = crate::journal::text_if_any(dir.join(FILE))?.unwrap_or_default();
+    let all = text.lines().filter_map(|l| serde_json::from_str(l).ok());
+    Ok(all.collect())
 }
 
-/// The pauses in force in this folder itself, in the order they were made.
-pub fn in_force(dir: &Path) -> Vec<Value> {
+/// The pauses in force in this folder itself, in the order they were made. An
+/// error where that cannot be read: who asks must not take it for none.
+pub fn in_force(dir: &Path) -> Result<Vec<Value>, String> {
     let mut on: Vec<Value> = vec![];
-    for l in lines(dir) {
+    for l in lines(dir)? {
         let same = |x: &Value| x["of"] == l["of"] && x["name"] == l["name"];
         if l["do"] == "pause" {
             // The first word stands: who paused it, and why.
@@ -77,7 +76,7 @@ pub fn in_force(dir: &Path) -> Vec<Value> {
             on.retain(|x| !same(x));
         }
     }
-    on
+    Ok(on)
 }
 
 fn shown(l: &Value) -> Value {
@@ -128,7 +127,7 @@ fn now_ms() -> u64 {
 
 /// Pauses. What is paused already stays as it was paused: `false`.
 pub fn pause(dir: &Path, of: &Of, by: &str, reason: &str) -> Result<bool, String> {
-    if in_force(dir).iter().any(|l| is_of(l, of)) {
+    if in_force(dir)?.iter().any(|l| is_of(l, of)) {
         return Ok(false);
     }
     let mut line = of.json();
@@ -142,7 +141,7 @@ pub fn pause(dir: &Path, of: &Of, by: &str, reason: &str) -> Result<bool, String
 
 /// Lets it go on. `false`: it was not paused.
 pub fn resume(dir: &Path, of: &Of, by: &str) -> Result<bool, String> {
-    if !in_force(dir).iter().any(|l| is_of(l, of)) {
+    if !in_force(dir)?.iter().any(|l| is_of(l, of)) {
         return Ok(false);
     }
     let mut line = of.json();
@@ -193,7 +192,7 @@ impl Brake {
     pub fn let_go(&self, was: &Value) -> Value {
         self.dirs
             .iter()
-            .flat_map(|d| lines(d))
+            .flat_map(|d| lines(d).unwrap_or_default())
             .filter(|l| l["do"] == "resume" && l["of"] == was["of"] && l["name"] == was["name"])
             .max_by_key(|l| l["at"].as_u64())
             .map(|l| l["by"].clone())
@@ -201,15 +200,20 @@ impl Brake {
     }
 
     /// The pause that holds the run, if one does: who, why, since when, and
-    /// what was paused.
-    pub fn on(&self) -> Option<Value> {
+    /// what was paused. An error where that cannot be read.
+    pub fn on(&self) -> Result<Option<Value>, String> {
         let mut read = self.read.lock().unwrap_or_else(|e| e.into_inner());
         for (dir, (seen, held)) in self.dirs.iter().zip(read.iter_mut()) {
-            let now = std::fs::metadata(dir.join(FILE))
-                .ok()
-                .map(|m| (m.len(), m.modified().ok()));
+            let now = match std::fs::metadata(dir.join(FILE)) {
+                Ok(m) => Some((m.len(), m.modified().ok())),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(format!("{}: {e}", dir.join(FILE).display())),
+            };
             if now != *seen {
-                *held = if now.is_some() { in_force(dir) } else { vec![] };
+                *held = match now {
+                    Some(_) => in_force(dir)?,
+                    None => vec![],
+                };
                 *seen = now;
             }
             let its = held.iter().find(|l| {
@@ -219,10 +223,10 @@ impl Brake {
                     || (Some(dir) == self.dirs.first() && is_of(l, &Of::Run(self.run.clone())))
             });
             if let Some(l) = its {
-                return Some(l.clone());
+                return Ok(Some(l.clone()));
             }
         }
-        None
+        Ok(None)
     }
 }
 
@@ -231,21 +235,24 @@ impl Brake {
 pub fn ever(journal: &str) -> bool {
     above(&folder(journal))
         .iter()
-        .any(|d| d.join(FILE).exists())
+        .any(|d| d.join(FILE).try_exists().unwrap_or(true))
 }
 
 /// What holds a run that is not being played, asked once.
-pub fn holding(journal: &str, workflow: &str) -> Option<Value> {
+pub fn holding(journal: &str, workflow: &str) -> Result<Option<Value>, String> {
     Brake::of(journal, workflow).on()
 }
 
 /// What holds the runs a workflow would begin in this folder, asked before a
 /// clock begins one.
-pub fn holds_workflow(runs: &Path, workflow: &str) -> Option<Value> {
-    above(runs)
-        .iter()
-        .flat_map(|d| in_force(d))
-        .find(|l| is_of(l, &Of::All) || is_of(l, &Of::Workflow(workflow.to_string())))
+pub fn holds_workflow(runs: &Path, workflow: &str) -> Result<Option<Value>, String> {
+    let its = |l: &Value| is_of(l, &Of::All) || is_of(l, &Of::Workflow(workflow.to_string()));
+    for d in above(runs) {
+        if let Some(l) = in_force(&d)?.into_iter().find(|l| its(l)) {
+            return Ok(Some(l));
+        }
+    }
+    Ok(None)
 }
 
 /// `lead: the prices are wrong`, as a line of text says it.
@@ -284,13 +291,13 @@ mod tests {
                 .to_string()
         };
         let a = Brake::of(&journal("a"), "triage");
-        assert_eq!(a.on(), None);
+        assert_eq!(a.on(), Ok(None));
         assert_eq!(
             pause(&runs, &Of::Run("a".into()), "lead", "look first"),
             Ok(true)
         );
-        assert_eq!(a.on().unwrap()["reason"], "look first");
-        assert_eq!(holding(&journal("b"), "triage"), None);
+        assert_eq!(a.on().unwrap().unwrap()["reason"], "look first");
+        assert_eq!(holding(&journal("b"), "triage"), Ok(None));
         // The first word stands, and one pause does not lift another.
         assert_eq!(
             pause(&runs, &Of::Run("a".into()), "other", "me too"),
@@ -299,17 +306,31 @@ mod tests {
         assert_eq!(pause(&runs, &Of::All, "owner", ""), Ok(true));
         assert_eq!(resume(&runs, &Of::Run("a".into()), "lead"), Ok(true));
         assert_eq!(resume(&runs, &Of::Run("a".into()), "lead"), Ok(false));
-        assert_eq!(a.on().unwrap()["of"], "program");
+        assert_eq!(a.on().unwrap().unwrap()["of"], "program");
         assert_eq!(resume(&runs, &Of::All, "owner"), Ok(true));
-        assert_eq!(a.on(), None);
+        assert_eq!(a.on(), Ok(None));
         assert_eq!(a.let_go(&json!({"of": "program"})), "owner");
         assert_eq!(
             pause(&runs, &Of::Workflow("bill".into()), "lead", ""),
             Ok(true)
         );
-        assert_eq!(a.on(), None);
-        assert!(holds_workflow(&runs, "bill").is_some());
-        assert!(holds_workflow(&runs, "triage").is_none());
+        assert_eq!(a.on(), Ok(None));
+        assert!(holds_workflow(&runs, "bill").unwrap().is_some());
+        assert!(holds_workflow(&runs, "triage").unwrap().is_none());
+    }
+
+    /// What cannot be read is no word that nothing is paused, nor that what
+    /// was paused goes on.
+    #[test]
+    fn a_pause_that_cannot_be_read_is_not_none() {
+        let runs = dir("unread");
+        let journal = runs.join("a.jsonl").to_string_lossy().to_string();
+        let a = Brake::of(&journal, "triage");
+        std::fs::create_dir(runs.join(FILE)).unwrap();
+        assert!(a.on().is_err() && holding(&journal, "triage").is_err());
+        assert!(ever(&journal) && holds_workflow(&runs, "triage").is_err());
+        std::fs::remove_dir(runs.join(FILE)).unwrap();
+        assert_eq!(a.on(), Ok(None));
     }
 
     #[test]
@@ -320,13 +341,13 @@ mod tests {
         std::fs::create_dir_all(&tenant).unwrap();
         let run = tenant.join("r.jsonl").to_string_lossy().to_string();
         for d in [&top, &member, &tenant] {
-            assert_eq!(holding(&run, "w"), None);
+            assert_eq!(holding(&run, "w"), Ok(None));
             pause(d, &Of::All, "owner", "").unwrap();
-            assert!(holding(&run, "w").is_some(), "{}", d.display());
+            assert!(holding(&run, "w").unwrap().is_some(), "{}", d.display());
             resume(d, &Of::All, "owner").unwrap();
         }
         // A run of another folder that has the same name is another run.
         pause(&member, &Of::Run("r".into()), "owner", "").unwrap();
-        assert_eq!(holding(&run, "w"), None);
+        assert_eq!(holding(&run, "w"), Ok(None));
     }
 }

@@ -297,7 +297,7 @@ pub fn sweep_at(dir: &Path, rules: &Rules, dry: bool, now: SystemTime) -> Report
         if !wants_keep && kinds.is_empty() {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = crate::journal::text(&path) else {
             continue;
         };
         if !ended(&text) {
@@ -387,7 +387,7 @@ fn scrub(path: &Path, text: &str, kinds: &[Kind], dry: bool) -> Result<bool, Str
     // The turn answers take, so that nothing is added while it is rewritten;
     // and what is read is read again under it.
     let _turn = crate::journal::take_turn(&name)?;
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{name}: {e}"))?;
+    let text = crate::journal::text(path).map_err(|e| format!("{name}: {e}"))?;
     let Some(new) = scrubbed(&text, kinds) else {
         return Ok(false);
     };

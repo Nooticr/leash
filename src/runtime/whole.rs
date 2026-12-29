@@ -92,7 +92,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             (_, Some(board)) => {
                 let op = Op::Whole(whole.ops);
-                crate::board::kept(&**board, key, &op, now).map_err(|m| {
+                self.kept(&**board, key, &op, now).map_err(|m| {
                     Stop::Failed(format!(
                         "`together`: nothing of it was kept or said, because of {m}"
                     ))
@@ -108,7 +108,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn whole_asked(&self, key: &str) -> Value {
         let op = Op::Did { key: key.into() };
         let board = self.board.as_ref();
-        let said = board.map(|b| crate::board::kept(&**b, "", &op, self.clock()));
+        let said = board.map(|b| self.kept(&**b, "", &op, self.clock()));
         said.and_then(Result::ok).unwrap_or(Value::Null)
     }
 
@@ -128,7 +128,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let fail = |m: String| Stop::Failed(format!("`{label}`: {m}"));
         let board = self.board.clone();
         let board = board.ok_or_else(|| fail("this run has nowhere to keep it".into()))?;
-        let said = crate::board::kept(&*board, key, &op, self.clock()).map_err(fail)?;
+        let said = self.kept(&*board, key, &op, self.clock()).map_err(fail)?;
         Ok(Some(said))
     }
 

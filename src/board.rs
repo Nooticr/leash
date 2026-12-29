@@ -89,6 +89,12 @@ pub trait Board: Send + Sync {
     fn folder(&self) -> Option<PathBuf> {
         None
     }
+    /// Whether what an operation failed with is that the board could not be
+    /// had or written (a full disk, a lock that stayed busy), and says nothing
+    /// of the operation: asked again later, it may well be carried out.
+    fn is_out_of_reach(&self, _why: &str) -> bool {
+        false
+    }
 }
 
 /// What a transaction answers, and the change it makes.
@@ -471,6 +477,11 @@ impl Board for FileBoard {
         let mut p = self.0.as_os_str().to_owned();
         p.push(".vectors");
         Some(p.into())
+    }
+    fn is_out_of_reach(&self, why: &str) -> bool {
+        // Said of its files (the board, its log, its lock) by their path; what
+        // an operation is refused for begins with what it is about.
+        why.starts_with(&*self.0.to_string_lossy())
     }
 }
 

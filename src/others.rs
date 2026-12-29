@@ -235,7 +235,8 @@ pub fn stand(dir: &Path, id: &str, workflow: &str) -> Result<Value, String> {
     let mut shown = Value::Null;
     for _ in 0..10_000 {
         let path = journal_of(dir, &id);
-        if !path.exists() {
+        let there = path.try_exists();
+        if !there.map_err(|e| format!("{}: {e}", path.display()))? {
             // Accepted by a server, and waiting for its place.
             if !PathBuf::from(format!("{}.launch", path.display())).exists() {
                 return Ok(none());
@@ -319,6 +320,7 @@ pub(crate) fn lives(dir: &Path, id: &str, since: u64, now: u64) -> bool {
     let path = journal_of(dir, id);
     let young = now.saturating_sub(since) < TO_BEGIN;
     match std::fs::metadata(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => true,
         Err(_) => young || PathBuf::from(format!("{}.launch", path.display())).exists(),
         Ok(m) if m.len() == 0 => {
             young || PathBuf::from(format!("{}.launch", path.display())).exists()
@@ -699,10 +701,14 @@ fn place_named(workflow: &str, of: &Value, dir: &Path) -> Place {
 }
 
 impl Place {
-    fn read(&self) -> Option<(String, u64)> {
-        let v: Value = serde_json::from_str(&std::fs::read_to_string(&self.file).ok()?).ok()?;
-        let id = v["run"].as_str().filter(|r| an_id(r))?;
-        Some((id.to_string(), v["at"].as_u64().unwrap_or(0)))
+    /// Who has the place, and since when. An error where that cannot be read:
+    /// it is not free for that.
+    fn read(&self) -> Result<Option<(String, u64)>, String> {
+        let text = crate::journal::text_if_any(&self.file)?;
+        let v = text.and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        let id = v.as_ref().and_then(|v| v["run"].as_str());
+        let id = id.filter(|r| an_id(r)).map(str::to_string);
+        Ok(id.map(|id| (id, v.map_or(0, |v| v["at"].as_u64().unwrap_or(0)))))
     }
 
     /// `was`: the run that goes on as this one.
@@ -719,12 +725,12 @@ impl Place {
     /// written nothing yet lives, and shows what the one before it showed.
     pub fn stand(&self, workflow: &str, now: u64) -> Result<Value, String> {
         for _ in 0..3 {
-            let Some((id, at)) = self.read() else {
+            let Some((id, at)) = self.read()? else {
                 return Ok(none());
             };
             let mut s = stand(&self.dir, &id, workflow)?;
             let new = s["state"] == "none" || s["state"] == "starting" && s["shown"].is_null();
-            let was = std::fs::read_to_string(&self.file).ok();
+            let was = crate::journal::text_if_any(&self.file)?;
             let was = was.and_then(|t| serde_json::from_str::<Value>(&t).ok());
             let was = was.filter(|v| v["run"] == id.as_str());
             let Some(was) = was
@@ -776,12 +782,13 @@ impl Place {
     /// When the run `id` took the place, if it is the one that has it: what
     /// comes from then on is left to it.
     pub fn since(&self, id: &str) -> Option<u64> {
-        self.read().filter(|(held, _)| held == id).map(|(_, at)| at)
+        let its = self.read().ok()?;
+        its.filter(|(held, _)| held == id).map(|(_, at)| at)
     }
 
     /// The last run there was of it, alive or not.
-    pub fn run(&self) -> Option<String> {
-        self.read().map(|(id, _)| id)
+    pub fn run(&self) -> Result<Option<String>, String> {
+        Ok(self.read()?.map(|(id, _)| id))
     }
 
     /// Takes the place for the run `id`, unless another lives there: then
@@ -790,7 +797,7 @@ impl Place {
         self.locked(|| {
             // It may have waited for the run before to end.
             let now = now.max(crate::inbox::now_ms());
-            if let Some((held, at)) = self.read() {
+            if let Some((held, at)) = self.read()? {
                 if held == id {
                     return Ok(None);
                 }
@@ -806,7 +813,7 @@ impl Place {
     /// Lets go of a place taken for a run that did not begin.
     pub fn leave(&self, id: &str) {
         let _ = self.locked(|| {
-            if self.run().as_deref() == Some(id) && !journal_of(&self.dir, id).exists() {
+            if self.run()?.as_deref() == Some(id) && !journal_of(&self.dir, id).exists() {
                 let _ = std::fs::remove_file(&self.file);
             }
             Ok(())
@@ -815,7 +822,7 @@ impl Place {
 
     /// The run `from` goes on as `to`, in its place.
     pub fn hand_over(&self, from: &str, to: &str, now: u64) -> Result<(), String> {
-        self.locked(|| match self.read() {
+        self.locked(|| match self.read()? {
             Some((held, _)) if held != from && held != to => Ok(()),
             _ => self.write(to, now, Some(from)),
         })
@@ -847,9 +854,9 @@ pub fn sweep(dir: &Path, now: u64) {
             file,
         };
         let _ = p.locked(|| {
-            if let Some((id, at)) = p.read() {
+            if let Some((id, at)) = p.read()? {
                 if now.saturating_sub(at) > TO_BEGIN
-                    && !journal_of(dir, &id).exists()
+                    && matches!(journal_of(dir, &id).try_exists(), Ok(false))
                     && !lives(dir, &id, at, now)
                 {
                     let _ = std::fs::remove_file(&p.file);
@@ -958,7 +965,11 @@ pub fn held_by(
         return Ok(None);
     };
     let place = place(file, wf, inputs, dir)?;
-    Ok(place.filter(|p| p.run().as_deref() == Some(from)))
+    let its = match &place {
+        Some(p) => p.run()?.as_deref() == Some(from),
+        None => false,
+    };
+    Ok(place.filter(|_| its))
 }
 
 /// What reaches another run: whoever embeds the engine knows where it is

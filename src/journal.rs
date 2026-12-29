@@ -188,7 +188,34 @@ pub(crate) fn only_given(all: &mut Value, of: &Value, draft: &Value, names: &Val
 
 /// Whether a line's value is an event, and not something else that happens to
 /// be JSON.
-fn is_event(v: &Value) -> bool {
+/// What a journal holds, or another file the engine keeps line by line. A
+/// crash that cut a line short may have cut a letter in two: such a file is
+/// read all the same, and only that line of it is no event.
+pub fn text(path: impl AsRef<std::path::Path>) -> std::io::Result<String> {
+    let bytes = std::fs::read(path)?;
+    Ok(String::from_utf8(bytes)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+}
+
+/// The same, where there may be no such file. One that is there and cannot be
+/// read is an error, never a file with nothing in it.
+pub(crate) fn text_if_any(path: impl AsRef<std::path::Path>) -> Result<Option<String>, String> {
+    let path = path.as_ref();
+    match text(path) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// How much of a file is whole lines: half a one is what a crash left, or
+/// what somebody is writing at this moment. In bytes, which are not always
+/// as many once it is read as text.
+fn whole_lines(bytes: &[u8]) -> usize {
+    bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1)
+}
+
+pub(crate) fn is_event(v: &Value) -> bool {
     v.is_object() && v["kind"].is_string()
 }
 
@@ -276,17 +303,16 @@ impl Tail {
         r.seek(std::io::SeekFrom::Start(self.pos))
             .map_err(|e| e.to_string())?;
         r.read_to_end(&mut chunk).map_err(|e| e.to_string())?;
-        let text = String::from_utf8_lossy(&chunk);
-        let complete = text.rfind('\n').map(|i| i + 1).unwrap_or(0);
-        self.read(&text[..complete]);
+        let complete = whole_lines(&chunk);
+        let text = String::from_utf8_lossy(&chunk[..complete]);
+        self.read(&text);
         self.others.extend(
-            text[..complete]
-                .lines()
+            text.lines()
                 .filter_map(|l| serde_json::from_str::<Value>(l).ok())
                 .filter(|e| e["kind"].is_string()),
         );
         self.pos += complete as u64;
-        Ok(complete < text.len())
+        Ok(complete < chunk.len())
     }
 }
 
@@ -332,7 +358,9 @@ fn mark(path: &Path) -> std::io::Result<Option<Held>> {
             drop(ours);
             let held = Held(path.to_path_buf());
             let (pid, host, began) = here();
-            let _ = f.write_all(format!("{pid}\n{host}\n{began}\n").as_bytes());
+            // One that does not say whose it is would be cleared by another
+            // while this process still plays: rather none.
+            f.write_all(format!("{pid}\n{host}\n{began}\n").as_bytes())?;
             Ok(Some(held))
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
@@ -425,7 +453,11 @@ pub(crate) const ABANDONED: std::time::Duration = std::time::Duration::from_secs
 
 /// Whether the mark at `path` is held by a process still playing.
 fn held_by_another(path: &std::path::Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = match text_if_any(path) {
+        Ok(text) => text?,
+        // It is there, and whose it is cannot be read: somebody's.
+        Err(m) => return Some(format!("a process that cannot be told ({m})")),
+    };
     let mut lines = text.lines();
     let pid = lines.next()?.trim().parse::<u32>().ok()?;
     let host = lines.next().unwrap_or("").trim();
@@ -568,8 +600,12 @@ pub struct Journal {
     /// once the answer was in.
     resumed: HashMap<String, u32>,
     handed: HashMap<String, u32>,
-    /// Set when a line could not be written: a run must not go on unrecorded.
+    /// Set when a line could not be written, or a file the run shares with
+    /// others: a run must not go on unrecorded. Nothing more is written from
+    /// then on, so what is on record is what had been done, with no gap.
     pub broken: Option<String>,
+    /// It is played by threads that end where this happens (`lane`).
+    pub(crate) leaves: bool,
     cost: HashMap<String, i64>,
     /// Time spent in model turns and tool calls, per task.
     ms: HashMap<String, i64>,
@@ -659,6 +695,7 @@ impl Journal {
             handed: HashMap::new(),
             offered_calls: vec![],
             broken: None,
+            leaves: false,
             cost: HashMap::new(),
             ms: HashMap::new(),
             answers: HashMap::new(),
@@ -687,16 +724,21 @@ impl Journal {
                 .and_then(|m| m.modified().ok())
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_millis() as u64);
-            if let Ok(text) = std::fs::read_to_string(p) {
+            // One that cannot be read is no new run: it would be begun again.
+            let bytes = match std::fs::read(p) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                read => Some(read.map_err(|e| format!("{p}: {e}"))?),
+            };
+            if let Some(bytes) = bytes {
                 // A process killed mid-write leaves half a last line. It was
                 // never a recorded event, and it is not read as one. It is
                 // not cut off here either: whoever only reads a run changes
                 // nothing in it, and the half line may be one a living
                 // process is still writing. `play` cuts it, under its mark.
-                let complete = text.rfind('\n').map(|i| i + 1).unwrap_or(0);
-                j.ragged = complete < text.len();
+                let complete = whole_lines(&bytes);
+                j.ragged = complete < bytes.len();
                 j.tail.pos = complete as u64;
-                for line in text[..complete].lines() {
+                for line in String::from_utf8_lossy(&bytes[..complete]).lines() {
                     if line.trim().is_empty() {
                         continue;
                     }
@@ -812,9 +854,9 @@ impl Journal {
         // cut off, so the next line is not glued to it. In the turn that
         // answers take too: an answer landing now is not cut off with it.
         let _turn = take_turn(p)?;
-        if let Ok(text) = std::fs::read_to_string(p) {
-            let complete = text.rfind('\n').map(|i| i + 1).unwrap_or(0);
-            if complete < text.len() {
+        if let Ok(bytes) = std::fs::read(p) {
+            let complete = whole_lines(&bytes);
+            if complete < bytes.len() {
                 let file = std::fs::OpenOptions::new()
                     .write(true)
                     .open(p)
@@ -1133,6 +1175,9 @@ impl Journal {
         if self.by_key.contains_key(&key) {
             return None;
         }
+        if self.broken.is_some() {
+            return None;
+        }
         if let Some(c) = &self.crash {
             if !c.before(&self.events, kind, path, &data) {
                 return None;
@@ -1170,6 +1215,8 @@ impl Journal {
         if self.out.is_some() {
             if let Err(e) = self.write_line(&mut ev) {
                 self.broken = Some(e);
+                self.seq -= 1;
+                return None;
             }
             if let (Some(path), "signal.waiting") = (&self.path, kind) {
                 crate::hearing::came_to_wait(path);
@@ -1253,8 +1300,14 @@ impl Journal {
             // One line, one write: a reader never sees half an event, and a
             // line added by another process cannot land inside it.
             let text = format!("{lead}{line}\n");
-            let mut f = f;
-            f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+            let mut to = f;
+            if let Err(e) = to.write_all(text.as_bytes()) {
+                // Half of it may be there, where the disk was full.
+                if locked {
+                    let _ = f.set_len(len);
+                }
+                return Err(e.to_string());
+            }
             self.tail.pos = len + text.len() as u64;
             self.tail.prev = Some(h.clone());
             self.wrote = Some(h);
@@ -1272,6 +1325,11 @@ impl Journal {
         let whole = self.done_event(addr);
         let whole = whole.filter(|e| e["keys"].is_array());
         Some(whole.map_or_else(|| kept.clone(), |mut e| e["data"]["output"].take()))
+    }
+    /// Whether what was said is on file: whoever writes a line from outside
+    /// the run (an answer, a cancel) says so only then.
+    pub fn written(&self) -> Result<(), String> {
+        self.broken.clone().map_or(Ok(()), Err)
     }
     /// Why nothing more can be played: a line that could not be written, or
     /// a value that held a key this machine does not have.
@@ -2032,6 +2090,7 @@ impl Journal {
             }
             data
         });
+        self.written()?;
         // A run at work that waits for it beside is told.
         crate::inbox::ring();
         Ok(())
@@ -2183,7 +2242,38 @@ impl Walk {
     }
 }
 
+/// What a thread of a run unwinds with once nothing more can be written.
+struct CutOff;
+
+/// Plays a part of a run in this thread, up to where nothing more of it can be
+/// written, if that comes: the run is then as if its process had ended there.
+/// None: it came.
+pub(crate) fn lane<T>(f: impl FnOnce() -> T) -> Option<T> {
+    use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(out) => Some(out),
+        Err(e) if e.is::<CutOff>() => None,
+        Err(e) => resume_unwind(e),
+    }
+}
+
 impl Shared {
+    /// Nothing is done past what could not be written: this thread ends here,
+    /// as its run does, for a reason that is the machine's and not the
+    /// program's. Played again, the run goes on from what is on record.
+    pub(crate) fn or_leave(&self) {
+        let cut = self.with(|j| j.leaves && j.broken.is_some());
+        if cut && !std::thread::panicking() {
+            std::panic::resume_unwind(Box::new(CutOff));
+        }
+    }
+    /// The same, where it is a file beside the journal that failed it.
+    pub(crate) fn cut_off(&self, why: &str) {
+        self.with(|j| {
+            j.broken.get_or_insert_with(|| why.to_string());
+        });
+        self.or_leave();
+    }
     pub fn folder(&self) -> Option<std::path::PathBuf> {
         self.with(|j| j.folder())
     }

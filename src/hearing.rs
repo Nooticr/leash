@@ -249,8 +249,17 @@ impl Folder {
         let began = Instant::now();
         self.looks += 1;
         // Those that come from now on may be missed by this look.
+        let all = match std::fs::read_dir(dir) {
+            // Not looked through: what was known stays, and the next signal
+            // has it tried again.
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                self.looks -= 1;
+                return;
+            }
+            all => all,
+        };
         lock(came).clear();
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        for e in all.into_iter().flatten().flatten() {
             let name = e.file_name();
             if Path::new(&name).extension().is_none_or(|x| x != "jsonl") {
                 continue;

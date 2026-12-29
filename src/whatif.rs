@@ -372,7 +372,7 @@ pub fn check(
     let mut loaded: Vec<(String, Vec<Value>)> = vec![];
     for path in paths {
         let name = path.to_string_lossy().to_string();
-        let Ok(text) = std::fs::read_to_string(path) else {
+        let Ok(text) = crate::journal::text(path) else {
             report.skipped.push((name, "cannot be read".into()));
             continue;
         };

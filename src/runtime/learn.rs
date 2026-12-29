@@ -177,7 +177,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let window = self.file.session(store).map(|s| s.window).unwrap_or(5);
         let id = format!("{}:{a}#lesson{at}", self.run_id);
         for _ in 0..5 {
-            let got = crate::board::kept(
+            let got = self.kept(
                 &*board,
                 "",
                 &crate::keep::Op::Memory(Mop::Get {
@@ -225,7 +225,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 expect: version,
                 run: self.run_id.clone(),
             });
-            match crate::board::kept(&*board, &id, &op, self.clock()) {
+            match self.kept(&*board, &id, &op, self.clock()) {
                 Ok(res) => {
                     let version = res["version"].as_u64().unwrap_or(0);
                     self.emit(

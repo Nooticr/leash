@@ -1523,6 +1523,12 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
 - **Crashes.** After a `kill -9` the next start resumes every run that was
   under way; a tool call that was sent and not answered is sent again under
   the same idempotency key.
+- **A full disk.** What the server cannot write down, it does not do. A new run, a signal, an answer, a cancel gets a
+  503 with `Retry-After: 30`, and can be sent again as it was; what only reads is still answered. The runs under way
+  are [held](ch15-01-runs.md#when-the-disk-is-full) where they are, and go on by themselves within half a minute of
+  there being room: nothing is to be started again. A `schedule` whose moment comes meanwhile begins its run then, if it is not
+  too late for it. `GET /runs/{id}` says `held_up` and why. Watch
+  `leash_runs{state="held"}` on `/metrics`: over 0, somebody has to make room.
 - **Limits.** `--max-connections` (1024) connections at once; one more is
   answered 503 with `Retry-After: 1`. `--max-runs` runs walked at once.
 - **Memory.** The program is held once, whatever the runs and the tenants; a

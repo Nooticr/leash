@@ -14870,6 +14870,17 @@ meanwhile, so that it no longer asks the same thing, the model starts anew and
 is told which calls a person approved. A
 half-written last line is removed on resume.
 
+**When the machine fails.** A disk that is full, no more files to open, a folder that cannot be written: that is no
+failure of the run. Once a line of the journal, or a file that the run shares (the board, a signal, a lock), cannot be
+written or read, the run writes and sends nothing more and stops where it is: it is *held*. No `on fail` hears it, nothing is undone,
+and the last line on its record stands. `leash run` says `-- held: ` and why, and exits 1; once there is room, the same command goes on
+from there, and what was sent and not put on record is sent again under the same idempotency key. (`Run.held` in the library.)
+
+What cannot be read is never taken for what is not there. A journal that cannot be read is not an empty one, so
+nothing begins again; a pause that cannot be read is not lifted, a signal that cannot be read has not failed to come, and a file of
+keys or of counts is not written over. Files are replaced whole: the old one stands until the new one is on the disk. A line of
+a journal that is damaged is left out by the commands that show it, and they say how many.
+
 No failure is silent: if nothing told anyone on the way, the run tells those
 who decide as it ends, or failing that those named in its `on fail`.
 
@@ -15514,6 +15525,12 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
 - **Crashes.** `kill -9`, a machine that stops: nothing is lost that a 2xx
   was answered for. The next start resumes the runs that were walking, begins
   those accepted and not begun, and takes the signals that came meanwhile.
+- **A full disk.** What the server cannot write down, it does not do: a run, a signal, an answer or a cancel is answered
+  `503` with `Retry-After: 30` and `"the server cannot write or open its files at the moment (its disk may be full): nothing was
+  done, send this again later"`, without naming a file, and the log says which file. What is read is still answered. A run under way is held (§11):
+  `GET /runs/{id}` gives `held_up`, why, `leash_runs{state="held"}` counts them, and the log says it once. The server looks every
+  30 seconds (`LEASH_SWEEP_SECS`) whether the folder takes files again, and goes on with them by itself. A moment of a `schedule` waits too,
+  for as long as it may be late. At its start the server raises its own limit of open files as far as the system lets it.
 - **Limits.** At most `--max-connections` connections at once (1024): one
   more is answered 503 with `Retry-After: 1` and closed. A request's head
   must arrive within 10 seconds and its body within 60 more, whatever pace

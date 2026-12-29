@@ -341,7 +341,7 @@ struct Ledger {
 
 impl Ledger {
     fn open(path: PathBuf) -> Ledger {
-        let ids = std::fs::read_to_string(&path)
+        let ids = crate::journal::text(&path)
             .map(|t| {
                 t.lines()
                     .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -460,7 +460,7 @@ impl Records {
             {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&path) else {
+            let Ok(text) = crate::journal::text(&path) else {
                 continue;
             };
             // Only whole lines: what is written while this is read is for the

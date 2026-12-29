@@ -414,7 +414,7 @@ struct Asked {
 }
 
 fn asked_in(journal: &str, place: &Place) -> Vec<Asked> {
-    let text = std::fs::read_to_string(journal).unwrap_or_default();
+    let text = crate::journal::text(journal).unwrap_or_default();
     let mut out: Vec<(String, Asked)> = vec![];
     for e in text
         .lines()

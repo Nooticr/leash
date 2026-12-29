@@ -1338,11 +1338,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             std::thread::scope(|sc| {
                 for (seed, fork) in seeds.into_iter().zip(forks.iter_mut()) {
                     let (board, bell, over) = (&board, &bell, &over);
-                    sc.spawn(move || {
-                        seed.compete(&mut **fork, c, at, board, bell, over, true, None)
-                    });
+                    let played =
+                        move || seed.compete(&mut **fork, c, at, board, bell, over, true, None);
+                    sc.spawn(|| crate::journal::lane(played));
                 }
             });
+            self.journal.or_leave();
             drop(forks);
         }
         self.host = host;
@@ -1375,13 +1376,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         std::thread::scope(|sc| {
             for (i, (seed, fork)) in seeds.into_iter().zip(forks.iter_mut()).enumerate() {
                 let (board, bell, over) = (&board, &bell, &over);
-                sc.spawn(move || {
+                let played = move || {
                     let _word = o.enter(g, i);
                     let turn = Some((o, g, i));
                     seed.compete(&mut **fork, c, at, board, bell, over, false, turn);
-                });
+                };
+                sc.spawn(|| crate::journal::lane(played));
             }
         });
+        self.journal.or_leave();
         o.close();
         drop(forks);
         self.host = host;

@@ -2177,6 +2177,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.journal.into_inner()
     }
 
+    /// Carries out a kept operation (`board::kept`). A board that cannot be
+    /// had or written is no failure of the step: the run ends here for now, as
+    /// where its journal cannot be written.
+    pub(crate) fn kept(
+        &self,
+        board: &dyn crate::board::Board,
+        key: &str,
+        op: &crate::keep::Op,
+        now: u64,
+    ) -> Result<Value, String> {
+        let out = crate::board::kept(board, key, op, now);
+        if let Some(why) = (out.as_ref().err()).filter(|m| board.is_out_of_reach(m)) {
+            self.journal.cut_off(why);
+        }
+        out
+    }
+
     pub fn launch(
         &mut self,
         wf: &'a Workflow,
@@ -2223,7 +2240,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     wait: retry_first_ms(),
                     tries: self.tries(),
                 };
-                let _ = crate::board::kept(&**board, "", &op, self.clock());
+                let _ = self.kept(&**board, "", &op, self.clock());
             }
             if !self.file.queues.is_empty() || !self.file.locks.is_empty() {
                 let op = crate::keep::Op::Release {
@@ -2232,7 +2249,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     idle: matches!(out, Outcome::Done(_)),
                     to: self.halted().and_then(|s| s.next).map(Box::new),
                 };
-                let _ = crate::board::kept(&**board, "", &op, self.clock());
+                let _ = self.kept(&**board, "", &op, self.clock());
             }
             self.meet_over();
         }
@@ -2307,7 +2324,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     ) {
         let now = self.clock();
         for (queue, most) in self.tries() {
-            let Ok(items) = crate::board::kept(
+            let Ok(items) = self.kept(
                 board,
                 "",
                 &crate::keep::Op::Items {
@@ -2593,7 +2610,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if self.run_id.is_empty() {
                 self.run_id = self.a_name(wf, inputs);
             }
-            match self.one_of_next(wf, inputs, &self.own_id()) {
+            let of = self.one_of_next(wf, inputs, &self.own_id());
+            match self.engines(of) {
                 Ok(others::Of::Lives(run)) => {
                     return Outcome::Failed(crate::others::taken(wf, &run));
                 }
@@ -3345,6 +3363,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// What the engine's own files answered a step: another run begun, a
+    /// place taken, the signals that came. What this machine could not read
+    /// or write is no fault of the step's: the run stops here as it would
+    /// for a line it cannot write, and goes on from here once it can.
+    fn engines<T>(&self, answer: Result<T, String>) -> Result<T, String> {
+        if let Err(m) = &answer {
+            if crate::held_up::of_a_file(m) {
+                self.journal.cut_off(m);
+            }
+        }
+        answer
+    }
+
     /// Whether the run is paused. Not asked while it is wound up, as `halted`.
     fn held_back(&self) -> bool {
         if self.winding {
@@ -3356,7 +3387,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         let mut met = self.paused.lock().unwrap_or_else(|e| e.into_inner());
         if met.is_none() {
-            *met = self.brake.as_ref().and_then(|b| b.on());
+            match self.brake.as_ref().map_or(Ok(None), |b| b.on()) {
+                Ok(on) => *met = on,
+                // Whether it is paused cannot be read: no step on a guess.
+                Err(m) => {
+                    drop(met);
+                    self.journal.cut_off(&m);
+                    return true;
+                }
+            }
         }
         met.is_some()
     }
@@ -3458,7 +3497,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.emit("1", &wf.name, "run.paused", n, data);
                 }
             }
-            (true, Some(was)) if self.brake.as_ref().is_none_or(|b| b.on().is_none()) => {
+            (true, Some(was))
+                if self
+                    .brake
+                    .as_ref()
+                    .is_none_or(|b| matches!(b.on(), Ok(None))) =>
+            {
                 let by = self.brake.as_ref().map_or(Value::Null, |b| b.let_go(&was));
                 self.emit("1", &wf.name, "run.resumed", n, json!({"by": by}));
             }
@@ -4132,15 +4176,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // A handoff whose time has passed says so before work is
                 // taken: an escalated item is urgent, and taken first.
                 let escalated = crate::keep::escalate_now(&*board, now).map_err(&fail)?;
-                let all = crate::board::kept(
-                    &*board,
-                    "",
-                    &Op::Items {
-                        queue: queue.clone(),
-                    },
-                    now,
-                )
-                .map_err(&fail)?;
+                let all = self
+                    .kept(
+                        &*board,
+                        "",
+                        &Op::Items {
+                            queue: queue.clone(),
+                        },
+                        now,
+                    )
+                    .map_err(&fail)?;
                 let mut ready = vec![];
                 let mut later = 0;
                 let mut aside = 0;
@@ -4231,7 +4276,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     owner: q.owner.clone().unwrap_or_default(),
                     own,
                 };
-                let mut taken = crate::board::kept(&*board, &key, &op, now).map_err(fail)?;
+                let mut taken = self.kept(&*board, &key, &op, now).map_err(fail)?;
                 // Each with what its type says of a field it was put there
                 // without.
                 for t in taken.as_array_mut().into_iter().flatten() {
@@ -4936,6 +4981,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ev
         });
         let new = event.is_some();
+        if !new {
+            self.journal.or_leave();
+        }
         if let (Some(d), Some(ev)) = (self.debug.clone(), &event) {
             d.event(&self.here(addr, path, ""), ev);
         }
@@ -6213,8 +6261,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         role: self.role.clone(),
                         origin,
                     };
+                    let of = self.one_of_next(target, &req.inputs, &req.id);
                     let of = self
-                        .one_of_next(target, &req.inputs, &req.id)
+                        .engines(of)
                         .map_err(|m| Stop::Failed(format!("`spawn {}`: {m}", r.target)))?;
                     if let others::Of::Lives(run) = of {
                         self.emit(
@@ -6234,7 +6283,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Some(begin) => begin(&req),
                         None => Err("nothing here can begin a background run".to_string()),
                     };
-                    if let Err(m) = begun {
+                    if let Err(m) = self.engines(begun) {
                         if let others::Of::Free(Some(place)) = of {
                             place.leave(&req.id);
                         }
@@ -6409,7 +6458,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 let (slots, over, looks, lane, stop, ends) =
                                     (&slots, &over, &looks, &lane, &stop, &ends);
                                 let sides = &sides;
-                                let at_work = sc.spawn(move || {
+                                let played = move || {
                                     let _word = turns.map(|(o, g)| o.enter(g, i));
                                     let _unwinding = LetGoOnPanic(stop);
                                     let mut next = Some(looks::Waits::new(i));
@@ -6435,7 +6484,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         looks.done(waits.then_some(it));
                                         next = seed.look(looks, lane);
                                     }
-                                });
+                                };
+                                let at_work = sc.spawn(|| crate::journal::lane(played));
                                 // And one after the other: who takes a lock
                                 // first, or the next answer of the script.
                                 if !stops && turns.is_none() {
@@ -6445,6 +6495,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 }
                             }
                         });
+                        self.journal.or_leave();
                         if let Some((o, _)) = turns {
                             o.close();
                         }
@@ -6980,7 +7031,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 let (front, begun, begun_then) = (&front, &begun, &begun_then);
                                 let (over, looks, lane) = (&over, &looks, &lane);
                                 let began_of = &began_of;
-                                sc.spawn(move || {
+                                let played = move || {
                                     let _word = turns.map(|(o, g)| o.enter(g, nth));
                                     // A worker that panics leaves its item's
                                     // slot empty and the front where it is:
@@ -7161,9 +7212,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                             }
                                         }
                                     }
-                                });
+                                };
+                                sc.spawn(|| crate::journal::lane(played));
                             }
                         });
+                        self.journal.or_leave();
                         if let Some((o, _)) = turns {
                             o.close();
                         }
@@ -9528,7 +9581,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             (run, step) => format!("{run}:{step}"),
         };
         let op = crate::keep::Op::Rest(op);
-        crate::board::kept(&**board, &key, &op, self.clock()).map_err(Stop::Failed)
+        self.kept(&**board, &key, &op, self.clock())
+            .map_err(Stop::Failed)
     }
 
     /// `rest: 10m after 5 failures`: whether this agent is left alone now, and
@@ -17182,7 +17236,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .collect();
         // Which run each finds alive is settled with its arrival.
         let turns = match self.folder() {
-            Some(dir) => crate::others::turns_of(self.file, name, &v, &dir)
+            Some(dir) => self
+                .engines(crate::others::turns_of(self.file, name, &v, &dir))
                 .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?,
             None => vec![],
         };
@@ -17205,9 +17260,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // or once the step has failed.
         let mut _told = None;
         if let Some(inbox) = self.inbox.clone() {
-            let fresh = inbox
-                .put(&sig)
-                .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
+            let put = inbox.put(&sig).inspect_err(|m| self.journal.cut_off(m));
+            let fresh = put.map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
             // Another run said it already, by the id it has here: it is one
             // event, and what it began or woke is as it was.
             let said = |s: crate::inbox::Signal| s.by != self.run_id;
@@ -17293,7 +17347,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 origin,
             };
             // One that lives for it hears the signal itself.
-            match self.one_of(w, &req.inputs, &req.id) {
+            match self.engines(self.one_of(w, &req.inputs, &req.id)) {
                 Ok(others::Of::Lives(run)) => {
                     lives.push(json!({"workflow": req.workflow, "run": run}));
                 }
@@ -17308,7 +17362,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Some(begin) => begin(&req),
                 None => Err("nothing here can begin the runs that listen".to_string()),
             };
-            if let Err(m) = res {
+            if let Err(m) = self.engines(res) {
                 return Err(Stop::Failed(format!("`emit {name}`: {m}")));
             }
             begun.push(json!({"workflow": req.workflow, "run": req.id}));
@@ -17495,21 +17549,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let taken = self.journal.with(|j| j.taken());
         let mut found: R<Option<(crate::inbox::Signal, Value)>> = Ok(None);
         let now = self.clock();
-        inbox
-            .look(name, since, until, &taken, &mut |s| {
-                let fits = s.fits(&waiting["match"]) && s.since(&waiting["from"]);
-                if !fits || s.gone(now) {
-                    return true;
-                }
-                let with = crate::attributes::record(self.file, name, &s.brief(), false);
-                match self.is_awaited(w, name, s, &with) {
-                    Ok(false) => return true,
-                    Ok(true) => found = Ok(Some((s.clone(), with))),
-                    Err(e) => found = Err(e),
-                }
-                false
-            })
-            .map_err(|m| Stop::Failed(format!("`wait for signal {name}`: {m}")))?;
+        let read = inbox.look(name, since, until, &taken, &mut |s| {
+            let fits = s.fits(&waiting["match"]) && s.since(&waiting["from"]);
+            if !fits || s.gone(now) {
+                return true;
+            }
+            let with = crate::attributes::record(self.file, name, &s.brief(), false);
+            match self.is_awaited(w, name, s, &with) {
+                Ok(false) => return true,
+                Ok(true) => found = Ok(Some((s.clone(), with))),
+                Err(e) => found = Err(e),
+            }
+            false
+        });
+        (self.engines(read)).map_err(|m| Stop::Failed(format!("`wait for signal {name}`: {m}")))?;
         found
     }
 
@@ -18162,7 +18215,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             run => format!("{run}:{step}"),
         };
         let op = crate::keep::Op::Staff(op);
-        crate::board::kept(&**board, &key, &op, self.clock())
+        self.kept(&**board, &key, &op, self.clock())
     }
 
     /// A task is over: one more its agent did, or failed, for a program that

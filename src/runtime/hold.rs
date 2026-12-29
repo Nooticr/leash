@@ -353,7 +353,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return m.op(&op, self.clock());
         }
         let board = self.board.clone().expect("set when the run began");
-        crate::board::kept(&*board, "", &crate::keep::Op::Lock(op), self.clock())
+        self.kept(&*board, "", &crate::keep::Op::Lock(op), self.clock())
     }
 
     /// The notes as they stood when it had its locks: whoever held them
@@ -1069,7 +1069,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // Asked again by a run that died before it wrote it down, it
                 // is told what it was told then.
                 let key = format!("{}:{a}", self.run_id);
-                let out = crate::board::kept(&*board, &key, &op, self.clock()).map_err(fail)?;
+                let out = self.kept(&*board, &key, &op, self.clock()).map_err(fail)?;
                 out["nth"].as_u64().unwrap_or(0) as usize
             }
             (Making::Least, _) => {

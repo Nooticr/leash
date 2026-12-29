@@ -377,6 +377,7 @@ fn in_run(
     let _turn = crate::journal::take_turn(path)?;
     let mut j = Journal::existing_for_writing(path)?;
     let done = hand_on(&mut j, file, marks, None, fresh, now);
+    j.written()?;
     counted(&j, board, &done, now);
     Ok(done)
 }

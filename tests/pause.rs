@@ -744,8 +744,8 @@ fn one_tenant_is_paused_in_its_own_folder() {
     let (code, out) = leash(&[&args[..], &["--as", "owner"]].concat());
     assert_eq!(code, 0, "{out}");
     let theirs = Path::new(&runs).join("tenants/acme");
-    assert_eq!(leash::pause::in_force(&theirs).len(), 1);
-    assert_eq!(leash::pause::in_force(Path::new(&runs)).len(), 0);
+    assert_eq!(leash::pause::in_force(&theirs).unwrap().len(), 1);
+    assert_eq!(leash::pause::in_force(Path::new(&runs)).unwrap().len(), 0);
     let play = |name: &str| {
         let j = at(name);
         leash(&["run", &p, "quick", "n=1", "--journal", &j, "--as", "owner"]).0
