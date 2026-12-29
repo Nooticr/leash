@@ -12885,6 +12885,7 @@ charge fails "503" then returns "ok"` fails once. They are counted for each
 set of arguments by itself, so the items of a loop that asks about its own job
 each begin at the first. A step that fails each time, and may be tried again and again, is
 tried 1,000 times in a test; then the test fails and says so. So does one
+whose agent has taken 1,000 turns in one try of a task and not answered. So does one
 with a loop that calls a model, a tool or a person, or with a `listen` or
 `stages`, that is still not over after 10,000 rounds under `limit rounds
 unlimited`: a run would go on with it for ever. A policy that names a number
@@ -15532,8 +15533,9 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   nothing: its journal is on disk. A run being walked holds its journal and
   its conversation, so `--max-runs` bounds the memory too; without it every
   run is walked at once. What ended runs freed goes back to the machine at
-  the sweeper's next look (30 seconds). With glibc the server keeps two
-  allocator arenas; `MALLOC_ARENA_MAX`, when set, decides instead.
+  the sweeper's next look (30 seconds). On Linux the memory is jemalloc's,
+  with nothing kept by each thread for itself; `_RJEM_MALLOC_CONF`, when set, says
+  otherwise in jemalloc's own words.
 - **Connections kept open.** An HTTP/1.1 connection answers request after
   request: each answer says `connection: keep-alive` and `keep-alive:
   timeout=N`, and the connection waits at most `--keep-alive` seconds (5)

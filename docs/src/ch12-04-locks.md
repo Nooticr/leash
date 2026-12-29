@@ -403,7 +403,8 @@ For a run that will never be played again, a person lets go of its lock with
 
 Under `leash serve`, a run that waits for a lock does not take up a place. After
 five seconds it is parked, or at once if another run waits for the place, and it
-goes on when the lock is let go of. `leash status` says what it waits for, and who
+goes on when the lock is let go of. Thousands may wait like this at one server: each
+lock is handed to the next run in line in some thousandths of a second. `leash status` says what it waits for, and who
 holds it; [Serving](ch15-02-serving.md#who-holds-what-locks) shows the same over
 HTTP.
 

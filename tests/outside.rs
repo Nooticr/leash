@@ -1134,6 +1134,42 @@ test "x" {{ run main() as owner  task look {says} }}
     }
 }
 
+/// An agent that may take turns without end, and a script that never answers:
+/// the test ends, and no `on fail` of the program takes that for a failure.
+#[test]
+fn a_test_of_an_agent_that_never_answers_is_ended() {
+    let one = |most: &str, says: &str| {
+        let src = format!(
+            r#"
+use roles {{ owner }}
+tools t {{ url: T_URL  tool get(n: Int) -> Int reads "Gets." }}
+agent a {{ provider: openai  model: "m"  max_turns: {most} }}
+workflow w() -> Int {{
+  access {{ run: [owner] }}
+  x = try {{
+    task look -> s: Int {{ by: a  goal: "Look."  tools: [get]  ensure s >= 0 }}
+    yield s
+  }} on fail {{ skip }}
+  return x ?? 7
+}}
+test "x" {{ run w() as owner  task look {says}  tool get returns 1  expect result == 7 }}
+"#
+        );
+        let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        p.test().remove(0).failures.join("\n")
+    };
+    for most in ["1000000", "9223372036854775807", "4294967296"] {
+        let why = one(most, "calls get(n: 1)");
+        let wanted = format!("the test has played 1000 turns of `a` in the task `look`, which has not answered: have it answer in the end (`calls ... then returns ...`), or let it take fewer turns (its `max_turns` is {most})");
+        assert!(why.contains(&wanted), "{most}: {why}");
+        let why = one(most, "calls get(n: 1) then returns 7");
+        assert!(why.is_empty(), "{most}: {why}");
+    }
+    // One that runs out of the turns it has fails as it does in a run.
+    let why = one("900", "calls get(n: 1)");
+    assert!(why.is_empty(), "{why}");
+}
+
 /// What goes on for ever in a run ends in a test, and says what to write; no
 /// `on fail` of the program takes that for a failure of its own.
 #[test]

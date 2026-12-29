@@ -652,9 +652,14 @@ impl Op {
     }
 
     /// What it answers and changes, where a look tells (`Board::keep_by`).
-    pub fn glance(&self, doc: &Value, now: u64) -> Option<crate::board::Glance> {
+    pub fn glance(
+        &self,
+        doc: &Value,
+        rows: &crate::rows::Rows,
+        now: u64,
+    ) -> Option<crate::board::Glance> {
         match self {
-            Op::Lock(l) => crate::lock::glance(doc, l, now),
+            Op::Lock(l) => crate::lock::glance(doc, rows, l, now),
             _ => None,
         }
     }
@@ -780,9 +785,13 @@ impl Op {
             Op::Said { queue, id, .. } => item(queue, id),
             Op::Failed { run, .. } => held(run),
             Op::HandBack { items, .. } => items.iter().flat_map(|(q, id)| item(q, id)).collect(),
-            Op::Release { run, .. } => {
+            Op::Release { run, to, .. } => {
                 let mut all = held(run);
-                all.push(part(&["locks"]));
+                // Most runs that end hold and wait for no lock.
+                let goes_on = to.as_ref().is_some_and(|next| !next.holds.is_empty());
+                if goes_on || crate::lock::has_some(&doc["locks"], run) {
+                    all.push(part(&["locks"]));
+                }
                 all
             }
             Op::Memory(m) => m.parts(),

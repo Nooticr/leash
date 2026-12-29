@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A server with thousands of runs at once is many times faster.** The memory allocator of the Linux builds had every thread wait for the others, and `leash serve` plays each run on threads of its own. 1,000 runs begun together
+  (three model calls each, then a lock) ended after 24 seconds with the binary of 2.9.0, and end after 4. It takes some more memory while they run (0.5 GB instead of 0.35; with 5,000 runs less, 0.8 instead of 1.3), and gives it back. On Linux, building from source now needs `make`.
+- **Thousands of runs at locks.** Each run that waited asked for its lock again every three seconds, and each question read the whole line of those waiting: with 5,000 runs at 50 locks, three in five had not ended after four minutes. Now they all end in
+  some 16 seconds (four processors), and a lock is handed on in some thousandths of a second.
+- **`emit` in a `leash run` is quick.** Each event read the program from the disk again, to see whether a workflow begins with it: 4,000 of them took nine seconds, and take 0.3.
 - **A choice may have words you do not know yet:** `type Status = "open" | "closed" | Text`. Any text is of the type, so an answer with a status that a service added last week is an answer, and not a failed call after the
   payment was made. The words the program writes are still held to those listed (`order.status == "opne"` is refused before anything runs), a `match` ends with `_ => ...`, an agent is told the words, and a test may answer with any. Such a value
   is a `Text` for every rule on untrusted text.
@@ -28,6 +33,7 @@
 - **A document whose shapes contain themselves is imported.** `leash tools add` crashed on a list of itself (`Tree: { type: array, items: { $ref: Tree } }`) and never ended on a record that extends itself through one of its own fields; 2.9.0 does both. Such a value is `Json`, or the type it already has. Tried on 17,000 documents made at random: each ends, and `leash check` accepts what is written. It refused, too, a file where two inputs of a request had one name in one place, where one had no name, or where a file stood inside a record.
 - **`type Tags from "tags.json"` for a schema that is a list or a map of words or records.** It was refused: *type `Tags` is declared twice*. What is in the list has the name in the singular, `Tag`.
 - **A test of a task that may be tried a million times ends.** `on fail { retry 1000000 … }` with a model that fails each time played on for hours; now it stops after 1,000 tries and says what to write, as a `try` and a call did already.
+- **A test of an agent that may take a million turns ends** (`max_turns: 1000000`, and a script that never answers): after 1,000 turns it fails and says what to write. It went on until the machine had no memory left. A `max_turns` over four thousand million was read as another number, sometimes 1.
 - **Behaviour change: a `repeat until` that only computes ends after 100,000 rounds, not a million, when nothing says how many it may take.** One that never came to an end took some 4 GB of memory before the limit stopped it. If yours needs more, say so: `policy { limit rounds 500000 }`, or `repeat up to 500000 until …`.
 - **A test ends though its program goes on for ever.** Under `limit rounds unlimited`, a loop that calls a model or a tool (or a `listen`, or `stages`) and is not over after 10,000 rounds fails the test with what to write. It went on until the machine had no memory left.
 - **An id is the same each time a test is played**, in the second and later runs of the test too. `uuid()` began there with the real time, so a program that split work by an id could pass a test once and fail it the next time.

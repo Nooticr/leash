@@ -3,10 +3,12 @@
 //! One process serves every tenant of a program, for weeks. What it holds is
 //! the program, once (`Program::file` is shared by every run), and what each
 //! run under way has in hand; nothing of a run that waits or has ended. The
-//! rest is the allocator's: glibc gives each thread that allocates a region
-//! of its own and keeps there what the thread freed, so a server that plays
-//! each run on a thread of its own ends up holding gigabytes nobody uses.
-//! Here that is held down: few regions, and what is free given back to the
+//! rest is the allocator's. On Linux it is jemalloc (`src/main.rs`), and not
+//! the system's: glibc gives each thread that allocates a region of its own
+//! and keeps there what the thread freed, so a server that plays each run on
+//! a thread of its own ends up holding gigabytes nobody uses; held to a few
+//! regions, or with musl, which has one, thousands of runs at once wait for
+//! each other at every value they make. What is free is given back to the
 //! machine once runs have ended.
 
 use crate::Program;
@@ -26,16 +28,6 @@ pub fn slim(program: &mut Program) {
     give_back_now();
 }
 
-/// Before the server's threads begin: how many regions the allocator may
-/// keep. A machine whose owner set `MALLOC_ARENA_MAX` is left as it is set.
-pub fn few_regions() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
-        // SAFETY: sets a number of the allocator; touches no memory of ours.
-        unsafe { libc::mallopt(libc::M_ARENA_MAX, 2) };
-    }
-}
-
 /// A run has gone as far as it goes for now.
 pub fn walked() {
     WALKED.store(true, Ordering::Relaxed);
@@ -53,9 +45,16 @@ pub fn give_back() {
 
 /// Gives what is free back to the machine.
 pub fn give_back_now() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: gives back only pages that hold nothing in use.
+    #[cfg(target_os = "linux")]
+    // SAFETY: gives back only pages that hold nothing in use. 4096 is every
+    // arena at once (`MALLCTL_ARENAS_ALL`).
     unsafe {
-        libc::malloc_trim(0);
+        tikv_jemalloc_sys::mallctl(
+            c"arena.4096.purge".as_ptr(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            0,
+        );
     }
 }

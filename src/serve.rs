@@ -80,7 +80,7 @@ struct Server {
     /// run, and whether the lock is one of the workspace (`meet`) and not of
     /// the board. Looked at as soon as a run here lets go of one, and every
     /// second (`look_at_locks`).
-    for_locks: Mutex<std::collections::BTreeMap<String, (String, bool)>>,
+    for_locks: Mutex<ForLocks>,
     /// The runs parked until something the program keeps is as they say
     /// (`until.rs`), and how what they read stood when each was last played.
     for_data: Mutex<std::collections::BTreeMap<String, ForData>>,
@@ -362,7 +362,6 @@ pub fn serve_streaming(
 ) -> Result<(), String> {
     let (token, loopback) = guard(addr, &[&program])?;
     let view = has_view(&program)?;
-    crate::footprint::few_regions();
     let mut program = program;
     crate::footprint::slim(&mut program);
     let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
@@ -614,7 +613,6 @@ pub fn serve_member(
 ) -> Result<(), String> {
     let (token, loopback) = guard(addr, &[&program])?;
     let view = has_view(&program)?;
-    crate::footprint::few_regions();
     let mut program = program;
     crate::footprint::slim(&mut program);
     let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
@@ -684,7 +682,6 @@ pub fn serve_workspace_over(
         let programs: Vec<&Program> = ws.members.iter().map(|m| &m.program).collect();
         guard(addr, &programs)?
     };
-    crate::footprint::few_regions();
     let org = crate::org::json(&ws);
     let name = ws.name().to_string();
     let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
@@ -2077,20 +2074,47 @@ fn ring(alarms: &Alarms) {
     }
 }
 
+/// Which run waits for a lock under each name, whether that lock is one of
+/// the workspace; and the names of each run. Thousands may stand parked, and
+/// each of them comes and goes on its own.
+#[derive(Default)]
+struct ForLocks {
+    steps: std::collections::BTreeMap<String, (String, bool)>,
+    of_run: std::collections::HashMap<String, Vec<String>>,
+}
+
+impl ForLocks {
+    fn put(&mut self, hold: &str, run: &str, shared: bool) {
+        let its = self.of_run.entry(run.to_string()).or_default();
+        its.push(hold.to_string());
+        let its = (run.to_string(), shared);
+        self.steps.insert(hold.to_string(), its);
+    }
+
+    fn leaves(&mut self, run: &str) {
+        for hold in self.of_run.remove(run).into_iter().flatten() {
+            self.steps.remove(&hold);
+        }
+    }
+}
+
 /// Notes which locks a run that is not being played waits for.
 fn parked_on_locks(server: &Arc<Server>, id: &str, status: &Value) {
     let mut parked = lock(&server.for_locks);
-    parked.retain(|_, (run, _)| run != id);
+    parked.leaves(id);
     if lock(&server.active).contains(id) {
         return;
     }
     let holds = status["waits_lock"].as_array().into_iter().flatten();
-    parked.extend(holds.filter_map(|w| {
-        let run = (id.to_string(), w["workspace"] == true);
-        Some((w["hold"].as_str()?.to_string(), run))
-    }));
-    if !parked.is_empty() {
-        crate::bell::parked(true);
+    let holds = holds.filter_map(|w| Some((w["hold"].as_str()?, w["workspace"] == true)));
+    let mut came = vec![];
+    for (hold, shared) in holds {
+        came.push(hold.to_string());
+        parked.put(hold, id, shared);
+    }
+    drop(parked);
+    if !came.is_empty() {
+        crate::bell::came_to_park(came);
     }
 }
 
@@ -2114,7 +2138,7 @@ fn parked_on_data(server: &Arc<Server>, id: &str, status: &Value) {
             };
             parked.insert(id.to_string(), ForData { waits, stood });
             drop(parked);
-            crate::bell::parked(true);
+            crate::bell::parked();
             // What changed while it was played is looked at now.
             crate::bell::written();
         }
@@ -2164,10 +2188,40 @@ fn look_at_data(server: &Arc<Server>) {
     }
 }
 
+/// Of the runs parked on a lock, plays those whose turn it is by what was
+/// said since (`bell.rs`), and looks at those of which it is not known.
+fn whose_turn(server: &Arc<Server>, news: &crate::bell::News) {
+    if crate::serve_ops::draining() {
+        return;
+    }
+    let mut look = std::collections::BTreeMap::new();
+    let mut go = vec![];
+    {
+        let parked = &lock(&server.for_locks).steps;
+        let its = |id: &String| parked.get(id).map(|(run, _)| run.clone());
+        go.extend(news.turns.iter().filter_map(its));
+        if !news.all {
+            let its = news.look.iter().filter_map(|id| parked.get_key_value(id));
+            look.extend(its.map(|(id, run)| (id.clone(), run.clone())));
+        }
+    }
+    for run in go {
+        spawn_run(server, run, None);
+    }
+    match news.all {
+        true => look_at_locks(server),
+        false => look_at_these(server, look),
+    }
+}
+
 /// Of the runs parked on a lock, plays those that would have it now, in one
 /// look at the board for all of them. The others keep their place in line.
 fn look_at_locks(server: &Arc<Server>) {
-    let parked = lock(&server.for_locks).clone();
+    let parked = lock(&server.for_locks).steps.clone();
+    look_at_these(server, parked);
+}
+
+fn look_at_these(server: &Arc<Server>, parked: std::collections::BTreeMap<String, (String, bool)>) {
     if parked.is_empty() || crate::serve_ops::draining() {
         return;
     }
@@ -3378,12 +3432,17 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
             let next = std::time::Instant::now() + every;
             loop {
                 let left = next.saturating_duration_since(std::time::Instant::now());
-                if left.is_zero() || !crate::bell::freed_within(left, &mut heard) {
+                if left.is_zero() {
                     break;
                 }
+                let Some(news) = crate::bell::news_within(left, &mut heard) else {
+                    break;
+                };
                 for server in &looked_after(&sweeper) {
-                    look_at_locks(server);
-                    look_at_data(server);
+                    whose_turn(server, &news);
+                    if news.data {
+                        look_at_data(server);
+                    }
                 }
             }
             crate::footprint::give_back();
@@ -3397,9 +3456,14 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
                 let st = states.entry(server.tenant.clone()).or_default();
                 sweep_once(server, st, full_every, hourly);
             }
-            let waits =
-                |s: &Arc<Server>| !lock(&s.for_locks).is_empty() || !lock(&s.for_data).is_empty();
-            crate::bell::parked(all.iter().any(waits));
+            let said = crate::bell::said();
+            let waits = |s: &Arc<Server>| {
+                !lock(&s.for_locks).steps.is_empty() || !lock(&s.for_data).is_empty()
+            };
+            match all.iter().any(waits) {
+                true => crate::bell::parked(),
+                false => crate::bell::none_parked(said),
+            }
         }
     });
     let clock = root.clone();
@@ -7491,7 +7555,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
     if !lock(&server.active).insert(id.clone()) {
         return;
     }
-    lock(&server.for_locks).retain(|_, (run, _)| *run != id);
+    lock(&server.for_locks).leaves(&id);
     let server = server.clone();
     std::thread::spawn(move || {
         let path = format!("{}/{id}.jsonl", server.runs);

@@ -5,8 +5,9 @@
 //! own; a single run with nothing given keeps them in memory.
 
 use crate::parts::{self, Part};
+use crate::rows::Rows;
 use serde_json::{json, Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -55,11 +56,18 @@ pub trait Board: Send + Sync {
     /// (`parts::carry_out`), with nothing copied; or that it cannot tell.
     fn keep_by(
         &self,
-        _glance: &dyn Fn(&Value) -> Option<Glance>,
+        _glance: &dyn Fn(&Value, &Rows) -> Option<Glance>,
         of: &dyn Fn(&Value) -> Option<Vec<Part>>,
         f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
     ) -> Result<Value, String> {
         self.keep_at(of, f)
+    }
+    /// One kept operation, as `keep_by` carries it out.
+    fn keep_op(&self, key: &str, op: &crate::keep::Op, now: u64) -> Result<Value, String> {
+        let of = |doc: &Value| op.parts(key, doc);
+        self.keep_by(&|doc, rows| op.glance(doc, rows, now), &of, &mut |doc| {
+            crate::keep::apply(doc, key, op, now)
+        })
     }
     /// What was erased is to be nowhere any more: a board that keeps its
     /// changes beside what it was writes the whole of it anew.
@@ -88,10 +96,7 @@ pub type Glance = (Value, Option<Value>);
 
 /// Carries a kept operation out on a board.
 pub fn kept(board: &dyn Board, key: &str, op: &crate::keep::Op, now: u64) -> Result<Value, String> {
-    let of = |doc: &Value| op.parts(key, doc);
-    let out = board.keep_by(&|doc| op.glance(doc, now), &of, &mut |doc| {
-        crate::keep::apply(doc, key, op, now)
-    })?;
+    let out = board.keep_op(key, op, now)?;
     if op.erases(&out) {
         board.settle()?;
     }
@@ -183,12 +188,12 @@ impl Board for MemoryBoard {
     }
     fn keep_by(
         &self,
-        glance: &dyn Fn(&Value) -> Option<Glance>,
+        glance: &dyn Fn(&Value, &Rows) -> Option<Glance>,
         _of: &dyn Fn(&Value) -> Option<Vec<Part>>,
         f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
     ) -> Result<Value, String> {
         let mut kept = self.1.lock().unwrap();
-        match glance(&kept) {
+        match glance(&kept, &Rows::of(&kept)) {
             Some((out, None)) => Ok(out),
             _ => f(&mut kept),
         }
@@ -266,6 +271,8 @@ pub fn moved_at(board: &Path) -> Option<Moved> {
 /// A board as a process holds it while it has the lock.
 struct Held {
     doc: Value,
+    /// Who waits for a lock and who holds one, of `doc`.
+    rows: Rows,
     /// The number its log goes by; 0 for a board written whole.
     log: u64,
     file: Stamp,
@@ -285,6 +292,63 @@ struct Place {
     /// The threads that wait for `state`: each of them is sure to have it.
     waiting: AtomicUsize,
     state: Mutex<State>,
+    asked: Mutex<Asked>,
+}
+
+/// The kept operations that threads of this process ask for while one of them
+/// has the board: that one carries them all out, in the order they came, and
+/// each of the others is woken once, with its answer. (Were each to wait for
+/// the board itself, it would be woken for what takes some microseconds, one
+/// after the other: on a machine that has work to do, a wait of milliseconds
+/// for each of thousands.)
+#[derive(Default)]
+struct Asked {
+    jobs: VecDeque<Arc<Job>>,
+    /// Whether one of them leads: it has the board, or is about to.
+    led: bool,
+}
+
+struct Job {
+    key: String,
+    op: crate::keep::Op,
+    now: u64,
+    came: Instant,
+    stands: Mutex<Stands>,
+    bell: Condvar,
+}
+
+/// What became of a job: its answer, or the panic it ended with.
+type Ending = std::thread::Result<Result<Value, String>>;
+
+/// How a job stands.
+enum Stands {
+    Waits,
+    /// It is the turn of the thread that asked for it to lead.
+    Leads,
+    Ended(Ending),
+}
+
+impl Job {
+    fn end(&self, how: Ending) {
+        *unpoisoned(&self.stands) = Stands::Ended(how);
+        self.bell.notify_one();
+    }
+}
+
+/// The lead: handed to the first of those that wait when it is let go of.
+struct Lead<'p>(&'p Place);
+
+impl Drop for Lead<'_> {
+    fn drop(&mut self) {
+        let mut asked = unpoisoned(&self.0.asked);
+        match asked.jobs.front() {
+            Some(next) => {
+                *unpoisoned(&next.stands) = Stands::Leads;
+                next.bell.notify_one();
+            }
+            None => asked.led = false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -349,7 +413,9 @@ impl Board for FileBoard {
                 return Ok(held.doc["values"].as_object().cloned().unwrap_or_default());
             }
         }
-        self.with(|h| Ok(h.doc["values"].as_object().cloned().unwrap_or_default()))
+        self.with(Instant::now(), |h| {
+            Ok(h.doc["values"].as_object().cloned().unwrap_or_default())
+        })
     }
     fn post(
         &self,
@@ -359,7 +425,7 @@ impl Board for FileBoard {
         value: &Value,
         from: &Value,
     ) -> Result<Value, String> {
-        self.with(|h| {
+        self.with(Instant::now(), |h| {
             let was = h.doc["values"].get(metric);
             let applied = h.doc["applied"].as_array();
             if applied.into_iter().flatten().any(|k| k == key) {
@@ -382,56 +448,21 @@ impl Board for FileBoard {
         of: &dyn Fn(&Value) -> Option<Vec<Part>>,
         f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
     ) -> Result<Value, String> {
-        self.keep_by(&|_| None, of, f)
+        self.keep_by(&|_, _| None, of, f)
     }
     fn keep_by(
         &self,
-        glance: &dyn Fn(&Value) -> Option<Glance>,
+        glance: &dyn Fn(&Value, &Rows) -> Option<Glance>,
         of: &dyn Fn(&Value) -> Option<Vec<Part>>,
         f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
     ) -> Result<Value, String> {
-        self.with(|h| {
-            let kept = &h.doc["kept"];
-            let (out, change) = match glance(kept) {
-                Some(said) => said,
-                None => {
-                    let before = match of(kept) {
-                        Some(parts) => parts::taken(kept, &parts),
-                        None => kept.clone(),
-                    };
-                    let mut after = before.clone();
-                    let out = f(&mut after)?;
-                    // What only asks writes nothing.
-                    (out, parts::change(&before, &after))
-                }
-            };
-            #[cfg(debug_assertions)]
-            let should = {
-                let mut all = kept.clone();
-                let said = f(&mut all);
-                assert_eq!(
-                    said.as_ref(),
-                    Ok(&out),
-                    "a change of the board read more than the parts it named"
-                );
-                all
-            };
-            if let Some(change) = change {
-                h.change(change);
-            }
-            #[cfg(debug_assertions)]
-            if !should.is_null() {
-                assert!(
-                    parts::same(&should, &h.doc["kept"]),
-                    "a change of the board wrote more than the parts it named:\n{should}\n{}",
-                    h.doc["kept"]
-                );
-            }
-            Ok(out)
-        })
+        self.with(Instant::now(), |h| h.keeps(glance, of, f))
+    }
+    fn keep_op(&self, key: &str, op: &crate::keep::Op, now: u64) -> Result<Value, String> {
+        self.keep_with_others(key, op, now)
     }
     fn settle(&self) -> Result<(), String> {
-        self.with(|h| {
+        self.with(Instant::now(), |h| {
             h.fold |= h.log > 0 && (h.read > 0 || !h.made.is_empty());
             Ok(())
         })
@@ -448,14 +479,15 @@ impl FileBoard {
     /// time in this process, then one at a time among all of them. Those
     /// that this process makes while the board is busy are written together
     /// (`Group`).
-    fn with<T>(&self, f: impl FnOnce(&mut Held) -> Result<T, String>) -> Result<T, String> {
-        let path = std::path::absolute(&self.0).unwrap_or_else(|_| self.0.clone());
-        let place = unpoisoned(&PLACES)
-            .get_or_insert_with(HashMap::new)
-            .entry(path.clone())
-            .or_default()
-            .clone();
-        let began = Instant::now();
+    ///
+    /// `began` is when it was asked for: it is given up when the board could
+    /// not be had for too long since.
+    fn with<T>(
+        &self,
+        began: Instant,
+        f: impl FnOnce(&mut Held) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let (path, place) = self.place();
         place.waiting.fetch_add(1, Ordering::SeqCst);
         let mut state = unpoisoned(&place.state);
         place.waiting.fetch_sub(1, Ordering::SeqCst);
@@ -515,6 +547,106 @@ impl FileBoard {
         out.unwrap_or_else(|panic| resume_unwind(panic))
     }
 
+    /// What this process has of the board, and by which path.
+    fn place(&self) -> (PathBuf, Arc<Place>) {
+        let path = std::path::absolute(&self.0).unwrap_or_else(|_| self.0.clone());
+        let mut places = unpoisoned(&PLACES);
+        let places = places.get_or_insert_with(HashMap::new);
+        let place = places.entry(path.clone()).or_default().clone();
+        (path, place)
+    }
+
+    /// Carries out a kept operation: with those that others of this process
+    /// ask for meanwhile, or by one of them (`Asked`).
+    fn keep_with_others(&self, key: &str, op: &crate::keep::Op, now: u64) -> Result<Value, String> {
+        let (_, place) = self.place();
+        let job = Arc::new(Job {
+            key: key.to_string(),
+            op: op.clone(),
+            now,
+            came: Instant::now(),
+            stands: Mutex::new(Stands::Waits),
+            bell: Condvar::new(),
+        });
+        {
+            let mut asked = unpoisoned(&place.asked);
+            asked.jobs.push_back(job.clone());
+            if !std::mem::replace(&mut asked.led, true) {
+                *unpoisoned(&job.stands) = Stands::Leads;
+            }
+        }
+        loop {
+            let waits = |s: &mut Stands| matches!(s, Stands::Waits);
+            let stands = job.bell.wait_while(unpoisoned(&job.stands), waits);
+            let mut stands = stands.unwrap_or_else(|e| e.into_inner());
+            match std::mem::replace(&mut *stands, Stands::Waits) {
+                Stands::Ended(Ok(out)) => return out,
+                Stands::Ended(Err(panic)) => resume_unwind(panic),
+                Stands::Waits | Stands::Leads => drop(stands),
+            }
+            self.lead(&place, &job);
+        }
+    }
+
+    /// Carries out what is asked for, the leader's own among it, and tells
+    /// each how it ended once it is on the disk.
+    fn lead(&self, place: &Arc<Place>, own: &Arc<Job>) {
+        let _lead = Lead(place);
+        let mut ended: Vec<(Arc<Job>, Ending)> = vec![];
+        let mut had = false;
+        let all = AssertUnwindSafe(|| {
+            self.with(own.came, |h| {
+                let began = Instant::now();
+                // One round at least, however long this thread was kept from
+                // going on: its own is in the first.
+                loop {
+                    let next = std::mem::take(&mut unpoisoned(&place.asked).jobs);
+                    if next.is_empty() {
+                        break;
+                    }
+                    for job in next {
+                        let out = catch_unwind(AssertUnwindSafe(|| h.carries_out(&job)));
+                        had = true;
+                        // What stands on nothing that is still to be written
+                        // is told at once.
+                        match h.made.is_empty() && !h.fold {
+                            true => job.end(out),
+                            false => ended.push((job, out)),
+                        }
+                    }
+                    if began.elapsed() >= TOGETHER {
+                        break;
+                    }
+                }
+                Ok(())
+            })
+        });
+        let written = catch_unwind(all).unwrap_or_else(|panic| {
+            // Whoever began it hears of it; the others that it is not known.
+            let at = ended.iter().position(|(job, _)| Arc::ptr_eq(job, own));
+            match at {
+                Some(at) => ended.swap_remove(at).0.end(Err(panic)),
+                None => drop(panic),
+            }
+            Err(format!("{}: the write of it broke off", self.0.display()))
+        });
+        if !had {
+            // The board was not to be had: the others go on trying.
+            unpoisoned(&place.asked)
+                .jobs
+                .retain(|job| !Arc::ptr_eq(job, own));
+            let why = || format!("{}: the change was not carried out", self.0.display());
+            own.end(Ok(Err(written.err().unwrap_or_else(why))));
+            return;
+        }
+        for (job, out) in ended {
+            job.end(match &written {
+                Err(m) if matches!(out, Ok(Ok(_))) => Ok(Err(m.clone())),
+                _ => out,
+            });
+        }
+    }
+
     /// The board as it stands: what this process holds of it with what was
     /// added since, or read anew.
     fn current(&self, last: Option<Held>) -> Result<Held, String> {
@@ -553,6 +685,7 @@ impl FileBoard {
             return Err(said(&"not a board (it should hold `values` and `applied`)"));
         }
         Ok(Held {
+            rows: Rows::of(&doc["kept"]),
             doc,
             log,
             file,
@@ -591,7 +724,7 @@ impl FileBoard {
                 // writer that died as it folded it is of the file before.
                 Ok(v) if first && v["log"].as_u64() != Some(held.log) => return Ok(true),
                 Ok(_) if first => {}
-                Ok(v) => parts::carry_out(&mut held.doc, &v),
+                Ok(v) => parts::carry_out(&mut held.doc, &mut held.rows, &v),
                 Err(_) if from + n + 1 == added.len() => break,
                 Err(e) => {
                     return Err(said(&format!(
@@ -703,9 +836,66 @@ impl FileBoard {
 }
 
 impl Held {
+    /// One transaction on what is kept, as `Board::keep_by` says it.
+    fn keeps(
+        &mut self,
+        glance: &dyn Fn(&Value, &Rows) -> Option<Glance>,
+        of: &dyn Fn(&Value) -> Option<Vec<Part>>,
+        f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
+    ) -> Result<Value, String> {
+        let kept = &self.doc["kept"];
+        let (out, change) = match glance(kept, &self.rows) {
+            Some(said) => said,
+            None => {
+                let before = match of(kept) {
+                    Some(parts) => parts::taken(kept, &parts),
+                    None => kept.clone(),
+                };
+                let mut after = before.clone();
+                let out = f(&mut after)?;
+                // What only asks writes nothing.
+                (out, parts::change(&before, &after))
+            }
+        };
+        #[cfg(debug_assertions)]
+        let should = {
+            let mut all = kept.clone();
+            let said = f(&mut all);
+            assert_eq!(
+                said.as_ref(),
+                Ok(&out),
+                "a change of the board read more than the parts it named"
+            );
+            all
+        };
+        if let Some(change) = change {
+            self.change(change);
+        }
+        #[cfg(debug_assertions)]
+        if !should.is_null() {
+            assert!(
+                parts::same(&should, &self.doc["kept"]),
+                "a change of the board wrote more than the parts it named:\n{should}\n{}",
+                self.doc["kept"]
+            );
+        }
+        Ok(out)
+    }
+
+    /// One kept operation.
+    fn carries_out(&mut self, job: &Job) -> Result<Value, String> {
+        let (key, op, now) = (&job.key, &job.op, job.now);
+        let of = |doc: &Value| op.parts(key, doc);
+        self.keeps(&|doc, rows| op.glance(doc, rows, now), &of, &mut |doc| {
+            crate::keep::apply(doc, key, op, now)
+        })
+    }
+
     /// Makes one change in the board as it is held.
     fn change(&mut self, change: Value) {
-        parts::carry_out(&mut self.doc, &change);
+        parts::carry_out(&mut self.doc, &mut self.rows, &change);
+        #[cfg(debug_assertions)]
+        assert!(self.rows.right(&self.doc["kept"]), "of {change}");
         self.made.push(change);
     }
 }

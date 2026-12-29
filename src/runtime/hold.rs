@@ -650,6 +650,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let (mut nap, mut beat) = (20, Instant::now());
         let mut line: Option<crate::bell::Place> = None;
         let mut idle = HashSet::new();
+        // What the board answered last, when it was asked, and whether it is
+        // to be asked again now.
+        let (mut got, mut asked, mut ask) = (Value::Null, began, true);
         loop {
             let now = self.clock();
             let (run, by) = (self.holder(at), self.kept_wf.clone());
@@ -662,15 +665,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 next,
                 fresh,
             };
-            let place = (patience > 0).then_some(now + crate::lock::LOOKING);
-            let got = match (self.lock_op(at, take(place)), at) {
-                (Ok(got), _) => got,
-                // Not had, and by whom it is held cannot be asked.
-                (Err(m), Some(_)) => {
-                    json!({"held": false, "by": [{"unasked": m}], "unasked": true})
-                }
-                (Err(m), None) => return Err(fail(m)),
-            };
+            let keeps = line.as_ref().map_or(0, crate::bell::Place::keeps);
+            let place = (patience > 0).then_some(now + crate::lock::LOOKING.max(keeps));
+            if ask {
+                asked = Instant::now();
+                got = match (self.lock_op(at, take(place)), at) {
+                    (Ok(got), _) => got,
+                    // Not had, and by whom it is held cannot be asked.
+                    (Err(m), Some(_)) => {
+                        json!({"held": false, "by": [{"unasked": m}], "unasked": true})
+                    }
+                    (Err(m), None) => return Err(fail(m)),
+                };
+            }
             if taken && got["again"] != true && got["unasked"] != true {
                 // It held them when it was cut short, and does not now.
                 self.emit(
@@ -764,12 +771,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // The slot is free, and another came first: it may not
                     // have heard, where a run of another process let go.
                     let by = got["by"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-                    let first = by.iter().find(|h| h["waits"] == true);
+                    let first = by.iter().find(|h| ask && h["waits"] == true);
                     if let Some(id) = first.and_then(|h| h["id"].as_str()) {
                         crate::bell::turn_of(&self.house(at), &[id]);
                     }
                     let millis = Duration::from_millis;
-                    place.nap(millis(nap), millis(until - now));
+                    ask = place.nap(asked, millis(nap), millis(until - now));
+                    // What this very run holds in another step is always
+                    // looked at anew (`parks`).
+                    ask |= !by.iter().any(|h| h["run"] != run.as_str());
                 }
             }
             nap = (nap * 2).min(1000);

@@ -5,6 +5,24 @@ use std::collections::HashMap;
 
 mod templates;
 
+/// The allocators of Linux have threads wait for each other, and a server
+/// plays each run, and each branch of one, on a thread of its own.
+#[cfg(target_os = "linux")]
+#[global_allocator]
+static MEMORY: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
+/// What a thread frees is kept for all of them and not for itself: there are
+/// thousands, and most make little and then wait for an answer.
+#[cfg(target_os = "linux")]
+#[export_name = "_rjem_malloc_conf"]
+pub static MEMORY_IS_SHARED: &std::ffi::c_char = first(c"tcache:false");
+
+#[cfg(target_os = "linux")]
+const fn first(text: &'static std::ffi::CStr) -> &'static std::ffi::c_char {
+    // SAFETY: a `CStr` has one byte at least, the last.
+    unsafe { &*text.as_ptr() }
+}
+
 /// `--coverage json`: the standard output is the report alone, and what
 /// the tests say goes to the error output.
 static SAY_ASIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -3292,6 +3310,23 @@ fn tick_now(
     Ok(begun)
 }
 
+/// The program as it is on the disk, for what a signal of a run may begin:
+/// read again at most once a second, for a run may say thousands of them.
+fn as_it_stands(path: &str) -> Option<std::sync::Arc<Program>> {
+    type Read = (String, std::time::Instant, std::sync::Arc<Program>);
+    static LAST: std::sync::Mutex<Option<Read>> = std::sync::Mutex::new(None);
+    const FRESH: std::time::Duration = std::time::Duration::from_secs(1);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((of, at, program)) = last.as_ref() {
+        if of == path && at.elapsed() < FRESH {
+            return Some(program.clone());
+        }
+    }
+    let program = std::sync::Arc::new(load(path).ok()?);
+    *last = Some((path.into(), std::time::Instant::now(), program.clone()));
+    Some(program)
+}
+
 /// `leash tick <program>`: looks at the signals that are gathered, and begins
 /// the runs whose window is over (and that the hour's cap allows).
 fn cmd_tick(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
@@ -5778,7 +5813,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 for waiting in leash::inbox::waiting_for(&signal_dir, sig) {
                     let _ = wake(&waiting, &signal_program_path, signal_env.as_ref());
                 }
-                if let Ok(p) = load(&signal_program_path) {
+                if let Some(p) = as_it_stands(&signal_program_path) {
                     let _ = tick_now(&p, &signal_program_path, &signal_dir, signal_env.as_ref());
                 }
             })
@@ -7258,7 +7293,7 @@ fn wind_up_here(
             for waiting in leash::inbox::waiting_for(&beside, sig) {
                 let _ = wake(&waiting, &path_of, env_file.as_ref());
             }
-            if let Ok(p) = load(&path_of) {
+            if let Some(p) = as_it_stands(&path_of) {
                 let _ = tick_now(&p, &path_of, &beside, env_file.as_ref());
             }
         })

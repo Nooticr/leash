@@ -162,6 +162,7 @@ pub mod rest;
 pub mod retention;
 pub mod reuse;
 pub mod room;
+pub mod rows;
 pub mod runs;
 pub mod runtime;
 pub mod sampling;

@@ -1231,6 +1231,11 @@ const SHORT_HOLDS: u32 = 20;
 /// has shown by then what it does.
 const MOST_TRIES: u32 = 1_000;
 
+/// The most turns a test plays of one agent in one try of a task: the script
+/// of a test says what the model does, and one that never answers has shown
+/// by then what comes of it.
+const MOST_TURNS: u32 = 1_000;
+
 /// `'a` is how long the program lives, `'h` how long this host is lent for:
 /// a loop played side by side lends each item's runtime a host of its own.
 pub struct Runtime<'a, 'h> {
@@ -9830,6 +9835,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
         )))
     }
 
+    /// An agent that may take a million turns, and whose script in a test
+    /// never answers.
+    fn turned_enough(&self, task: &str, agent: &str, most: i64) -> Fault {
+        let of = format!(
+            "played {MOST_TURNS} turns of `{agent}` in the task `{task}`, which has not answered: have it answer in the end (`calls ... then returns ...`), or let it take fewer turns (its `max_turns` is {most})"
+        );
+        match self.test_over(of) {
+            Stop::Failed(why) => Fault::Policy(why),
+            _ => Fault::Cancelled,
+        }
+    }
+
     /// In a test, `task draft takes 20m returns ...`: the answer is there once
     /// so much time has gone by (`later`), and the run waits for it until then.
     fn answer_takes(
@@ -11562,7 +11579,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         } else {
             12
         };
-        let its_turns = agent.max_turns.unwrap_or(by_default).max(1) as u32;
+        let its_turns = agent.max_turns.unwrap_or(by_default);
+        let its_turns = its_turns.clamp(1, u32::MAX as i64 / 4) as u32;
         // What a remote agent asks is a turn too, and the next goes on with
         // the task that asked.
         let asks_us = (crate::questions::asked(self.file, t))
@@ -11645,6 +11663,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         while next < max_turns {
             let turn = next;
             next += 1;
+            if self.no_sleep && turn >= MOST_TURNS {
+                return Err(self.turned_enough(
+                    &t.name,
+                    &agent.name,
+                    agent.max_turns.unwrap_or(by_default),
+                ));
+            }
             // Told to stop: no model is asked for a run that is ending.
             if self.halted().is_some() {
                 return Err(Fault::Cancelled);
