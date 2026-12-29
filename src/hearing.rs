@@ -44,7 +44,7 @@ pub fn waiting_for(dir: &Path, s: &Signal) -> Vec<PathBuf> {
         }
         let out = folder.hearing(dir, s);
         drop(folder);
-        here.looks_later(dir, asked, s);
+        here.looks_later(dir, asked, s, &out);
         return out;
     }
     folder.look(dir, &here.came);
@@ -102,27 +102,51 @@ struct Here {
 
 type Tell = Arc<dyn Fn(&Path) + Send + Sync>;
 
-/// The signals to be held against what the next look finds.
+/// A signal to be held against what the next look finds.
+struct Came {
+    signal: Signal,
+    /// When it was held against what was known.
+    at: Instant,
+    /// Whom it was for then: they are not told again.
+    told: HashSet<PathBuf>,
+}
+
 #[derive(Default)]
 struct Late {
-    signals: Vec<(Instant, Signal)>,
+    signals: Vec<Came>,
     /// Somebody is about to look.
     looks: bool,
     tell: Option<Tell>,
 }
 
 impl Here {
-    fn looks_later(self: &Arc<Here>, dir: &Path, asked: Instant, s: &Signal) {
+    fn looks_later(self: &Arc<Here>, dir: &Path, at: Instant, s: &Signal, told: &[PathBuf]) {
         let mut late = lock(&self.late);
-        late.signals.push((asked, s.clone()));
-        if std::mem::replace(&mut late.looks, true) {
+        late.signals.push(Came {
+            signal: s.clone(),
+            at,
+            told: told.iter().cloned().collect(),
+        });
+        if late.looks {
             return;
         }
         let (here, dir) = (self.clone(), dir.to_path_buf());
-        std::thread::spawn(move || here.looks_again(&dir));
+        let looks = std::thread::Builder::new().spawn(move || here.looks_again(&dir));
+        // Where there is no room for a thread, the next signal tries again.
+        late.looks = looks.is_ok();
     }
 
     fn looks_again(&self, dir: &Path) {
+        /// Should this thread fail, the next signal begins another.
+        struct Looks<'a>(&'a Here);
+        impl Drop for Looks<'_> {
+            fn drop(&mut self) {
+                if std::thread::panicking() {
+                    lock(&self.0.late).looks = false;
+                }
+            }
+        }
+        let _looks = Looks(self);
         loop {
             let due = lock(&self.folder).due();
             std::thread::sleep(due.saturating_duration_since(Instant::now()));
@@ -132,18 +156,20 @@ impl Here {
                 late.looks = !signals.is_empty();
                 (signals, late.tell.clone())
             };
-            let (Some((last, _)), Some(tell)) = (signals.last(), tell) else {
+            let last = signals.iter().map(|c| c.at).max();
+            let (Some(last), Some(tell)) = (last, tell) else {
                 return;
             };
             let mut folder = lock(&self.folder);
             // Somebody else may have looked since.
-            if folder.looked.is_none_or(|(at, _)| at <= *last) {
+            if folder.looked.is_none_or(|(at, _)| at <= last) {
                 folder.look(dir, &self.came);
             }
-            let found: BTreeSet<PathBuf> = signals
-                .iter()
-                .flat_map(|(_, s)| folder.hearing(dir, s))
-                .collect();
+            let mut found: BTreeSet<PathBuf> = BTreeSet::new();
+            for c in &signals {
+                let its = folder.hearing(dir, &c.signal);
+                found.extend(its.into_iter().filter(|p| !c.told.contains(p)));
+            }
             drop(folder);
             for path in &found {
                 tell(path);

@@ -33,6 +33,13 @@ workflow any() -> Text {
   return "any {p.id}"
 }
 
+workflow picky(n: Int) -> Text {
+  access { run: [owner] }
+  wait for signal paid where p.id * 2 == n timeout 6h -> p
+  if p == none { return "too late" }
+  return "picky {p.id}"
+}
+
 workflow asks(n: Int) -> Text {
   access { run: [owner]  decide: [clerk] }
   ask clerk -> ok: Approval { label: "Fine?"  show: [n] }
@@ -218,13 +225,19 @@ fn a_run_that_another_process_left_waiting_hears_what_came_a_moment_later() {
     s.until("it waits", |s| {
         s.states() == vec![(own.clone(), "waiting".to_string())]
     });
+    // One that no hint tells of is played to see whether it is for it.
+    let picky = s.begin("picky", json!({"n": 7}));
+    s.until("it waits too", |s| {
+        s.states().contains(&(picky.clone(), "waiting".to_string()))
+    });
     // The first signal has the folder looked through.
-    assert_eq!(s.paid(1)["woke"].as_array().unwrap().len(), 1);
+    assert_eq!(s.paid(1)["woke"].as_array().unwrap().len(), 2);
     let looked = Instant::now();
     alone(&dir, "beside", "order", &["n=2"]);
     let said = s.paid(2);
     if looked.elapsed() < Duration::from_millis(2500) {
-        assert_eq!(said["woke"], json!([]), "found before the next look");
+        let woke = said["woke"].as_array().unwrap().len();
+        assert_eq!(woke, 1, "found before the next look: {said}");
     }
     s.until("it has heard it", |_| {
         text(&journal(&dir, "beside")).contains("paid 2")
@@ -232,6 +245,7 @@ fn a_run_that_another_process_left_waiting_hears_what_came_a_moment_later() {
     // Once: a signal is not taken twice.
     let took = text(&journal(&dir, "beside"));
     assert_eq!(took.matches("\"kind\":\"signal.received\"").count(), 1);
+    assert!(s.states().contains(&(picky, "waiting".to_string())));
 }
 
 #[test]
