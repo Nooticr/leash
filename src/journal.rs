@@ -555,10 +555,8 @@ pub struct Journal {
     declared: Option<(String, String)>,
     pub plan: String,
     seq: u64,
-    /// Keys of events already written. A resumed run walks the same plan from
-    /// the top, and this is what stops it writing a step twice.
-    seen: HashSet<String>,
-    /// Where each event sits, by its key.
+    /// Where each event sits, by its key. A resumed run walks the same plan
+    /// from the top, and this is what stops it writing a step twice.
     by_key: HashMap<String, usize>,
     ord: HashMap<String, u32>,
     done: HashMap<String, Value>,
@@ -612,6 +610,8 @@ pub struct Journal {
     pub events: Vec<Value>,
     /// That of a test: in memory, and read by nobody else.
     of_a_test: bool,
+    /// Held by the process that plays the run: see `in_memory`.
+    to_play: bool,
     pub loaded: usize,
     pub print: bool,
     /// When the run was asked for, if its journal was made then and is still
@@ -622,7 +622,19 @@ pub struct Journal {
 
 impl Journal {
     pub fn open(path: Option<&str>, plan: &str, print: bool) -> Result<Journal, String> {
+        Journal::opened(path, plan, print, false)
+    }
+
+    /// `to_play`: by the process that goes on with the run, not by a reader
+    /// of the file.
+    fn opened(
+        path: Option<&str>,
+        plan: &str,
+        print: bool,
+        to_play: bool,
+    ) -> Result<Journal, String> {
         let mut j = Journal {
+            to_play,
             crash: None,
             moment: None,
             of_a_test: false,
@@ -637,7 +649,6 @@ impl Journal {
             declared: None,
             plan: plan.to_string(),
             seq: 0,
-            seen: HashSet::new(),
             by_key: HashMap::new(),
             ord: HashMap::new(),
             done: HashMap::new(),
@@ -723,7 +734,7 @@ impl Journal {
     /// The journal of a run whose events are at hand, kept in memory: played,
     /// it goes on from the last of them.
     pub fn of_a_test(plan: &str, events: Vec<Value>) -> Journal {
-        let mut j = Journal::open(None, plan, false).expect("a journal in memory");
+        let mut j = Journal::opened(None, plan, false, true).expect("a journal in memory");
         j.of_a_test = true;
         for ev in events {
             j.read_in(ev);
@@ -745,11 +756,11 @@ impl Journal {
             }
         }
         if let Some(k) = ev["k"].as_str() {
-            self.seen.insert(k.to_string());
             self.by_key.insert(k.to_string(), self.events.len());
         }
         self.apply(&ev);
-        self.events.push(ev);
+        let kept = self.in_memory(ev);
+        self.events.push(kept);
     }
 
     /// Opens a run to play it: one process at a time. Two walking the same
@@ -774,7 +785,7 @@ impl Journal {
     ) -> Result<Journal, String> {
         crate::redact::begin();
         let Some(p) = path else {
-            return Journal::open(None, plan, print);
+            return Journal::opened(None, plan, print, true);
         };
         let at = PathBuf::from(format!("{p}.playing"));
         let began = Instant::now();
@@ -812,7 +823,7 @@ impl Journal {
                     .map_err(|e| format!("{p}: {e}"))?;
             }
         }
-        let mut j = Journal::open(Some(p), plan, print)?;
+        let mut j = Journal::opened(Some(p), plan, print, true)?;
         match (j.declared.is_some(), sign) {
             (true, _) => {
                 j.signer_now()?;
@@ -1119,7 +1130,7 @@ impl Journal {
         let ord = self.ord.entry(base.clone()).or_default();
         let key = format!("{base}|{ord}");
         *ord += 1;
-        if self.seen.contains(&key) {
+        if self.by_key.contains_key(&key) {
             return None;
         }
         if let Some(c) = &self.crash {
@@ -1171,14 +1182,30 @@ impl Journal {
             }
             println!("{}", fmt_event(&ev));
         }
-        self.by_key.insert(key.clone(), self.events.len());
-        self.seen.insert(key);
+        self.by_key.insert(key, self.events.len());
         self.apply(&ev);
-        self.events.push(ev.clone());
+        let kept = self.in_memory(ev.clone());
+        self.events.push(kept);
         if let Some(c) = &self.crash {
             c.after(&self.events);
         }
         Some(ev)
+    }
+
+    /// What a process that plays a run keeps of a line. The plan and the chain
+    /// are for whoever reads the file: no step asks for them, and with them a
+    /// long run would take half as much memory again. The first line says the
+    /// plan for all.
+    fn in_memory(&self, ev: Value) -> Value {
+        let all = match ev {
+            Value::Object(all) if self.to_play && !self.events.is_empty() => all,
+            whole => return whole,
+        };
+        let of_the_file = |k: &str| matches!(k, "plan" | "prev" | "h" | "sig");
+        let left = all.keys().filter(|k| !of_the_file(k)).count();
+        let mut kept = serde_json::Map::with_capacity(left);
+        kept.extend(all.into_iter().filter(|(k, _)| !of_the_file(k)));
+        Value::Object(kept)
     }
 
     /// Whether the next line of this kind there would be one that is on
@@ -1186,7 +1213,7 @@ impl Journal {
     pub fn is_met(&self, addr: &str, kind: &str, n: u32) -> bool {
         let base = format!("{addr}|{kind}|{n}");
         let ord = self.ord.get(&base).copied().unwrap_or_default();
-        self.seen.contains(&format!("{base}|{ord}"))
+        self.by_key.contains_key(&format!("{base}|{ord}"))
     }
 
     /// Appends one event, chained to the line before it. The line before it
@@ -1435,7 +1462,7 @@ impl Journal {
     /// done any number of times, by whoever has the journal open.
     pub fn emit_next(&mut self, addr: &str, path: &str, kind: &str, n: u32, data: Value) {
         let base = format!("{addr}|{kind}|{n}");
-        let had = (0..).take_while(|i| self.seen.contains(&format!("{base}|{i}")));
+        let had = (0..).take_while(|i| self.by_key.contains_key(&format!("{base}|{i}")));
         let had = had.count() as u32;
         self.ord.insert(base, had);
         self.emit(addr, path, kind, n, data);
@@ -1714,7 +1741,7 @@ impl Journal {
         let base = format!("{addr}|{kind}|{n}");
         let ord = self.ord.get(&base).copied().unwrap_or(0);
         let key = format!("{base}|{ord}");
-        if !self.seen.contains(&key) {
+        if !self.by_key.contains_key(&key) {
             return None;
         }
         let its = self.by_addr.get(addr).into_iter().flatten();
@@ -1745,13 +1772,12 @@ impl Journal {
             let key = ev["k"].as_str().unwrap_or("").to_string();
             let kind = ev["kind"].as_str().unwrap_or("");
             let theirs = kind == "ask.answered" || crate::people::KINDS.contains(&kind);
-            if !theirs || self.seen.contains(&key) {
+            if !theirs || self.by_key.contains_key(&key) {
                 continue;
             }
             self.seq += 1;
             ev["seq"] = json!(self.seq);
-            self.by_key.insert(key.clone(), self.events.len());
-            self.seen.insert(key);
+            self.by_key.insert(key, self.events.len());
             self.apply(&ev);
             self.events.push(ev);
         }

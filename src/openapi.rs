@@ -79,6 +79,20 @@ pub fn read(from: &str) -> Result<Value, String> {
     parse(&text).map_err(|why| format!("{from}: {why}"))
 }
 
+/// Why a text that was read is no schema: often it is a page that asks to sign
+/// in, or a schema of another kind.
+pub(crate) fn no_object(text: &str) -> String {
+    let text = text.trim_start_matches('\u{feff}').trim_start();
+    let head: String = text.chars().take(2_000).collect::<String>().to_lowercase();
+    if head.starts_with("<!doctype html") || head.starts_with("<html") {
+        return "this is a web page, and no schema".into();
+    }
+    match text.starts_with('<') {
+        true => "this is XML: an XML Schema is not read here. Write its fields as a type of the program, or give a JSON Schema of them".into(),
+        false => "a schema is an object, and this is none".into(),
+    }
+}
+
 /// What is written in JSON or in YAML.
 pub(crate) fn value_of(text: &str) -> Result<Value, String> {
     let text = text.trim_start_matches('\u{feff}');
@@ -110,6 +124,13 @@ pub fn parse(text: &str) -> Result<Value, String> {
             "an AsyncAPI document says what goes through a broker, not what is asked of a service"
                 .into(),
         ),
+        _ if text.trim_start().starts_with('<') => {
+            let kind = match no_object(text).contains("web page") {
+                true => "a web page",
+                false => "XML",
+            };
+            Err(format!("no OpenAPI document: this is {kind}"))
+        }
         _ => Err("no OpenAPI document: it says neither `openapi` nor `swagger`".into()),
     }
 }

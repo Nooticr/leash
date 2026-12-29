@@ -849,7 +849,10 @@ fn section(doc: &mut Value) -> &mut Map<String, Value> {
 pub fn apply(doc: &mut Value, key: &str, op: &Op, now: u64) -> Result<Value, String> {
     // What only asks leaves the section as it found it.
     if !op.changes() {
-        let mut copy = doc.clone();
+        let mut copy = match op.parts(key, doc) {
+            Some(parts) => crate::parts::taken(doc, &parts),
+            None => doc.clone(),
+        };
         return run(section(&mut copy), op, now);
     }
     let m = section(doc);

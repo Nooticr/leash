@@ -702,7 +702,7 @@ would be. Those loops are shown with tasks in
 
 A `repeat until` with no `up to` goes on as long as the data says. It is
 still not unbounded: the program's **policy** holds it. A loop that only
-computes may take up to 1 000 000 rounds; one whose body calls a model, a
+computes may take up to 100 000 rounds; one whose body calls a model, a
 tool or a person, up to 1 000. Past that, the run fails, and says which
 limit it reached. A program sets its own limit in a `policy` block:
 
@@ -727,12 +727,12 @@ leash run forever --quiet yes
 ```
 
 ```text
--- failed: `repeat until left <= 0` went 100 rounds and still did not hold: that is the policy's `limit rounds` (the default is 1000000; `limit rounds N` in the policy raises it, `limit rounds unlimited` lifts it)
+-- failed: `repeat until left <= 0` went 100 rounds and still did not hold: that is the policy's `limit rounds` (the default is 100000; `limit rounds N` in the policy raises it, `limit rounds unlimited` lifts it)
    at main.leash:6, in main/months
 ```
 
 With nothing paid each month, the balance never reaches zero. Without the
-`policy` block the run would fail the same way after a million rounds. The
+`policy` block the run would fail the same way after 100 000 rounds. The
 policy has more limits of this kind (on model turns, on money, on the depth
 of recursion you met in [Functions](ch03-03-functions.md#recursion)); the
 [Reference](appendix-01-reference.md#policy) lists them.

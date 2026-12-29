@@ -45,12 +45,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let at = format!("{addr}{idx}");
         let seq = l.seq as u32;
         let times = self.listens_for(l, &at, path)?;
-        let ceiling = match self.file.run_limit(RunLimit::Rounds) {
-            Some(Some(n)) => n.max(1) as usize,
-            Some(None) => usize::MAX,
-            None if l.ears.iter().any(|e| spends(e.does())) => ROUNDS_SPENDING,
-            None => ROUNDS_COMPUTING,
-        };
+        let ceiling = self.most_rounds(l.ears.iter().any(|e| spends(e.does())));
         let mut all: Vec<Value> = vec![];
         let mut round = 0;
         let (why, last) = loop {
@@ -64,6 +59,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Heard::Ear(k) => k,
             };
             if round >= ceiling {
+                if let Some(stop) = self.went_enough(&l.called(), ceiling, "signals") {
+                    return Err(stop);
+                }
                 return Err(Stop::Failed(format!(
                     "`{}` has heard {ceiling} signals, the most one step takes here (`limit rounds N` in the policy says another number, `limit rounds unlimited` none); a run that goes on for ever says `begin again(...)`",
                     l.called()

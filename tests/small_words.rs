@@ -58,7 +58,7 @@ test "one too few" { run main(rounds: 1) as owner  expect failed "after 1 round(
 test "none" { run main(rounds: 0) as owner  expect failed "it is a count of rounds, 1 or more, not 0" }
 test "a caller's number is no way around the ceiling" {
   run main(rounds: 5000000) as owner
-  expect failed "more than the 1000000 a loop may take here"
+  expect failed "more than the 100000 a loop may take here"
 }
 "#,
     );

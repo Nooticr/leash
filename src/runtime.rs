@@ -1126,7 +1126,12 @@ const MEND: &str = ". Mend the source and send it again.";
 /// What the tasks of a round are told of their loop.
 #[derive(Clone, Debug)]
 struct Told {
-    note: String,
+    head: String,
+    /// What the rounds before this one gave, and how many of them are not
+    /// said. Put into words when a task asks: a loop of a hundred thousand
+    /// rounds does not write them all out each time round.
+    tried: Arc<Vec<String>>,
+    dropped: usize,
     /// How it begins for one that is asked to make the condition hold.
     must: String,
     /// Those that are only told what the loop waits for: see `aim`.
@@ -1137,11 +1142,31 @@ struct Told {
 const ANOTHER: &str = "\nHand in something different from all of these, that does make it hold.";
 
 impl Told {
-    fn to(&self, task: &str) -> String {
-        if !self.plainly.iter().any(|p| p == task) {
-            return self.note.clone();
+    fn note(&self) -> String {
+        let mut note = self.head.clone();
+        if self.tried.is_empty() {
+            return note;
         }
-        let note = self.note.strip_prefix(&self.must).unwrap_or(&self.note);
+        note.push_str(" No round so far met it. They produced:");
+        if self.dropped > 0 {
+            let dropped = self.dropped;
+            note.push_str(&format!(
+                "\n- (the {dropped} rounds before these are not shown)"
+            ));
+        }
+        for t in self.tried.iter() {
+            note.push_str(&format!("\n- {}", expr::one_line(t)));
+        }
+        note.push_str(ANOTHER);
+        note
+    }
+
+    fn to(&self, task: &str) -> String {
+        let note = self.note();
+        if !self.plainly.iter().any(|p| p == task) {
+            return note;
+        }
+        let note = note.strip_prefix(&self.must).unwrap_or(&note);
         note.strip_suffix(ANOTHER).unwrap_or(note).to_string()
     }
 }
@@ -1187,12 +1212,15 @@ pub struct Hole {
     pub good: Value,
 }
 
-/// The most waits a test sleeps through.
+/// The most waits a test sleeps through, and the most rounds of a loop that
+/// spends something it plays where the policy sets none (`unlimited`).
 const MOST_NAPS: usize = 10_000;
+const MOST_ROUNDS: usize = 10_000;
 
-/// How the words begin that end a test which would go on for ever: they are
-/// about the test, and no failure of the run it may expect.
-pub(crate) const HAS_ENOUGH: &str = "the test has ";
+/// What ended a test that would go on for ever: about the test, and no
+/// failure of the run it may expect. Kept outside the run, where no `try` of
+/// the program takes it for one of its own.
+pub(crate) type Enough = Arc<std::sync::OnceLock<String>>;
 
 /// The pause before a step is tried again that goes by itself in a test: so
 /// long at most, and so many times.
@@ -1413,6 +1441,8 @@ pub struct Runtime<'a, 'h> {
     pub skew_ms: u64,
     /// Which run of its test it is, from 0.
     pub nth: Option<usize>,
+    /// Set once the test this is played for has had enough.
+    pub(crate) enough: Enough,
     /// In a test: the moment the clock stands at when the run begins, in
     /// place of the machine's (`clock "2026-03-02T10:00:00Z"`).
     pub frozen: Option<u64>,
@@ -1630,6 +1660,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             begun_ahead: vec![],
             skew_ms: 0,
             nth: None,
+            enough: Default::default(),
             frozen: None,
             unsaid: false,
             whole: None,
@@ -2090,6 +2121,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             climbs: false,
             skew_ms: self.skew_ms,
             nth: self.nth,
+            enough: self.enough.clone(),
             frozen: self.frozen,
             unsaid: self.unsaid,
             whole: None,
@@ -3097,7 +3129,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if self.whole.is_some() {
             return Ok(());
         }
-        if let Some(why) = &self.aside_for {
+        if let Some(why) = self.aside_for.as_ref().or(self.enough.get()) {
             return Err(Stop::Failed(why.clone()));
         }
         match self.halted() {
@@ -6004,8 +6036,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             // end where a wait takes no time.
                             self.naps += 1;
                             if self.naps > MOST_NAPS {
-                                return Err(Stop::Failed(format!(
-                                    "{HAS_ENOUGH}slept through {MOST_NAPS} waits and the run is not over: what it waits for does not come. A run it begins goes on until the test says how it ends (`given job(\"id\") done after 3s returns ...`), and `repeat up to 100 until ...` ends by itself"
+                                return Err(self.test_over(format!(
+                                    "slept through {MOST_NAPS} waits and the run is not over: what it waits for does not come. A run it begins goes on until the test says how it ends (`given job(\"id\") done after 3s returns ...`), and `repeat up to 100 until ...` ends by itself"
                                 )));
                             }
                         }
@@ -6572,7 +6604,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let mut last = Value::Null;
                     // Every round so far, not the last alone: shown only the
                     // last, a model hands the one before it in again.
-                    let mut tried: Vec<String> = vec![];
+                    let mut tried: Arc<Vec<String>> = Arc::default();
                     let mut aims = vec![];
                     expr::reads(&r.until, &mut vec![], &mut aims);
                     // A round yields its work. What the condition reads and
@@ -6627,7 +6659,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let around = self.item_at.replace(self.scopes.len() - 1);
                         self.yields.push(vec![]);
                         // An agent cannot aim at a condition it was never shown.
-                        let mut note = if measures.is_empty() {
+                        let head = if measures.is_empty() {
                             format!(
                                 "Your result must make this hold: {}. This step is repeated until this holds: {}. This is round {}{of}.",
                                 r.src,
@@ -6642,20 +6674,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 round + 1,
                             )
                         };
-                        if !tried.is_empty() {
-                            note.push_str(" No round so far met it. They produced:");
-                            if dropped > 0 {
-                                note.push_str(&format!(
-                                    "\n- (the {dropped} rounds before these are not shown)"
-                                ));
-                            }
-                            for t in &tried {
-                                note.push_str(&format!("\n- {}", expr::one_line(t)));
-                            }
-                            note.push_str(ANOTHER);
-                        }
                         self.rounds.push(Told {
-                            note,
+                            head,
+                            tried: tried.clone(),
+                            dropped,
                             must: format!("Your result must make this hold: {}. ", r.src),
                             plainly: aim.plainly.clone(),
                         });
@@ -6746,6 +6768,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             last = v;
                             yielded_any = true;
                         }
+                        let tried = Arc::make_mut(&mut tried);
                         tried.push(format!(
                             "round {}: {}{was}",
                             round + 1,
@@ -6766,6 +6789,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         )));
                     }
                     if !met && !broke {
+                        let step = format!("repeat until {}", r.src);
+                        let test = match r.unbounded {
+                            true => self.went_enough(&step, ceiling, "rounds"),
+                            false => None,
+                        };
+                        if let Some(stop) = test {
+                            return Err(stop);
+                        }
                         let why = match r.unbounded {
                             true => self.rounds_spent(r, ceiling),
                             false => format!("after {ceiling} round(s), still not: {}", r.src),
@@ -9189,7 +9220,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 None if plain_spent => {
                     spent = Some((policy, told_with.clone(), None));
                 }
-                None => {}
+                None => self.tried_enough(&format!("task {}", t.name), failed)?,
             }
             if let Some((k, n, ms)) = hold {
                 if ms > 0 {
@@ -9781,14 +9812,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// The test ends here, and fails, whatever its program makes of it.
+    fn test_over(&self, of: String) -> Stop {
+        let why = format!("the test has {of}");
+        let _ = self.enough.set(why.clone());
+        Stop::Failed(why)
+    }
+
     /// A step that fails each time a test plays it, and may be tried again a
     /// million times, would hold the test up for ever.
     fn tried_enough(&self, step: &str, times: u32) -> R<()> {
         if !self.no_sleep || times < MOST_TRIES {
             return Ok(());
         }
-        Err(Stop::Failed(format!(
-            "{HAS_ENOUGH}tried `{step}` {MOST_TRIES} times, it failed each time, and the program may try it again: say how long the test looks on (`later 10m`, then `expect waiting`), or have it answer in the end (`fails \"503 busy\" then returns ...`)"
+        Err(self.test_over(format!(
+            "tried `{step}` {MOST_TRIES} times, it failed each time, and the program may try it again: say how long the test looks on (`later 10m`, then `expect waiting`), or have it answer in the end (`fails \"503 busy\" then returns ...`)"
         )))
     }
 
@@ -9940,7 +9978,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     pub(super) fn undo_waits(&self, of: impl Fn(&str) -> bool) -> bool {
         self.journal
-            .with(|j| crate::lock::undoing(&j.events, of).next().is_some())
+            .with(|j| crate::lock::undoing(j, of).next().is_some())
     }
 
     /// An attempt of a task with `best of N by expert "..."`: the agent makes
@@ -14906,7 +14944,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// " of N": what its `up to` says; with none, the policy's `limit
     /// rounds`; with none of that, a ceiling for what the loop does. A loop
     /// that reaches a model, a tool or a person spends something each round:
-    /// it gets a thousand. One that only computes gets a million.
+    /// it gets a thousand. One that only computes gets a hundred thousand:
+    /// each round is on record, and a loop that never ends must not fill the
+    /// memory of a server before it is stopped.
     fn round_ceiling(&mut self, r: &'a Repeat) -> R<(usize, String)> {
         let asked = match &r.max {
             _ if r.unbounded => None,
@@ -14921,11 +14961,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             },
         };
-        let n = match self.file.run_limit(RunLimit::Rounds) {
-            Some(Some(n)) => n.max(1) as usize,
-            Some(None) => usize::MAX,
-            None if spends(&r.steps) => ROUNDS_SPENDING,
-            None => ROUNDS_COMPUTING,
+        let n = match (&asked, self.unlimited()) {
+            (Some(_), true) => usize::MAX,
+            _ => self.most_rounds(spends(&r.steps)),
         };
         // A number a caller may have given is no way around the ceiling of
         // a loop that says none.
@@ -14936,6 +14974,33 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some((most, _)) => Ok((most, format!(" of {most}"))),
             None => Ok((n, String::new())),
         }
+    }
+
+    /// `limit rounds unlimited`.
+    fn unlimited(&self) -> bool {
+        self.file.run_limit(RunLimit::Rounds) == Some(None)
+    }
+
+    /// The rounds of a loop that says no number itself. A test does not play
+    /// one for ever, whatever the policy says of a run.
+    fn most_rounds(&self, spends: bool) -> usize {
+        match self.file.run_limit(RunLimit::Rounds) {
+            Some(Some(n)) => n.max(1) as usize,
+            Some(None) if !self.no_sleep => usize::MAX,
+            Some(None) if spends => MOST_ROUNDS,
+            None if spends => ROUNDS_SPENDING,
+            _ => ROUNDS_COMPUTING,
+        }
+    }
+
+    /// Why a loop the policy sets no limit to ends in a test all the same.
+    fn went_enough(&self, step: &str, of: usize, what: &str) -> Option<Stop> {
+        (self.no_sleep && self.unlimited()).then(|| {
+            self.test_over(format!(
+                "played {of} {what} of `{step}` and it is not over: under `limit rounds unlimited` a run would go on with it. If a test is to play more, the policy says how many (`limit rounds {}`)",
+                of * 10
+            ))
+        })
     }
 
     /// Why a loop with no ceiling of its own stopped: which limit it hit,
@@ -18831,7 +18896,7 @@ fn endless_spending(file: &File) -> bool {
 /// not say: a loop that reaches a model, a tool or a person, and a loop that
 /// only computes.
 const ROUNDS_SPENDING: usize = 1_000;
-const ROUNDS_COMPUTING: usize = 1_000_000;
+const ROUNDS_COMPUTING: usize = 100_000;
 
 /// Whether a loop's steps spend something outside the run each time round:
 /// a task (a model), a workflow run, a tool call, a question to a person,

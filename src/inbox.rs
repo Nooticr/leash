@@ -271,8 +271,8 @@ impl<T: Inbox + ?Sized> Inbox for std::sync::Arc<T> {
     }
 }
 
-fn earliest(
-    all: impl Iterator<Item = Signal>,
+fn earliest<'s>(
+    all: impl Iterator<Item = &'s Signal>,
     name: &str,
     since: u64,
     until: u64,
@@ -280,6 +280,7 @@ fn earliest(
 ) -> Vec<Signal> {
     let mut v: Vec<Signal> = all
         .filter(|s| s.name == name && s.at >= since && s.at <= until && !taken.contains(&s.id))
+        .cloned()
         .collect();
     v.sort_by_cached_key(Signal::moment);
     v
@@ -364,7 +365,7 @@ impl Inbox for MemoryInbox {
         taken: &HashSet<String>,
     ) -> Result<Vec<Signal>, String> {
         let all = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(earliest(all.iter().cloned(), name, since, until, taken))
+        Ok(earliest(all.iter(), name, since, until, taken))
     }
 }
 

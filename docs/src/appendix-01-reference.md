@@ -5047,7 +5047,7 @@ Its value is what the last round yielded.
   hold after the Nth, the workflow fails. Each round's tasks are told the
   condition, the round number, and what earlier rounds made.
 - `repeat until …`: no ceiling of its own. The policy's `limit rounds` holds
-  it (1 000 rounds if it calls a model, a tool or a person; 1 000 000 if it
+  it (1 000 rounds if it calls a model, a tool or a person; 100 000 if it
   only computes): past it, the run fails. A loop over more than a thousand things says `policy { limit rounds 5000 }`, or
   goes over them with `for`, which has no such limit.
 - `untold`: its tasks are told nothing of the loop, nor are those of a workflow it runs. Without it, a workflow
@@ -5098,7 +5098,7 @@ stands in and goes on at the one it names, forwards or back. A stage that comes 
 - They begin with the first one written, or with the one after `from`.
 - A stage reads its inputs, which `go to` gives by name, and what the workflow made before the `stages`; nothing made in another stage.
 - `<name>` is what the last stage yielded. Then each stage that can be the last yields.
-- `at most N`: how many are played in all; one more fails the run. Without it, `limit rounds` holds them (1 000 if they call a model, a tool or a person, 1 000 000 if they only compute).
+- `at most N`: how many are played in all; one more fails the run. Without it, `limit rounds` holds them (1 000 if they call a model, a tool or a person, 100 000 if they only compute).
 - `round` is how many stages have begun, from 1.
 - `go to` stands in a stage, or in an `if`, a `match` or a `hold` of it, and nothing follows it there. In a loop, a `race`, a `parallel` or a `try` it is refused.
 - `return` ends the workflow, and `begin again` a run in favour of a fresh one. `break` and `continue` are refused.
@@ -5642,7 +5642,7 @@ condition.
 - `<name>` is the list of what the steps yielded. Inside, and in the `where` of a line, it is the list so far, and `round` counts the signals from 1.
 - What comes while the steps are played is taken after them. `from now` leaves out what came before it began.
 - `until signal a and b [where <condition>] [-> x, y]` ends it once one of each has come, and they belong together; `on a and b ...` plays its steps for each such pair. None of them is taken before all are there.
-- `limit rounds` holds the number of signals (1 000 if its steps call a model, a tool or a person, 1 000 000 if not).
+- `limit rounds` holds the number of signals (1 000 if its steps call a model, a tool or a person, 100 000 if not).
 
 **Example.**
 

@@ -516,7 +516,7 @@ impl Kept<'_> {
             return self.avro(&doc, key, "", None);
         }
         if !doc.is_object() && !doc.is_boolean() {
-            return Err("a schema is an object, and this is none".into());
+            return Err(super::no_object(text));
         }
         // (No file has a name with a space in it.)
         let key = format!("written {}", self.docs.len());
@@ -681,7 +681,7 @@ impl Kept<'_> {
         let text = crate::documents::text(&real)?;
         let mut doc = value_of(&text).map_err(|why| format!("{shown}: {why}"))?;
         if !doc.is_object() {
-            return Err(format!("{shown}: a schema is an object, and this is none"));
+            return Err(format!("{shown}: {}", super::no_object(&text)));
         }
         // `pet.schema.json` is `pet`.
         let name = real.file_name().map(|n| n.to_string_lossy().into_owned());

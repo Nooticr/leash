@@ -7739,7 +7739,7 @@ parallel {
   still held, by the policy and not by the loop: `limit rounds` (§8) says how
   many rounds it may take, and when it still has not ended after them the
   workflow fails and says which limit it reached. The default is 1 000 rounds
-  for a loop that calls a model, a tool or a person, and 1 000 000 for one
+  for a loop that calls a model, a tool or a person, and 100 000 for one
   that only computes; a program that means to go on says `limit rounds N` or
   `limit rounds unlimited`. A task in such a loop is told the last eight
   rounds, and how many came before them, not all of them.
@@ -8331,7 +8331,7 @@ stood for, and each limit says so when it is reached:
 | nesting | a default that asks for itself (`fn f(n: Int = f())`), and rules inside rules, are played by the engine's recursion | 200, fixed | write the recursion in the body of an `fn` |
 | the program's own depth | blocks written inside one another (`if`, `for`, a `task`); brackets, or `if`s that give a value, inside one another; operators or `.` in a row | 100; 200; 400, fixed: refused by the compiler, at the place | a workflow of its own for the inner blocks; a `let` for a part of a value |
 | the size of one value | the bytes of a text or a value while an expression makes it: one that doubles sixty times would take the memory of every run beside it | 512 million, fixed | keep what is read from it: a sum, a part |
-| `limit rounds` | the rounds of one `repeat until` with no `up to`, the signals of one `listen`, the stages one `stages` with no `at most` goes through | 1 000 if its steps call a model, a tool or a person; 1 000 000 if they only compute | `limit rounds N`, `limit rounds unlimited` |
+| `limit rounds` | the rounds of one `repeat until` with no `up to`, the signals of one `listen`, the stages one `stages` with no `at most` goes through | 1 000 if its steps call a model, a tool or a person; 100 000 if they only compute | `limit rounds N`, `limit rounds unlimited` |
 | `up to N` | the rounds of one `repeat up to N until` | what it says; worked out, no more than `limit rounds` | its own number |
 | `limit turns` | model turns per run | none; 1 000 when the program has a `repeat until` with no `up to`, or `stages` that can come back with no `at most`, that calls a model and no `limit turns` | `limit turns N` |
 | `limit money` | what a run spends | none | `limit money "2.00" USD` |
@@ -12883,7 +12883,12 @@ answers go on in turn too: `tool job returns "running" then returns "done"`
 answers the first call with one and every later one with the other, `tool
 charge fails "503" then returns "ok"` fails once. They are counted for each
 set of arguments by itself, so the items of a loop that asks about its own job
-each begin at the first.
+each begin at the first. A step that fails each time, and may be tried again and again, is
+tried 1,000 times in a test; then the test fails and says so. So does one
+with a loop that calls a model, a tool or a person, or with a `listen` or
+`stages`, that is still not over after 10,000 rounds under `limit rounds
+unlimited`: a run would go on with it for ever. A policy that names a number
+is held to that number.
 
 An agent that calls, reads the answer and calls again is written turn by turn:
 `task look calls search(q: "wool") then calls open(id: "7") then returns "…"`. Calls with

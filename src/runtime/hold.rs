@@ -506,7 +506,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Ok(None);
         };
         let waits = self.journal.with(|j| {
-            let mut all = j.of_kind("lock.waiting").filter(|e| e["addr"] == a);
+            let mut all = j.at(a).filter(|e| e["kind"] == "lock.waiting");
             all.next_back().map(|e| e["data"].clone())
         });
         if let Some(d) = waits {
@@ -531,7 +531,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Which of several it was given, the last time it had one.
     fn one_had(&self, a: &str) -> Option<Value> {
         self.journal.with(|j| {
-            let mut taken = j.of_kind("lock.taken").filter(|e| e["addr"] == a);
+            let mut taken = j.at(a).filter(|e| e["kind"] == "lock.taken");
             taken
                 .next_back()
                 .map(|e| e["data"]["one"].clone())

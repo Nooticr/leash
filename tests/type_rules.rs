@@ -572,6 +572,32 @@ test "however deep" {
     passes(&d, "main.leash", 3);
 }
 
+/// What is no schema at all is said for what it is.
+#[test]
+fn a_page_or_a_schema_of_another_kind_is_said() {
+    for (file, text, why) in [
+        (
+            "s.html",
+            "<!DOCTYPE html>\n<html><body>Sign in</body></html>",
+            "this is a web page, and no schema",
+        ),
+        (
+            "s.xsd",
+            "<?xml version=\"1.0\"?>\n<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"/>",
+            "an XML Schema is not read here",
+        ),
+        (
+            "s.yaml",
+            "- a\n- b\n",
+            "a schema is an object, and this is none",
+        ),
+    ] {
+        let main = format!("type T from \"{file}\"\nmain() -> Text {{ return \"x\" }}\n");
+        let d = tree("page", &[("main.leash", &main), (file, text)]);
+        refused(&d, "main.leash", &[why]);
+    }
+}
+
 /// A schema that is a list or a map is a type too: what is in it has a name of
 /// its own, which is not the type's.
 #[test]

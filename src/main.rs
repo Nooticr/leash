@@ -6008,8 +6008,8 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 };
                 let next = journal
                     .as_deref()
-                    .and_then(|j| leash::journal::Journal::existing(j).ok())
-                    .and_then(|j| j.goes_on().map(String::from));
+                    .and_then(|j| leash::journal::ending(std::path::Path::new(j)).ok()?.over)
+                    .and_then(|over| Some(over["data"]["goes_on"].as_str()?.to_string()));
                 match next {
                     Some(id) => aside(format!(
                         "-- done: run {} goes on in its place",

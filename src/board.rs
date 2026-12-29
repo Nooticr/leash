@@ -181,6 +181,18 @@ impl Board for MemoryBoard {
     ) -> Result<Value, String> {
         f(&mut self.1.lock().unwrap())
     }
+    fn keep_by(
+        &self,
+        glance: &dyn Fn(&Value) -> Option<Glance>,
+        _of: &dyn Fn(&Value) -> Option<Vec<Part>>,
+        f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
+    ) -> Result<Value, String> {
+        let mut kept = self.1.lock().unwrap();
+        match glance(&kept) {
+            Some((out, None)) => Ok(out),
+            _ => f(&mut kept),
+        }
+    }
     fn account(&self, set: &str, whose: &str) -> Option<Value> {
         let all = unpoisoned(&self.2);
         let said = all.as_ref()?;

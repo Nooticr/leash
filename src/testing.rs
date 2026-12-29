@@ -2634,8 +2634,12 @@ struct World {
     asked: Arc<Mutex<HashMap<String, usize>>>,
     parts: Parts,
     stands: Arc<Mutex<HashMap<String, Stand>>>,
-    /// Where the clock stands as the next run begins, once one has been.
+    /// Where the clock stands as the next run begins, once one has been, and
+    /// whether the test said it: else it began at the hour it is played.
     clock: Option<u64>,
+    said: bool,
+    /// Why the test ended before its run did: it would have gone on for ever.
+    enough: crate::runtime::Enough,
     /// Which run this is, from 0, and whether it is the last.
     nth: usize,
     last: bool,
@@ -2710,6 +2714,8 @@ struct With<'a, 'f> {
     began: u64,
     begins: Arc<Begins>,
     timed: bool,
+    unsaid: bool,
+    enough: crate::runtime::Enough,
     dbs: Dbs,
     crash: Option<Arc<crate::crash::Crash>>,
     orders: Option<Arc<crate::orders::Orders>>,
@@ -2809,6 +2815,8 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
         rt.no_sleep = true;
         rt.orders = with.orders.clone();
         rt.nth = Some(one.nth);
+        rt.enough = with.enough.clone();
+        rt.unsaid = with.unsaid;
         rt.timed = with.timed;
         // Another of the test's runs told it to stop.
         if let Some((by, why)) = &told {
@@ -3677,10 +3685,13 @@ fn play_run<'f>(
             return report;
         }
     }
+    // An id made in a test begins with the time only where the test says the
+    // time: it is the same whenever the test is played.
+    world.said |= frozen.is_some();
+    let unsaid = !world.said;
     let frozen = frozen.or(world.clock);
     // The clock of a test stands still between what the test says and what
     // its waits take: what it finds is never how fast a machine is.
-    let unsaid = frozen.is_none();
     let frozen = frozen.or_else(|| Some(crate::inbox::now_ms()));
     // What each queue holds before the run, as earlier runs left it.
     let opens = frozen.unwrap_or_else(crate::inbox::now_ms);
@@ -3987,6 +3998,8 @@ fn play_run<'f>(
         began: start,
         begins: begun.clone(),
         timed: world.timed,
+        unsaid,
+        enough: world.enough.clone(),
         dbs: world.dbs.clone(),
         crash: world.crash.clone(),
         orders: world.orders.clone(),
@@ -4075,6 +4088,7 @@ fn play_run<'f>(
         rt.no_sleep = true;
         rt.orders = world.orders.clone();
         rt.nth = Some(nth);
+        rt.enough = world.enough.clone();
         rt.timed = world.timed;
         let out = crate::crash::until_it_ends(&world.crash, || {
             rt.launch(wf, &inputs, &context, &test.role)
@@ -4152,6 +4166,7 @@ fn play_run<'f>(
             rt.profile = profile.clone();
             rt.frozen = Some(start);
             rt.unsaid = unsaid;
+            rt.enough = world.enough.clone();
             rt.origin = child.0.origin.clone();
             rt.skew_ms = skew;
             rt.no_sleep = true;
@@ -4860,8 +4875,8 @@ fn play_run<'f>(
     }
     // It was stopped as it would have gone on for ever: that is no failure
     // the test may expect.
-    if state == "failed" && reason.starts_with(crate::runtime::HAS_ENOUGH) {
-        report.failures.push(reason.clone());
+    if let Some(why) = world.enough.get() {
+        report.failures.push(why.clone());
     } else if state == "failed" && !test.steps.iter().any(speaks_of_failing) {
         // Where nothing is said of it, whoever reads the test would think
         // the run did its work.

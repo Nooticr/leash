@@ -806,12 +806,12 @@ fn is_undoing(w: &Value) -> bool {
 
 /// Such waits that are open, at one of these places.
 pub(crate) fn undoing<'e>(
-    events: &'e [Value],
+    j: &'e crate::journal::Journal,
     of: impl Fn(&str) -> bool + 'e,
 ) -> impl Iterator<Item = &'e Value> {
-    let waits = (events.iter()).filter(|e| e["kind"] == "lock.waiting" && is_undoing(e));
+    let waits = j.of_kind("lock.waiting").filter(|e| is_undoing(e));
     let its = waits.filter(move |e| of(e["addr"].as_str().unwrap_or("")));
-    its.filter(|w| is_open(w, events))
+    its.filter(|w| is_open(w, &j.events))
 }
 
 /// The waits for a lock a run has not ended, each as `{addr, step, locks,
