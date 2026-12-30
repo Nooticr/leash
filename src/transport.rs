@@ -36,7 +36,6 @@
 
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -341,7 +340,7 @@ struct Ledger {
 
 impl Ledger {
     fn open(path: PathBuf) -> Ledger {
-        let ids = std::fs::read_to_string(&path)
+        let ids = crate::journal::text(&path)
             .map(|t| {
                 t.lines()
                     .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -373,13 +372,7 @@ impl Ledger {
         if let Some(dir) = self.path.parent() {
             crate::private::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .map_err(|e| format!("{}: {e}", self.path.display()))?;
-        writeln!(f, "{line}").map_err(|e| format!("{}: {e}", self.path.display()))?;
-        f.sync_data()
+        crate::durable::add_line(&self.path, &line.to_string())
             .map_err(|e| format!("{}: {e}", self.path.display()))?;
         ids.insert(id);
         Ok(true)
@@ -460,7 +453,7 @@ impl Records {
             {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&path) else {
+            let Ok(text) = crate::journal::text(&path) else {
                 continue;
             };
             // Only whole lines: what is written while this is read is for the

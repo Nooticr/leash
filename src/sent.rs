@@ -163,7 +163,8 @@ impl Parcel {
             }
             let dir = path.parent().unwrap_or(Path::new("."));
             crate::private::create_dir_all(dir)
-                .and_then(|_| crate::private::write(path, bytes))
+                // Whole or not there: one that is there is not written again.
+                .and_then(|_| crate::durable::replace(path, bytes))
                 .map_err(|e| format!("a file that was sent could not be kept: {e}"))?;
         }
         Ok(())
@@ -602,7 +603,7 @@ pub fn answer(f: &File, journal: &str, b: &Value) -> Result<(Value, Parcel), Str
     };
     // Whether it is open still or was answered: the same answer sent twice is
     // read the same way both times.
-    let text = std::fs::read_to_string(journal).unwrap_or_default();
+    let text = crate::journal::text(journal).unwrap_or_default();
     let asked = text
         .lines()
         .filter(|l| l.contains("\"ask.waiting\""))

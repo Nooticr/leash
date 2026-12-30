@@ -811,7 +811,7 @@ impl Found {
 pub fn across(runs: &std::path::Path, name: Option<&str>, since: Option<u64>) -> Vec<Found> {
     let mut out = vec![];
     for f in crate::steps::files(runs) {
-        let Ok(text) = std::fs::read_to_string(&f) else {
+        let Ok(text) = crate::journal::text(&f) else {
             continue;
         };
         let events: Vec<serde_json::Value> = text

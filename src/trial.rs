@@ -516,7 +516,7 @@ fn verdicts(program: &Program, runs: &Path) -> BTreeMap<String, Vec<(String, boo
 }
 
 fn events_of(path: &Path) -> Vec<Value> {
-    std::fs::read_to_string(path)
+    crate::journal::text(path)
         .unwrap_or_default()
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())

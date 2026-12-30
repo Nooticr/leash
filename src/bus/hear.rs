@@ -272,14 +272,7 @@ impl Ears {
                 line["body_base64"] = json!(b);
             }
         }
-        let mut f = crate::private::options()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .map_err(at)?;
-        use std::io::Write;
-        f.write_all(format!("{line}\n").as_bytes()).map_err(at)?;
-        f.sync_data().map_err(at)
+        crate::durable::add_line(&path, &line.to_string()).map_err(at)
     }
 
     /// Listens for as long as the server runs, and begins again when the

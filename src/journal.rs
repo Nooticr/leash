@@ -186,9 +186,62 @@ pub(crate) fn only_given(all: &mut Value, of: &Value, draft: &Value, names: &Val
     }
 }
 
+/// What a journal holds, or another file the engine keeps line by line. A
+/// crash that cut a line short may have cut a letter in two: such a file is
+/// read all the same, and only that line of it is no event.
+pub fn text(path: impl AsRef<std::path::Path>) -> std::io::Result<String> {
+    let bytes = std::fs::read(path)?;
+    Ok(String::from_utf8(bytes)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+}
+
+/// The same, where there may be no such file. One that is there and cannot be
+/// read is an error, never a file with nothing in it.
+pub(crate) fn text_if_any(path: impl AsRef<std::path::Path>) -> Result<Option<String>, String> {
+    let path = path.as_ref();
+    match text(path) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// How much of a file is whole lines: half a one is what a crash left, or
+/// what somebody is writing at this moment. In bytes, which are not always
+/// as many once it is read as text.
+fn whole_lines(bytes: &[u8]) -> usize {
+    bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1)
+}
+
+/// Whether the run kept here has begun: its first line is written, whole. A
+/// journal is made empty for a run that is about to, and where the power went
+/// it may hold half of that line, or nothing but zeros where it was to be.
+/// (One that cannot be read is not known to be new.)
+pub fn begun(path: impl AsRef<std::path::Path>) -> bool {
+    use std::io::Read;
+    let path = path.as_ref();
+    if !std::fs::metadata(path).is_ok_and(|m| m.len() > 0) {
+        return false;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return true;
+    };
+    let (mut some, mut first) = ([0u8; 4096], true);
+    loop {
+        match file.read(&mut some) {
+            Ok(0) => return false,
+            Ok(n) if first && some[0] != b'{' && !some[..n].contains(&b'{') => return false,
+            Ok(n) if some[..n].contains(&b'\n') => return true,
+            Ok(_) => first = false,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return true,
+        }
+    }
+}
+
 /// Whether a line's value is an event, and not something else that happens to
 /// be JSON.
-fn is_event(v: &Value) -> bool {
+pub(crate) fn is_event(v: &Value) -> bool {
     v.is_object() && v["kind"].is_string()
 }
 
@@ -276,17 +329,16 @@ impl Tail {
         r.seek(std::io::SeekFrom::Start(self.pos))
             .map_err(|e| e.to_string())?;
         r.read_to_end(&mut chunk).map_err(|e| e.to_string())?;
-        let text = String::from_utf8_lossy(&chunk);
-        let complete = text.rfind('\n').map(|i| i + 1).unwrap_or(0);
-        self.read(&text[..complete]);
+        let complete = whole_lines(&chunk);
+        let text = String::from_utf8_lossy(&chunk[..complete]);
+        self.read(&text);
         self.others.extend(
-            text[..complete]
-                .lines()
+            text.lines()
                 .filter_map(|l| serde_json::from_str::<Value>(l).ok())
                 .filter(|e| e["kind"].is_string()),
         );
         self.pos += complete as u64;
-        Ok(complete < text.len())
+        Ok(complete < chunk.len())
     }
 }
 
@@ -332,7 +384,9 @@ fn mark(path: &Path) -> std::io::Result<Option<Held>> {
             drop(ours);
             let held = Held(path.to_path_buf());
             let (pid, host, began) = here();
-            let _ = f.write_all(format!("{pid}\n{host}\n{began}\n").as_bytes());
+            // One that does not say whose it is would be cleared by another
+            // while this process still plays: rather none.
+            f.write_all(format!("{pid}\n{host}\n{began}\n").as_bytes())?;
             Ok(Some(held))
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
@@ -425,7 +479,11 @@ pub(crate) const ABANDONED: std::time::Duration = std::time::Duration::from_secs
 
 /// Whether the mark at `path` is held by a process still playing.
 fn held_by_another(path: &std::path::Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = match text_if_any(path) {
+        Ok(text) => text?,
+        // It is there, and whose it is cannot be read: somebody's.
+        Err(m) => return Some(format!("a process that cannot be told ({m})")),
+    };
     let mut lines = text.lines();
     let pid = lines.next()?.trim().parse::<u32>().ok()?;
     let host = lines.next().unwrap_or("").trim();
@@ -511,6 +569,13 @@ pub(crate) fn still<T>(journal: &str, held: impl Fn() -> Option<T>) -> Option<T>
 /// kept is said, and the run is not failed for it.
 impl Drop for Journal {
     fn drop(&mut self) {
+        if self.wrote.is_none() {
+            return;
+        }
+        // Whoever is told how it went may go by it.
+        if let Err(e) = self.settle() {
+            eprintln!("leash: {e}");
+        }
         if let (Some(h), Some(path)) = (self.wrote.take(), self.path.as_deref()) {
             if let Err(e) = crate::chain::keep_head(path, &h, self.signer.as_ref()) {
                 eprintln!("leash: the head of {path} was not kept: {e}");
@@ -545,7 +610,9 @@ pub struct Journal {
     /// The file ends on half a line, left by a crash: the next line written
     /// starts on a line of its own.
     ragged: bool,
-    out: Option<std::fs::File>,
+    out: Option<std::sync::Arc<std::fs::File>>,
+    /// How much of it is sure to be on the disk.
+    firm: std::sync::Arc<crate::on_disk::Firm>,
     pub(crate) path: Option<String>,
     /// How far the file has been read, and the hash the next line follows
     /// (see `chain.rs`).
@@ -555,10 +622,8 @@ pub struct Journal {
     declared: Option<(String, String)>,
     pub plan: String,
     seq: u64,
-    /// Keys of events already written. A resumed run walks the same plan from
-    /// the top, and this is what stops it writing a step twice.
-    seen: HashSet<String>,
-    /// Where each event sits, by its key.
+    /// Where each event sits, by its key. A resumed run walks the same plan
+    /// from the top, and this is what stops it writing a step twice.
     by_key: HashMap<String, usize>,
     ord: HashMap<String, u32>,
     done: HashMap<String, Value>,
@@ -570,8 +635,12 @@ pub struct Journal {
     /// once the answer was in.
     resumed: HashMap<String, u32>,
     handed: HashMap<String, u32>,
-    /// Set when a line could not be written: a run must not go on unrecorded.
+    /// Set when a line could not be written, or a file the run shares with
+    /// others: a run must not go on unrecorded. Nothing more is written from
+    /// then on, so what is on record is what had been done, with no gap.
     pub broken: Option<String>,
+    /// It is played by threads that end where this happens (`lane`).
+    pub(crate) leaves: bool,
     cost: HashMap<String, i64>,
     /// Time spent in model turns and tool calls, per task.
     ms: HashMap<String, i64>,
@@ -612,6 +681,8 @@ pub struct Journal {
     pub events: Vec<Value>,
     /// That of a test: in memory, and read by nobody else.
     of_a_test: bool,
+    /// Held by the process that plays the run: see `in_memory`.
+    to_play: bool,
     pub loaded: usize,
     pub print: bool,
     /// When the run was asked for, if its journal was made then and is still
@@ -622,7 +693,19 @@ pub struct Journal {
 
 impl Journal {
     pub fn open(path: Option<&str>, plan: &str, print: bool) -> Result<Journal, String> {
+        Journal::opened(path, plan, print, false)
+    }
+
+    /// `to_play`: by the process that goes on with the run, not by a reader
+    /// of the file.
+    fn opened(
+        path: Option<&str>,
+        plan: &str,
+        print: bool,
+        to_play: bool,
+    ) -> Result<Journal, String> {
         let mut j = Journal {
+            to_play,
             crash: None,
             moment: None,
             of_a_test: false,
@@ -631,13 +714,13 @@ impl Journal {
             unread: 0,
             ragged: false,
             out: None,
+            firm: Default::default(),
             path: path.map(String::from),
             tail: Tail::default(),
             signer: None,
             declared: None,
             plan: plan.to_string(),
             seq: 0,
-            seen: HashSet::new(),
             by_key: HashMap::new(),
             ord: HashMap::new(),
             done: HashMap::new(),
@@ -648,6 +731,7 @@ impl Journal {
             handed: HashMap::new(),
             offered_calls: vec![],
             broken: None,
+            leaves: false,
             cost: HashMap::new(),
             ms: HashMap::new(),
             answers: HashMap::new(),
@@ -670,22 +754,36 @@ impl Journal {
             asked: None,
         };
         if let Some(p) = path {
-            j.asked = std::fs::metadata(p)
+            let empty_since = std::fs::metadata(p)
                 .ok()
                 .filter(|m| m.len() == 0)
                 .and_then(|m| m.modified().ok())
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_millis() as u64);
-            if let Ok(text) = std::fs::read_to_string(p) {
+            // One that cannot be read is no new run: it would be begun again.
+            let bytes = match std::fs::read(p) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                read => Some(read.map_err(|e| format!("{p}: {e}"))?),
+            };
+            if bytes.as_ref().is_none_or(|b| whole_lines(b) == 0) {
+                // When it was accepted is in the note it is begun from: its
+                // journal may be a newer one (made again after a power cut,
+                // or emptied of half a line), and what came for the run in
+                // between is its own.
+                let note = std::fs::read_to_string(format!("{p}.launch")).unwrap_or_default();
+                let note: Value = serde_json::from_str(&note).unwrap_or_default();
+                j.asked = empty_since.into_iter().chain(note["since"].as_u64()).min();
+            }
+            if let Some(bytes) = bytes {
                 // A process killed mid-write leaves half a last line. It was
                 // never a recorded event, and it is not read as one. It is
                 // not cut off here either: whoever only reads a run changes
                 // nothing in it, and the half line may be one a living
                 // process is still writing. `play` cuts it, under its mark.
-                let complete = text.rfind('\n').map(|i| i + 1).unwrap_or(0);
-                j.ragged = complete < text.len();
+                let complete = whole_lines(&bytes);
+                j.ragged = complete < bytes.len();
                 j.tail.pos = complete as u64;
-                for line in text[..complete].lines() {
+                for line in String::from_utf8_lossy(&bytes[..complete]).lines() {
                     if line.trim().is_empty() {
                         continue;
                     }
@@ -715,7 +813,7 @@ impl Journal {
                 .append(true)
                 .open(p)
                 .map_err(|e| format!("{p}: {e}"))?;
-            j.out = Some(f);
+            j.out = Some(std::sync::Arc::new(f));
         }
         Ok(j)
     }
@@ -723,7 +821,7 @@ impl Journal {
     /// The journal of a run whose events are at hand, kept in memory: played,
     /// it goes on from the last of them.
     pub fn of_a_test(plan: &str, events: Vec<Value>) -> Journal {
-        let mut j = Journal::open(None, plan, false).expect("a journal in memory");
+        let mut j = Journal::opened(None, plan, false, true).expect("a journal in memory");
         j.of_a_test = true;
         for ev in events {
             j.read_in(ev);
@@ -745,11 +843,11 @@ impl Journal {
             }
         }
         if let Some(k) = ev["k"].as_str() {
-            self.seen.insert(k.to_string());
             self.by_key.insert(k.to_string(), self.events.len());
         }
         self.apply(&ev);
-        self.events.push(ev);
+        let kept = self.in_memory(ev);
+        self.events.push(kept);
     }
 
     /// Opens a run to play it: one process at a time. Two walking the same
@@ -774,7 +872,7 @@ impl Journal {
     ) -> Result<Journal, String> {
         crate::redact::begin();
         let Some(p) = path else {
-            return Journal::open(None, plan, print);
+            return Journal::opened(None, plan, print, true);
         };
         let at = PathBuf::from(format!("{p}.playing"));
         let began = Instant::now();
@@ -801,9 +899,9 @@ impl Journal {
         // cut off, so the next line is not glued to it. In the turn that
         // answers take too: an answer landing now is not cut off with it.
         let _turn = take_turn(p)?;
-        if let Ok(text) = std::fs::read_to_string(p) {
-            let complete = text.rfind('\n').map(|i| i + 1).unwrap_or(0);
-            if complete < text.len() {
+        if let Ok(bytes) = std::fs::read(p) {
+            let complete = whole_lines(&bytes);
+            if complete < bytes.len() {
                 let file = std::fs::OpenOptions::new()
                     .write(true)
                     .open(p)
@@ -812,7 +910,7 @@ impl Journal {
                     .map_err(|e| format!("{p}: {e}"))?;
             }
         }
-        let mut j = Journal::open(Some(p), plan, print)?;
+        let mut j = Journal::opened(Some(p), plan, print, true)?;
         match (j.declared.is_some(), sign) {
             (true, _) => {
                 j.signer_now()?;
@@ -1119,7 +1217,10 @@ impl Journal {
         let ord = self.ord.entry(base.clone()).or_default();
         let key = format!("{base}|{ord}");
         *ord += 1;
-        if self.seen.contains(&key) {
+        if self.by_key.contains_key(&key) {
+            return None;
+        }
+        if self.broken.is_some() {
             return None;
         }
         if let Some(c) = &self.crash {
@@ -1159,6 +1260,11 @@ impl Journal {
         if self.out.is_some() {
             if let Err(e) = self.write_line(&mut ev) {
                 self.broken = Some(e);
+                self.seq -= 1;
+                return None;
+            }
+            if let (Some(path), "signal.waiting") = (&self.path, kind) {
+                crate::hearing::came_to_wait(path);
             }
             if let Some(h) = &self.held {
                 h.beat();
@@ -1171,14 +1277,30 @@ impl Journal {
             }
             println!("{}", fmt_event(&ev));
         }
-        self.by_key.insert(key.clone(), self.events.len());
-        self.seen.insert(key);
+        self.by_key.insert(key, self.events.len());
         self.apply(&ev);
-        self.events.push(ev.clone());
+        let kept = self.in_memory(ev.clone());
+        self.events.push(kept);
         if let Some(c) = &self.crash {
             c.after(&self.events);
         }
         Some(ev)
+    }
+
+    /// What a process that plays a run keeps of a line. The plan and the chain
+    /// are for whoever reads the file: no step asks for them, and with them a
+    /// long run would take half as much memory again. The first line says the
+    /// plan for all.
+    fn in_memory(&self, ev: Value) -> Value {
+        let all = match ev {
+            Value::Object(all) if self.to_play && !self.events.is_empty() => all,
+            whole => return whole,
+        };
+        let of_the_file = |k: &str| matches!(k, "plan" | "prev" | "h" | "sig");
+        let left = all.keys().filter(|k| !of_the_file(k)).count();
+        let mut kept = serde_json::Map::with_capacity(left);
+        kept.extend(all.into_iter().filter(|(k, _)| !of_the_file(k)));
+        Value::Object(kept)
     }
 
     /// Whether the next line of this kind there would be one that is on
@@ -1186,7 +1308,7 @@ impl Journal {
     pub fn is_met(&self, addr: &str, kind: &str, n: u32) -> bool {
         let base = format!("{addr}|{kind}|{n}");
         let ord = self.ord.get(&base).copied().unwrap_or_default();
-        self.seen.contains(&format!("{base}|{ord}"))
+        self.by_key.contains_key(&format!("{base}|{ord}"))
     }
 
     /// Appends one event, chained to the line before it. The line before it
@@ -1223,8 +1345,14 @@ impl Journal {
             // One line, one write: a reader never sees half an event, and a
             // line added by another process cannot land inside it.
             let text = format!("{lead}{line}\n");
-            let mut f = f;
-            f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+            let mut to = &**f;
+            if let Err(e) = to.write_all(text.as_bytes()) {
+                // Half of it may be there, where the disk was full.
+                if locked {
+                    let _ = f.set_len(len);
+                }
+                return Err(e.to_string());
+            }
             self.tail.pos = len + text.len() as u64;
             self.tail.prev = Some(h.clone());
             self.wrote = Some(h);
@@ -1242,6 +1370,24 @@ impl Journal {
         let whole = self.done_event(addr);
         let whole = whole.filter(|e| e["keys"].is_array());
         Some(whole.map_or_else(|| kept.clone(), |mut e| e["data"]["output"].take()))
+    }
+    /// Whether what was said is on file, and on the disk: whoever writes a
+    /// line from outside the run (an answer, a cancel) says so only then.
+    pub fn written(&self) -> Result<(), String> {
+        self.broken.clone().map_or(Ok(()), Err)?;
+        self.settle()
+    }
+    /// What is to be flushed before anything leaves the run (`on_disk.rs`).
+    fn loose(&self) -> Option<crate::on_disk::Loose> {
+        Some(crate::on_disk::Loose {
+            file: self.out.clone()?,
+            firm: self.firm.clone(),
+            path: self.path.clone()?,
+            upto: self.tail.pos,
+        })
+    }
+    fn settle(&self) -> Result<(), String> {
+        self.loose().map_or(Ok(()), |l| l.settle())
     }
     /// Why nothing more can be played: a line that could not be written, or
     /// a value that held a key this machine does not have.
@@ -1435,7 +1581,7 @@ impl Journal {
     /// done any number of times, by whoever has the journal open.
     pub fn emit_next(&mut self, addr: &str, path: &str, kind: &str, n: u32, data: Value) {
         let base = format!("{addr}|{kind}|{n}");
-        let had = (0..).take_while(|i| self.seen.contains(&format!("{base}|{i}")));
+        let had = (0..).take_while(|i| self.by_key.contains_key(&format!("{base}|{i}")));
         let had = had.count() as u32;
         self.ord.insert(base, had);
         self.emit(addr, path, kind, n, data);
@@ -1714,7 +1860,7 @@ impl Journal {
         let base = format!("{addr}|{kind}|{n}");
         let ord = self.ord.get(&base).copied().unwrap_or(0);
         let key = format!("{base}|{ord}");
-        if !self.seen.contains(&key) {
+        if !self.by_key.contains_key(&key) {
             return None;
         }
         let its = self.by_addr.get(addr).into_iter().flatten();
@@ -1745,13 +1891,12 @@ impl Journal {
             let key = ev["k"].as_str().unwrap_or("").to_string();
             let kind = ev["kind"].as_str().unwrap_or("");
             let theirs = kind == "ask.answered" || crate::people::KINDS.contains(&kind);
-            if !theirs || self.seen.contains(&key) {
+            if !theirs || self.by_key.contains_key(&key) {
                 continue;
             }
             self.seq += 1;
             ev["seq"] = json!(self.seq);
-            self.by_key.insert(key.clone(), self.events.len());
-            self.seen.insert(key);
+            self.by_key.insert(key, self.events.len());
             self.apply(&ev);
             self.events.push(ev);
         }
@@ -2003,6 +2148,7 @@ impl Journal {
             }
             data
         });
+        self.written()?;
         // A run at work that waits for it beside is told.
         crate::inbox::ring();
         Ok(())
@@ -2154,7 +2300,46 @@ impl Walk {
     }
 }
 
+/// What a thread of a run unwinds with once nothing more can be written.
+struct CutOff;
+
+/// Plays a part of a run in this thread, up to where nothing more of it can be
+/// written, if that comes: the run is then as if its process had ended there.
+/// None: it came.
+pub(crate) fn lane<T>(f: impl FnOnce() -> T) -> Option<T> {
+    use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(out) => Some(out),
+        Err(e) if e.is::<CutOff>() => None,
+        Err(e) => resume_unwind(e),
+    }
+}
+
 impl Shared {
+    /// Nothing is done past what could not be written: this thread ends here,
+    /// as its run does, for a reason that is the machine's and not the
+    /// program's. Played again, the run goes on from what is on record.
+    pub(crate) fn or_leave(&self) {
+        let cut = self.with(|j| j.leaves && j.broken.is_some());
+        if cut && !std::thread::panicking() {
+            std::panic::resume_unwind(Box::new(CutOff));
+        }
+    }
+    /// The same, where it is a file beside the journal that failed it.
+    pub(crate) fn cut_off(&self, why: &str) {
+        self.with(|j| {
+            j.broken.get_or_insert_with(|| why.to_string());
+        });
+        self.or_leave();
+    }
+    /// Something is about to leave the run: what it did is on the disk first,
+    /// or the run is held there.
+    pub(crate) fn settle(&self) {
+        // Flushed with the journal let go of: the others write on meanwhile.
+        if let Some(Err(why)) = self.with(|j| j.loose()).map(|l| l.settle()) {
+            self.cut_off(&why);
+        }
+    }
     pub fn folder(&self) -> Option<std::path::PathBuf> {
         self.with(|j| j.folder())
     }
@@ -2656,6 +2841,7 @@ pub fn fmt_event(ev: &Value) -> String {
             s(&d["state"])
         ),
         "payment.signed" => format!("{} to {}: {}", s(&d["paid"]), s(&d["to"]), s(&d["state"])),
+        crate::changing::KIND => s(&d["path"]),
         "tool.resent" => format!(
             "{} sent {} times: {}",
             s(&d["tool"]),

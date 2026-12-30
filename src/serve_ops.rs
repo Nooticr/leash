@@ -1625,6 +1625,36 @@ pub fn finish_logs() {
     }
 }
 
+/// Takes the address a server listens on, and as many open files as the
+/// system lets this process have: each connection and each run at work takes
+/// a few, and the number a process begins with (1024, often) is meant for
+/// programs that count them on their fingers.
+pub(crate) fn listen(addr: &str) -> Result<TcpListener, String> {
+    #[cfg(unix)]
+    unsafe {
+        /// No more than this: what is begun from here has the same.
+        const ENOUGH: u64 = 65_536;
+        let mut now = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut now) == 0 {
+            // (macOS takes no more than 10,240, whatever it says is the most.)
+            for want in [ENOUGH, 10_240] {
+                let want = (want as libc::rlim_t).min(now.rlim_max);
+                let more = libc::rlimit {
+                    rlim_cur: want,
+                    ..now
+                };
+                if want <= now.rlim_cur || libc::setrlimit(libc::RLIMIT_NOFILE, &more) == 0 {
+                    break;
+                }
+            }
+        }
+    }
+    TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

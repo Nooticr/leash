@@ -39,6 +39,7 @@
 //! one order for the whole workspace (`LockOf`), and then its own.
 
 use crate::ast::{File, Hold, HoldOn, LockDecl, Step, Type, Workflow};
+use crate::rows::{number, Row, Rows};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -162,13 +163,23 @@ pub fn run(m: &mut Map<String, Value>, op: &Lop, now: u64) -> Value {
     }
 }
 
-/// What an asking answers, where a look at the locks tells: one that stands
-/// in line, or comes to stand at its end, and is told who is in its way. That
-/// is what nearly every asking is, where many wait.
-pub fn glance(kept: &Value, op: &Lop, now: u64) -> Option<crate::board::Glance> {
-    if let (Lop::Held { of }, Some(m)) = (op, kept.as_object()) {
-        return Some((held_by(m, of), None));
+/// What an operation answers and changes, where a look at the locks tells:
+/// what a run asks and says, all but the rarest. `run` says the same from a
+/// copy of the locks, which costs as much as all those that wait; thousands
+/// may, and each of them asks for its own.
+pub fn glance(kept: &Value, rows: &Rows, op: &Lop, now: u64) -> Option<crate::board::Glance> {
+    let locks = &kept["locks"];
+    match op {
+        Lop::Held { of } => Some((held_by(kept.as_object()?, of), None)),
+        Lop::Take { .. } => asked(locks, rows, op, now),
+        Lop::Go { id } => left(locks, rows, id, now),
+        Lop::Ready { ids, next } => looked(locks, rows, ids, *next, now),
+        _ => None,
     }
+}
+
+/// `take`, from a look: one that holds nothing yet.
+fn asked(locks: &Value, rows: &Rows, op: &Lop, now: u64) -> Option<crate::board::Glance> {
     let Lop::Take {
         id,
         run,
@@ -180,23 +191,208 @@ pub fn glance(kept: &Value, op: &Lop, now: u64) -> Option<crate::board::Glance> 
     else {
         return None;
     };
-    let (held, waiting) = (&kept["locks"]["held"], &kept["locks"]["waiting"]);
-    let mine = |w: &Want| held_of(held, w, id).is_some();
-    let gone = |t: &Value| t["next"].as_u64().unwrap_or(0) + GONE <= now;
-    if !held.is_object() || on.iter().any(mine) || list(waiting).iter().any(gone) {
+    let waiting = locks["waiting"].as_array()?;
+    if !locks["held"].is_object() || !rows.slots_of(id).is_empty() {
         return None;
     }
-    let found = in_the_way(&kept["locks"], id, on, now).err()?;
+    // One walk of the line: its own place, and those before it that wait for
+    // one of the same slots.
+    let several = on.iter().any(|w| !w.among.is_empty());
+    let its = rows.place(waiting, id);
+    let mine = its.map(|i| &waiting[i]);
+    let slots: Vec<u64> = on.iter().map(|w| number(&w.slot)).collect();
+    let (mut any, mut before) = (several, vec![]);
+    for (i, row) in rows.waiting().iter().enumerate() {
+        if row.next + GONE <= now {
+            return None;
+        }
+        if row.next > now && its.is_none_or(|its| i < its) {
+            any |= row.several;
+            if row.slots().any(|s| slots.contains(&s)) {
+                before.push(&waiting[i]);
+            }
+        }
+    }
+    let got = match any {
+        true => in_the_way(locks, id, on, now),
+        false => before_it(locks, &before, on, now),
+    };
+    let found = match got {
+        Err(found) => found,
+        // Which of several was given out when is written too: the long way.
+        Ok(_) if several => return None,
+        Ok(slots) => {
+            let mut set: Vec<Value> = vec![];
+            for (w, slot) in on.iter().zip(&slots) {
+                if set.iter().any(|s| s[0][2] == slot.as_str()) {
+                    return None;
+                }
+                let have = holders(&locks["held"], slot, now);
+                let new = json!({"id": id, "run": run, "by": by, "shared": w.shared, "at": now});
+                let have: Vec<&Value> = have.into_iter().chain([&new]).collect();
+                set.push(json!([["locks", "held", slot], have]));
+            }
+            let mut change = json!({"set": set});
+            if mine.is_some() {
+                change["line"] = crate::parts::in_the_line(&[id], &[]);
+            }
+            return Some((json!({"held": true}), Some(change)));
+        }
+    };
     let change = next.and_then(|next| {
-        let mut one = match list(waiting).iter().find(|t| t["id"] == id.as_str()) {
+        let mut one = match mine {
             Some(t) if stays(t, next, now) => return None,
             Some(t) => t.clone(),
             None => in_line(id, run, by, on, next, now),
         };
         one["next"] = json!(next);
-        Some(crate::parts::put_in_line(&one))
+        Some(json!({"line": crate::parts::in_the_line(&[], &[one])}))
     });
     Some((json!({"held": false, "by": found}), change))
+}
+
+/// `go`, from a look.
+fn left(locks: &Value, rows: &Rows, id: &str, now: u64) -> Option<crate::board::Glance> {
+    let (held, waiting) = (locks["held"].as_object()?, locks["waiting"].as_array()?);
+    let place = rows.place(waiting, id);
+    let its = |h: &Value| h["id"] == id;
+    let (mut set, mut cut, mut released) = (vec![], vec![], 0);
+    // Who holds each of the slots it had, from now.
+    let mut after: HashMap<&str, Value> = HashMap::new();
+    let had = rows
+        .slots_of(id)
+        .iter()
+        .filter_map(|s| held.get_key_value(s));
+    for (slot, l) in had.filter(|(_, l)| list(l).iter().any(its)) {
+        let others: Vec<&Value> = list(l).iter().filter(|h| !its(h)).collect();
+        released += list(l).len() - others.len();
+        let path = json!(["locks", "held", slot]);
+        match others.is_empty() {
+            true => cut.push(path),
+            false => set.push(json!([path, others])),
+        }
+        after.insert(slot, json!(others));
+    }
+    let mut next: Vec<&Value> = vec![];
+    if !after.is_empty() {
+        let had = |t: &Value| {
+            let mut on = list(&t["on"]).iter().flat_map(slots_of);
+            on.any(|s| after.contains_key(s))
+        };
+        let of = |i, row: &Row| {
+            let its = |s| after.keys().any(|slot| number(slot) == s);
+            Some(i) != place && row.slots().any(its)
+        };
+        let (near, mut slots) = near(rows, waiting, place, of);
+        slots.extend(after.keys());
+        let mut there = Map::new();
+        for slot in slots {
+            let have = after.get(slot).or(held.get(slot));
+            there.insert(slot.to_string(), have.cloned().unwrap_or(Value::Null));
+        }
+        let several = |t: &&Value| list(&t["on"]).iter().any(|o| o[3].is_array());
+        let chosen = near.iter().any(several).then(|| locks["chosen"].clone());
+        let locks = json!({"held": there, "chosen": chosen});
+        let turns = turns(&locks, near.iter().copied(), now);
+        let now_its = near.iter().zip(turns).filter(|(t, turn)| *turn && had(t));
+        next = now_its.map(|(t, _)| &t["id"]).collect();
+    }
+    let mut change = Map::new();
+    if place.is_some() {
+        change.insert("line".into(), crate::parts::in_the_line(&[id], &[]));
+    }
+    for (name, all) in [("set", set), ("cut", cut)] {
+        if !all.is_empty() {
+            change.insert(name.into(), Value::Array(all));
+        }
+    }
+    let change = (!change.is_empty()).then_some(Value::Object(change));
+    Some((json!({"released": released, "next": next}), change))
+}
+
+/// Of those that wait, but for the one at `but`, the ones that turn on these:
+/// they wait for a slot that one of these waits for, or one that waits for
+/// such a slot, and so on. With all the slots they wait for.
+fn near<'v>(
+    rows: &Rows,
+    waiting: &'v [Value],
+    but: Option<usize>,
+    these: impl Fn(usize, &Row) -> bool,
+) -> (Vec<&'v Value>, HashSet<&'v str>) {
+    let rows = rows.waiting().iter().enumerate();
+    let of = |i, row| (these(i, row), row);
+    let mut its: Vec<(bool, &Row)> = rows.map(|(i, row)| of(i, row)).collect();
+    // A long chain of them is not followed link by link: it is all the line.
+    for round in 0.. {
+        let mut slots: Vec<u64> = vec![];
+        for s in its
+            .iter()
+            .filter(|(its, _)| *its)
+            .flat_map(|(_, r)| r.slots())
+        {
+            // Mostly the same as the one before.
+            if slots.last() != Some(&s) {
+                slots.push(s);
+            }
+        }
+        slots.sort_unstable();
+        slots.dedup();
+        let mut more = false;
+        for (i, (its, row)) in its.iter_mut().enumerate() {
+            let has = |s: u64| match slots.len() {
+                0..=8 => slots.contains(&s),
+                _ => slots.binary_search(&s).is_ok(),
+            };
+            if !*its && Some(i) != but && (round == 4 || row.slots().any(has)) {
+                (*its, more) = (true, true);
+            }
+        }
+        if !more || round == 4 {
+            break;
+        }
+    }
+    let near = its.iter().zip(waiting).filter(|((its, _), _)| *its);
+    let near: Vec<&Value> = near.map(|(_, t)| t).collect();
+    let on = |t: &&'v Value| list(&t["on"]).iter().flat_map(slots_of);
+    let slots = near.iter().flat_map(on).collect();
+    (near, slots)
+}
+
+/// `ready`, from a look.
+fn looked(
+    locks: &Value,
+    rows: &Rows,
+    ids: &[String],
+    next: u64,
+    now: u64,
+) -> Option<crate::board::Glance> {
+    let waiting = locks["waiting"].as_array()?;
+    if !locks["held"].is_object() {
+        return None;
+    }
+    let asked: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let numbers: HashSet<u64> = asked.iter().map(|id| number(id)).collect();
+    let mut stay: HashSet<&str> = HashSet::new();
+    let mut put = vec![];
+    let (near, _) = near(rows, waiting, None, |_, row| numbers.contains(&row.id));
+    let turns = turns(locks, near.iter().copied(), now);
+    for (t, turn) in near.iter().zip(turns) {
+        let id = t["id"].as_str().unwrap_or("");
+        if !asked.contains(id) {
+            continue;
+        }
+        if !turn {
+            stay.insert(id);
+        }
+        if !stays(t, next, now) {
+            let mut one = (*t).clone();
+            one["next"] = json!(next);
+            put.push(one);
+        }
+    }
+    let go = ids.iter().filter(|id| !stay.contains(id.as_str()));
+    let change = (!put.is_empty()).then(|| json!({"line": crate::parts::in_the_line(&[], &put)}));
+    Some((json!(go.collect::<Vec<_>>()), change))
 }
 
 /// A step that waits, as the board holds it.
@@ -223,7 +419,7 @@ fn list(v: &Value) -> &[Value] {
 }
 
 /// The slots one line of a waiting step's `on` stands for.
-fn slots_of(o: &Value) -> impl Iterator<Item = &str> {
+pub fn slots_of(o: &Value) -> impl Iterator<Item = &str> {
     let one = o[0].as_str().filter(|_| !o[3].is_array());
     one.into_iter()
         .chain(list(&o[3]).iter().filter_map(Value::as_str))
@@ -293,15 +489,27 @@ const AHEAD_SAID: usize = 20;
 /// from having all of them: those who hold one, and those who wait for one
 /// and came first.
 fn in_the_way(locks: &Value, id: &str, on: &[Want], now: u64) -> Result<Vec<String>, Vec<Value>> {
-    let held = &locks["held"];
     let before: Vec<&Value> = list(&locks["waiting"])
         .iter()
         .take_while(|t| t["id"] != id)
         .filter(|t| t["next"].as_u64().is_some_and(|n| n > now))
         .collect();
+    before_it(locks, &before, on, now)
+}
+
+/// The same, `before` being those who came first and whose name counts: all
+/// of them, or, where nobody will take any of several slots, those who wait
+/// for one of the same.
+fn before_it(
+    locks: &Value,
+    before: &[&Value],
+    on: &[Want],
+    now: u64,
+) -> Result<Vec<String>, Vec<Value>> {
+    let held = &locks["held"];
     let several = |t: &&Value| list(&t["on"]).iter().any(|o| o[3].is_array());
     if on.iter().any(|w| !w.among.is_empty()) || before.iter().any(several) {
-        return any_in_the_way(locks, &before, on, now);
+        return any_in_the_way(locks, before, on, now);
     }
     let mut found: Vec<Value> = vec![];
     for w in on {
@@ -402,10 +610,11 @@ fn stays(t: &Value, next: u64, now: u64) -> bool {
 ///
 /// One walk of the line, however many stand in it: the board is held
 /// meanwhile, and whoever lets go of a lock waits for it.
-fn turns(locks: &Value, waiting: &[Value], now: u64) -> Vec<bool> {
+fn turns<'v>(locks: &Value, waiting: impl Iterator<Item = &'v Value>, now: u64) -> Vec<bool> {
     let mut before = Ahead::new();
-    let its = waiting.iter();
-    its.map(|t| its_turn(locks, t, &mut before, now)).collect()
+    waiting
+        .map(|t| its_turn(locks, t, &mut before, now))
+        .collect()
 }
 
 /// Whether one that waits would have its locks now, `before` it being what
@@ -471,7 +680,7 @@ fn its_turn<'v>(locks: &Value, t: &'v Value, before: &mut Ahead<'v>, now: u64) -
 fn ready(m: &mut Map<String, Value>, ids: &[String], next: u64, now: u64) -> Value {
     let locks = seen(m);
     let waiting = part(m, "waiting").as_array_mut().expect("a list");
-    let turns = turns(&locks, waiting, now);
+    let turns = turns(&locks, waiting.iter(), now);
     let asked: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let mut stay: HashSet<String> = HashSet::new();
     for (t, turn) in waiting.iter_mut().zip(turns) {
@@ -507,7 +716,7 @@ fn go(m: &mut Map<String, Value>, id: &str, now: u64) -> Value {
         true => vec![],
         false => waiting
             .iter()
-            .zip(turns(&locks, waiting, now))
+            .zip(turns(&locks, waiting.iter(), now))
             .filter(|(t, turn)| {
                 let its = |o: &Value| slots_of(o).any(|s| had.iter().any(|slot| s == slot));
                 *turn && list(&t["on"]).iter().any(its)
@@ -617,7 +826,10 @@ fn held_from(m: &mut Map<String, Value>, id: &str, now: u64) {
 
 /// Takes away every hold and every waiting name `gone` says; how many holds.
 fn drop_all(m: &mut Map<String, Value>, gone: impl Fn(&Value) -> bool) -> usize {
-    if m.get("locks").is_none() {
+    // Not there, or, where a run ends that has to do with none of them, not
+    // looked up (`keep::Op::parts`).
+    let there = |l: &Value| l["held"].is_object() && l["waiting"].is_array();
+    if !m.get("locks").is_some_and(there) {
         return 0;
     }
     part(m, "waiting")
@@ -665,6 +877,13 @@ pub fn go_on(m: &mut Map<String, Value>, run: &str, to: &str, steps: &[String]) 
             h["run"] = json!(to);
         }
     }
+}
+
+/// Whether the run holds or waits for any lock.
+pub fn has_some(locks: &Value, run: &str) -> bool {
+    let held = locks["held"].as_object();
+    let held = held.into_iter().flat_map(|s| s.values()).flat_map(list);
+    held.chain(list(&locks["waiting"])).any(|h| h["run"] == run)
 }
 
 /// A run is over: whatever its steps still held or waited for.
@@ -806,12 +1025,12 @@ fn is_undoing(w: &Value) -> bool {
 
 /// Such waits that are open, at one of these places.
 pub(crate) fn undoing<'e>(
-    events: &'e [Value],
+    j: &'e crate::journal::Journal,
     of: impl Fn(&str) -> bool + 'e,
 ) -> impl Iterator<Item = &'e Value> {
-    let waits = (events.iter()).filter(|e| e["kind"] == "lock.waiting" && is_undoing(e));
+    let waits = j.of_kind("lock.waiting").filter(|e| is_undoing(e));
     let its = waits.filter(move |e| of(e["addr"].as_str().unwrap_or("")));
-    its.filter(|w| is_open(w, events))
+    its.filter(|w| is_open(w, &j.events))
 }
 
 /// The waits for a lock a run has not ended, each as `{addr, step, locks,
@@ -1340,17 +1559,90 @@ mod tests {
                     fresh: true,
                 };
                 let mut board = json!({"values": {}, "applied": [], "kept": m});
-                let look = glance(&board["kept"], &op, now);
+                let look = glance(&board["kept"], &Rows::of(&board["kept"]), &op, now);
                 let said = run(&mut m, &op, now);
                 if let Some((out, change)) = look {
                     looks += 1;
                     assert_eq!(out, said);
-                    crate::parts::carry_out(&mut board, &change.unwrap_or_default());
+                    let mut rows = Rows::of(&board["kept"]);
+                    crate::parts::carry_out(&mut board, &mut rows, &change.unwrap_or_default());
                     assert_eq!(board["kept"], json!(m), "{op:?}");
                 }
             }
         }
         assert!(looks > 2000, "{looks}");
+    }
+
+    /// So it is for all that runs ask and say of locks: those of many steps
+    /// that wait for one, for two or for any of several, among them ones that
+    /// lapsed.
+    #[test]
+    fn a_look_says_what_each_operation_does() {
+        let mut seed = 23u64;
+        let mut draw = |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % n
+        };
+        let mut looks = [0; 4];
+        for round in 0..400 {
+            let mut m = Map::new();
+            part(&mut m, "held");
+            let of = [None, Some(1), Some(2)][draw(3) as usize];
+            let several = round % 3 == 0;
+            for step in 0..80u64 {
+                let (r, now) = (format!("r{}", draw(24)), step * 700);
+                let op = match draw(5) {
+                    0 | 1 => Lop::Go { id: r },
+                    2 => Lop::Ready {
+                        ids: (0..24)
+                            .filter(|_| draw(3) == 0)
+                            .map(|r| format!("r{r}"))
+                            .collect(),
+                        next: now + PARKED,
+                    },
+                    _ => {
+                        let slot = ["a", "b", "c", "d"][draw(4) as usize];
+                        let mut on = vec![want(slot, draw(3) == 0, of)];
+                        if draw(3) == 0 && slot != "d" {
+                            on.push(want("d", false, None));
+                        }
+                        if several && draw(3) == 0 {
+                            on = vec![any(&["a", "b", "e"], Some(1))];
+                        }
+                        Lop::Take {
+                            id: r.clone(),
+                            run: r,
+                            by: "w".into(),
+                            on,
+                            next: (draw(6) != 0).then_some(now + LOOKING),
+                            fresh: true,
+                        }
+                    }
+                };
+                let mut board = json!({"values": {}, "applied": [], "kept": m});
+                let look = glance(&board["kept"], &Rows::of(&board["kept"]), &op, now);
+                let said = run(&mut m, &op, now);
+                let Some((out, change)) = look else {
+                    continue;
+                };
+                let which = match (&op, said["held"] == true) {
+                    (Lop::Go { .. }, _) => 0,
+                    (Lop::Ready { .. }, _) => 1,
+                    (_, had) => 2 + usize::from(had),
+                };
+                looks[which] += 1;
+                assert_eq!(out, said, "{op:?}");
+                // As it comes back from the disk.
+                let change = change.unwrap_or_default().to_string();
+                let change: Value = serde_json::from_str(&change).unwrap();
+                let mut rows = Rows::of(&board["kept"]);
+                crate::parts::carry_out(&mut board, &mut rows, &change);
+                assert_eq!(board["kept"], json!(m), "{op:?}");
+                #[cfg(debug_assertions)]
+                assert!(rows.right(&board["kept"]), "{op:?}: {rows:?}");
+            }
+        }
+        assert!(looks.iter().all(|n| *n > 1000), "{looks:?}");
     }
 
     /// The one walk of the line says of each parked step what asking for it

@@ -611,6 +611,7 @@ type Order {
 }
 
 type Item from "item.json" with defaults
+type Status = "open" | "closed" | Text
 
 --------------------------------------------------------------------------------
 
@@ -635,4 +636,12 @@ type Item from "item.json" with defaults
     (identifier)
     (string
       (string_content))
-    (identifier)))
+    (identifier))
+  (type_declaration
+    (type_identifier)
+    (union_type
+      (string
+        (string_content))
+      (string
+        (string_content))
+      (type_identifier))))

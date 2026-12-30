@@ -390,7 +390,7 @@ fn log_path(runs: &Path) -> PathBuf {
 
 /// The records of the log, oldest first.
 pub fn records(runs: &Path) -> Vec<Value> {
-    std::fs::read_to_string(log_path(runs))
+    crate::journal::text(log_path(runs))
         .unwrap_or_default()
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -399,28 +399,11 @@ pub fn records(runs: &Path) -> Vec<Value> {
 }
 
 fn append(runs: &Path, record: Value) -> Result<(), String> {
-    use std::io::Write;
     let path = log_path(runs);
     if let Some(dir) = path.parent() {
         crate::private::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    // Begins on a line of its own, whatever a crash left.
-    let ragged = std::fs::read(&path)
-        .map(|b| !b.is_empty() && b.last() != Some(&b'\n'))
-        .unwrap_or(false);
-    let line = if ragged {
-        format!("\n{record}\n")
-    } else {
-        format!("{record}\n")
-    };
-    f.write_all(line.as_bytes())
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    f.sync_data()
+    crate::durable::add_line(&path, &record.to_string())
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -438,7 +421,7 @@ fn moved_by(runs: &Path, plan: &str) -> usize {
         if p.extension().is_none_or(|x| x != "jsonl") {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&p) else {
+        let Ok(text) = crate::journal::text(&p) else {
             continue;
         };
         if text

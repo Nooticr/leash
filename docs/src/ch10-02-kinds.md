@@ -20,7 +20,7 @@ error, so that each kind can be seen in a real run without a model.
 |---|---|---|
 | `transient` | passing: asked again later, it works | 408, 425, any 5xx; a timeout, a dropped or reset connection, "try again", "overloaded" |
 | `auth` | the credential is missing, expired or refused | 401, 403, 407; "unauthorized", "forbidden", "invalid api key", "token expired"; a sign-in answered with `invalid_client`, `invalid_grant`, `unauthorized_client` or `access_denied` |
-| `quota` | a limit is reached; there is room later, not now | 402, 429; "rate limit", "quota", "too many requests". A 402 that names a price ([x402](ch08-04-buying.md#paying-by-the-call)) is `validation` |
+| `quota` | a limit is reached; there is room later, not now | 402, 429; "rate limit", "quota", "too many requests". A 402 that names a price ([x402](ch08-04-buying.md#paying-by-the-call)), or says that a card was declined (`card_declined`, `card_error`, `expired_card`), is `validation` |
 | `validation` | the call was malformed: the same call fails the same way | 400, 409, 413, 415, 422; "invalid argument", "missing required", "bad request" |
 | `capability` | the tool cannot do this | 404, 405, 410, 501; "not supported", "not implemented", "unknown tool" |
 | `unavailable` | the tool or model is not connected, or its server is not there | "not connected", a connection refused, a host name not found |
@@ -709,6 +709,7 @@ and gives each a code of its own:
 | `not_allowed` | a gate, the policy, a breaker or a tool's own `require` did not let the call out |
 | `limit_reached` | a limit of the policy, a budget, or the rounds of a `repeat` |
 | `tripped` | so many items of a loop failed that [its `trip`](ch03-05-control-flow.md#several-items-at-once) stopped it |
+| `not_sent` | what a call of an `api` was given cannot be sent, and no request went out: a file that is not there, a header of two lines, an address of another host |
 
 A service that answered keeps its own word, and so does a `fail … code "…"` of the program: `failure_code` is the engine's only
 where neither gave one.

@@ -2013,7 +2013,9 @@ tool issue(id: Text, after: Text? = none) -> Json  reads post "/graphql"
   nothing else: no variable of the environment (those stand in the `headers` of the `api`), no step (`uuid()`, `now()`).
 - *How it is sent.* A `Text` as `text/plain`, or the type that `as "application/xml"` says; any other value as JSON, or `as form`, or `as xml "note"`. `as parts` and `as json` do not go with it, nor does a
   `File`.
-- *Where the inputs go.* One that the path names goes in the path, one that says a place (`as query "dry"`) there. One that the body or a header written out names goes there, and nowhere else by itself. With a body written
+- *No body.* `post "/orders/{id}/close" body none "Closes one."` sends none, and says so (`Content-Length: 0`): some services refuse a request that has one it does not take. Its other inputs go in the query. Without it, a `post`, `put` or `patch` with no
+  other input sends `{}`. `body none` stands alone: not with `as …`, and not with a `get`, `head`, `options` or `delete`, which have no body by themselves.
+- *Where the inputs go.* One that the path names goes in the path (a text, a number, a yes or no or one of a few words; `true`, `1.5`), one that says a place (`as query "dry"`) there. One that the body or a header written out names goes there, and nowhere else by itself. With a body written
   out, an input that is named nowhere is an error. With `headers { ... }` alone, those that no header names go where they would.
 - *What is none.* A field that is an input whose default is `none`, left out by the call, is left out. Any other `none` is `null`. A header that is `none` is not sent.
 - *A header* is a text, a number, an amount, a yes or no or one of a few words, on one line of printable ASCII: another value fails the call, and nothing is sent. Refused: one that the engine writes
@@ -2112,7 +2114,7 @@ api erp {
   that has no such element is its own words; a `Money` is `18.50 EUR`, or a number with a `currency` (or `currencyID`, `Ccy`) beside it. Names are compared as they are written, then without their prefix,
   then with `_` for `-` and `.`. What the type names and the document lacks is none where it may be, and else fails the call, saying what is there. A `Json` is the whole document (`{"order": {"@ref": "A-7", "line": […]}}`:
   one element of a name is itself, several are a list, and every value is a text). A `Text` is the document as it was written.
-- *What is asked for.* A tool that sends XML asks for XML first and takes JSON; any other asks for JSON. Where a service answers that it has none to give (`406`), a tool that only asks is sent once more, for XML. `headers { "Accept": "…" }` says it instead.
+- *What is asked for.* A tool that sends XML asks for XML first and takes JSON; any other asks for JSON. Where a service answers that it has none to give (`406`), a tool that only asks is sent once more, for XML or whatever there is. `headers { "Accept": "…" }` says it instead: it is sent in the place of the engine's own, and nothing is sent twice.
 - An entity that the document declares is not read (the call fails), nothing it names is fetched, and what is not well formed fails the call. There is no XML Schema, no signature and no order of elements but that of the inputs.
 
 `value.to_xml("order")` writes any value so in a text, and `Order.from_xml(text)`, `List<Line>.from_xml(text)` and `Json.from_xml(text)` read one, by the same rules (§5).
@@ -2545,6 +2547,8 @@ the place of `get "/path"`, and all that a tool of an `api` has goes with it: `k
 - **Types.** `string` is `Text`; `bytes` a `Text` in base64, or an input that is a file, sent itself; `bool` `Bool`; every whole number `Int`; `float` and `double` `Number`; an `enum` its
   words, a `Text` or a type of them; a message a record; `repeated` a `List`; `map` a `Map<Text, …>`. `google.protobuf`'s `Duration` is a `Duration` (or a `Text`); its `Timestamp` and `FieldMask` are the `Text` JSON has for them (`"2026-05-01T09:00:00Z"`,
   `"1.5s"`, `"name,address"`), its wrappers (`Int64Value`) the value or none, `Struct`, `Value` and `Any` are `Json`, and `Empty` is nothing: `tool reset() rpc "…"`. `Json` fits anything.
+- **A word of an `enum` that the file has no name for** (the service's own is newer) comes as its number, a text like the others: `"7"`. It goes back as it came. A type of the program that lists the words takes it where it ends in `| Text`,
+  as the types that `leash tools add` writes for answers do.
 - **What was not sent** comes as its usual value, as every reader of gRPC has it: `0`, `""`, `false`, an empty list, the first word of an `enum`. A field that says it may be missing (`optional`, a message, one of a `oneof`)
   is none, and is `T?`. An input that is none is not sent.
 - **Several, one after another.** A call that answers a `stream` gives a `List` of them, once it has ended. One that is given a `stream` takes an input that is a list, sent whole with `body NAME`; without a stream, `body order` sends an
@@ -3096,7 +3100,10 @@ is new to both.
   not shown to the agent: it is told the tool answered something else, and
   the reason, which quotes the answer, goes on record for the people who
   follow the run. Of a record, only the fields its type names are passed on.
-  What a failing tool says is withheld the same way. A tool that failed and
+  What a failing tool says is withheld the same way, but for its HTTP status
+  (`failed (HTTP 404)`). A call whose inputs cannot be sent (a file that is
+  not there, a header of two lines, an address of another host) is not made,
+  and the agent is told why: those words are the engine's. A tool that failed and
   is asked again is asked the same call, with the same key: it may have done
   its work. A tool that answered, with something its contract does not
   allow, is not asked again in that attempt: it was called, and one yes from
@@ -4068,6 +4075,14 @@ line breaks. Only a text file is edited, and it keeps what it may do (an
 executable script stays one). `append_file` refuses to make a file over 10
 MB, which no file tool would read back.
 
+A file is changed once, wherever the process or the machine stops. A call whose answer is not on record is made again when the run goes on, and
+a file does not know the key of a call as a service does. So how the file was goes on record before it is changed (`file.changing`: the tool,
+the path, what the file held as a SHA-256, or how long it was, and the answer to come). Made again, `write_file`, `edit_file`, `append_file`,
+`move_file` and `delete_file` look at the file first: as it was, the change is made now; otherwise it was made, and the answer is the one on
+record. A file somebody else changed in that moment counts as changed. An agent whose attempt was cut off goes on from the turns on record, and
+none of the changes they made is made again; another attempt that asks for the same change makes it. What a tool wrote is on the disk before
+its answer is on record.
+
 `move_file` replaces nothing: where it goes must be free. It moves a file or
 a folder; a folder that holds anything an agent never writes (a `.git`, a
 program, a journal) is not moved. `delete_file` deletes a file, or a folder
@@ -4388,7 +4403,9 @@ Swagger 2.0, in JSON or YAML. Each request is a tool, under its `operationId`; i
 name the program cannot say or a place that is not its own said with `as`; the shapes it names are types, a field the service fills in
 (`readOnly`) left out of what is sent and one it never shows (`writeOnly`) out of what is read; what the document says of each is its
 description; how a caller is let in is the `key`, `header`, `query`, `cookie`, `headers` or `oauth` of the `api`. A shape that is one of several is
-`Json`. A body that is XML goes `as xml`, its attributes and names said with `as`; where the document nests what an input cannot say (an attribute inside a list, a namespace), it is one `Text`, and its
+`Json`, and its description says which, as TypeScript writes them: ``Of the shape `{ contexts: string[] } | string[]` `` (three records deep, 240 characters at most). One shape "or nothing" is that shape, `?`; one that contains itself without a record between (a list of itself) is `Json` there; a rule between fields (`anyOf` of `required` alone) is left to the service. Where a few requests reach more than a hundred records, each inside another, those near them are types, what stands deeper is `Json`, and the head of the file says how deep; a query that takes a value or a range of them (`style: deepObject`) is an input for each: `created`, `created_gte as "created[gte]"`. Where a list goes in brackets (`expand[]=a`), it is written so. A field that also takes an
+empty text, to clear it, has the type of its value, and the file says so once. The words of what the service *answers* end in [`| Text`](#4-workflow-and-task), for it may have a new one; those it is only sent do not, and where the same words go both ways, those of what is sent are a type of their own (`StatusInput` beside `Status`; a record that goes both ways is one type, with the open words). What the document does not say the kind of is `Json?` in an answer, for `null` is one too. Forms and limits (`date-time`, `uuid`, `maxLength`, `minimum`, `pattern`…) stand in the words of an input, where an agent reads them, and are not checked here: the service does. A header or a query that has to be there and may be one word only is written in the request, not asked for. A field that a body requires is required, unless the document says that the body itself may be left out (`required: false`). A request without a body says [`body none`](#3-tools-and-the-applications-code), a text goes under the type the document gives it, and where an answer comes in no plain JSON (`application/vnd.shop.v2+json`, `text/plain`, XML), `headers { "Accept": "…" }` asks for what there is. Of two addresses, one on `https://` is written; a sign-in that the document names, and no request asks for, is written with a comment that says so, and requests signed for AWS have an `aws { … }`. A request that the document
+has at a server of its own is a tool of a second `api`, `shop_files` beside `shop`, with the same key. A body that is XML goes `as xml`, its attributes and names said with `as`; where the document nests what an input cannot say (an attribute inside a list, a namespace), it is one `Text`, and its
 description shows how it is written. A request no tool makes (a body of another kind) is left out and said, in the file and by the command. `--only` chooses: a tag, a
 path and all below it, `GET /pets/{id}`, an operation's id, or `all`, which a document of more than 60 requests asks for. Nothing reads
 the document again: the file is the program's. (An `api` can also be [held to the document](#a-service-held-to-its-openapi-document-openapi) itself.)
@@ -5355,6 +5372,19 @@ so, which holds it to the type when the run gets there:
 ```
 let kind: Kind = row.category      // fails the run there if it is not one
 ```
+
+**`| Text` after the words** says that another may come. A service has a new word one day, and what it did is done all the same:
+
+```
+type Status = "open" | "closed" | Text
+```
+
+A value of it is any text (it `is` a `Text`, §5, and may have a `require` body like one), and an answer with a word that is not listed is
+of the type. A `match` on it ends with `_ => ...`. What the program writes out is still held to the words, so that a slip is told before
+anything runs: a comparison (`order.status == "opne"`), an arm, an input or a field given such a word, a `let` of the type. In a test any word may be
+written, for a test says what a service would answer. An agent that hands one in is told the words, and that another text will do. No text is
+safer for being of such a type: one from an [untrusted](#3-tools-and-the-applications-code) source stays so, and where the words decide what is done, a choice without `| Text` is what holds them.
+`Text` comes last.
 
 A record's type may be left out where the program says which it is: `run sort({ id: "T-1", kind: "bug", urgent: true })` for an
 input that is a `Ticket`, a field of a record, an item of a list, a tool's input. `leash check` holds it to that type: every
@@ -7031,8 +7061,9 @@ other, as if it had been written out:
   `$defs` in `Order` is `OrderLine`, the record in its field `address` is
   `OrderAddress`. One that the same file of the program reads under a name of
   its own (`type Customer from "schemas/customer.yaml"`) has that name
-  wherever another schema refers to it (`"$ref": "customer.yaml"`).
-  `leash doc` shows every one with its fields.
+  wherever another schema refers to it (`"$ref": "customer.yaml"`). What is
+  in a schema that is a list or a map has the name in the singular: `type
+  Rates` holds `Rate`. `leash doc` shows every one with its fields.
 - **The schema itself is asked too**, of every value and as a whole, once the
   type and its `require`s hold: `patternProperties`, `contains`,
   `prefixItems`, a pattern with a look-ahead, a condition on what is inside a
@@ -7716,7 +7747,7 @@ parallel {
   still held, by the policy and not by the loop: `limit rounds` (§8) says how
   many rounds it may take, and when it still has not ended after them the
   workflow fails and says which limit it reached. The default is 1 000 rounds
-  for a loop that calls a model, a tool or a person, and 1 000 000 for one
+  for a loop that calls a model, a tool or a person, and 100 000 for one
   that only computes; a program that means to go on says `limit rounds N` or
   `limit rounds unlimited`. A task in such a loop is told the last eight
   rounds, and how many came before them, not all of them.
@@ -7907,6 +7938,7 @@ program tells one from another without reading a reason. The kinds are as in §7
 | `not_allowed` | a gate, the policy, a breaker or a tool's own `require` did not let the call out |
 | `limit_reached` | a limit of the policy, a budget, or the rounds of a `repeat` |
 | `tripped` | so many items of a loop failed that its `trip` stopped it |
+| `not_sent` | what a call of an `api` was given cannot be sent, and no request went out: a file that is not there, a header of two lines, an address of another host, a part of the path that is empty |
 
 A service that answered has the last word: an HTTP 504 has its `status`, and the code its body gives or none. What the engine cannot name has no code.
 
@@ -8307,7 +8339,7 @@ stood for, and each limit says so when it is reached:
 | nesting | a default that asks for itself (`fn f(n: Int = f())`), and rules inside rules, are played by the engine's recursion | 200, fixed | write the recursion in the body of an `fn` |
 | the program's own depth | blocks written inside one another (`if`, `for`, a `task`); brackets, or `if`s that give a value, inside one another; operators or `.` in a row | 100; 200; 400, fixed: refused by the compiler, at the place | a workflow of its own for the inner blocks; a `let` for a part of a value |
 | the size of one value | the bytes of a text or a value while an expression makes it: one that doubles sixty times would take the memory of every run beside it | 512 million, fixed | keep what is read from it: a sum, a part |
-| `limit rounds` | the rounds of one `repeat until` with no `up to`, the signals of one `listen`, the stages one `stages` with no `at most` goes through | 1 000 if its steps call a model, a tool or a person; 1 000 000 if they only compute | `limit rounds N`, `limit rounds unlimited` |
+| `limit rounds` | the rounds of one `repeat until` with no `up to`, the signals of one `listen`, the stages one `stages` with no `at most` goes through | 1 000 if its steps call a model, a tool or a person; 100 000 if they only compute | `limit rounds N`, `limit rounds unlimited` |
 | `up to N` | the rounds of one `repeat up to N until` | what it says; worked out, no more than `limit rounds` | its own number |
 | `limit turns` | model turns per run | none; 1 000 when the program has a `repeat until` with no `up to`, or `stages` that can come back with no `at most`, that calls a model and no `limit turns` | `limit turns N` |
 | `limit money` | what a run spends | none | `limit money "2.00" USD` |
@@ -9351,7 +9383,7 @@ on fail { retry 2  notify owner "…"  abort }          // every other failure, 
 |---|---|---|
 | `transient` | passing: asked again later it works | 408, 425, any 5xx; a timeout, a dropped or reset connection, a model's answer that broke off before its end, "try again", "overloaded"; what went `quiet`, or was not done `within` its time (§3) |
 | `auth` | the credential is missing, expired or refused | 401, 403, 407; "unauthorized", "forbidden", "invalid api key", "token expired", "reconnect"; a sign-in answered with `invalid_client`, `invalid_grant`, `unauthorized_client` or `access_denied` |
-| `quota` | a limit is reached; there is room later, not now | 402, 429; "rate limit", "quota", "too many requests", "payment required". A 402 that names a price (x402) is `validation` |
+| `quota` | a limit is reached; there is room later, not now | 402, 429; "rate limit", "quota", "too many requests", "payment required". A 402 that names a price (x402), or says that a card was declined (`card_declined`, `card_error`, `expired_card`), is `validation` |
 | `validation` | the call was malformed: the same call fails the same way | 400, 409, 413, 415, 422; "invalid argument", "missing required", "bad request" |
 | `capability` | the tool cannot do this | 404, 405, 410, 501; "not supported", "not implemented", "unknown tool" |
 | `unavailable` | the tool is not connected, or its server is not there | "not connected", "disconnected", a connection refused, a host name not found |
@@ -12859,7 +12891,13 @@ answers go on in turn too: `tool job returns "running" then returns "done"`
 answers the first call with one and every later one with the other, `tool
 charge fails "503" then returns "ok"` fails once. They are counted for each
 set of arguments by itself, so the items of a loop that asks about its own job
-each begin at the first.
+each begin at the first. A step that fails each time, and may be tried again and again, is
+tried 1,000 times in a test; then the test fails and says so. So does one
+whose agent has taken 1,000 turns in one try of a task and not answered. So does one
+with a loop that calls a model, a tool or a person, or with a `listen` or
+`stages`, that is still not over after 10,000 rounds under `limit rounds
+unlimited`: a run would go on with it for ever. A policy that names a number
+is held to that number.
 
 An agent that calls, reads the answer and calls again is written turn by turn:
 `task look calls search(q: "wool") then calls open(id: "7") then returns "…"`. Calls with
@@ -14840,6 +14878,29 @@ meanwhile, so that it no longer asks the same thing, the model starts anew and
 is told which calls a person approved. A
 half-written last line is removed on resume.
 
+**When the machine fails.** A disk that is full, no more files to open, a folder that cannot be written: that is no
+failure of the run. Once a line of the journal, or a file that the run shares (the board, a signal, a lock), cannot be
+written or read, the run writes and sends nothing more and stops where it is: it is *held*. No `on fail` hears it, nothing is undone,
+and the last line on its record stands. `leash run` says `-- held: ` and why, and exits 1; once there is room, the same command goes on
+from there, and what was sent and not put on record is sent again under the same idempotency key. (`Run.held` in the library.)
+
+What cannot be read is never taken for what is not there. A journal that cannot be read is not an empty one, so
+nothing begins again; a pause that cannot be read is not lifted, a signal that cannot be read has not failed to come, and a file of
+keys or of counts is not written over. Files are replaced whole: the old one stands until the new one is on the disk. A line of
+a journal that is damaged is left out by the commands that show it, and they say how many.
+
+**When the power goes.** A system keeps what is written in memory for some seconds before it is on the disk, and a machine
+that loses its power loses that. So nothing leaves a run before what the run did until then is on the disk: its journal is flushed
+(`fdatasync`, and its folder) before a call of a tool that is not marked `reads`, a question to a model, a message to a person, a signal, a
+change of the board (a lock, a note, a queue, a memory) or of a file by one of the engine's tools, code run in the sandbox, the beginning of
+another run, and before whoever began it is told that it is there. What a power cut takes is then what nobody outside has seen, and it is played again. A call that only reads waits for no flush,
+and steps between two calls share one. A flush that fails holds the run, as a line that cannot be written does. This rests on a disk that has
+what it says it has: one that answers before it does, and loses it, is not made safe by a program.
+
+What another run is begun with is on the disk before the one that begins it goes on (`<id>.jsonl.launch`, beside its journal, until it has a
+first line of its own). Where the machine stopped in between, the run is begun by whoever looks next in that folder: a server,
+`leash tick`, or a `leash run` of the same program, which says so.
+
 No failure is silent: if nothing told anyone on the way, the run tells those
 who decide as it ends, or failing that those named in its `on fail`.
 
@@ -15481,9 +15542,20 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   with is kept beside its journal (`<id>.jsonl.launch`) until its first line
   is written, and the next start begins it. A second signal exits at once
   (status 130).
-- **Crashes.** `kill -9`, a machine that stops: nothing is lost that a 2xx
-  was answered for. The next start resumes the runs that were walking, begins
+- **Crashes.** `kill -9`, a machine that stops or loses its power: nothing is
+  lost that a 2xx was answered for, since that is on the disk before it is
+  answered (§11). The next start resumes the runs that were walking, begins
   those accepted and not begun, and takes the signals that came meanwhile.
+  What had no answer is sent again by whoever sent it: under the same
+  `Idempotency-Key`, or the same `id` of a signal, it is done once. A key whose
+  server stopped as it took the request is answered `409`, "ask again in a
+  moment", for three seconds at most, and then begins the run.
+- **A full disk.** What the server cannot write down, it does not do: a run, a signal, an answer or a cancel is answered
+  `503` with `Retry-After: 30` and `"the server cannot write or open its files at the moment (its disk may be full): nothing was
+  done, send this again later"`, without naming a file, and the log says which file. What is read is still answered. A run under way is held (§11):
+  `GET /runs/{id}` gives `held_up`, why, `leash_runs{state="held"}` counts them, and the log says it once. The server looks every
+  30 seconds (`LEASH_SWEEP_SECS`) whether the folder takes files again, and goes on with them by itself. A moment of a `schedule` waits too,
+  for as long as it may be late. At its start the server raises its own limit of open files as far as the system lets it.
 - **Limits.** At most `--max-connections` connections at once (1024): one
   more is answered 503 with `Retry-After: 1` and closed. A request's head
   must arrive within 10 seconds and its body within 60 more, whatever pace
@@ -15503,8 +15575,9 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   nothing: its journal is on disk. A run being walked holds its journal and
   its conversation, so `--max-runs` bounds the memory too; without it every
   run is walked at once. What ended runs freed goes back to the machine at
-  the sweeper's next look (30 seconds). With glibc the server keeps two
-  allocator arenas; `MALLOC_ARENA_MAX`, when set, decides instead.
+  the sweeper's next look (30 seconds). On Linux the memory is jemalloc's,
+  with nothing kept by each thread for itself; `_RJEM_MALLOC_CONF`, when set, says
+  otherwise in jemalloc's own words.
 - **Connections kept open.** An HTTP/1.1 connection answers request after
   request: each answer says `connection: keep-alive` and `keep-alive:
   timeout=N`, and the connection waits at most `--keep-alive` seconds (5)
@@ -15592,6 +15665,16 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   list, so a tick costs the names of the folder and the runs still going, not every
   journal it keeps. One that waits for a person or for a moment costs a look at the date of
   its file, and no more. Every journal is read at the start and every 10 minutes. `LEASH_SWEEP_SECS` and `LEASH_RESCAN_SECS` change the two.
+- **Many runs that wait.** A server knows which runs wait for a signal, by its name and by the values that the `where`
+  of each compares with (`where r.id == n`), so a signal is held against those it may be for and not against every
+  journal of the folder. A run that another process left waiting there (`leash run`, a second server) is found by a look
+  through the folder: at each signal while such a look takes under a thousandth of a second, some hundreds of journals,
+  and beyond that at most a twentieth of the time, and every two seconds or so at the longest. A signal that came in
+  between is held against what the next look finds, so the run hears it then; it is not among the `woke` of the
+  answer. What `GET /runs` and `GET /worklist` say of a run is kept for as long as its journal is as it was, up to
+  some 100 MB in all. On four processors with 20,000 runs that wait: a signal takes 2 ms of one of them, playing the
+  run included; the list of all runs is answered in 0.15 seconds (0.9 the first time after a start), and a list of
+  6,700 open questions in 0.25.
 
 ### What another service says: `webhook`
 

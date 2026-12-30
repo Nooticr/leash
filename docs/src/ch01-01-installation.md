@@ -138,7 +138,9 @@ rather keep the binary in the repository, build it there:
 cargo build --release
 ```
 
-The binary is then `target/release/leash`. The build compiles nearly two hundred
+A C compiler is needed too, and on Linux `make` (`apt install build-essential`, or what
+your distribution calls it): the database SQLite and, on Linux, the memory allocator are
+written in C. The binary is then `target/release/leash`. The build compiles nearly two hundred
 crates the first time and takes several minutes; on a machine with little
 memory, `cargo build --release -j 2` builds with two jobs at a time instead
 of one per processor.

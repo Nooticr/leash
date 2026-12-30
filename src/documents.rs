@@ -450,7 +450,7 @@ fn wrong(kind: Kind, text: &str) -> Option<String> {
     match kind {
         Kind::Schema => match crate::openapi::value_of(text) {
             Ok(v) if v.is_object() => None,
-            Ok(_) => Some("a schema is an object, and this is none".into()),
+            Ok(_) => Some(crate::openapi::no_object(text)),
             Err(why) => Some(why),
         },
         Kind::Service => crate::openapi::parse(text).err(),
@@ -815,7 +815,7 @@ pub fn fetch(
                 }
                 crate::private::create_dir_all(&dir)
                     .map_err(|e| format!("{}: {e}", dir.display()))?;
-                crate::private::write(&file, &got.bytes)
+                crate::durable::replace(&file, &got.bytes)
                     .map_err(|e| format!("{}: {e}", file.display()))?;
                 (got.bytes, one, "fetched")
             }

@@ -194,7 +194,7 @@ pub fn walks(path: &str) {
     for out in outs() {
         let mut runs = lock(&out.runs);
         let run = runs.entry(path.to_string()).or_insert_with(|| Followed {
-            sent: played(&std::fs::read_to_string(path).unwrap_or_default()),
+            sent: played(&crate::journal::text(path).unwrap_or_default()),
             pieces: match out.to.pieces {
                 true => pieces_past(path, 0).1,
                 false => 0,

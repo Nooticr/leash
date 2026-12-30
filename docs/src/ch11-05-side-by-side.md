@@ -80,6 +80,10 @@ Both waits begin before either ends, so the run takes one second and not two.
 What a branch names (`left`, `bill`) is read after the block, by that name;
 two branches may not give the same name.
 
+Two `call`s may, in the two ways of a `race` or of an `if`, where only one of them is read. A task, a question to a person and
+a workflow written in place may not, wherever they stand: a test, the live view and whoever answers find them by their
+names, so each has one of its own in the whole workflow.
+
 A step that goes by the one before it does not belong among steps that begin
 at once, and the compiler says so:
 

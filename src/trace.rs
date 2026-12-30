@@ -60,18 +60,20 @@ fn hex(parts: &[&str], bytes: usize) -> String {
         .collect()
 }
 
-/// The events of a journal; a last line a crash left half written is not one.
+/// The events of a journal. A line a crash left half written is not one: the
+/// last, or one that a later writer has put a newline after and gone on from.
+/// (`leash audit --verify` tells such a line from one that was changed.)
 pub fn read(journal: &str) -> Result<Vec<Value>, String> {
-    let text = std::fs::read_to_string(journal).map_err(|e| format!("{journal}: {e}"))?;
+    let bytes = std::fs::read(journal).map_err(|e| format!("{journal}: {e}"))?;
+    let text = String::from_utf8_lossy(&bytes);
     let whole = text.rfind('\n').map(|i| &text[..i + 1]).unwrap_or("");
-    whole
-        .lines()
-        .enumerate()
-        .map(|(i, l)| {
-            serde_json::from_str(l)
-                .map_err(|e| format!("{journal}: line {} is not an event ({e})", i + 1))
-        })
-        .collect()
+    let evs = (whole.lines()).filter_map(|l| serde_json::from_str::<Value>(l).ok());
+    Ok(evs.filter(crate::journal::is_event).collect())
+}
+
+/// How many whole lines of a journal are not events.
+pub fn unread(journal: &str) -> usize {
+    crate::journal::Journal::existing(journal).map_or(0, |j| j.unread)
 }
 
 /// The address a step's parent has: `1.2.3[1]` is a step of `1.2`, and

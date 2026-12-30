@@ -308,7 +308,8 @@ pub const KEYS_FILE: &str = ".keys.json";
 /// one away. Written whole and then moved into place, so a reader never sees
 /// half a file.
 pub fn set_keys(folder: &Path, keys: &serde_json::Map<String, Value>) -> Result<(), String> {
-    let mut kept = read_keys(folder);
+    // (Not known: they would all be written over with these.)
+    let mut kept = read_keys(folder)?;
     for (name, v) in keys {
         let named = !name.is_empty()
             && name.len() <= 64
@@ -330,7 +331,7 @@ pub fn set_keys(folder: &Path, keys: &serde_json::Map<String, Value>) -> Result<
             _ => return Err(format!("keys: the value of `{name}` is not a key")),
         }
     }
-    std::fs::create_dir_all(folder).map_err(|e| format!("keys: {e}"))?;
+    crate::durable::create_dir_all(folder).map_err(|e| format!("keys: {e}"))?;
     let path = folder.join(KEYS_FILE);
     let tmp = folder.join(format!("{KEYS_FILE}.tmp"));
     crate::private::write(&tmp, Value::Object(kept).to_string())
@@ -338,17 +339,16 @@ pub fn set_keys(folder: &Path, keys: &serde_json::Map<String, Value>) -> Result<
         .map_err(|e| format!("keys: cannot keep them: {e}"))
 }
 
-fn read_keys(folder: &Path) -> serde_json::Map<String, Value> {
-    std::fs::read_to_string(folder.join(KEYS_FILE))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
+fn read_keys(folder: &Path) -> Result<serde_json::Map<String, Value>, String> {
+    let text = crate::journal::text_if_any(folder.join(KEYS_FILE))?;
+    let v = text.and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    Ok(v.and_then(|v| v.as_object().cloned()).unwrap_or_default())
 }
 
 /// The names of the keys a tenant has of its own (never their values).
 pub fn key_names(folder: &Path) -> Vec<String> {
-    read_keys(folder).keys().cloned().collect()
+    let its = read_keys(folder).unwrap_or_default();
+    its.keys().cloned().collect()
 }
 
 /// The tenant's own key for what the variable `var` stands for: the one kept
@@ -361,7 +361,7 @@ pub fn key_names(folder: &Path) -> Vec<String> {
 /// other's database or account), and each is given its own by `PUT /tenants`.
 pub fn key(folder: Option<&Path>, tenant: &str, var: &str) -> Option<String> {
     if let Some(k) = folder
-        .map(read_keys)
+        .and_then(|f| read_keys(f).ok())
         .and_then(|m| m.get(var).and_then(Value::as_str).map(str::to_string))
         .filter(|k| !k.is_empty())
     {
@@ -378,8 +378,14 @@ pub fn key(folder: Option<&Path>, tenant: &str, var: &str) -> Option<String> {
 pub fn key_var(root: Option<&Path>, tenant: &str, var: &str) -> Option<String> {
     let upper = |id: &str| id.to_ascii_uppercase().replace('-', "_");
     let mine = upper(tenant);
-    let shared = root
-        .and_then(|r| std::fs::read_dir(r.join(FOLDER)).ok())
+    let all = root.map(|r| std::fs::read_dir(r.join(FOLDER)));
+    // Whether another has the same is not known.
+    let unread = |e: &std::io::Error| e.kind() != std::io::ErrorKind::NotFound;
+    if (all.as_ref()).is_some_and(|r| r.as_ref().is_err_and(unread)) {
+        return None;
+    }
+    let shared = all
+        .and_then(Result::ok)
         .into_iter()
         .flatten()
         .flatten()
@@ -397,12 +403,10 @@ fn starts_path(dir: &Path) -> PathBuf {
     dir.join("quota.starts")
 }
 
-fn starts(dir: &Path) -> Vec<u64> {
-    std::fs::read_to_string(starts_path(dir))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| l.trim().parse().ok())
-        .collect()
+fn starts(dir: &Path) -> Result<Vec<u64>, String> {
+    let text = crate::journal::text_if_any(starts_path(dir))?.unwrap_or_default();
+    let all = text.lines().filter_map(|l| l.trim().parse().ok());
+    Ok(all.collect())
 }
 
 /// A run is about to begin in the tenant's folder `dir` at `now`: whether its
@@ -438,7 +442,7 @@ pub fn admit_for(
         }
     }
     let _guard = STARTS.lock().unwrap_or_else(|e| e.into_inner());
-    let mut seen = starts(dir);
+    let mut seen = starts(dir)?;
     for (w, most) in &q.runs {
         let (from, to) = w.bounds(now);
         let used = seen.iter().filter(|t| **t >= from && **t < to).count() as i64;
@@ -457,8 +461,9 @@ pub fn admit_for(
     let keep_from = now.saturating_sub(32 * 86_400_000);
     seen.retain(|t| *t >= keep_from);
     let text: String = seen.iter().map(|t| format!("{t}\n")).collect();
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    std::fs::write(starts_path(dir), text).map_err(|e| format!("{}: {e}", dir.display()))?;
+    crate::durable::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    crate::durable::replace(&starts_path(dir), text.as_bytes())
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
     Ok(())
 }
 
@@ -466,7 +471,7 @@ pub fn admit_for(
 /// at `now`: the end of the last of them to turn.
 pub fn full_until(file: &File, dir: &Path, now: u64) -> Option<u64> {
     let q = file.quota.as_ref()?;
-    let seen = starts(dir);
+    let seen = starts(dir).unwrap_or_default();
     q.runs
         .iter()
         .filter_map(|(w, most)| {
@@ -485,7 +490,7 @@ pub fn used(file: &File, dir: &Path, now: u64) -> Vec<(Window, i64, i64)> {
     let Some(q) = &file.quota else {
         return vec![];
     };
-    let seen = starts(dir);
+    let seen = starts(dir).unwrap_or_default();
     q.runs
         .iter()
         .map(|(w, most)| {

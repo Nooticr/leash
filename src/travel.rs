@@ -75,17 +75,7 @@ const POINTS: &[&str] = &[
 ];
 
 fn events(journal: &str) -> Result<Vec<Value>, String> {
-    let text = std::fs::read_to_string(journal).map_err(|e| format!("{journal}: {e}"))?;
-    // A last line a crash left half written is not part of the run.
-    let whole = text.rfind('\n').map(|i| &text[..i + 1]).unwrap_or("");
-    whole
-        .lines()
-        .enumerate()
-        .map(|(i, l)| {
-            serde_json::from_str(l)
-                .map_err(|e| format!("{journal}: line {} is not an event ({e})", i + 1))
-        })
-        .collect()
+    crate::trace::read(journal)
 }
 
 /// The points of a run, in order.
@@ -486,7 +476,7 @@ pub fn fork_if(
     }
     // The fork is a journal of its own: chained from its first line, and
     // signed as the run it came from was, or as the program says.
-    let source = std::fs::read_to_string(from).unwrap_or_default();
+    let source = crate::journal::text(from).unwrap_or_default();
     let signer = match crate::chain::signer_of(&source)? {
         Some(s) => Some(s),
         None => match file.signing_var() {

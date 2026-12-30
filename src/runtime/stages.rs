@@ -33,6 +33,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if self.journal.recorded(&at, "stage.begun", key).is_none() {
                 self.stop_here()?;
                 if round >= most {
+                    if let (None, Some(stop)) =
+                        (&g.most, self.went_enough(&g.called(), most, "stages"))
+                    {
+                        return Err(stop);
+                    }
                     return Err(Stop::Failed(self.too_many_stages(g, most, stage, after)));
                 }
                 let mut d =
@@ -90,12 +95,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 ))),
             };
         }
-        Ok(match self.file.run_limit(RunLimit::Rounds) {
-            Some(Some(n)) => n.max(1) as usize,
-            Some(None) => usize::MAX,
-            None if g.list.iter().any(|s| spends(&s.steps)) => ROUNDS_SPENDING,
-            None => ROUNDS_COMPUTING,
-        })
+        Ok(self.most_rounds(g.list.iter().any(|s| spends(&s.steps))))
     }
 
     fn too_many_stages(&self, g: &Stages, most: usize, to: &Stage, after: Option<&str>) -> String {

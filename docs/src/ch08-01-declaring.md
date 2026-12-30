@@ -99,7 +99,8 @@ The path may name an input otherwise than the service does (`q={question}`): the
 How a call becomes a request:
 
 - An input named in the path (`{order}`) goes into the path, encoded as one
-  segment: a value of `..` or `/` cannot reach another route.
+  segment: a value of `..` or `/` cannot reach another route. It is a `Text`, a
+  number, a `Bool` or one of a few words.
 - The other inputs go in the query for `get` and `delete`, where one that is
   `none` is left out, and in a JSON body for `post`, `put` and `patch`, where one
   that has `none` as its default and is not given is left out. A picture or
@@ -281,7 +282,11 @@ The body is any value: a record, a list (`body ids.map(i => { id: i })`), what a
 | `body { … } as form` | the fields of a form |
 | `body { … } as xml "note"` | the XML element `<note>` |
 | `body "…{id}…" as "application/xml"` | that text, announced as that type |
+| `body none` | no body at all, not even `{}` |
 | `headers { "X-Request": "issue-{id}" }` | that header; with `none`, no header is sent |
+
+`body none` is for a request that only says what to do, such as `post "/orders/{id}/close" body none "Closes one."` A `post`
+with no input left for its body sends `{}`, and some services refuse a body they did not ask for (HTTP 415).
 
 Each input has to go somewhere. One that the path, the body or a header names goes there, and `leash check` refuses a
 body that leaves an input out. An input with the default `none` that a call leaves out is no field of the body. Any
@@ -390,6 +395,31 @@ a change of the service changes nothing until you add it once more under another
 name. (An `api` can also [name the document](#held-to-an-openapi-document) and be held to it.) Read what was written before you run it:
 
 - The descriptions are the service's words, and an agent reads them.
+- The words of an answer end in `| Text` (`type Status = "open" | "closed" | Text`): the
+  service [may have a new one](ch03-02-types.md#words-that-may-be-joined-by-others) one
+  day, and a call that did its work should not fail for it. Of each answer, keep the
+  fields your program reads: one that the service drops or changes later fails the call
+  too.
+- Words that you send are closed: the compiler refuses one that the service does not
+  know. Where the same words are sent and answered, there are two types, `Status` and
+  `StatusInput`. A status you read becomes one to send with a `let` that says so:
+  `let s: StatusInput = order.status`.
+- `Json` is what no type says: a text or a list, one record or another. What the
+  document tells of it stands in the description, as TypeScript would write it:
+  ``Of the shape `{ contexts: string[], strict?: boolean } | string[]` ``. An agent
+  reads that. A field typed `Json?` with nothing said is one the document says nothing
+  about. It may be `null`.
+- An answer that reaches hundreds of records, each inside another, has types for those
+  near it. What stands deeper is `Json`, and the head of the file says so. Give a field
+  a type of your own where the program reads further.
+- What an input must look like stands in its description (`As 2026-03-04T05:06:07Z`,
+  `At most 80 characters`, `1 to 100`). An agent reads that. The service checks it, not
+  Leash: write a [`require`](#conditions-on-the-arguments-require) of your own where a wrong value
+  costs you.
+- An input that takes a value or a range is several inputs: `created`, and
+  `created_gte` and `created_lt` for the ends of a range.
+- A request that the document has at another address, as uploads often are, stands in a
+  second `api` (`shop_files` beside `shop`), with the same key. The command names it.
 - Say `untrusted` of a tool that answers with what others wrote: a document does
   not tell.
 - Say `reads` of a `post` that changes nothing (a search).
@@ -1389,7 +1419,10 @@ What a contract does:
   is not made, and the agent is told why.
 - **The answer is held to the output type.** An answer of another shape is
   not shown to the agent: it is told the tool answered something else, and
-  the answer goes on the journal for the people who follow the run.
+  the answer goes on the journal for the people who follow the run. Of a call
+  that failed, the agent is told the HTTP status and no more, for the rest is
+  the service's text. A call that could not be sent at all, with a file that
+  is not there for example, is explained to it: those words are Leash's.
 - **`once`** is for a tool that does a thing. In one attempt of a task, a
   call that has already answered is not made again with the same
   arguments: the agent is given the answer it had. Without `once`, asking
@@ -1840,6 +1873,87 @@ call there(id: 7) -> r: HttpReply
 say r.headers?.get("content-length") ?? "no size given"
 ```
 
+### A list that comes in pages
+
+A service with thousands of things gives a hundred at a time, and says how to ask for the next hundred. That is a
+[`repeat`](ch03-05-control-flow.md#repeat): a page a round, and `previous(…)` says where the last one ended. Here the
+next page begins after the last charge of this one, and `has_more` says whether there is one:
+
+*Listing 8-7b: every charge, a hundred at a time (main.leash)*
+
+```leash
+type Charge { id: Text, cents: Int }
+type Page { data: List<Charge>, has_more: Bool }
+
+api shop {
+  url: "https://api.shop.example/v1"
+  tool charges(after: Text? = none, limit: Int = 100) -> Page  get "/charges"  "One page of the charges, oldest first."
+}
+
+main() -> Text {
+  all = repeat until !page.has_more {
+    call charges(after: previous(page)?.data?.last?.id) -> page: Page
+    let so_far = (previous(so_far) ?? []) + page.data
+    yield so_far
+  }
+  return "{all.len} charges, {all.map(c => c.cents).sum.to_money} in all"
+}
+
+test "the second page begins after the last charge of the first" {
+  tool charges when after == none returns { data: [{ id: "c1", cents: 500 }, { id: "c2", cents: 250 }], has_more: true }
+  tool charges when after == "c2" returns { data: [{ id: "c3", cents: 100 }], has_more: false }
+  run main()
+  expect result == "3 charges, 8.50 in all"
+}
+```
+
+Other services put a word for the next page in their answer: `call orders(token: previous(page)?.next_token) -> page: Page`,
+until `page.next_token == none`. Others give the whole address of the next page, in the answer or in a `Link` header. A
+tool whose address comes with the call goes there, and `hosts` sees to it that the key goes nowhere else, whatever address
+the answer names:
+
+*Listing 8-7c: every open issue, by the address the service gives (main.leash)*
+
+```leash
+type Issue { title: Text }
+
+api tracker {
+  hosts: ["api.tracker.example"]
+  key: TRACKER_KEY
+  tool issues(at: Url) -> HttpReply  get "{at}"  "One page of the open issues."
+}
+
+/// The address a `Link` header calls `next`; `none` on the last page.
+fn next_of(r: HttpReply) -> Url? {
+  r.headers?.get("link")?.capture(r"<([^>]*)>;[^,]*rel=.?next")
+}
+
+main() -> List<Text> {
+  all = repeat until next == none {
+    call issues(at: previous(next) ?? "https://api.tracker.example/issues?state=open") -> r: HttpReply
+    let next = next_of(r)
+    let so_far = (previous(so_far) ?? []) + List<Issue>.from_json(r.body)
+    yield so_far
+  }
+  return all.map(i => i.title)
+}
+
+test "it goes where the header says, until there is no next" {
+  tool issues when at == "https://api.tracker.example/issues?state=open" returns {
+    status: 200
+    body: [{ title: "Door sticks" }].to_json
+    headers: { link: "<https://api.tracker.example/issues?p=2>; rel=\"next\", <https://api.tracker.example/issues?p=9>; rel=\"last\"" }
+  }
+  tool issues when at == "https://api.tracker.example/issues?p=2" returns { status: 200, body: [{ title: "Lamp is out" }].to_json }
+  run main()
+  expect result == ["Door sticks", "Lamp is out"]
+}
+```
+
+Each page is on record as it comes, so a run that is stopped halfway goes on at the page it had come to. A loop that calls a tool
+goes at most 1 000 rounds, unless the policy says `limit rounds 5000`. Where the things need not be held all together, do
+the work of a page in its round, and let the round yield only what is wanted of it, a count or a sum.
+
 ## A tool server: `tools`
 
 A tool on an MCP server is declared in a `tools` block:
@@ -2238,7 +2352,8 @@ worked out rather than guessed. Files stay inside the program's directory:
 an absolute path, a `..` or a link is refused, and an agent never writes,
 moves or deletes the program itself, `.env` or a journal. The tools that
 change files are `acts`, and in a test they change nothing unless the test
-says what they answer. The policy names these tools `leash.calc`,
+says what they answer. A run that was stopped in the middle of such a call
+looks at the file when it goes on: a line that was added is not added again. The policy names these tools `leash.calc`,
 `leash.write_file`, `leash.delete_file`. A name the engine does not bring is
 refused, with the list of those it does.
 

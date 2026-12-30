@@ -25,7 +25,9 @@ export LEASH_GIT_COMMIT LEASH_BUILD_DATE
 
 rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl >/dev/null
 cargo build --release --locked --target x86_64-unknown-linux-musl
-cargo zigbuild --release --locked --target aarch64-unknown-linux-musl
+# ARM machines have memory pages of 4, 16 (a Raspberry Pi 5) or 64 KiB: the
+# allocator is built for the largest, and does with those smaller.
+JEMALLOC_SYS_WITH_LG_PAGE=16 cargo zigbuild --release --locked --target aarch64-unknown-linux-musl
 
 mkdir -p "$out"
 for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
@@ -35,6 +37,8 @@ scripts/sums.sh "$out" >/dev/null
 
 "target/x86_64-unknown-linux-musl/release/leash" --version
 if command -v qemu-aarch64-static >/dev/null 2>&1; then
-    qemu-aarch64-static "target/aarch64-unknown-linux-musl/release/leash" --version
+    for page in 4096 16384 65536; do
+        qemu-aarch64-static -p "$page" "target/aarch64-unknown-linux-musl/release/leash" --version
+    done
 fi
 cat "$out/SHA256SUMS"

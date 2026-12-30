@@ -309,7 +309,7 @@ impl Shifts {
         self.skipped.retain(|_, at| *at > now - SKIP_KEPT_MS);
         self.again.retain(|_, (_, at)| *at > now - SKIP_KEPT_MS);
         let said = |e: std::io::Error| format!("shifts: cannot keep them: {e}");
-        std::fs::create_dir_all(folder).map_err(said)?;
+        crate::durable::create_dir_all(folder).map_err(said)?;
         let mut v = self.json();
         v["skipped"] = json!(self.skipped);
         v["again"] = json!(self.again);

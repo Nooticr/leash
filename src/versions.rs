@@ -245,7 +245,9 @@ pub fn keep(program: &Program, journal: &str) -> Result<Kept, String> {
     let tmp = store.join(format!(".keeping-{}-{stamp}-{nth}", std::process::id()));
     let built = build(program, &root, &tmp);
     let result = match built {
-        Ok(()) => match crate::durable::rename(&tmp, &dir) {
+        Ok(()) => match crate::durable::settle_tree(&tmp)
+            .and_then(|()| crate::durable::rename(&tmp, &dir))
+        {
             Ok(()) => Ok(Kept::New),
             // Another process kept it in the meantime: the same version.
             Err(_) if dir.join(MANIFEST).is_file() => Ok(Kept::Already),
@@ -366,7 +368,8 @@ fn refresh_locks(dir: &Path, root: &Path) {
         match now {
             Some(bytes) => {
                 let sum = sha(&bytes);
-                if manifest["files"][lock] != sum && crate::private::write(&kept, &bytes).is_ok() {
+                if manifest["files"][lock] != sum && crate::durable::replace(&kept, &bytes).is_ok()
+                {
                     manifest["files"][lock] = json!(sum);
                     changed = true;
                 }
@@ -381,7 +384,7 @@ fn refresh_locks(dir: &Path, root: &Path) {
         }
     }
     if changed {
-        let _ = crate::private::write(dir.join(MANIFEST), manifest.to_string());
+        let _ = crate::durable::replace(&dir.join(MANIFEST), manifest.to_string().as_bytes());
     }
 }
 
@@ -512,7 +515,7 @@ fn ended(text: &str) -> bool {
 /// version, read back. `None`: it is on `now`, or on nothing yet, or on a
 /// version that is not kept (the engine then says so when it is played).
 pub fn on(now: &Program, journal: &str) -> Result<Option<Program>, String> {
-    let Ok(text) = std::fs::read_to_string(journal) else {
+    let Ok(text) = crate::journal::text(journal) else {
         return Ok(None);
     };
     let Some(plan) = plan_of(&text) else {
@@ -577,13 +580,22 @@ fn checked(store: &Path, plan: &str) -> Result<String, String> {
 /// them. It is read once for every copy that holds the same files and the
 /// same locks; each copy is still held to its checksums (`checked`).
 pub fn on_shared(now: &Program, journal: &str) -> Result<Option<Arc<Program>>, String> {
-    let Ok(text) = std::fs::read_to_string(journal) else {
+    let Ok(text) = crate::journal::text(journal) else {
         return Ok(None);
     };
     let Some(plan) = plan_of(&text) else {
         return Ok(None);
     };
     drop(text);
+    on_plan(now, journal, plan)
+}
+
+/// The same, where it is known which version the run is on.
+pub(crate) fn on_plan(
+    now: &Program,
+    journal: &str,
+    plan: String,
+) -> Result<Option<Arc<Program>>, String> {
     if plan == now.plan || !is_kept(journal, &plan) {
         return Ok(None);
     }
@@ -622,7 +634,7 @@ pub fn on_shared(now: &Program, journal: &str) -> Result<Option<Arc<Program>>, S
 /// Why the run of this journal can no longer go on: the version it is on was
 /// not kept, or no longer reads with this engine. `None` for one that can.
 pub fn stuck(now: &Program, journal: &str) -> Option<String> {
-    let text = std::fs::read_to_string(journal).ok()?;
+    let text = crate::journal::text(journal).ok()?;
     if ended(&text) {
         return None;
     }
@@ -687,8 +699,29 @@ impl Row {
 
 /// Where each run in `dir` stands: its id, its plan, whether it ended.
 fn runs_in(dir: &Path) -> Vec<(String, String, bool)> {
+    runs_read(dir).0
+}
+
+/// The same, and what of it could not be read, if anything: which versions
+/// the runs of the folder are on is then not known.
+type Runs = (Vec<(String, String, bool)>, Option<String>);
+fn runs_read(dir: &Path) -> Runs {
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
     let mut out = vec![];
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+    let mut unread = None;
+    let all = std::fs::read_dir(dir).map_err(|e| {
+        if !gone(&e) {
+            unread = Some(format!("{}: {e}", dir.display()));
+        }
+    });
+    for e in all.into_iter().flatten() {
+        let e = match e {
+            Ok(e) => e,
+            Err(e) => {
+                unread = Some(format!("{}: {e}", dir.display()));
+                continue;
+            }
+        };
         let p = e.path();
         if p.extension().is_none_or(|x| x != "jsonl") || !p.is_file() {
             continue;
@@ -696,15 +729,21 @@ fn runs_in(dir: &Path) -> Vec<(String, String, bool)> {
         let Some(id) = p.file_stem().and_then(|s| s.to_str()) else {
             continue;
         };
-        let Ok(text) = std::fs::read_to_string(&p) else {
-            continue;
+        let text = match std::fs::read(&p) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(e) => {
+                if !gone(&e) {
+                    unread = Some(format!("{}: {e}", p.display()));
+                }
+                continue;
+            }
         };
         if let Some(plan) = plan_of(&text) {
             out.push((id.to_string(), plan, ended(&text)));
         }
     }
     out.sort();
-    out
+    (out, unread)
 }
 
 /// The versions kept beside the journals of `dir`, and the versions runs there
@@ -781,11 +820,14 @@ pub struct Pruned {
 /// ended needs its version.
 pub fn prune(dir: &Path, newest: Option<&str>, ended: bool, dry: bool) -> Pruned {
     let mut out = Pruned::default();
+    let unread = runs_read(dir).1;
     for row in list(dir, newest) {
         if !row.kept() {
             continue;
         }
-        let why = if row.newest {
+        let why = if let Some(m) = &unread {
+            Some(format!("which versions the runs are on is not known: {m}"))
+        } else if row.newest {
             Some("it is the newest version: new runs begin on it".to_string())
         } else if !row.live.is_empty() {
             Some(format!("{} run(s) not ended are on it", row.live.len()))
@@ -832,9 +874,9 @@ fn take_away(dir: &Path, plan: &str, ended: bool) -> bool {
     if crate::durable::rename(&at, &aside).is_err() {
         return false;
     }
-    let needed = runs_in(dir)
-        .iter()
-        .any(|(_, on, over)| on == plan && !(*over && ended));
+    let (runs, unread) = runs_read(dir);
+    let needed =
+        unread.is_some() || (runs.iter()).any(|(_, on, over)| on == plan && !(*over && ended));
     if needed && crate::durable::rename(&aside, &at).is_ok() {
         return false;
     }
@@ -870,7 +912,7 @@ pub(crate) fn hold(program: &Program, journal: &str) {
 /// Brings the version the run in `from` is on along to the journal `to`,
 /// beside which it is to be played (a fork written elsewhere).
 pub fn carry(from: &str, to: &str) -> Result<(), String> {
-    let text = std::fs::read_to_string(from).map_err(|e| format!("{from}: {e}"))?;
+    let text = crate::journal::text(from).map_err(|e| format!("{from}: {e}"))?;
     let Some(plan) = plan_of(&text) else {
         return Ok(());
     };
@@ -898,7 +940,7 @@ pub fn carry(from: &str, to: &str) -> Result<(), String> {
     ));
     let _ = std::fs::remove_dir_all(&tmp);
     copy(&a, &tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    crate::durable::rename(&tmp, &b).map_err(|e| {
+    crate::durable::place(&tmp, &b).map_err(|e| {
         let _ = std::fs::remove_dir_all(&tmp);
         format!("{}: {e}", b.display())
     })

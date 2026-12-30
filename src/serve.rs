@@ -23,6 +23,7 @@ pub(crate) mod accounts;
 use crate::a2a;
 use crate::ast::{Expose, Reply, Workflow};
 use crate::endpoint::{self, Incoming};
+use crate::held_up::by_the_machine;
 use crate::inbox::{About, Signal};
 use crate::mcp;
 use crate::mcp_sse;
@@ -36,7 +37,6 @@ use crate::{Engine, Outcome, Program};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -66,6 +66,8 @@ struct Server {
     /// Runs accepted that could not begin yet (the tenant's key had not
     /// come), each with why: tried again at every sweep and when a key comes.
     unbegun: Mutex<std::collections::HashMap<String, String>>,
+    /// Runs whose record could not be written, left where they were.
+    held_up: crate::held_up::HeldUp,
     /// Runs somebody waits for (asked for over HTTP, answered, begun by an
     /// `ahead` listener or by such a run), until they end or wait again:
     /// they go before the tenant's others.
@@ -80,7 +82,7 @@ struct Server {
     /// run, and whether the lock is one of the workspace (`meet`) and not of
     /// the board. Looked at as soon as a run here lets go of one, and every
     /// second (`look_at_locks`).
-    for_locks: Mutex<std::collections::BTreeMap<String, (String, bool)>>,
+    for_locks: Mutex<ForLocks>,
     /// The runs parked until something the program keeps is as they say
     /// (`until.rs`), and how what they read stood when each was last played.
     for_data: Mutex<std::collections::BTreeMap<String, ForData>>,
@@ -362,10 +364,9 @@ pub fn serve_streaming(
 ) -> Result<(), String> {
     let (token, loopback) = guard(addr, &[&program])?;
     let view = has_view(&program)?;
-    crate::footprint::few_regions();
     let mut program = program;
     crate::footprint::slim(&mut program);
-    let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
+    let listener = crate::serve_ops::listen(addr)?;
     let server = build(
         Arc::new(program),
         runs,
@@ -614,10 +615,9 @@ pub fn serve_member(
 ) -> Result<(), String> {
     let (token, loopback) = guard(addr, &[&program])?;
     let view = has_view(&program)?;
-    crate::footprint::few_regions();
     let mut program = program;
     crate::footprint::slim(&mut program);
-    let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
+    let listener = crate::serve_ops::listen(addr)?;
     let server = build(
         Arc::new(program),
         runs,
@@ -684,10 +684,9 @@ pub fn serve_workspace_over(
         let programs: Vec<&Program> = ws.members.iter().map(|m| &m.program).collect();
         guard(addr, &programs)?
     };
-    crate::footprint::few_regions();
     let org = crate::org::json(&ws);
     let name = ws.name().to_string();
-    let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
+    let listener = crate::serve_ops::listen(addr)?;
     let peers = Arc::new(std::sync::OnceLock::new());
     let mut built: Vec<(String, Arc<Server>)> = vec![];
     for m in ws.members {
@@ -1486,6 +1485,7 @@ fn build_for(
         active: Mutex::new(HashSet::new()),
         ahead: Mutex::new(HashSet::new()),
         unbegun: Mutex::new(Default::default()),
+        held_up: Default::default(),
         watch: Mutex::new(HashSet::new()),
         for_locks: Mutex::new(Default::default()),
         for_data: Mutex::new(Default::default()),
@@ -1657,6 +1657,13 @@ fn start_member(server: &Arc<Server>, addr: &str) {
     // and those the policy and the compiler allow move to it (§11).
     let deployed = deploy_start(server, &tag);
     server.up.fetch_or(1, Ordering::SeqCst);
+    let of = Arc::downgrade(server);
+    crate::hearing::tells(std::path::Path::new(&server.runs), move |journal| {
+        let run = journal.file_stem().and_then(|s| s.to_str());
+        if let (Some(server), Some(run)) = (of.upgrade(), run) {
+            spawn_run(&server, run.to_string(), None);
+        }
+    });
     resume_unfinished(server);
     if server.remote.is_some() {
         start_remote(server);
@@ -1841,7 +1848,9 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
     if full {
         sweeper.unsaid.store(true, Ordering::SeqCst);
     }
+    crate::read_once::tidy(&sweeper.runs);
     let ids: Vec<String> = if full {
+        crate::hearing::tidy(std::path::Path::new(&sweeper.runs));
         let Ok(dir) = std::fs::read_dir(&sweeper.runs) else {
             return;
         };
@@ -1943,7 +1952,10 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
         if len == 0 {
             if lock(&sweeper.active).contains(&id) {
                 still_begins(&journal);
-            } else if !lock(&sweeper.unbegun).contains_key(&id) && nobody_begins(&journal) {
+            } else if !lock(&sweeper.unbegun).contains_key(&id)
+                && sweeper.held_up.why(&id).is_none()
+                && nobody_begins(&journal)
+            {
                 println!("leash: run {id} was accepted by a server that is gone: beginning it");
                 spawn_run(sweeper, id, None);
             }
@@ -1959,6 +1971,7 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
             (s["state"] == "running" || waits) && s["paused"].is_null()
         });
         if left
+            && sweeper.held_up.why(&id).is_none()
             && !lock(&sweeper.active).contains(&id)
             && crate::journal::playing(&journal).is_none()
         {
@@ -1989,6 +2002,11 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
         }
     }
     begin_unbegun(sweeper);
+    if !crate::serve_ops::draining() {
+        for id in sweeper.held_up.due(std::path::Path::new(&sweeper.runs)) {
+            spawn_run(sweeper, id, None);
+        }
+    }
     look_at_locks(sweeper);
     look_at_data(sweeper);
     let watched = lock(&sweeper.watch).len();
@@ -2077,20 +2095,47 @@ fn ring(alarms: &Alarms) {
     }
 }
 
+/// Which run waits for a lock under each name, whether that lock is one of
+/// the workspace; and the names of each run. Thousands may stand parked, and
+/// each of them comes and goes on its own.
+#[derive(Default)]
+struct ForLocks {
+    steps: std::collections::BTreeMap<String, (String, bool)>,
+    of_run: std::collections::HashMap<String, Vec<String>>,
+}
+
+impl ForLocks {
+    fn put(&mut self, hold: &str, run: &str, shared: bool) {
+        let its = self.of_run.entry(run.to_string()).or_default();
+        its.push(hold.to_string());
+        let its = (run.to_string(), shared);
+        self.steps.insert(hold.to_string(), its);
+    }
+
+    fn leaves(&mut self, run: &str) {
+        for hold in self.of_run.remove(run).into_iter().flatten() {
+            self.steps.remove(&hold);
+        }
+    }
+}
+
 /// Notes which locks a run that is not being played waits for.
 fn parked_on_locks(server: &Arc<Server>, id: &str, status: &Value) {
     let mut parked = lock(&server.for_locks);
-    parked.retain(|_, (run, _)| run != id);
+    parked.leaves(id);
     if lock(&server.active).contains(id) {
         return;
     }
     let holds = status["waits_lock"].as_array().into_iter().flatten();
-    parked.extend(holds.filter_map(|w| {
-        let run = (id.to_string(), w["workspace"] == true);
-        Some((w["hold"].as_str()?.to_string(), run))
-    }));
-    if !parked.is_empty() {
-        crate::bell::parked(true);
+    let holds = holds.filter_map(|w| Some((w["hold"].as_str()?, w["workspace"] == true)));
+    let mut came = vec![];
+    for (hold, shared) in holds {
+        came.push(hold.to_string());
+        parked.put(hold, id, shared);
+    }
+    drop(parked);
+    if !came.is_empty() {
+        crate::bell::came_to_park(came);
     }
 }
 
@@ -2114,7 +2159,7 @@ fn parked_on_data(server: &Arc<Server>, id: &str, status: &Value) {
             };
             parked.insert(id.to_string(), ForData { waits, stood });
             drop(parked);
-            crate::bell::parked(true);
+            crate::bell::parked();
             // What changed while it was played is looked at now.
             crate::bell::written();
         }
@@ -2164,10 +2209,40 @@ fn look_at_data(server: &Arc<Server>) {
     }
 }
 
+/// Of the runs parked on a lock, plays those whose turn it is by what was
+/// said since (`bell.rs`), and looks at those of which it is not known.
+fn whose_turn(server: &Arc<Server>, news: &crate::bell::News) {
+    if crate::serve_ops::draining() {
+        return;
+    }
+    let mut look = std::collections::BTreeMap::new();
+    let mut go = vec![];
+    {
+        let parked = &lock(&server.for_locks).steps;
+        let its = |id: &String| parked.get(id).map(|(run, _)| run.clone());
+        go.extend(news.turns.iter().filter_map(its));
+        if !news.all {
+            let its = news.look.iter().filter_map(|id| parked.get_key_value(id));
+            look.extend(its.map(|(id, run)| (id.clone(), run.clone())));
+        }
+    }
+    for run in go {
+        spawn_run(server, run, None);
+    }
+    match news.all {
+        true => look_at_locks(server),
+        false => look_at_these(server, look),
+    }
+}
+
 /// Of the runs parked on a lock, plays those that would have it now, in one
 /// look at the board for all of them. The others keep their place in line.
 fn look_at_locks(server: &Arc<Server>) {
-    let parked = lock(&server.for_locks).clone();
+    let parked = lock(&server.for_locks).steps.clone();
+    look_at_these(server, parked);
+}
+
+fn look_at_these(server: &Arc<Server>, parked: std::collections::BTreeMap<String, (String, bool)>) {
     if parked.is_empty() || crate::serve_ops::draining() {
         return;
     }
@@ -2256,7 +2331,7 @@ fn settle_locks(server: &Arc<Server>) {
                 continue;
             };
             let path = meet.run_of(name).and_then(|run| journals.get(run));
-            let Some(text) = path.and_then(|p| std::fs::read_to_string(p).ok()) else {
+            let Some(text) = path.and_then(|p| crate::journal::text(p).ok()) else {
                 // Not a run of this folder.
                 continue;
             };
@@ -2336,6 +2411,9 @@ struct ClockState {
     /// The schedules whose `when` could not be read, by the reason: said
     /// once until the reason changes.
     when_said: std::collections::HashMap<(String, usize), String>,
+    /// The schedules whose run cannot be begun for what the machine says no
+    /// to (a full disk), each with what it says: told once.
+    begin_said: std::collections::HashMap<(String, usize), String>,
     /// Why the tenant's profile could not be read, as last said: one line for
     /// the tenant, not one for each of its schedules that reads the profile,
     /// said again only when the reason changes, and once when it is read again.
@@ -2383,6 +2461,7 @@ impl ClockState {
             held_by: Default::default(),
             unserved,
             when_said: Default::default(),
+            begin_said: Default::default(),
             profile_said: None,
             tag: tag.to_string(),
         }
@@ -2458,6 +2537,10 @@ const QUOTA_WAIT_MS: i64 = 3_600_000;
 /// How long a profile that could not be read is left before it is asked for
 /// again.
 const PROFILE_AGAIN_MS: i64 = 30_000;
+
+/// How long a scheduled run that could not be begun because the machine takes
+/// no files (a full disk) waits for the next try.
+const MACHINE_AGAIN_MS: i64 = 10_000;
 
 /// Where the clock keeps until when it has looked, so that the next process
 /// goes on from there. One for each shard, which share a runs folder.
@@ -2605,7 +2688,7 @@ fn journal_missed(
         "workflow": workflow, "inputs": inputs, "context": {}, "as": s.role, "origin": origin,
         "since": crate::inbox::now_ms(), "missed": format!("missed: {why}"),
     });
-    if keep_launch(&path, launch) {
+    if keep_launch(&path, launch).is_ok() {
         spawn_run(server, id.to_string(), None);
     }
 }
@@ -2787,12 +2870,14 @@ fn clock_tick(
             // Begun already: before the hours were changed the same day, or
             // by the process before this one.
             let journal = std::path::Path::new(&clock.runs).join(format!("{}.jsonl", moment.run));
-            if std::fs::metadata(&journal).is_ok_and(|m| m.len() > 0) {
+            if crate::journal::begun(&journal) {
                 continue;
             }
             // Paused: the moment is passed over, as one whose `when` does not
             // hold is. A day of them would all begin at once.
-            if crate::pause::holds_workflow(std::path::Path::new(&clock.runs), &w.name).is_some() {
+            // (Where that cannot be read, the run is begun and finds out.)
+            let held = crate::pause::holds_workflow(std::path::Path::new(&clock.runs), &w.name);
+            if held.is_ok_and(|h| h.is_some()) {
                 PASSED_OVER.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
@@ -2940,7 +3025,31 @@ fn clock_tick(
             match begin(clock, &id, &w.name, inputs, json!({}), &s.role, origin) {
                 Ok(()) => {
                     eprintln!("leash: schedule began `{}` as run {id}", w.name);
+                    st.begin_said.remove(&key);
                     st.previous.insert(key, id);
+                }
+                // Nothing of it was begun, and nothing is wrong with it: the
+                // moment stays due until it is too old to begin.
+                Err(m) if crate::held_up::of_a_file(&m) => {
+                    lock(&clock.profiles).remove(&id);
+                    let why = m.rsplit(": ").next().unwrap_or(&m).to_string();
+                    if st.begin_said.get(&key) != Some(&why) {
+                        eprintln!(
+                            "leash: {}schedule of `{}`: {m}; the moment of {} waits until files can be written (said once)",
+                            st.tag,
+                            w.name,
+                            hours.show(at)
+                        );
+                        st.begin_said.insert(key.clone(), why);
+                    }
+                    if was_held {
+                        st.refused
+                            .insert(key, (now + MACHINE_AGAIN_MS, held_moment));
+                    } else {
+                        st.due.insert(key, (version, Some(held_moment)));
+                    }
+                    st.asks_again = now + MACHINE_AGAIN_MS;
+                    st.waits = Some(st.waits.map_or(at, |t| t.min(at)));
                 }
                 Err(m) => {
                     lock(&clock.profiles).remove(&id);
@@ -3323,14 +3432,24 @@ fn looked_after(root: &Arc<Server>) -> Vec<Arc<Server>> {
 }
 
 /// `schedule at start`: a run each time a server starts with the program. One
-/// whose last run has not ended is left to it, as any schedule is.
-fn begin_at_start(server: &Arc<Server>, tag: &str) {
+/// whose last run has not ended is left to it, as any schedule is. Those that
+/// could not be begun because the machine takes no files are answered: they
+/// are tried again (`only` these).
+fn begin_at_start(
+    server: &Arc<Server>,
+    tag: &str,
+    only: Option<&[(String, usize)]>,
+) -> Vec<(String, usize)> {
+    let mut left = vec![];
     let file = &server.program.file;
     let runs = std::path::Path::new(&server.runs);
     let now = chrono::Utc::now().timestamp_millis();
     for w in &file.workflows {
         for (i, s) in w.body.schedules.iter().enumerate() {
-            if !matches!(s.when, crate::ast::When::Start) {
+            let key = (w.name.clone(), i);
+            if !matches!(s.when, crate::ast::When::Start)
+                || only.is_some_and(|these| !these.contains(&key))
+            {
                 continue;
             }
             let of = format!("leash: {tag}`{}`, scheduled at start", w.name);
@@ -3350,10 +3469,17 @@ fn begin_at_start(server: &Arc<Server>, tag: &str) {
                 .and_then(|given| begin(server, &id, &w.name, given, json!({}), &s.role, origin));
             match begun {
                 Ok(()) => eprintln!("{of}: run {id}"),
+                Err(m) if crate::held_up::of_a_file(&m) => {
+                    if only.is_none() {
+                        eprintln!("{of}: {m}; it begins once files can be written (said once)");
+                    }
+                    left.push(key);
+                }
                 Err(m) => eprintln!("{of}: {m}"),
             }
         }
     }
+    left
 }
 
 /// The three loops of a served program, one each for all its tenants (not
@@ -3378,12 +3504,17 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
             let next = std::time::Instant::now() + every;
             loop {
                 let left = next.saturating_duration_since(std::time::Instant::now());
-                if left.is_zero() || !crate::bell::freed_within(left, &mut heard) {
+                if left.is_zero() {
                     break;
                 }
+                let Some(news) = crate::bell::news_within(left, &mut heard) else {
+                    break;
+                };
                 for server in &looked_after(&sweeper) {
-                    look_at_locks(server);
-                    look_at_data(server);
+                    whose_turn(server, &news);
+                    if news.data {
+                        look_at_data(server);
+                    }
                 }
             }
             crate::footprint::give_back();
@@ -3397,9 +3528,14 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
                 let st = states.entry(server.tenant.clone()).or_default();
                 sweep_once(server, st, full_every, hourly);
             }
-            let waits =
-                |s: &Arc<Server>| !lock(&s.for_locks).is_empty() || !lock(&s.for_data).is_empty();
-            crate::bell::parked(all.iter().any(waits));
+            let said = crate::bell::said();
+            let waits = |s: &Arc<Server>| {
+                !lock(&s.for_locks).steps.is_empty() || !lock(&s.for_data).is_empty()
+            };
+            match all.iter().any(waits) {
+                true => crate::bell::parked(),
+                false => crate::bell::none_parked(said),
+            }
         }
     });
     let clock = root.clone();
@@ -3411,22 +3547,32 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
         .into_iter()
         .collect();
     let mark = clock_file(&root.runs);
-    let stopped: Option<i64> = std::fs::read_to_string(&mark)
-        .ok()
-        .and_then(|t| t.trim().parse().ok());
+    // One that cannot be read is not one that was never written: from as long
+    // ago as a moment may be late, and none is begun twice.
+    let stopped: Option<i64> = match crate::journal::text_if_any(&mark) {
+        Ok(t) => t.and_then(|t| t.trim().parse().ok()),
+        Err(_) => Some(0),
+    };
     // Each second where a schedule counts in them.
     let mut all = file.workflows.iter().flat_map(|w| &w.body.schedules);
     let look = if all.any(crate::schedule::fine) { 1 } else { 5 };
     std::thread::spawn(move || {
         let mut states: std::collections::HashMap<String, ClockState> = Default::default();
         let mut host: Option<crate::live::LiveHost> = None;
-        if shard_for("default").is_ok() {
-            begin_at_start(&clock, &tag);
-        }
+        let mut left = match shard_for("default").is_ok() {
+            true => begin_at_start(&clock, &tag, None),
+            false => vec![],
+        };
+        let mut tried = std::time::Instant::now();
+        let again = Duration::from_millis(MACHINE_AGAIN_MS as u64);
         loop {
             std::thread::sleep(Duration::from_secs(look));
             if crate::serve_ops::draining() {
                 continue;
+            }
+            if !left.is_empty() && tried.elapsed() >= again {
+                tried = std::time::Instant::now();
+                left = begin_at_start(&clock, &tag, Some(&left));
             }
             let all = looked_after(&clock);
             let began = chrono::Utc::now().timestamp_millis();
@@ -3456,8 +3602,9 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
                 .filter_map(|st| st.waits.map(|t| t - 1))
                 .fold(began, i64::min);
             let tmp = mark.with_extension("tmp");
-            if crate::private::write(&tmp, until.to_string()).is_ok() {
-                let _ = crate::durable::rename(&tmp, &mark);
+            // (Lost with the power, the moments are looked at from further back.)
+            if crate::private::note(&tmp, until.to_string()).is_ok() {
+                let _ = crate::durable::moved(&tmp, &mark);
             }
         }
     });
@@ -3779,7 +3926,7 @@ fn begin_ready(
             continue;
         }
         // Let go of, it begins at once: nothing on the board will say so.
-        if crate::pause::holds_workflow(runs, &wf).is_some() {
+        if !matches!(crate::pause::holds_workflow(runs, &wf), Ok(None)) {
             next = Some(next.map_or(now + 2_000, |n| n.min(now + 2_000)));
             continue;
         }
@@ -3859,40 +4006,44 @@ struct Secret {
 }
 
 impl Secret {
-    fn get(&self) -> &[u8] {
-        self.cell.get_or_init(|| kept_secret(&self.runs))
+    fn get(&self) -> Result<&[u8], String> {
+        if self.cell.get().is_none() {
+            let kept = kept_secret(&self.runs)?;
+            let _ = self.cell.set(kept);
+        }
+        Ok(self.cell.get().map_or(&[], |s| s))
     }
 }
 
-pub(crate) fn kept_secret(runs: &str) -> Vec<u8> {
+/// Never one that is not kept: under a secret of this process alone, a call
+/// asked again under its key after a restart would begin a second run.
+pub(crate) fn kept_secret(runs: &str) -> Result<Vec<u8>, String> {
     let path = std::path::Path::new(runs).join(".server-secret");
-    let read = |p: &std::path::Path| {
-        std::fs::read_to_string(p)
-            .ok()
-            .map(|t| t.trim().to_string())
-            .filter(|t| t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit()))
-            .map(|t| t.into_bytes())
+    let said = |e: std::io::Error| format!("{}: {e}", path.display());
+    // One that was cut off as it was written (by a full disk) is none:
+    // nothing was made from it.
+    let read = || match std::fs::read(&path) {
+        Ok(t) => {
+            let t = t.trim_ascii();
+            let whole = t.len() == 64 && t.iter().all(u8::is_ascii_hexdigit);
+            Ok(whole.then(|| t.to_vec()))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(said(e)),
     };
-    if let Some(s) = read(&path) {
-        return s;
+    if let Some(s) = read()? {
+        return Ok(s);
     }
-    let _ = std::fs::create_dir_all(runs);
-    let fresh: String = secret().iter().map(|b| format!("{b:02x}")).collect();
+    crate::durable::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
     // Made once: of two processes that start together, the first one's is
     // the one both keep.
-    if let Ok(mut f) = crate::private::create_new(&path) {
-        let _ = f.write_all(fresh.as_bytes());
-        let _ = f.sync_all();
-        return fresh.into_bytes();
+    let _turn = crate::journal::take_turn(&path.to_string_lossy())?;
+    if let Some(s) = read()? {
+        return Ok(s);
     }
-    for _ in 0..50 {
-        if let Some(s) = read(&path) {
-            return s;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    // Unreadable or damaged: a secret of this process only, as before.
-    secret()
+    let fresh: String = secret().iter().map(|b| format!("{b:02x}")).collect();
+    crate::durable::replace(&path, fresh.as_bytes()).map_err(said)?;
+    Ok(fresh.into_bytes())
 }
 
 /// Bytes nobody else could have: what run ids are made from.
@@ -4181,6 +4332,16 @@ fn respond_with(
     body: &Value,
     headers: &[(&str, String)],
 ) -> std::io::Result<()> {
+    // No fault of the asker's, nor for good, whatever the route made of it:
+    // the machine could not write or open a file. Which one is the
+    // operator's to read.
+    let said = (body["error"].as_str()).filter(|m| status >= 400 && by_the_machine(m));
+    if let Some(m) = said {
+        crate::held_up::told(m);
+        let body = json!({"error": crate::held_up::LATER});
+        let later = [("retry-after", "30".to_string())];
+        return respond_with(stream, 503, &body, &later);
+    }
     let text = if status == 204 || (status == 202 && body.is_null()) {
         String::new()
     } else {
@@ -4737,72 +4898,82 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     )
                 }
             };
-            let mut ids: Vec<(Option<std::time::SystemTime>, String)> =
-                std::fs::read_dir(&server.runs)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .filter_map(|e| {
-                        let p = e.path();
-                        let id = (p.extension().is_some_and(|x| x == "jsonl"))
-                            .then(|| p.file_stem().and_then(|s| s.to_str()).map(String::from))
-                            .flatten()?;
-                        let written = (last != usize::MAX)
-                            .then(|| e.path().metadata().and_then(|m| m.modified()).ok())
-                            .flatten();
-                        Some((written, id))
-                    })
-                    .collect();
+            let all = match std::fs::read_dir(&server.runs) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    let m = format!("{}: {e}", server.runs);
+                    return respond(&stream, 503, &json!({"error": m}));
+                }
+                all => all,
+            };
+            let mut ids: Vec<(Option<std::time::SystemTime>, String)> = all
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| {
+                    let p = e.path();
+                    let id = (p.extension().is_some_and(|x| x == "jsonl"))
+                        .then(|| p.file_stem().and_then(|s| s.to_str()).map(String::from))
+                        .flatten()?;
+                    let written = (last != usize::MAX)
+                        .then(|| e.path().metadata().and_then(|m| m.modified()).ok())
+                        .flatten();
+                    Some((written, id))
+                })
+                .collect();
+            let there: Vec<String> = ids.iter().map(|(_, id)| format!("{id}.jsonl")).collect();
+            crate::read_once::only(&server.runs, &there.iter().map(String::as_str).collect());
             if last == usize::MAX {
                 ids.sort();
             } else {
                 ids.sort_by(|a, b| b.cmp(a));
+            }
+            if last == usize::MAX {
+                let all = ids.iter().filter(|(_, id)| safe_id(id));
+                let all = all.map(|(_, id)| format!("{}/{id}.jsonl", server.runs));
+                crate::read_once::ahead(&all.collect::<Vec<_>>());
             }
             let mut list = vec![];
             for (_, id) in ids {
                 if list.len() == last {
                     break;
                 }
-                let Ok(path) = readable(server, &id, &req) else {
+                let path = match readable(server, &id, &req) {
+                    Ok(path) => path,
+                    Err((503, m)) => return respond(&stream, 503, &json!({"error": m})),
+                    Err(_) => continue,
+                };
+                let Some(page) = crate::read_once::page(&path) else {
                     continue;
                 };
-                let Ok(s) = crate::status(&path) else {
-                    continue;
-                };
-                if wanted.is_some_and(|w| s["state"] != w)
-                    || (tag.as_ref()).is_some_and(|t| !crate::marks::tagged(&s["marks"], t))
+                if wanted.is_some_and(|w| page.state != w)
+                    || (tag.as_ref()).is_some_and(|t| !crate::marks::tagged(&page.marks(), t))
                 {
                     continue;
                 }
-                let mut run = json!({
-                    "id": id, "workflow": s["workflow"], "state": s["state"], "events": s["events"],
-                    "plan": s["plan"], "newest": s["plan"] == server.program.plan,
-                    "waiting_on": s["pending"].as_array().map(|p| p.len()).unwrap_or(0), "cost": s["cost"],
-                    "started_at": s["started_at"], "ended_at": s["ended_at"],
-                });
-                for k in ["of", "shown", "marks"] {
-                    if !s[k].is_null() {
-                        run[k] = s[k].clone();
-                    }
-                }
+                let mut calls = Value::Null;
                 if let Some(name) = &called {
-                    let calls: Vec<Value> = crate::trace::read(&path)
+                    let its: Vec<Value> = crate::trace::read(&path)
                         .map(|evs| crate::offered::calls(&evs))
                         .unwrap_or_default()
                         .iter()
                         .filter(|c| crate::offered::is_of(c, name))
                         .map(|c| c.json())
                         .collect();
-                    if calls.is_empty() {
+                    if its.is_empty() {
                         continue;
                     }
-                    run["calls"] = json!(calls);
+                    calls = json!(its);
                 }
-                list.push(run);
+                let newest = page.is_on(&server.program.plan);
+                let calls = (!calls.is_null()).then_some(("calls", &calls));
+                let line = page.line(&id, newest, calls);
+                list.push((id, line));
             }
             // In the order they have without `last`.
-            list.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
-            respond(&stream, 200, &json!({"runs": list}))
+            list.sort();
+            let lines: Vec<String> = list.into_iter().map(|(_, line)| line).collect();
+            let text = format!("{{\"runs\":[{}]}}", lines.join(","));
+            respond_text(&stream, 200, "application/json", &text, &[])
         }
         // What waits for people: the questions that are open, and the items
         // of the queues people work.
@@ -5209,7 +5380,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     if path.extension().is_none_or(|x| x != "jsonl") {
                         continue;
                     }
-                    let Ok(text) = std::fs::read_to_string(&path) else {
+                    let Ok(text) = crate::journal::text(&path) else {
                         continue;
                     };
                     if !text.contains("\"follow.started\"") {
@@ -5248,6 +5419,10 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     // it finishes on unless a person moves it.
                     s["newest"] = json!(s["plan"] == server.program.plan);
                     s["newest_plan"] = json!(server.program.plan);
+                    // Left where it is, as nothing could be written.
+                    if let Some(why) = listed.and_then(|id| server.held_up.why(&id)) {
+                        s["held_up"] = json!(why);
+                    }
                     accounts::links(server, &mut s);
                     respond(&stream, 200, &s)
                 }
@@ -5955,7 +6130,7 @@ fn asking_mismatch(
     if open_asking(journal, ask)? == Some(n) {
         return None;
     }
-    let text = std::fs::read_to_string(journal).ok()?;
+    let text = crate::journal::text(journal).ok()?;
     let given = text
         .lines()
         .filter(|l| l.contains("\"ask.answered\""))
@@ -6021,7 +6196,7 @@ fn answered_before(journal: &str, ask: &str) -> Option<Before> {
     if ask.is_empty() || open_asking(journal, ask)?.is_some() {
         return None;
     }
-    let text = std::fs::read_to_string(journal).ok()?;
+    let text = crate::journal::text(journal).ok()?;
     text.lines()
         .filter(|l| l.contains("\"ask.answered\""))
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -6236,9 +6411,15 @@ fn brake(
     of: &[Arc<Server>],
     runs: &std::path::Path,
 ) -> std::io::Result<()> {
-    let list = || json!({"paused": crate::pause::in_force(runs)});
+    let list = || match crate::pause::in_force(runs) {
+        Ok(on) => (200, json!({ "paused": on })),
+        Err(m) => (503, json!({ "error": m })),
+    };
     let on = match (req.method.as_str(), req.path.trim_matches('/')) {
-        ("GET", _) => return respond(stream, 200, &list()),
+        ("GET", _) => {
+            let (code, on) = list();
+            return respond(stream, code, &on);
+        }
         ("POST", p) => !p.ends_with("resume"),
         _ => return respond(stream, 405, &json!({"error": "use GET or POST"})),
     };
@@ -6276,7 +6457,7 @@ fn brake(
             if !on {
                 asked.iter().for_each(|s| go_on(s));
             }
-            let mut said = list();
+            let mut said = list().1;
             said["changed"] = json!(changed);
             respond(stream, 200, &said)
         }
@@ -6301,7 +6482,7 @@ fn run_of(server: &Server, which: &str) -> Result<String, (u16, String)> {
     let none = || (404, format!("there is no run of `{which}`"));
     let (wf, of) = named.ok_or_else(none)?;
     let place = crate::others::place_of(wf, &of, std::path::Path::new(&server.runs));
-    place.run().ok_or_else(none)
+    place.run().map_err(|m| (503, m))?.ok_or_else(none)
 }
 
 fn journal_path(server: &Server, id: &str) -> Option<String> {
@@ -6354,23 +6535,21 @@ fn listed_as(server: &Server, id: &str) -> Option<String> {
 /// The run's journal, if this caller's role may watch its workflow.
 fn readable(server: &Server, id: &str, req: &Request) -> Result<String, (u16, String)> {
     let path = journal_path(server, id).ok_or((404, "no such run".to_string()))?;
-    let first = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| {
-            t.lines()
-                .find(|l| !l.trim().is_empty())
-                .and_then(|l| serde_json::from_str::<Value>(l).ok())
-        })
-        .unwrap_or(Value::Null);
+    let whose = crate::read_once::whose(&path).map_err(|e| (503, format!("{path}: {e}")))?;
+    let whose = whose.unwrap_or_default();
     // A run just accepted has written nothing yet: the server remembers
     // which workflow it is. A file with no workflow to its name is not a run
     // anyone may be shown, whatever role they give.
-    let name = match first["data"]["workflow"].as_str() {
-        Some(n) if first["kind"] == "run.started" => Some(n.to_string()),
-        _ => lock(&server.starting).get(id).cloned(),
+    let name = match &whose.workflow {
+        Some(n) => Some(n.clone()),
+        None => lock(&server.starting).get(id).cloned(),
     };
     // The run's own version says what the workflow is and who may watch it.
-    let own = on_version(server, &path).ok();
+    let own = whose.plan.clone().map(|plan| {
+        let on = crate::versions::on_plan(&server.program, &path, plan);
+        on.ok().flatten()
+    });
+    let own = own.flatten();
     let program: &Program = own.as_deref().unwrap_or(&server.program);
     let wf = name.as_deref().and_then(|n| program.file.workflow(n));
     if wf.is_none() {
@@ -6417,7 +6596,10 @@ fn worklist(server: &Arc<Server>, stream: &Conn, req: &Request, next: bool) -> s
             return respond(stream, 403, &json!({"error": m}));
         }
     }
-    let runs = runs_looked_at(server, req, &look);
+    let runs = match runs_looked_at(server, req, &look) {
+        Ok(runs) => runs,
+        Err(m) => return respond(stream, 503, &json!({"error": m})),
+    };
     let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
     let answer = match next {
         false => {
@@ -6468,7 +6650,7 @@ fn away(server: &Arc<Server>, req: &Request, back: bool) -> (u16, Value) {
         };
         // In every run, whoever says so: the questions of one they may not
         // watch are handed on, and not told of.
-        let runs: Vec<(String, String)> = journals(server);
+        let runs = journals(server)?;
         let mut done = crate::away::goes(file, &board, &runs, &leave, now)?;
         for k in ["moved", "left"] {
             if let Some(all) = done[k].as_array_mut() {
@@ -6487,15 +6669,25 @@ fn away(server: &Arc<Server>, req: &Request, back: bool) -> (u16, Value) {
 }
 
 /// The id and the journal of every run.
-fn journals(server: &Arc<Server>) -> Vec<(String, String)> {
-    let all = std::fs::read_dir(&server.runs).into_iter().flatten();
+fn journals(server: &Arc<Server>) -> Result<Vec<(String, String)>, String> {
+    let all = match std::fs::read_dir(&server.runs) {
+        // No list is not an empty one.
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("{}: {e}", server.runs));
+        }
+        all => all.into_iter().flatten(),
+    };
     let mut ids: Vec<String> = all
         .flatten()
         .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".jsonl")?.to_string()))
         .collect();
     ids.sort();
-    let of = |id: String| journal_path(server, &id).map(|p| (id, p));
-    ids.into_iter().filter_map(of).collect()
+    ids.retain(|id| safe_id(id));
+    let of = |id: String| {
+        let path = format!("{}/{id}.jsonl", server.runs);
+        (id, path)
+    };
+    Ok(ids.into_iter().map(of).collect())
 }
 
 /// The runs a worklist goes through: the id and the journal of each.
@@ -6503,15 +6695,19 @@ fn runs_looked_at(
     server: &Arc<Server>,
     req: &Request,
     look: &crate::worklist::Look,
-) -> Vec<(String, String)> {
+) -> Result<Vec<(String, String)>, String> {
     // Whoever is asked sees the question, whether they may watch the rest of
     // the run or not.
     let may = |(id, path): (String, String)| match readable(server, &id, req) {
-        Ok(path) => Some((id, path)),
-        Err((403, _)) if look.role.is_some() => Some((id, path)),
+        Ok(path) => Some(Ok((id, path))),
+        Err((403, _)) if look.role.is_some() => Some(Ok((id, path))),
+        Err((503, m)) => Some(Err(m)),
         Err(_) => None,
     };
-    journals(server).into_iter().filter_map(may).collect()
+    let all = journals(server)?;
+    let paths: Vec<String> = all.iter().map(|(_, path)| path.clone()).collect();
+    crate::read_once::ahead(&paths);
+    all.into_iter().filter_map(may).collect()
 }
 
 /// How long whoever has answered waits for the next question of their case:
@@ -6531,7 +6727,7 @@ fn goes_on_with(
     let file = &server.program.file;
     let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
     let next = || {
-        let runs = runs_looked_at(server, req, look);
+        let runs = runs_looked_at(server, req, look).unwrap_or_default();
         let one = crate::worklist::next(file, &board, &runs, look);
         one.unwrap_or_default().unwrap_or(Value::Null)
     };
@@ -6636,7 +6832,7 @@ fn resume_unfinished(server: &Arc<Server>) {
         }
         // Accepted and never begun (the server stopped while it waited for a
         // place): begun now, with what it was begun with.
-        if std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
+        if !crate::journal::begun(&path) {
             if std::path::Path::new(&launch_file(&path.to_string_lossy())).exists() {
                 println!("leash: beginning run {id}, accepted before the server stopped");
                 spawn_run(server, id, None);
@@ -6763,7 +6959,10 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
         }
         use sha2::{Digest, Sha256};
         let mut h = Sha256::new();
-        h.update(server.secret.get());
+        match server.secret.get() {
+            Ok(secret) => h.update(secret),
+            Err(m) => return respond(stream, 500, &json!({"error": m})),
+        }
         h.update(b"\0runs\0");
         h.update(key.as_bytes());
         let id: String = h
@@ -6778,8 +6977,9 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
         // the other waits for it to be begun and is told it was. Across
         // processes, the journal created only once (`create_new`) decides.
         let _one_at_a_time = key_lock(&id);
+        let mut take_over = false;
         if std::path::Path::new(&path).exists() {
-            let first = std::fs::read_to_string(&path)
+            let first = crate::journal::text(&path)
                 .ok()
                 .and_then(|t| {
                     t.lines()
@@ -6794,23 +6994,31 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
                         .map(|l| l["workflow"].clone())
                 })
                 .or_else(|| lock(&server.starting).get(&id).map(|w| json!(w)));
-            return match first {
-                Some(w) if w == json!(wf.name) => respond(
+            // Made for this key by a server that stopped before it wrote down
+            // what the run begins with: nobody was told of that run, and
+            // whoever asks again begins it.
+            take_over = first.is_none() && !being_begun(&path);
+            let done = match first {
+                _ if take_over => None,
+                Some(w) if w == json!(wf.name) => Some(respond(
                     stream,
                     200,
                     &json!({"id": id, "workflow": wf.name, "plan": server.program.plan, "new": false}),
-                ),
-                Some(w) => respond(
+                )),
+                Some(w) => Some(respond(
                     stream,
                     409,
                     &json!({"error": format!("this idempotency key began a run of `{}`, not of `{}`", w.as_str().unwrap_or("?"), wf.name), "id": id}),
-                ),
-                None => respond(
+                )),
+                None => Some(respond(
                     stream,
                     409,
                     &json!({"error": "this idempotency key is beginning a run: ask again in a moment", "id": id}),
-                ),
+                )),
             };
+            if let Some(done) = done {
+                return done;
+            }
         }
         if let Some(done) = answer_living(stream, server, wf, &inputs, &id) {
             return done;
@@ -6818,7 +7026,19 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
         if let Some(who) = b["who"].as_str().filter(|w| !w.is_empty()) {
             lock(&server.starters).insert(id.clone(), who.to_string());
         }
-        return match begin_once(server, &id, &wf.name, inputs, context, &role, Value::Null) {
+        let begun = begin_as(
+            server,
+            &id,
+            &wf.name,
+            inputs,
+            context,
+            &role,
+            Value::Null,
+            take_over,
+            true,
+            false,
+        );
+        return match begun {
             Err(e) => respond(stream, begin_code(&e), &json!({"error": e})),
             Ok(true) => respond(
                 stream,
@@ -7110,23 +7330,19 @@ fn go_ahead(server: &Arc<Server>, id: &str) {
     server.tenants.gate.hurry(&server.tenant, id);
 }
 
-/// As `begin_asked`, for a start under an idempotency key: a journal another call
-/// has just created, still empty, is that call's to begin, not this one's.
-/// Whether this call began the run.
-fn begin_once(
-    server: &Arc<Server>,
-    id: &str,
-    workflow: &str,
-    inputs: Value,
-    context: Value,
-    role: &str,
-    origin: Value,
-) -> Result<bool, String> {
-    begin_as(
-        server, id, workflow, inputs, context, role, origin, false, true, false,
-    )
+/// Whether another server of the folder has just made this journal and is about
+/// to write down what the run begins with: that takes it a moment, no more.
+fn being_begun(path: &str) -> bool {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_none_or(|age| age < Duration::from_secs(3))
 }
 
+/// `take_empty`: a journal that is there and still empty is this call's to
+/// begin. Without it (a start under an idempotency key) it is that of the call
+/// that has just created it. Whether this call began the run.
 #[allow(clippy::too_many_arguments)]
 fn begin_as(
     server: &Arc<Server>,
@@ -7157,7 +7373,7 @@ fn begin_as(
     let path = format!("{}/{id}.jsonl", server.runs);
     // Begun for good once its first line is written; a journal created and
     // still empty is a run that was about to begin, and begins now.
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
+    if crate::journal::begun(&path) {
         spawn_run(server, id.to_string(), None);
         return Ok(false);
     }
@@ -7228,7 +7444,7 @@ fn begin_as(
         // is begun and is picked up; if it is still empty (the server died
         // right after creating it), it begins now, with what it is given.
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
+            if crate::journal::begun(&path) {
                 spawn_run(server, id.to_string(), None);
                 return Ok(false);
             }
@@ -7251,7 +7467,15 @@ fn begin_as(
     if asked {
         go_ahead(server, id);
     }
-    keep_launch(&path, launch);
+    // Accepted only once that is on file: whoever was told so will not send
+    // it again.
+    if let Err(m) = keep_launch(&path, launch) {
+        let _ = std::fs::remove_file(&path);
+        lock(&server.starting).remove(id);
+        lock(&server.profiles).remove(id);
+        lock(&server.ahead).remove(id);
+        return Err(format!("the run cannot be accepted: {m}"));
+    }
     spawn_run(
         server,
         id.to_string(),
@@ -7285,10 +7509,10 @@ fn one_lives(
 }
 
 /// The status of a refusal of what was asked: the asker's to put right (400),
-/// but for a place that stayed busy (503), where the same thing sent again is
-/// taken.
+/// but for a place that stayed busy, or that takes no file (a full disk): 503,
+/// where the same thing sent again later is taken.
 fn asked_code(m: &str) -> u16 {
-    match crate::durable::busy(m) {
+    match crate::durable::busy(m) || by_the_machine(m) {
         true => 503,
         false => 400,
     }
@@ -7304,7 +7528,7 @@ fn begin_code(m: &str) -> u16 {
         } else {
             422
         }
-    } else if crate::durable::busy(m) {
+    } else if crate::durable::busy(m) || by_the_machine(m) {
         503
     } else {
         500
@@ -7326,11 +7550,16 @@ fn this_server() -> Value {
 }
 
 /// Keeps what an accepted run is begun with, and which server will begin it.
-fn keep_launch(journal: &str, mut with: Value) -> bool {
+fn keep_launch(journal: &str, mut with: Value) -> Result<(), String> {
     with["by"] = this_server();
-    let tmp = format!("{}.tmp", launch_file(journal));
-    crate::private::write(&tmp, with.to_string()).is_ok()
-        && crate::durable::rename(&tmp, launch_file(journal)).is_ok()
+    let file = launch_file(journal);
+    let tmp = format!("{file}.tmp");
+    crate::private::write(&tmp, with.to_string())
+        .and_then(|_| crate::durable::rename(&tmp, &file))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("{file}: {e}")
+        })
 }
 
 /// How long ago a server last said that it has a run to begin.
@@ -7386,7 +7615,7 @@ fn begin_within_ms() -> u64 {
 /// Since when the run of this journal has been accepted and not begun, if it
 /// is: what it was begun with is there, and no first line.
 fn accepted_since(journal: &str) -> Option<u64> {
-    if std::fs::metadata(journal).is_ok_and(|m| m.len() > 0) {
+    if crate::journal::begun(journal) {
         return None;
     }
     let file = launch_file(journal);
@@ -7441,6 +7670,7 @@ fn process_tag() -> &'static str {
 fn walked(journal: &str, from: u64, run: &Result<crate::Run, String>) {
     use std::io::Seek;
     let outcome = match run {
+        Ok(r) if r.held.is_some() => "held",
         Ok(r) => match &r.outcome {
             Outcome::Done(_) => "done",
             Outcome::Waiting => "waiting",
@@ -7491,7 +7721,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
     if !lock(&server.active).insert(id.clone()) {
         return;
     }
-    lock(&server.for_locks).retain(|_, (run, _)| *run != id);
+    lock(&server.for_locks).leaves(&id);
     let server = server.clone();
     std::thread::spawn(move || {
         let path = format!("{}/{id}.jsonl", server.runs);
@@ -7504,7 +7734,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
             .map(|_| "it was accepted and could not begin in time".to_string());
         let launch = launch.or_else(|| {
             // Accepted, and not begun yet, or not before the server stopped.
-            if std::fs::metadata(&path).map_or(true, |m| m.len() == 0) {
+            if !crate::journal::begun(&path) {
                 let l: Value =
                     serde_json::from_str(&std::fs::read_to_string(launch_file(&path)).ok()?)
                         .ok()?;
@@ -7520,7 +7750,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 let _ = crate::private::create_new(&path);
                 // This server's to begin from now on.
                 if l["by"] != this_server() {
-                    keep_launch(&path, l.clone());
+                    let _ = keep_launch(&path, l.clone());
                 }
                 if let Some(who) = l["who"].as_str() {
                     lock(&server.starters).insert(id.clone(), who.to_string());
@@ -7542,7 +7772,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     l["origin"].clone(),
                 ));
             }
-            let text = std::fs::read_to_string(&path).ok()?;
+            let text = crate::journal::text(&path).ok()?;
             let first: Value = serde_json::from_str(text.lines().next()?).ok()?;
             let d = &first["data"];
             Some((
@@ -7612,7 +7842,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 // the next one picks it up from its journal, or, for one
                 // accepted that has no first line yet, from what it was
                 // begun with, kept beside it.
-                let begun = std::fs::metadata(&path).is_ok_and(|m| m.len() > 0);
+                let begun = crate::journal::begun(&path);
                 let kept = begun || std::path::Path::new(&launch_file(&path)).exists();
                 if crate::serve_ops::draining() && kept {
                     break;
@@ -7665,7 +7895,8 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     // What this run emits wakes the runs that wait for it.
                     .on_signal(move |sig| {
                         told.said_one();
-                        for p in crate::inbox::waiting_for(std::path::Path::new(&told.runs), sig) {
+                        for p in crate::hearing::waiting_for(std::path::Path::new(&told.runs), sig)
+                        {
                             if let Some(run) = p.file_stem().and_then(|s| s.to_str()) {
                                 spawn_run(&told, run.to_string(), None);
                             }
@@ -7678,14 +7909,27 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     .run(Some(&wf), &inputs, &context, &role);
                 walked(&path, written_from, &run);
                 crate::trace_out::stands(&path);
+                // The machine failed it, not its program: gone on with, or
+                // begun, at a later look (`sweep_once`).
+                let held = match &run {
+                    Ok(r) => r.held.clone(),
+                    Err(m) => Some(m.clone()).filter(|m| by_the_machine(m)),
+                };
+                if let Some(why) = held {
+                    if server.held_up.left(&id, &why, sweep_times().0) {
+                        eprintln!("leash: run {id} is held: {why} (nothing was done past what is on its record; it goes on once that is over)");
+                    }
+                    break;
+                }
+                if server.held_up.went_on(&id) {
+                    eprintln!("leash: run {id} went on: what held it is over");
+                }
                 // Refused before its first line, in either way.
                 let run = match run {
-                    Ok(r) if std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) => {
-                        match r.outcome {
-                            Outcome::Failed(m) => Err(m),
-                            _ => Ok(r),
-                        }
-                    }
+                    Ok(r) if !crate::journal::begun(&path) => match r.outcome {
+                        Outcome::Failed(m) => Err(m),
+                        _ => Ok(r),
+                    },
                     r => r,
                 };
                 // Accepted, so it is not dropped: it is tried again, and
@@ -7718,7 +7962,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     break;
                 }
                 lock(&server.unbegun).remove(&id);
-                if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
+                if crate::journal::begun(&path) {
                     let _ = std::fs::remove_file(launch_file(&path));
                 }
                 let waiting_on = match run {
@@ -7727,7 +7971,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     Err(m) => {
                         eprintln!("leash: run {id}: {m}");
                         // One that cannot even be written down as failed.
-                        if std::fs::metadata(&path).map_or(true, |m| m.len() == 0) {
+                        if !crate::journal::begun(&path) {
                             let _ = std::fs::remove_file(&path);
                             let _ = std::fs::remove_file(launch_file(&path));
                             lock(&server.starting).remove(&id);
@@ -8400,7 +8644,11 @@ fn signs_in(
     let https = public_base(req).starts_with("https://");
     let name = page_sign_in::cookie(&e.under, &e.path, https);
     let (begun, at) = (format!("{name}-in"), session_at(&server.tenant, e));
-    let (secret, now) = (server.secret.get(), crate::inbox::now_ms());
+    let now = crate::inbox::now_ms();
+    let secret = match server.secret.get() {
+        Ok(secret) => secret,
+        Err(m) => return Some(respond(stream, 500, &json!({"error": m}))),
+    };
     let runs = std::path::Path::new(&server.secret.runs);
     let asked = |k: &str| query_value(&req.query, k).map(decoded);
     let goes = |to: String, cookies: Vec<String>| {
@@ -8872,13 +9120,13 @@ fn goes_there(req: &Request) -> bool {
 
 /// The id of a run begun through an endpoint: it says which endpoint, and
 /// nothing else that could be guessed.
-fn exposed_id(server: &Server, e: &Expose, key: Option<(&str, &str)>) -> String {
+fn exposed_id(server: &Server, e: &Expose, key: Option<(&str, &str)>) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     let hex = |bytes: &[u8], n: usize| -> String {
         bytes.iter().take(n).map(|b| format!("{b:02x}")).collect()
     };
     let mut h = Sha256::new();
-    h.update(server.secret.get());
+    h.update(server.secret.get()?);
     h.update(e.path.as_bytes());
     match key {
         // Asked twice under one key by one caller, a run is begun once.
@@ -8897,7 +9145,7 @@ fn exposed_id(server: &Server, e: &Expose, key: Option<(&str, &str)>) -> String 
             h.update(server.counter.fetch_add(1, Ordering::SeqCst).to_le_bytes());
         }
     }
-    format!("{}{}", exposed_prefix(e), hex(&h.finalize(), 16))
+    Ok(format!("{}{}", exposed_prefix(e), hex(&h.finalize(), 16)))
 }
 
 /// What the id of every run of an endpoint begins with. Where its callers
@@ -9064,12 +9312,13 @@ fn start_exposed(
         }
     }
     // Under a key, the caller is whoever holds the token, or the address.
-    let id = exposed_id(server, e, key.map(|k| (k, token.unwrap_or(who))));
+    let id = exposed_id(server, e, key.map(|k| (k, token.unwrap_or(who))))
+        .map_err(|m| (500, m, None))?;
     let path = format!("{}/{id}.jsonl", server.runs);
     if key.is_some() && std::path::Path::new(&path).exists() {
         // Begun already: the same question gets the same run; another
         // question under the same key is a mistake, and is said.
-        let first = std::fs::read_to_string(&path)
+        let first = crate::journal::text(&path)
             .ok()
             .and_then(|t| t.lines().next().map(String::from))
             .and_then(|l| serde_json::from_str::<Value>(&l).ok());
@@ -9568,7 +9817,11 @@ fn exposed(
     };
     if let (Some(pass), Some(id)) = (&pass, looks) {
         let now = crate::inbox::now_ms();
-        if !crate::pass::opens(server.secret.get(), pass, &e.path, id, now) {
+        let secret = match server.secret.get() {
+            Ok(secret) => secret,
+            Err(m) => return respond(stream, 500, &json!({"error": m})),
+        };
+        if !crate::pass::opens(secret, pass, &e.path, id, now) {
             let said = json!({"error": "this pass does not open this run, or its time is over"});
             return respond_with(stream, 401, &said, &headers);
         }
@@ -9676,7 +9929,9 @@ fn exposed(
             }
             let minutes = req.body["minutes"].as_i64();
             let now = crate::inbox::now_ms();
-            match crate::pass::make(server.secret.get(), &e.path, id, minutes, now) {
+            let made = (server.secret.get())
+                .and_then(|secret| crate::pass::make(secret, &e.path, id, minutes, now));
+            match made {
                 Ok((pass, until)) => {
                     let said = json!({"pass": pass, "until": crate::keep::stamp(until),
                         "events": format!("{}/runs/{id}/events?pass={pass}", e.at())});
@@ -10668,7 +10923,7 @@ fn page_answers(
         ));
     }
     let asked_at = |s: &crate::ag_ui::Said| {
-        let lines = std::fs::read_to_string(path).unwrap_or_default();
+        let lines = crate::journal::text(path).unwrap_or_default();
         let is = |l: &str| {
             serde_json::from_str::<Value>(l).is_ok_and(|l| {
                 l["kind"] == "ask.waiting"

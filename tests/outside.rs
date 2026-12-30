@@ -287,7 +287,57 @@ fn a_call_that_was_refused_is_not_sent_again_and_the_agent_is_told() {
     let all = s.asked();
     let second = all.iter().filter(|a| a.path != "/comments").nth(1).unwrap();
     let words = second.body["messages"].to_string();
-    assert!(words.contains("`comment` failed"), "{words}");
+    assert!(words.contains("`comment` failed (HTTP 403)."), "{words}");
+    assert!(!words.contains("not yours"), "{words}");
+}
+
+/// What an agent gave cannot be sent: no request goes out, and it is told
+/// why, for the words are the engine's. The program has a code for it.
+#[test]
+fn a_call_that_cannot_be_sent_says_why() {
+    let s = service(|n, a| match a.path.as_str() {
+        "/v1/messages" | "/messages" => match n {
+            0 => calls("send", json!({"note": "scan.pdf", "to": "Ana"})),
+            1 => calls("tell", json!({"to": "Ana\nBo"})),
+            _ => calls("submit", json!({"said": "It was not sent."})),
+        },
+        _ => (200, "application/json", "{\"ok\":true}".into()),
+    });
+    let src = r#"
+use roles { owner }
+agent a { provider: anthropic model: "m" key: K url: "@" }
+api post {
+  url: "@"
+  tool send(note: File, to: Text as header "X-To") -> Json once post "/send" as parts "Sends a file"
+  tool tell(to: Text as header "X-To") -> Json once post "/send" "Tells somebody"
+}
+workflow told() -> Text {
+  agent: a
+  task say -> said: Text { goal: "Send it" tools: [send, tell] ensure said.exists }
+  return said
+}
+workflow direct() -> Text {
+  got = try {
+    call send(note: "scan.pdf", to: "Ana") -> ok: Json
+    yield "sent"
+  } on fail { skip }
+  return got ?? "no: {work(got).failure?.code}"
+}
+"#;
+    let dir = folder("unsent", &[("main.leash", &src.replace('@', &s.url))]);
+    let out = leash(&dir, &["run", ".", "told"], &[]);
+    assert!(said(&out).contains("It was not sent."), "{}", said(&out));
+    let all = s.asked();
+    assert!(all.iter().all(|a| a.path != "/send"), "a request went out");
+    let words = all.last().unwrap().body["messages"].to_string();
+    for one in [
+        "`send` was not sent: scan.pdf is not there: a file that is sent is a file here",
+        "`tell` was not sent: `to` goes in the header \\\"X-To\\\"",
+    ] {
+        assert!(words.contains(one), "no {one:?} in {words}");
+    }
+    let out = leash(&dir, &["run", ".", "direct"], &[]);
+    assert!(said(&out).contains("no: not_sent"), "{}", said(&out));
 }
 
 #[test]
@@ -1049,4 +1099,187 @@ test "begun, then looked at twice" {
     let p = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let r = p.test().remove(0);
     assert!(r.failures.is_empty(), "{}", r.failures.join("\n"));
+}
+
+/// A step that fails each time a test plays it, and may be tried again any
+/// number of times, ends the test with what to write, and not with the wait.
+#[test]
+fn a_test_does_not_try_for_ever() {
+    let one = |fail: &str, says: &str| {
+        let src = format!(
+            r#"
+use roles {{ owner }}
+agent a {{ provider: openai  model: "m"  {fail} }}
+main() -> Text {{
+  task look -> s: Text {{ by: a  goal: "x"  ensure s.exists }}
+  return s
+}}
+test "x" {{ run main() as owner  task look {says} }}
+"#
+        );
+        let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        p.test().remove(0).failures
+    };
+    let plain = "on fail { retry 1000000  notify owner \"x\"  abort }";
+    let kind = "on fail quota { retry 1000000 }  on fail { notify owner \"x\"  abort }";
+    for (fail, says) in [(plain, "401 bad key"), (kind, "429 busy")] {
+        let why = one(fail, &format!("fails \"{says}\"  expect failed")).join("\n");
+        let wanted = "the test has tried `task look` 1000 times, it failed each time, and the program may try it again: say how long the test looks on";
+        assert!(why.contains(wanted), "{why}");
+        let why = one(
+            fail,
+            &format!("fails \"{says}\" then returns \"b\"  expect result == \"b\""),
+        );
+        assert!(why.is_empty(), "{why:?}");
+    }
+}
+
+/// An agent that may take turns without end, and a script that never answers:
+/// the test ends, and no `on fail` of the program takes that for a failure.
+#[test]
+fn a_test_of_an_agent_that_never_answers_is_ended() {
+    let one = |most: &str, says: &str| {
+        let src = format!(
+            r#"
+use roles {{ owner }}
+tools t {{ url: T_URL  tool get(n: Int) -> Int reads "Gets." }}
+agent a {{ provider: openai  model: "m"  max_turns: {most} }}
+workflow w() -> Int {{
+  access {{ run: [owner] }}
+  x = try {{
+    task look -> s: Int {{ by: a  goal: "Look."  tools: [get]  ensure s >= 0 }}
+    yield s
+  }} on fail {{ skip }}
+  return x ?? 7
+}}
+test "x" {{ run w() as owner  task look {says}  tool get returns 1  expect result == 7 }}
+"#
+        );
+        let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        p.test().remove(0).failures.join("\n")
+    };
+    for most in ["1000000", "9223372036854775807", "4294967296"] {
+        let why = one(most, "calls get(n: 1)");
+        let wanted = format!("the test has played 1000 turns of `a` in the task `look`, which has not answered: have it answer in the end (`calls ... then returns ...`), or let it take fewer turns (its `max_turns` is {most})");
+        assert!(why.contains(&wanted), "{most}: {why}");
+        let why = one(most, "calls get(n: 1) then returns 7");
+        assert!(why.is_empty(), "{most}: {why}");
+    }
+    // One that runs out of the turns it has fails as it does in a run.
+    let why = one("900", "calls get(n: 1)");
+    assert!(why.is_empty(), "{why}");
+}
+
+/// What goes on for ever in a run ends in a test, and says what to write; no
+/// `on fail` of the program takes that for a failure of its own.
+#[test]
+fn a_test_of_what_never_ends_is_ended() {
+    let one = |steps: &str, policy: &str| {
+        let src = format!(
+            r#"
+use roles {{ owner }}
+tools t {{ url: T_URL  tool get() -> Int reads "Gets." }}
+type Tick {{ n: Int }}
+signal tick: Tick
+policy {{ {policy} }}
+workflow w() -> Int {{
+  access {{ run: [owner] }}
+  {steps}
+  return 1
+}}
+test "x" {{ run w() as owner  tool get returns 1  expect result == 1 }}
+"#
+        );
+        let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        p.test().remove(0).failures.join("\n")
+    };
+    let poll = "repeat until n == 2 { call get() -> n: Int }";
+    let no_end = "the test has played 10000 rounds of `repeat until n == 2` and it is not over: under `limit rounds unlimited` a run would go on with it. If a test is to play more, the policy says how many (`limit rounds 100000`)";
+    let why = one(poll, "limit rounds unlimited");
+    assert!(why.contains(no_end), "{why}");
+    let hidden = format!("x = try {{ {poll}  yield 1 }} on fail {{ skip }}");
+    let why = one(&hidden, "limit rounds unlimited");
+    assert!(why.contains(no_end), "{why}");
+    let heard = "emit tick(Tick { n: 0 })
+  listen timeout 7d { on signal tick -> s { emit tick(Tick { n: s.n + 1 }) } }";
+    let why = one(heard, "limit rounds unlimited");
+    assert!(
+        why.contains("the test has played 10000 signals of `listen"),
+        "{why}"
+    );
+    // A number is held to, and one that is reached is the run's own failure.
+    let why = one(poll, "limit rounds 12000");
+    assert!(why.contains("went 12000 rounds"), "{why}");
+    let ends = "repeat until round == 9999 { call get() -> n: Int }";
+    assert_eq!(one(ends, "limit rounds unlimited"), "");
+}
+
+/// What a run makes up is the same each time a test is played, in the runs
+/// that come after the first too.
+#[test]
+fn ids_are_the_same_in_each_run_of_a_test() {
+    let said = |before: usize| {
+        let before = "run w() as owner  later 1h\n".repeat(before);
+        let src = format!(
+            r#"
+use roles {{ owner }}
+workflow w() -> Text {{
+  access {{ run: [owner] }}
+  let id = uuid()
+  let its = run_id()
+  return "{{id}} {{its}}"
+}}
+test "x" {{ {before} run w() as owner  expect result == "none" }}
+"#
+        );
+        let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        let why = p.test().remove(0).failures.join("\n");
+        let at = why.find("result is ").unwrap_or_else(|| panic!("{why}"));
+        why[at..].to_string()
+    };
+    let play = || [0, 1, 2].map(said);
+    let first = play();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    assert_eq!(first, play());
+    assert!(first[0] != first[1] && first[1] != first[2], "{first:?}");
+}
+
+/// Many rounds cost what each of them costs: none reads all that the run has
+/// recorded before it.
+#[test]
+fn a_long_loop_does_not_slow_down() {
+    let steps = [
+        "x = race { yield 1 } or { wait 1h  yield 0 }",
+        "hold acc(i) { let x = i }",
+        "remember items(\"k{i}\") { n: i }",
+        "emit tick(Tick { n: i })  wait for signal tick where s.n == i timeout 1h -> s",
+        "say \"{i}\"",
+    ];
+    for step in steps {
+        let time = |rounds: usize| {
+            let src = format!(
+                r#"
+use roles {{ owner }}
+type Item {{ key: Text, n: Int }}
+type Tick {{ n: Int }}
+signal tick: Tick
+memory items: Item by key
+lock acc(n: Int)
+workflow w(q: Int) -> Int {{
+  access {{ run: [owner] }}
+  repeat up to 5000 until i >= q {{ let i = round  {step} }}
+  return 1
+}}
+test "x" {{ run w(q: {rounds}) as owner  expect result == 1 }}
+"#
+            );
+            let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+            let at = std::time::Instant::now();
+            assert_eq!(p.test().remove(0).failures, Vec::<String>::new());
+            at.elapsed().as_secs_f64()
+        };
+        let (few, many) = (time(300).max(0.02), time(3000));
+        // Ten times as many; the square of it would be a hundred.
+        assert!(many < few * 60.0, "`{step}`: {few:.2}s, then {many:.2}s");
+    }
 }

@@ -59,7 +59,7 @@ pub(crate) fn read_runs(program: &Program, s: &Scan) -> (Vec<RunLog>, usize) {
         .unwrap_or(0);
     let (mut out, mut skipped) = (vec![], 0);
     for f in files(&s.runs) {
-        let Ok(text) = std::fs::read_to_string(&f) else {
+        let Ok(text) = crate::journal::text(&f) else {
             continue;
         };
         let events: Vec<Value> = text
@@ -1225,7 +1225,7 @@ pub fn log_path(runs: &Path) -> PathBuf {
 }
 
 pub fn read_log(runs: &Path) -> Vec<Value> {
-    std::fs::read_to_string(log_path(runs))
+    crate::journal::text(log_path(runs))
         .unwrap_or_default()
         .lines()
         .filter_map(|l| serde_json::from_str(l).ok())
@@ -1608,7 +1608,8 @@ pub fn apply(program: &Program, runs: &Path, id: &str) -> Result<(String, String
     }
     let p = proposal(runs, id).ok_or_else(|| format!("no proposal `{id}`"))?;
     let (file, _, new) = patched(program, &p)?;
-    std::fs::write(&file, new).map_err(|e| format!("{file}: {e}"))?;
+    crate::durable::rewrite(Path::new(&file), new.as_bytes())
+        .map_err(|e| format!("{file}: {e}"))?;
     let reloaded = Program::load(&program.root.to_string_lossy()).map_err(|e| e.join("; "))?;
     // The new version is kept beside the journals, so that runs begun on it
     // finish on it.

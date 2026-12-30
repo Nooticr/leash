@@ -468,7 +468,7 @@ impl View {
     /// Reads the events already in a journal: a run picked up again is
     /// shown as it stands, not from zero.
     pub fn load(&mut self, journal: &str) {
-        if let Ok(text) = std::fs::read_to_string(journal) {
+        if let Ok(text) = crate::journal::text(journal) {
             for line in text.lines() {
                 if let Ok(ev) = serde_json::from_str::<Value>(line) {
                     self.apply(&ev);

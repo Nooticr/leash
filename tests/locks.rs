@@ -1237,6 +1237,93 @@ workflow asks(id: Text = "A") -> Text {
         until(15, "it is paid", || (state(&next) == "done").then_some(()));
     }
 
+    /// Four hundred runs at four locks at once, small boards and large: each
+    /// reads a count under its lock and writes it one higher, so a lock that
+    /// let two in would lose one of them; and none is forgotten in the line.
+    #[test]
+    fn a_crowd_at_a_few_locks_is_served_one_by_one() {
+        const CROWD: &str = r#"
+use roles { owner }
+lock till(n: Int)
+notes book { a: Int = 0  b: Int = 0  c: Int = 0  d: Int = 0 }
+
+workflow pay(n: Int) -> Text {
+  access { run: [owner]  decide: [owner] }
+  hold till(n % 4) {
+    let seen = [book.a, book.b, book.c, book.d].at(n % 4 + 1)
+    wait 5ms
+    match n % 4 {
+      0 => { note book.a = seen + 1 }
+      1 => { note book.b = seen + 1 }
+      2 => { note book.c = seen + 1 }
+      _ => { note book.d = seen + 1 }
+    }
+  }
+  return "paid"
+}
+
+workflow counts() -> List<Int> {
+  access { run: [owner]  decide: [owner] }
+  return [book.a, book.b, book.c, book.d]
+}
+"#;
+        for (name, whole) in [("crowd", ""), ("crowd-log", "0")] {
+            let dir = project(name);
+            std::fs::write(dir.join("main.leash"), CROWD).unwrap();
+            let port = support_port::free_port();
+            let mut c = leash(&dir);
+            c.args(["serve", ".", "--runs", "runs", "--port", &port.to_string()]);
+            if !whole.is_empty() {
+                c.env("LEASH_BOARD_WHOLE", whole);
+            }
+            let _server = Killed(c.spawn().unwrap());
+            let base = format!("http://127.0.0.1:{port}");
+            until(20, "up", || {
+                let up = ureq::get(&format!("{base}/health")).call();
+                up.is_ok().then_some(())
+            });
+            let url = |p: &str| format!("{base}{p}");
+            let runs: Vec<String> = std::thread::scope(|s| {
+                let each = |k: usize| {
+                    let url = &url;
+                    move || {
+                        let one = |n: usize| {
+                            let body =
+                                json!({"workflow": "pay", "as": "owner", "inputs": {"n": n}});
+                            let v = call("POST", &url("/runs"), body);
+                            v["id"]
+                                .as_str()
+                                .unwrap_or_else(|| panic!("{v}"))
+                                .to_string()
+                        };
+                        (k..400).step_by(20).map(one).collect::<Vec<_>>()
+                    }
+                };
+                let asked: Vec<_> = (0..20).map(|k| s.spawn(each(k))).collect();
+                asked.into_iter().flat_map(|t| t.join().unwrap()).collect()
+            });
+            let ended = |id: &String| {
+                let text = std::fs::read_to_string(dir.join(format!("runs/{id}.jsonl")));
+                let text = text.unwrap_or_default();
+                assert!(!text.contains("\"run.failed\""), "{text}");
+                text.contains("\"run.done\"")
+            };
+            until(120, "all paid", || runs.iter().all(ended).then_some(()));
+            let v = call(
+                "POST",
+                &url("/runs"),
+                json!({"workflow": "counts", "as": "owner"}),
+            );
+            let id = v["id"].as_str().unwrap().to_string();
+            let out = until(20, "counted", || {
+                let v = call("GET", &url(&format!("/runs/{id}")), json!({}));
+                (v["state"] == "done").then(|| v["output"].clone())
+            });
+            assert_eq!(out, json!([100, 100, 100, 100]), "{name}");
+            assert_eq!(call("GET", &url("/locks"), json!({}))["locks"], json!([]));
+        }
+    }
+
     /// Where only one run is played at a time, one that waits for a lock does
     /// not keep the place from those behind it: were each to stay its five
     /// seconds, the last of six would be played half a minute after the lock

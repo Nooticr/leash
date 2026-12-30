@@ -505,11 +505,14 @@ impl Fits<'_> {
     }
 
     fn one(&mut self, ty: &Type, kind: &Kind) -> Result<(), String> {
-        let ty = self.f.solid(ty);
-        let words = match ty {
-            Type::Named(n) => self.f.type_decl(n).filter(|d| !d.choices.is_empty()),
+        let named = |t: &Type| match t.solid() {
+            Type::Named(n) => self.f.type_decl(n),
             _ => None,
         };
+        // Those that `| Text` ends too: each is meant to be a word of it.
+        let open = named(ty).filter(|d| !d.held.known.is_empty());
+        let ty = self.f.solid(ty);
+        let words = named(ty).filter(|d| !d.choices.is_empty()).or(open);
         let fine = match (kind, ty) {
             (_, Type::Json) => true,
             (Kind::Double | Kind::Float, Type::Number) => true,
@@ -519,10 +522,12 @@ impl Fits<'_> {
             (Kind::String, _) if words.is_some() => true,
             (Kind::Bytes, Type::Text) => true,
             (Kind::Bytes, t) if crate::sent::is_file(t) => self.giving,
-            (Kind::Enum(_), Type::Text) => true,
+            (Kind::Enum(_), Type::Text) if words.is_none() => true,
             (Kind::Enum(e), _) if words.is_some() => {
-                let odd = (words.iter().flat_map(|d| &d.choices))
-                    .find(|w| e.get_value_by_name(w).is_none());
+                let odd = (words
+                    .iter()
+                    .flat_map(|d| d.choices.iter().chain(&d.held.known)))
+                .find(|w| e.get_value_by_name(w).is_none());
                 if let Some(w) = odd {
                     let all: Vec<String> = e.values().map(|v| v.name().to_string()).collect();
                     let near = crate::check::near(w, all.iter().map(String::as_str));
@@ -630,26 +635,55 @@ impl Fits<'_> {
 pub fn encoded(m: &MessageDescriptor, v: &Value) -> Result<Vec<u8>, String> {
     let how = prost_reflect::DeserializeOptions::new();
     let mut v = v.clone();
-    in_seconds(&Kind::Message(m.clone()), &mut v);
+    each(&Kind::Message(m.clone()), &mut v, &in_seconds);
+    each(&Kind::Message(m.clone()), &mut v, &as_number);
     DynamicMessage::deserialize_with_options(m.clone(), &v, &how)
         .map(|d| d.encode_to_vec())
         .map_err(|e| format!("`{}`: {e}", m.full_name()))
 }
 
-/// Each duration of a message in seconds, as it is written there: `1m30s` is
-/// `90s`.
+/// A duration in seconds, as it is written there: `1m30s` is `90s`.
 fn in_seconds(kind: &Kind, v: &mut Value) {
+    let (Kind::Message(m), Value::String(text)) = (kind, v) else {
+        return;
+    };
+    if !matches!(known(m), Some(Known::Span)) {
+        return;
+    }
+    if let Some(ms) = crate::span::own(text).or_else(|| {
+        let iso = text.trim_start_matches('-').starts_with('P');
+        crate::span::read(text).filter(|_| iso || text.starts_with('-'))
+    }) {
+        *text = crate::span::as_seconds(ms);
+    }
+}
+
+/// A word that this `.proto` has no name for goes as the number it came as.
+fn as_number(kind: &Kind, v: &mut Value) {
+    let (Kind::Enum(e), Value::String(text)) = (kind, &*v) else {
+        return;
+    };
+    if let (None, Ok(n)) = (e.get_value_by_name(text), text.parse::<i32>()) {
+        *v = n.into();
+    }
+}
+
+/// And comes as a text, as every other word of it: `"7"`, where the service
+/// has a newer `.proto`.
+fn as_word(kind: &Kind, v: &mut Value) {
+    if let (Kind::Enum(_), Value::Number(n)) = (kind, &*v) {
+        *v = n.to_string().into();
+    }
+}
+
+/// Does this to each value in a message, by what it is there.
+fn each(kind: &Kind, v: &mut Value, does: &dyn Fn(&Kind, &mut Value)) {
+    if let Value::Array(all) = v {
+        return all.iter_mut().for_each(|x| each(kind, x, does));
+    }
+    does(kind, v);
     let Kind::Message(m) = kind else { return };
     match v {
-        Value::Array(all) => all.iter_mut().for_each(|x| in_seconds(kind, x)),
-        Value::String(text) if matches!(known(m), Some(Known::Span)) => {
-            if let Some(ms) = crate::span::own(text).or_else(|| {
-                let iso = text.trim_start_matches('-').starts_with('P');
-                crate::span::read(text).filter(|_| iso || text.starts_with('-'))
-            }) {
-                *text = crate::span::as_seconds(ms);
-            }
-        }
         Value::Object(fields) if known(m).is_none() => {
             for (name, x) in fields {
                 let field = m
@@ -659,9 +693,9 @@ fn in_seconds(kind: &Kind, v: &mut Value) {
                 match (field.is_map(), field.kind(), x) {
                     (true, Kind::Message(entry), Value::Object(all)) => {
                         let of = entry.map_entry_value_field().kind();
-                        all.values_mut().for_each(|x| in_seconds(&of, x));
+                        all.values_mut().for_each(|x| each(&of, x, does));
                     }
-                    (_, of, x) => in_seconds(&of, x),
+                    (_, of, x) => each(&of, x, does),
                 }
             }
         }
@@ -692,6 +726,7 @@ pub fn decoded(m: &MessageDescriptor, bytes: &[u8]) -> Result<Value, String> {
         .map_err(|e| odd(e.to_string()))?;
     let mut v = serde_json::from_slice(&out).map_err(|e| odd(e.to_string()))?;
     plain(&mut v);
+    each(&Kind::Message(m.clone()), &mut v, &as_word);
     Ok(v)
 }
 

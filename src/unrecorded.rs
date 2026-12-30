@@ -74,6 +74,7 @@ pub fn stripped(kind: &str, mut data: Value) -> Value {
         "gate.blocked" | "once.found" => (&[], &["args"]),
         // Why a call was not made quotes what was sent.
         "tool.denied" => (&[], &["args", "placeholders", "contract"]),
+        crate::changing::KIND => (&["path", "answer"], &[]),
         "tool.broken" => (&["reason"], &[]),
         "workflow.started" => (&[], &["given"]),
         "workflow.done" => (&[], &["gave"]),

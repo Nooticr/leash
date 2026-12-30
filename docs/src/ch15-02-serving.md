@@ -371,6 +371,9 @@ sent again under the same id, it is a `duplicate` and begins nothing. `leash
 emit . refund_asked --as shop --value '{...}'` does the same from the command
 line.
 
+In a folder of many hundred journals, a run that *another* process parked there a moment ago (`leash run`, a
+second server) can be missing from `woke`: it is found within some two seconds, and hears the signal then.
+
 With `begun`, `woke` and `lives` all empty, nobody has heard it yet: the run it was meant for has ended, or
 never was, has not come to its wait yet (the signal is kept for it for seven days, or as long as it says: `kept 30d`), or is begun later: a run does not hear what was said before it was asked for. Where a caller should be told, give them a
 [`route`](#pages-and-calls-of-your-own-route) that asks first, and says the signal itself:
@@ -1519,7 +1522,15 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
   machine down drains it too, for the few seconds that the system gives a program.
 - **Crashes.** After a `kill -9` the next start resumes every run that was
   under way; a tool call that was sent and not answered is sent again under
-  the same idempotency key.
+  the same idempotency key. The same goes for a machine that
+  [loses its power](ch15-01-runs.md#when-the-power-goes): what was answered with a 2xx is on the disk. What had no
+  answer, send again as it was, under the same `Idempotency-Key` or the same `id` of the signal: it is done once.
+- **A full disk.** What the server cannot write down, it does not do. A new run, a signal, an answer, a cancel gets a
+  503 with `Retry-After: 30`, and can be sent again as it was; what only reads is still answered. The runs under way
+  are [held](ch15-01-runs.md#when-the-disk-is-full) where they are, and go on by themselves within half a minute of
+  there being room: nothing is to be started again. A `schedule` whose moment comes meanwhile begins its run then, if it is not
+  too late for it. `GET /runs/{id}` says `held_up` and why. Watch
+  `leash_runs{state="held"}` on `/metrics`: over 0, somebody has to make room.
 - **Limits.** `--max-connections` (1024) connections at once; one more is
   answered 503 with `Retry-After: 1`. `--max-runs` runs walked at once.
 - **Memory.** The program is held once, whatever the runs and the tenants; a

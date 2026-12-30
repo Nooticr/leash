@@ -1632,7 +1632,7 @@ fn held_to(v: &Value, t: &Type, f: &File) -> Result<(), String> {
         Type::File => v.as_str().is_some_and(crate::seen::a_path),
         Type::List(inner) => {
             let Value::Array(items) = v else {
-                return Err(format!("expected a list, got {}", short(v, 40)));
+                return Err(format!("expected a list, got {}", got_as(v)));
             };
             for (i, it) in items.iter().enumerate() {
                 // (The first is 1, as in `.at(1)`.)
@@ -1651,7 +1651,7 @@ fn held_to(v: &Value, t: &Type, f: &File) -> Result<(), String> {
             let Value::Object(m) = v else {
                 return Err(format!(
                     "expected a map (an object of keys and values), got {}",
-                    short(v, 40)
+                    got_as(v)
                 ));
             };
             for (k, x) in m {
@@ -1720,7 +1720,7 @@ fn held_to(v: &Value, t: &Type, f: &File) -> Result<(), String> {
                 };
             }
             let Value::Object(m) = v else {
-                return Err(format!("expected a {name}, got {}", short(v, 40)));
+                return Err(format!("expected a {name}, got {}", got_as(v)));
             };
             for (field, ty) in &decl.fields {
                 match m.get(field) {
@@ -1743,7 +1743,7 @@ fn held_to(v: &Value, t: &Type, f: &File) -> Result<(), String> {
     if ok {
         return Ok(());
     }
-    let got = short(v, 40);
+    let got = got_as(v);
     let endings = match t {
         Type::Audio => Some(&crate::media::AUDIO[..]),
         Type::Image => Some(&crate::media::IMAGE[..]),
@@ -1759,7 +1759,7 @@ fn held_to(v: &Value, t: &Type, f: &File) -> Result<(), String> {
             endings.unwrap_or_default().join(", .")
         ),
         // `12` written as a text looks like the number that was wanted.
-        Value::String(_) if matches!(t, Type::Int | Type::Number | Type::Bool) => {
+        Value::String(s) if !s.is_empty() && matches!(t, Type::Int | Type::Number | Type::Bool) => {
             format!("expected {}, got the text \"{got}\"", type_name(t))
         }
         // (`1.5` as it was written.)
@@ -2176,7 +2176,10 @@ pub fn bare(s: &str) -> String {
 pub fn contract_schema(t: &crate::ast::ApiTool, f: &File) -> Value {
     let mut props = Map::new();
     for (name, ty) in t.inputs.iter().filter(|(n, _)| !t.own.contains(n)) {
-        let mut s = schema(ty, f);
+        let mut s = match t.method.is_empty() {
+            true => schema(ty, f),
+            false => schema_asked(ty, f),
+        };
         if let Some((_, d)) = t.about.iter().find(|(n, _)| n == name) {
             describe(&mut s, d);
         }
@@ -3103,12 +3106,28 @@ struct Within {
     types: Vec<String>,
     deep: usize,
     left: usize,
+    /// It is for what a service is asked with.
+    asked: bool,
+}
+
+/// The same for what a request to a service holds: of a choice that may have
+/// other words (`| Text`), those are the service's own.
+fn schema_asked(t: &Type, f: &File) -> Value {
+    schema_as(t, f, true, true)
 }
 
 fn schema_with(t: &Type, f: &File, full: bool) -> Value {
+    schema_as(t, f, full, false)
+}
+
+fn schema_as(t: &Type, f: &File, full: bool, asked: bool) -> Value {
     let to = |deep: usize| {
-        let (types, left) = (vec![], PARTS);
-        let mut inside = Within { types, deep, left };
+        let mut inside = Within {
+            types: vec![],
+            deep,
+            left: PARTS,
+            asked,
+        };
         let out = schema_in(t, f, full, &mut inside);
         (inside.left > 0).then_some(out)
     };
@@ -3240,6 +3259,16 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Within) -> Value {
                 Some(decl) if decl.held.is.is_some() => {
                     let is = decl.held.is.as_ref().unwrap_or(&Type::Json);
                     let mut shape = schema_in(is, f, full, inside);
+                    if !decl.held.known.is_empty() {
+                        let all: Vec<String> =
+                            decl.held.known.iter().map(|w| format!("\"{w}\"")).collect();
+                        let other = match inside.asked {
+                            true => "or another text that the service itself has given",
+                            false => "or another text where none of these is right",
+                        };
+                        let said = format!("One of {}, {other}.", all.join(", "));
+                        describe(&mut shape, &said);
+                    }
                     let says: Vec<String> = (decl.guards.iter())
                         .map(|g| format!("\"{}\"", g.says))
                         .collect();
@@ -3376,6 +3405,14 @@ pub fn type_name(t: &Type) -> String {
             "({})",
             parts.iter().map(type_name).collect::<Vec<_>>().join(", ")
         ),
+    }
+}
+
+/// What came where something else was expected.
+fn got_as(v: &Value) -> String {
+    match v {
+        Value::String(s) if s.is_empty() => "an empty text".into(),
+        v => short(v, 40),
     }
 }
 

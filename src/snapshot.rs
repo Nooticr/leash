@@ -216,7 +216,7 @@ pub fn settle(
             }
             if accept && passes {
                 let wrote = std::fs::create_dir_all(dir)
-                    .and_then(|_| std::fs::write(&path, &text))
+                    .and_then(|_| crate::durable::rewrite(&path, text.as_bytes()))
                     .map_err(|e| format!("line {}: {}: {e}", t.line, rel(&t.file)));
                 match wrote {
                     Ok(()) => {

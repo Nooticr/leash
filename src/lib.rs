@@ -35,6 +35,7 @@ pub mod bus;
 mod by_provider;
 pub mod catalogue;
 pub mod chain;
+mod changing;
 pub mod check;
 pub mod choice;
 mod cloudevents;
@@ -78,6 +79,8 @@ pub mod generic;
 mod grpc;
 pub mod guards;
 pub mod hardening;
+pub mod hearing;
+mod held_up;
 pub mod history;
 pub mod host;
 pub mod hosts;
@@ -129,6 +132,7 @@ pub mod number;
 pub mod oauth;
 pub mod offered;
 pub mod offers;
+mod on_disk;
 pub mod on_model;
 pub mod once;
 pub mod openapi;
@@ -151,6 +155,7 @@ pub mod proto;
 mod questions;
 mod quiet;
 pub mod race;
+pub mod read_once;
 pub mod real;
 pub mod recorded;
 pub mod redact;
@@ -162,6 +167,7 @@ pub mod rest;
 pub mod retention;
 pub mod reuse;
 pub mod room;
+pub mod rows;
 pub mod runs;
 pub mod runtime;
 pub mod sampling;
@@ -2977,6 +2983,11 @@ pub struct Run {
     pub handlers_failed: Vec<(String, String)>,
     /// Where a run that failed began to: `main.leash:12, in main/pay`.
     pub broke: Option<String>,
+    /// Why it is left where it is, neither over nor waiting for anything of
+    /// its own: its journal, or what it shares with other runs, could not be
+    /// written (a full disk). Nothing was done past what is on record, and
+    /// played again it goes on from there. `outcome` is `Waiting` then.
+    pub held: Option<String>,
 }
 
 /// Who is told of a run by its id.
@@ -3324,7 +3335,7 @@ impl<'a> Engine<'a> {
         // it finishes on it however the program changes (`versions.rs`).
         // Not for a run that is on another version than this program's.
         if let Some(path) = self.journal.as_deref().filter(|_| self.keep_version) {
-            let text = std::fs::read_to_string(path).unwrap_or_default();
+            let text = crate::journal::text(path).unwrap_or_default();
             let on = versions::plan_of(&text);
             if on.as_deref().is_none_or(|p| p == self.program.plan) {
                 if let Err(e) = versions::keep(self.program, path) {
@@ -3571,11 +3582,18 @@ impl<'a> Engine<'a> {
         rt.trials = self.trials;
         rt.kept_results = self.kept_results;
         rt.frozen = self.frozen;
-        if let Some(s) = self.spawner {
-            rt.spawner(s);
+        // A run is begun, and what the runs share is changed, by one whose own
+        // record is on the disk (`on_disk.rs`).
+        if let Some(begin) = self.spawner {
+            let journal = rt.journal.clone();
+            rt.spawner(std::sync::Arc::new(move |next: &runtime::Spawn| {
+                journal.settle();
+                begin(next)
+            }));
         }
-        if let Some(b) = self.board {
-            rt.board(b);
+        if let Some(board) = self.board {
+            let journal = rt.journal.clone();
+            rt.board(std::sync::Arc::new(on_disk::Shown { board, journal }));
         }
         rt.meet = self.meet;
         match (self.inbox, &self.journal) {
@@ -3621,7 +3639,11 @@ impl<'a> Engine<'a> {
         // nobody clears that version away: one cleared before is kept again.
         if let Some(path) = self.journal.clone().filter(|_| self.keep_version) {
             let program = self.program;
-            rt.begun = Some(Box::new(move || versions::hold(program, &path)));
+            rt.begun = Some(Box::new(move || {
+                versions::hold(program, &path);
+                // What it was begun with is on its first line now.
+                let _ = std::fs::remove_file(format!("{path}.launch"));
+            }));
         }
         // Told to stop by whoever embeds the engine, or by a word left
         // beside the journal (`cancel`), from this process or another.
@@ -3638,7 +3660,13 @@ impl<'a> Engine<'a> {
             rt.brake_on(pause::Brake::of(path, &wf.name));
             rt.hears(path);
         }
-        let outcome = rt.launch(wf, inputs, context, role);
+        rt.journal.with(|j| j.leaves = true);
+        let played = journal::lane(|| rt.launch(wf, inputs, context, role));
+        let held = rt.journal.with(|j| j.broken.clone());
+        let outcome = match (&held, played) {
+            (None, Some(outcome)) => outcome,
+            _ => Outcome::Waiting,
+        };
         // The word has been heard, or came too late: either way it is spent.
         if let (Some(path), false) = (&word, matches!(outcome, Outcome::Waiting)) {
             let _ = std::fs::remove_file(stop_path(path));
@@ -3667,6 +3695,7 @@ impl<'a> Engine<'a> {
             resumed_from,
             unchecked,
             handlers_failed,
+            held,
         })
     }
 }
@@ -3767,7 +3796,7 @@ pub fn answer_to(
     if let (true, Some(v)) = (answer == "provide", &value) {
         let on = versions::on_shared(program, journal)?;
         let own = on.as_deref().unwrap_or(program);
-        let its = || versions::plan_of(&std::fs::read_to_string(journal).ok()?);
+        let its = || versions::plan_of(&crate::journal::text(journal).ok()?);
         if on.is_some() || its().is_some_and(|p| p == own.plan) {
             let open = pending(journal)?;
             let asked = open.iter().find(|q| q["data"]["id"] == id);
@@ -3928,8 +3957,15 @@ fn stop(program: &Program, journal: &str, said: &host::Stopped) -> Result<Value,
     match crate::private::create_new(stop_path(journal)) {
         Ok(mut f) => {
             use std::io::Write;
-            f.write_all(said.to_string().as_bytes())
-                .map_err(|e| format!("cannot leave the word to stop the run: {e}"))?;
+            let path = stop_path(journal);
+            let written = f.write_all(said.to_string().as_bytes());
+            let path = std::path::Path::new(&path);
+            let written = written.and_then(|()| crate::durable::appended(&f, path));
+            written.map_err(|e| {
+                // Half a word is none: the next one would think it was left.
+                let _ = std::fs::remove_file(stop_path(journal));
+                format!("cannot leave the word to stop the run: {e}")
+            })?;
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(format!("cannot leave the word to stop the run: {e}")),
@@ -4157,6 +4193,7 @@ pub fn wind_up_by(
                 said["hooks"] = "not played: the program has changed since the run began".into();
                 let name = first["workflow"].as_str().unwrap_or("");
                 j.emit("1", name, "run.cancelled", 0, said);
+                j.written()?;
                 let run = first["id"].as_str().unwrap_or("");
                 // Nor does anybody play it to its end: what it took from the
                 // queues, and the locks it held, are let go of here.
@@ -4246,7 +4283,7 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     if j.events.is_empty() {
         let mut s = json!({"state": "starting", "events": 0, "steps": [], "pending": []});
         // It will stop before its first step: whoever paused it is told so.
-        if let Some(by) = pause::holding(journal, "") {
+        if let Some(by) = pause::holding(journal, "")? {
             s["paused"] = by;
         }
         return Ok(s);
@@ -4493,7 +4530,7 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
         pause::holding(
             journal,
             j.events[0]["data"]["workflow"].as_str().unwrap_or(""),
-        )
+        )?
     };
     if !parked.is_null() && matches!(run, "running" | "waiting") {
         run = "paused";
@@ -6005,7 +6042,7 @@ pub(crate) fn received(
     }
     drop(turns);
     Ok(Received {
-        waiting: inbox::waiting_for(runs, &sig),
+        waiting: hearing::waiting_for(runs, &sig),
         lives,
         refused,
         signal: sig,

@@ -5,6 +5,24 @@ use std::collections::HashMap;
 
 mod templates;
 
+/// The allocators of Linux have threads wait for each other, and a server
+/// plays each run, and each branch of one, on a thread of its own.
+#[cfg(target_os = "linux")]
+#[global_allocator]
+static MEMORY: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
+/// What a thread frees is kept for all of them and not for itself: there are
+/// thousands, and most make little and then wait for an answer.
+#[cfg(target_os = "linux")]
+#[export_name = "_rjem_malloc_conf"]
+pub static MEMORY_IS_SHARED: &std::ffi::c_char = first(c"tcache:false");
+
+#[cfg(target_os = "linux")]
+const fn first(text: &'static std::ffi::CStr) -> &'static std::ffi::c_char {
+    // SAFETY: a `CStr` has one byte at least, the last.
+    unsafe { &*text.as_ptr() }
+}
+
 /// `--coverage json`: the standard output is the report alone, and what
 /// the tests say goes to the error output.
 static SAY_ASIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1657,7 +1675,7 @@ fn cmd_knowledge(path: &str, args: &[String]) -> Result<i32, String> {
                 return Ok(0);
             }
             let file = program.root.join(leash::knowledge::LOCK);
-            std::fs::write(&file, leash::knowledge::lock_text(&program.file))
+            leash::durable::rewrite(&file, leash::knowledge::lock_text(&program.file).as_bytes())
                 .map_err(|e| format!("{}: {e}", file.display()))?;
             for k in program.file.knowledge.iter().filter(|k| k.lock) {
                 println!("{}: {} file(s) locked", k.name, k.files.len());
@@ -1903,6 +1921,9 @@ fn cmd_tools_add_openapi(
         w.tools.len(),
         w.tools.join(", ")
     );
+    for (name, at) in &w.others {
+        println!("Some of them are at another address, by the document: `api {name}` at {at}, with the same key.");
+    }
     for l in &w.left_out {
         println!("not written: {l}");
     }
@@ -2023,12 +2044,12 @@ fn kept_pieces(journal: &Option<String>) -> leash::host::Sink {
 
 /// A run as OpenTelemetry spans: printed, written to a file, or sent to a collector.
 fn cmd_trace(journal: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
-    let events = leash::trace::read(journal)?;
+    let events = events_of(journal)?;
     let (service, words) = (trace_service(flags), trace_words(flags)?);
     let mut trace = leash::trace::otlp_with(&events, &service, words)?;
     let logs = match trace_events(flags)? {
         (true, pieces) => {
-            let kept = pieces.then(|| std::fs::read_to_string(format!("{journal}.stream")).ok());
+            let kept = pieces.then(|| leash::journal::text(format!("{journal}.stream")).ok());
             let kept = kept.flatten().unwrap_or_default();
             let of = |l: &str| serde_json::from_str::<Value>(l).ok();
             let pieces: Vec<Value> = kept.lines().filter_map(of).collect();
@@ -2074,6 +2095,7 @@ fn cmd_trace(journal: &str, flags: &HashMap<String, String>) -> Result<i32, Stri
 }
 
 fn cmd_history(journal: &str) -> Result<i32, String> {
+    tell_unread(journal);
     for p in leash::travel::history(journal)? {
         println!(
             "{:>5}  {:<14} {:<15} {:<28} {}",
@@ -2204,7 +2226,7 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
         }
     }
     // As the role the run was begun by: it goes on as that one, whoever forks.
-    let first = std::fs::read_to_string(to).unwrap_or_default();
+    let first = leash::journal::text(to).unwrap_or_default();
     let first = first.lines().next().map(serde_json::from_str::<Value>);
     let its = first.and_then(|e| e.ok()?["data"]["by"].as_str().map(String::from));
     let its = its.as_deref().unwrap_or(by);
@@ -2559,7 +2581,7 @@ fn begin_process(
     req: &leash::runtime::Spawn,
 ) -> Result<(), String> {
     let journal = runs.join(format!("{}.jsonl", req.id));
-    if std::fs::metadata(&journal).is_ok_and(|m| m.len() > 0) {
+    if leash::journal::begun(&journal) {
         return Ok(());
     }
     // The journal is made here, before the process that plays it starts:
@@ -2597,7 +2619,7 @@ fn begin_process(
     if let Some(f) = env_file {
         args.extend(["--env-file".to_string(), f.clone()]);
     }
-    detached(&args, &journal.with_extension("log").to_string_lossy())?;
+    promised(runs, req, &args)?;
     println!(
         "began {} as {}: {}",
         req.workflow,
@@ -2619,7 +2641,7 @@ fn wake(journal: &std::path::Path, program: &str, env_file: Option<&String>) -> 
     if let Some(f) = env_file {
         args.extend(["--env-file".to_string(), f.clone()]);
     }
-    detached(&args, &journal.with_extension("wake.log").to_string_lossy())
+    detached(&args, &journal.with_extension("wake.log").to_string_lossy()).map(|_| ())
 }
 
 /// The run kept here has ended: those beside it that wait for that (`wait
@@ -2670,7 +2692,53 @@ fn begins(
         if let Some(m) = &model {
             args.extend(["--model".to_string(), m.clone()]);
         }
-        detached(&args, &journal.with_extension("log").to_string_lossy())
+        promised(&beside, req, &args)
+    }
+}
+
+/// Begins a run in a process of its own. What it is begun with is on the disk
+/// first: if the machine stops before the run has a line of its own, it is
+/// begun by whoever looks next (`begin_left`, or a server of the folder).
+fn promised(
+    dir: &std::path::Path,
+    req: &leash::runtime::Spawn,
+    args: &[String],
+) -> Result<(), String> {
+    leash::others::accept(dir, req, leash::inbox::now_ms())?;
+    let log = dir.join(format!("{}.log", req.id));
+    match detached(args, &log.to_string_lossy()) {
+        Ok(pid) => leash::others::handed_to(dir, &req.id, pid),
+        Err(m) => {
+            leash::others::no_longer_left(dir, &req.id);
+            return Err(m);
+        }
+    }
+    Ok(())
+}
+
+/// The runs of the folder that another run, a signal or a schedule was to
+/// begin, and that have not begun because the machine stopped.
+fn begin_left(
+    program: &Program,
+    path: &str,
+    dir: &std::path::Path,
+    env: Option<&String>,
+    but: Option<&String>,
+) {
+    let but = but.map(std::path::Path::new);
+    let left = leash::others::left(&program.file, dir, but);
+    if left.is_empty() {
+        return;
+    }
+    let begin = begins(dir.to_path_buf(), path.to_string(), env.cloned(), None);
+    for run in left {
+        match begin(&run) {
+            Ok(()) => eprintln!(
+                "leash: run {} ({}) had been promised and never began: begun now",
+                run.id, run.workflow
+            ),
+            Err(m) => eprintln!("leash: run {}: {m}", run.id),
+        }
     }
 }
 
@@ -3289,12 +3357,30 @@ fn tick_now(
     Ok(begun)
 }
 
+/// The program as it is on the disk, for what a signal of a run may begin:
+/// read again at most once a second, for a run may say thousands of them.
+fn as_it_stands(path: &str) -> Option<std::sync::Arc<Program>> {
+    type Read = (String, std::time::Instant, std::sync::Arc<Program>);
+    static LAST: std::sync::Mutex<Option<Read>> = std::sync::Mutex::new(None);
+    const FRESH: std::time::Duration = std::time::Duration::from_secs(1);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((of, at, program)) = last.as_ref() {
+        if of == path && at.elapsed() < FRESH {
+            return Some(program.clone());
+        }
+    }
+    let program = std::sync::Arc::new(load(path).ok()?);
+    *last = Some((path.into(), std::time::Instant::now(), program.clone()));
+    Some(program)
+}
+
 /// `leash tick <program>`: looks at the signals that are gathered, and begins
 /// the runs whose window is over (and that the hour's cap allows).
 fn cmd_tick(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(path)?;
     let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
     let dir = std::path::Path::new(runs);
+    begin_left(&program, path, dir, flags.get("env-file"), None);
     let begun = tick_now(&program, path, dir, flags.get("env-file"))?;
     if begun.is_empty() {
         println!("nothing to begin");
@@ -4355,7 +4441,7 @@ fn cmd_test_from(path: &str, flags: &HashMap<String, String>) -> Result<i32, Str
             return Err(format!("--{f} does not go with --from"));
         }
     }
-    let events = leash::trace::read(journal)?;
+    let events = events_of(journal)?;
     let w = leash::recorded::written(path, &events, name, into)?;
     if !w.failures.is_empty() {
         eprintln!("{}", w.text);
@@ -4374,7 +4460,7 @@ fn cmd_test_from(path: &str, flags: &HashMap<String, String>) -> Result<i32, Str
             let before =
                 std::fs::read_to_string(&w.file).map_err(|e| format!("{}: {e}", w.file))?;
             let whole = format!("{}\n\n{}", before.trim_end(), w.text);
-            leash::durable::replace(std::path::Path::new(&w.file), whole.as_bytes())
+            leash::durable::rewrite(std::path::Path::new(&w.file), whole.as_bytes())
                 .map_err(|e| format!("{}: {e}", w.file))?;
             eprintln!("test {:?} added to {}", w.name, w.file);
         }
@@ -5465,7 +5551,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     // workflow was not `main` was refused, the command having assumed it.
     let begun = flags
         .get("journal")
-        .and_then(|j| std::fs::read_to_string(j).ok())
+        .and_then(|j| leash::journal::text(j).ok())
         .and_then(|t| serde_json::from_str::<Value>(t.lines().next()?).ok())
         .filter(|e| e["kind"] == "run.started")
         .map(|e| e["data"].clone());
@@ -5728,6 +5814,10 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         });
         leash::trace_out::begin(to.collect())?;
     }
+    if journal.is_some() {
+        let its = journal.as_ref();
+        begin_left(&program, &program_path, &beside, env_file.as_ref(), its);
+    }
     // The signals it was last played for, and may have refused.
     let mut heard: Vec<String> = vec![];
     let mut stood: Option<Value> = None;
@@ -5772,10 +5862,10 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 // What this run emits wakes the runs that wait for it, each in
                 // a process of its own, and begins what was gathered once its
                 // window is over.
-                for waiting in leash::inbox::waiting_for(&signal_dir, sig) {
+                for waiting in leash::hearing::waiting_for(&signal_dir, sig) {
                     let _ = wake(&waiting, &signal_program_path, signal_env.as_ref());
                 }
-                if let Ok(p) = load(&signal_program_path) {
+                if let Some(p) = as_it_stands(&signal_program_path) {
                     let _ = tick_now(&p, &signal_program_path, &signal_dir, signal_env.as_ref());
                 }
             })
@@ -5903,9 +5993,11 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         leash::host::end_line();
         // A signal that arrived while it walked to where it waits is taken
         // now: nobody else is going to play it.
-        if let (Outcome::Waiting, true, Some(j)) =
-            (&run.outcome, run.pending.is_empty(), journal.as_deref())
-        {
+        if let (Outcome::Waiting, true, Some(j)) = (
+            &run.outcome,
+            run.pending.is_empty() && run.held.is_none(),
+            journal.as_deref(),
+        ) {
             let came = leash::signals_to_hear(j);
             if !came.is_empty() && came != heard && !tree {
                 heard = came;
@@ -6005,8 +6097,8 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 };
                 let next = journal
                     .as_deref()
-                    .and_then(|j| leash::journal::Journal::existing(j).ok())
-                    .and_then(|j| j.goes_on().map(String::from));
+                    .and_then(|j| leash::journal::ending(std::path::Path::new(j)).ok()?.over)
+                    .and_then(|over| Some(over["data"]["goes_on"].as_str()?.to_string()));
                 match next {
                     Some(id) => aside(format!(
                         "-- done: run {} goes on in its place",
@@ -6032,6 +6124,11 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                     Some("fail") if !run.unchecked.is_empty() => Ok(4),
                     _ => Ok(0),
                 }
+            }
+            Outcome::Waiting if run.held.is_some() => {
+                println!("-- held: {}", run.held.unwrap_or_default());
+                println!("{HELD}");
+                Ok(1)
             }
             Outcome::Waiting if held_by(journal.as_deref()).is_some() => {
                 println!(
@@ -6079,6 +6176,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         };
     }
 }
+
+/// What is said of a run whose record could not be written.
+const HELD: &str = "   nothing was done past what is on its record: once that is seen to, the same command goes on from there";
 
 /// The runs this one began (`spawn`) that are not over: each is played by a
 /// program of its own, which stays when this one is back at the prompt.
@@ -6349,6 +6449,11 @@ fn told_in_tree(
             handlers();
             kept("kept");
             Ok(Some(3))
+        }
+        Outcome::Waiting if run.held.is_some() => {
+            println!("▲ held: {}", run.held.as_deref().unwrap_or(""));
+            println!("{DIM}{HELD}{OFF}");
+            Ok(Some(1))
         }
         Outcome::Waiting if held_by(journal).is_some() => {
             println!(
@@ -6642,7 +6747,7 @@ fn ask_here(
 
 /// Starts this same program again with `args`, cut loose from this process:
 /// it goes on after we are gone, and what it prints goes to `log`.
-fn detached(args: &[String], log: &str) -> Result<(), String> {
+fn detached(args: &[String], log: &str) -> Result<u32, String> {
     use std::process::{Command, Stdio};
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let out = std::fs::File::create(log).map_err(|e| format!("{log}: {e}"))?;
@@ -6663,7 +6768,7 @@ fn detached(args: &[String], log: &str) -> Result<(), String> {
         const NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(NEW_PROCESS_GROUP | NO_WINDOW);
     }
-    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+    cmd.spawn().map(|c| c.id()).map_err(|e| e.to_string())
 }
 
 /// A journal of its own for a new run in `dir`: named for the workflow and
@@ -7252,10 +7357,10 @@ fn wind_up_here(
     let wound = leash::wind_up_by(program, journal, move |engine| {
         let engine = engine.board(board).meet(meet).on_spawn(begin);
         engine.on_signal(move |sig| {
-            for waiting in leash::inbox::waiting_for(&beside, sig) {
+            for waiting in leash::hearing::waiting_for(&beside, sig) {
                 let _ = wake(&waiting, &path_of, env_file.as_ref());
             }
-            if let Ok(p) = load(&path_of) {
+            if let Some(p) = as_it_stands(&path_of) {
                 let _ = tick_now(&p, &path_of, &beside, env_file.as_ref());
             }
         })
@@ -7401,13 +7506,20 @@ fn cmd_pause(
             (false, _) if s["state"] == "paused" => println!(
                 "it goes on when it is played: {served}; without one, run again with the same journal"
             ),
-            (false, _) => println!("not paused: {journal}"),
+            // Its process was killed, or it is under way: `resume` lifts a
+            // pause, and there is none.
+            (false, _) if s["state"] == "waiting" => {
+                println!("not paused: {journal}: it waits (`leash status {journal}` says for what)")
+            }
+            (false, _) => println!(
+                "not paused: {journal}: a run whose process was stopped goes on when it is run again as it was begun, with `--journal {journal}`"
+            ),
         }
         return Ok(0);
     }
     let (programs, dir) = paused_where(path, flags)?;
-    let list = |dir: &std::path::Path| {
-        let on = leash::pause::in_force(dir);
+    let list = |dir: &std::path::Path| -> Result<bool, String> {
+        let on = leash::pause::in_force(dir)?;
         for l in &on {
             let what = match l["name"].as_str() {
                 Some(n) => format!("{} {n}", l["of"].as_str().unwrap_or("")),
@@ -7420,13 +7532,13 @@ fn cmd_pause(
                 why.map(|r| format!(": {r}")).unwrap_or_default()
             );
         }
-        on.is_empty()
+        Ok(on.is_empty())
     };
     let Some(role) = role else {
         if !on {
             return Err("--as ROLE is required: who says resume?".into());
         }
-        if list(&dir) {
+        if list(&dir)? {
             println!("nothing is paused in {}", dir.display());
         }
         return Ok(0);
@@ -7452,7 +7564,7 @@ fn cmd_pause(
         (false, false) => println!("{} was not paused", what.told()),
     }
     if !changed || !on {
-        list(&dir);
+        list(&dir)?;
     }
     Ok(0)
 }
@@ -7863,13 +7975,13 @@ fn program_of_run(
     path: &str,
     program: Option<&str>,
 ) -> Result<Option<(leash::Program, Value)>, String> {
-    let first = std::fs::read_to_string(path)
+    let first = leash::journal::text(path)
         .map_err(|e| format!("{path}: {e}"))?
         .lines()
         .next()
         .and_then(|l| serde_json::from_str::<Value>(l).ok())
         .ok_or(format!("{path}: no run in this journal"))?;
-    let plan = std::fs::read_to_string(path)
+    let plan = leash::journal::text(path)
         .ok()
         .and_then(|t| leash::versions::plan_of(&t))
         .unwrap_or_else(|| first["plan"].as_str().unwrap_or("").to_string());
@@ -7975,7 +8087,7 @@ fn cmd_audit(program: &str, journal: &str, flags: &HashMap<String, String>) -> R
     // The chain of the journal: told to anyone who audits, checked
     // strictly under --verify.
     let strict = flags.contains_key("verify");
-    let text = std::fs::read_to_string(journal).map_err(|e| format!("{journal}: {e}"))?;
+    let text = leash::journal::text(journal).map_err(|e| format!("{journal}: {e}"))?;
     // Signed where the program the run is on says journals are signed, and
     // checked against its key, or the one given.
     let policy_var = leash::versions::on(&program, journal)?
@@ -9128,7 +9240,7 @@ fn cmd_runs(dir: Option<&str>, flags: &HashMap<String, String>) -> Result<i32, S
 /// program for a person to read, mend and keep. Nothing is written over.
 fn cmd_adopt(path: &str, journal: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(path)?;
-    let events = leash::trace::read(journal)?;
+    let events = events_of(journal)?;
     let made: Vec<&Value> = events
         .iter()
         .filter(|e| matches!(e["kind"].as_str(), Some("workflow.made" | "task.made")))
@@ -9278,4 +9390,19 @@ fn cmd_steps(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
         print!("{}", leash::steps::text(&r));
     }
     Ok(0)
+}
+
+/// The events of a journal, and a word about the lines of it that are none:
+/// a damaged file is not shown as a sound one.
+fn events_of(journal: &str) -> Result<Vec<serde_json::Value>, String> {
+    let events = leash::trace::read(journal)?;
+    tell_unread(journal);
+    Ok(events)
+}
+
+fn tell_unread(journal: &str) {
+    let n = leash::trace::unread(journal);
+    if n > 0 {
+        eprintln!("leash: {n} line(s) of {journal} cannot be read, and are left out: what a crash cut short, or a damaged file (`leash audit PROGRAM {journal} --verify` tells which)");
+    }
 }

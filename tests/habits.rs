@@ -1235,6 +1235,70 @@ fn a_workflow_or_a_tool_called_as_a_function_is_answered_with_its_step() {
 
 /// What people wrote who had the book and no more.
 #[test]
+fn branches_and_waits_side_by_side() {
+    let around =
+        |body: &str| format!("signal go: Text\n\nmain() {{\n  {body}\n  return \"ok\"\n}}\n");
+    for (name, body, why) in [
+        (
+            "wait-in-and",
+            "parallel { say \"one\" } and { §wait for signal go§ -> g  say \"two\" }",
+            "`wait for signal go timeout 3d -> g`",
+        ),
+        (
+            "wait-first",
+            "parallel { §wait for signal go§ where go == \"x\" -> g  say \"wait for signal go\" } and { say \"two\" }",
+            "a wait for a signal has an end",
+        ),
+        (
+            "wait-named",
+            "parallel a { say \"wait for signal go\"  §wait for signal go§ -> g } and b { say \"two\" }",
+            "with `stop a`",
+        ),
+        (
+            "branches-inside",
+            "parallel {\n    §money§ { say \"one\" }\n  }",
+            "`parallel money { ... } and other { ... }`",
+        ),
+        (
+            "branches-as-fields",
+            "parallel {\n    §other§: { say \"one\" }\n  }",
+            "`parallel other { ... } and third { ... }`",
+        ),
+        (
+            "branches-after-a-step",
+            "parallel {\n    if true { say \"one\" }\n    §money§ { say \"two\" }\n  }",
+            "each branch of a `parallel` is in braces of its own",
+        ),
+        (
+            "ways-with-names",
+            "race {\n    §fast§ { say \"one\" }\n  }",
+            "`race { ... } or { ... }`",
+        ),
+        (
+            "no-branch",
+            "parallel { for x in [1, 2] { §money§ { say \"one\" } } } and { say \"two\" }",
+            "expected a step",
+        ),
+    ] {
+        points(name, &around(body), why);
+    }
+    // The forms that are told of are ones it takes.
+    for body in [
+        "parallel money { say \"one\" } and other { say \"two\" }",
+        "x = race { wait 1s  yield \"a\" } or { wait 2s  yield \"b\" }  say x",
+    ] {
+        let dir = scratch("branches-right");
+        std::fs::write(dir.join("main.leash"), around(body)).unwrap();
+        let report = analyze(&dir.to_string_lossy());
+        let wrong = report
+            .diagnostics
+            .iter()
+            .find(|d| d.severity == Severity::Error);
+        assert!(wrong.is_none(), "{body}: {wrong:?}");
+    }
+}
+
+#[test]
 fn what_the_sixth_readers_wrote() {
     for (name, src, why) in [
         (
@@ -1366,6 +1430,11 @@ fn what_the_eighteenth_readers_wrote() {
             "a-step-among-actions",
             "agent a { provider: http url: \"http://a.invalid\" }\nmain() -> Text { before task { §let§ x = 1 }  task t -> y: Text { by: a goal: \"g\" ensure y.len > 0 }  return y }\n",
             "`let` is a step, and here stand actions: `log`, `notify`",
+        ),
+        (
+            "something-said-among-actions",
+            "agent a { provider: http url: \"http://a.invalid\" }\nmain() -> Text { task t -> y: Text { by: a goal: \"g\" ensure y.len > 0  on fail { §say§ \"oh\"  skip } }  return y }\n",
+            "`say` is a step, and here stand actions: a person is told with `notify owner \"...\"`",
         ),
     ] {
         points(name, src, why);

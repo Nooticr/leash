@@ -353,7 +353,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return m.op(&op, self.clock());
         }
         let board = self.board.clone().expect("set when the run began");
-        crate::board::kept(&*board, "", &crate::keep::Op::Lock(op), self.clock())
+        self.kept(&*board, "", &crate::keep::Op::Lock(op), self.clock())
     }
 
     /// The notes as they stood when it had its locks: whoever held them
@@ -506,7 +506,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Ok(None);
         };
         let waits = self.journal.with(|j| {
-            let mut all = j.of_kind("lock.waiting").filter(|e| e["addr"] == a);
+            let mut all = j.at(a).filter(|e| e["kind"] == "lock.waiting");
             all.next_back().map(|e| e["data"].clone())
         });
         if let Some(d) = waits {
@@ -531,7 +531,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Which of several it was given, the last time it had one.
     fn one_had(&self, a: &str) -> Option<Value> {
         self.journal.with(|j| {
-            let mut taken = j.of_kind("lock.taken").filter(|e| e["addr"] == a);
+            let mut taken = j.at(a).filter(|e| e["kind"] == "lock.taken");
             taken
                 .next_back()
                 .map(|e| e["data"]["one"].clone())
@@ -650,6 +650,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let (mut nap, mut beat) = (20, Instant::now());
         let mut line: Option<crate::bell::Place> = None;
         let mut idle = HashSet::new();
+        // What the board answered last, when it was asked, and whether it is
+        // to be asked again now.
+        let (mut got, mut asked, mut ask) = (Value::Null, began, true);
         loop {
             let now = self.clock();
             let (run, by) = (self.holder(at), self.kept_wf.clone());
@@ -662,15 +665,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 next,
                 fresh,
             };
-            let place = (patience > 0).then_some(now + crate::lock::LOOKING);
-            let got = match (self.lock_op(at, take(place)), at) {
-                (Ok(got), _) => got,
-                // Not had, and by whom it is held cannot be asked.
-                (Err(m), Some(_)) => {
-                    json!({"held": false, "by": [{"unasked": m}], "unasked": true})
-                }
-                (Err(m), None) => return Err(fail(m)),
-            };
+            let keeps = line.as_ref().map_or(0, crate::bell::Place::keeps);
+            let place = (patience > 0).then_some(now + crate::lock::LOOKING.max(keeps));
+            if ask {
+                asked = Instant::now();
+                got = match (self.lock_op(at, take(place)), at) {
+                    (Ok(got), _) => got,
+                    // Not had, and by whom it is held cannot be asked.
+                    (Err(m), Some(_)) => {
+                        json!({"held": false, "by": [{"unasked": m}], "unasked": true})
+                    }
+                    (Err(m), None) => return Err(fail(m)),
+                };
+            }
             if taken && got["again"] != true && got["unasked"] != true {
                 // It held them when it was cut short, and does not now.
                 self.emit(
@@ -764,12 +771,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // The slot is free, and another came first: it may not
                     // have heard, where a run of another process let go.
                     let by = got["by"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-                    let first = by.iter().find(|h| h["waits"] == true);
+                    let first = by.iter().find(|h| ask && h["waits"] == true);
                     if let Some(id) = first.and_then(|h| h["id"].as_str()) {
                         crate::bell::turn_of(&self.house(at), &[id]);
                     }
                     let millis = Duration::from_millis;
-                    place.nap(millis(nap), millis(until - now));
+                    ask = place.nap(asked, millis(nap), millis(until - now));
+                    // What this very run holds in another step is always
+                    // looked at anew (`parks`).
+                    ask |= !by.iter().any(|h| h["run"] != run.as_str());
                 }
             }
             nap = (nap * 2).min(1000);
@@ -1059,7 +1069,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // Asked again by a run that died before it wrote it down, it
                 // is told what it was told then.
                 let key = format!("{}:{a}", self.run_id);
-                let out = crate::board::kept(&*board, &key, &op, self.clock()).map_err(fail)?;
+                let out = self.kept(&*board, &key, &op, self.clock()).map_err(fail)?;
                 out["nth"].as_u64().unwrap_or(0) as usize
             }
             (Making::Least, _) => {

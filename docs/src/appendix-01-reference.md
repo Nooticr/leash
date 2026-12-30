@@ -1267,6 +1267,7 @@ main {
 
 ```leash,fragment
 type <Name> = "<word>" | "<word>" | ...
+type <Name> = "<word>" | "<word>" | ... | Text      // or any other text
 ```
 
 **Meaning.** A text that is one of a few words and nothing else. A model's
@@ -1275,6 +1276,11 @@ reads as a text everywhere (`kind.upper`). The compiler knows the choices:
 `kind == "bugg"` is refused. Any other text becomes one of the choices only
 through a task, an `ask`, a tool contract, an input, or a `let` that says the
 type, which fails the run there if the text is none of them.
+
+With `| Text` at the end, any other text is of the type too: for the words of a
+service, which may have a new one. A `match` then ends with `_ => ...`, and it is a
+`Text` in every other way. A word that the program writes and the type does not list
+is still refused, except in a test.
 
 **Example.**
 
@@ -2600,7 +2606,7 @@ api <name> {
   [poll: <duration>]   // with a2a: yes
   [tries: <N>]
   [metadata: { <name>: <value> ... }]
-  tool <name>(<input>: <type> [as [query | header | cookie] "<name>" | as query | as headers] [= <default>], ...) -> <type> [once [by <input>]] <get|post|put|patch|delete|head|options|method "<METHOD>"> "<path with {input}>" [body <input> | body <value of the inputs>] [as form | as form[] | as parts | as json | as xml "<root>" | as "<media type>"] [headers { "<header name>": <value of the inputs> ... }] "<description>"
+  tool <name>(<input>: <type> [as [query | header | cookie] "<name>" | as query | as headers] [= <default>], ...) -> <type> [once [by <input>]] <get|post|put|patch|delete|head|options|method "<METHOD>"> "<path with {input}>" [body <input> | body <value of the inputs> | body none] [as form | as form[] | as parts | as json | as xml "<root>" | as "<media type>"] [headers { "<header name>": <value of the inputs> ... }] "<description>"
   tool <name> {
     <get|post|put|patch|delete|head|options> "<path>"
     describe: "<description>"
@@ -2615,7 +2621,7 @@ server. Each tool is one request. What the path names (`{email}`) goes into
 the path, percent-encoded as one segment (`{+path}` keeps the slashes of a path, `{?state,tags*}` begins a query and leaves out what is none:
 [the forms of an address](ch08-01-declaring.md#an-address-with-parts-that-may-be-left-out)); other inputs go in the query for
 `get` and `delete`, and in a JSON body for `post`, `put`, `patch`, a `delete` that says `as json` and any other method (`method "PROPFIND" "/files"`; `method "{verb}"` is an input whose type lists the methods). `body payload` sends that
-one input as the whole body, as it is, and the others in the query. `body { query: "…", variables: { id: id } }` sends a value made of the inputs, and
+one input as the whole body, as it is, and the others in the query; `body none` sends no body, not even `{}`, and every input in the query. `body { query: "…", variables: { id: id } }` sends a value made of the inputs, and
 `headers { "X-Run": "run-{id}" }` a header made of them ([a body and headers written out](ch08-01-declaring.md#a-body-and-headers-written-out)). `as form` sends the fields of a form
 (`application/x-www-form-urlencoded`) in place of JSON, for services such as Stripe and Twilio: `metadata[order]=A-1` for what is inside another, a list as
 its name once for each, or with `as form[]` as `tags[]=a`; `as parts` sends them as `multipart/form-data`; `as xml "order"` as the elements of one
@@ -5041,7 +5047,7 @@ Its value is what the last round yielded.
   hold after the Nth, the workflow fails. Each round's tasks are told the
   condition, the round number, and what earlier rounds made.
 - `repeat until …`: no ceiling of its own. The policy's `limit rounds` holds
-  it (1 000 rounds if it calls a model, a tool or a person; 1 000 000 if it
+  it (1 000 rounds if it calls a model, a tool or a person; 100 000 if it
   only computes): past it, the run fails. A loop over more than a thousand things says `policy { limit rounds 5000 }`, or
   goes over them with `for`, which has no such limit.
 - `untold`: its tasks are told nothing of the loop, nor are those of a workflow it runs. Without it, a workflow
@@ -5092,7 +5098,7 @@ stands in and goes on at the one it names, forwards or back. A stage that comes 
 - They begin with the first one written, or with the one after `from`.
 - A stage reads its inputs, which `go to` gives by name, and what the workflow made before the `stages`; nothing made in another stage.
 - `<name>` is what the last stage yielded. Then each stage that can be the last yields.
-- `at most N`: how many are played in all; one more fails the run. Without it, `limit rounds` holds them (1 000 if they call a model, a tool or a person, 1 000 000 if they only compute).
+- `at most N`: how many are played in all; one more fails the run. Without it, `limit rounds` holds them (1 000 if they call a model, a tool or a person, 100 000 if they only compute).
 - `round` is how many stages have begun, from 1.
 - `go to` stands in a stage, or in an `if`, a `match` or a `hold` of it, and nothing follows it there. In a loop, a `race`, a `parallel` or a `try` it is refused.
 - `return` ends the workflow, and `begin again` a run in favour of a fresh one. `break` and `continue` are refused.
@@ -5636,7 +5642,7 @@ condition.
 - `<name>` is the list of what the steps yielded. Inside, and in the `where` of a line, it is the list so far, and `round` counts the signals from 1.
 - What comes while the steps are played is taken after them. `from now` leaves out what came before it began.
 - `until signal a and b [where <condition>] [-> x, y]` ends it once one of each has come, and they belong together; `on a and b ...` plays its steps for each such pair. None of them is taken before all are there.
-- `limit rounds` holds the number of signals (1 000 if its steps call a model, a tool or a person, 1 000 000 if not).
+- `limit rounds` holds the number of signals (1 000 if its steps call a model, a tool or a person, 100 000 if not).
 
 **Example.**
 

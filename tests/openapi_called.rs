@@ -40,6 +40,11 @@ paths:
           application/x-www-form-urlencoded:
             schema: { type: object, required: [id], properties: { id: { type: string }, note: { type: string } } }
       responses: { "204": { description: Done } }
+  /orders/{id}/close:
+    post:
+      operationId: closeOrder
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }, { name: why, in: query, schema: { type: string } }]
+      responses: { "200": { content: { application/vnd.shop.v2+json: { schema: { $ref: "#/components/schemas/Order" } } } } }
   /stock:
     post:
       operationId: count
@@ -351,7 +356,7 @@ fn shop() -> (u16, Asked) {
                 if let Some(v) = low.strip_prefix("content-length:") {
                     length = v.trim().parse().unwrap();
                 }
-                if low.starts_with("x-lang:") {
+                if low.starts_with("x-lang:") || low.contains("vnd.shop") {
                     said += &format!(" [{}]", low.trim());
                 }
                 if line.trim().is_empty() {
@@ -391,13 +396,15 @@ api shop {{
   tool one(number: Int as "id") -> Order operation "getOrder" "One."
   tool add(order: New) -> Order operation "createOrder" body order "New."
   tool put_note(id: Int, ref: Text as "id", dry_run: Bool, note: Text) -> Json operation "PUT /orders/{{id}}" "Notes."
+  tool close(number: Int as "id", why: Text) -> Order operation "closeOrder" "Closes one."
 }}
 main() -> Text {{
   call some(status: "open", size: 2, lang: "fr") -> all: List<Order>
   call one(number: 7) -> one: Order
   call add(order: New {{ item: "Lamp", state: "paid" }}) -> made: Order
   call put_note(id: 7, ref: "r 1", dry_run: true, note: "soon") -> done: Json
-  return "{{all.len}} {{one.item}} {{made.state}}"
+  call close(number: 7, why: "late") -> shut: Order
+  return "{{all.len}} {{one.item}} {{made.state}} {{shut.id}}"
 }}
 "#
     );
@@ -406,7 +413,7 @@ main() -> Text {{
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
     assert!(
-        matches!(&r.outcome, Outcome::Done(v) if v == "2 Chair open"),
+        matches!(&r.outcome, Outcome::Done(v) if v == "2 Chair open 7"),
         "{:?}",
         r.outcome
     );
@@ -424,6 +431,11 @@ main() -> Text {{
     let body: Value = serde_json::from_str(body).unwrap();
     assert_eq!(body, json!({"item": "Lamp", "state": "paid"}));
     assert_eq!(sent[3], "PUT /v1/orders/7?dry_run=true note=soon&id=r+1");
+    // No body, and an answer in a JSON of its own name.
+    assert_eq!(
+        sent[4],
+        "POST /v1/orders/7/close?why=late [accept: application/vnd.shop.v2+json]"
+    );
 }
 
 /// A run that was left waiting goes on with the document its version had.

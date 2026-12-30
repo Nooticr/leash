@@ -334,6 +334,43 @@ A `budget` holds across pauses and crashes, since what a run spent is
 counted from its journal. What is not on it is not counted: a turn that was under way when the
 process ended, and one that a `race` no longer waited for. The provider may charge for these, so set a cap there too.
 
+### When the disk is full
+
+A run whose journal cannot be written stops there, and is *held*:
+
+```text
+-- held: the journal cannot be written: No space left on device (os error 28)
+   nothing was done past what is on its record: once that is seen to, the same command goes on from there
+```
+
+It has not failed: no `on fail` ran, and nothing was undone. The command exits 1. Make room, run it again with the same
+`--journal`, and it goes on after the last line it wrote. The same goes for any file the run needs that the machine
+does not let it write or read: too many files open, a disk that broke, a folder that somebody closed.
+
+What cannot be read is never taken for what is not there. If the journal is there and cannot be read, the run does not
+begin again from the start; if a pause or a signal cannot be read, the run is held and does not go on as if there were none.
+
+### When the power goes
+
+A system does not put on the disk at once what a program writes: it holds it in memory for some seconds. A process that dies loses
+nothing by that. A machine that loses its power does, and so does a virtual machine that is switched off. So Leash waits for the disk before
+anything leaves a run: before it calls a tool that acts, asks a model or a person, says a signal, takes a lock, or begins another
+run. After a power cut the same command goes on, and what is missing at the end of the journal is only what nobody outside had seen.
+
+You need to do nothing for this, but it has two consequences:
+
+- **Mark the tools that only read** (`reads`). They wait for no disk. Every other call waits until the disk has answered: less than a
+  thousandth of a second on a fast one, several on a slow one.
+- **Keep the runs on a real disk.** A folder in memory (`tmpfs`), or a container's own file system that goes with the container, is gone
+  with everything in it.
+
+A run that another one begins in the background (`spawn`, `begin again`, a signal) is not lost either. If the power went before it had begun, the next
+`leash run` or `leash tick` of that program in the same folder begins it, and says so:
+
+```text
+leash: run 1a2c0fd1e99-3455-0-r2 (main) had been promised and never began: begun now
+```
+
 ## Stopping a run: `leash cancel`
 
 A run that should not go on is told to stop, whoever plays it:
@@ -436,6 +473,8 @@ paused: everything, by owner: the price list is wrong
 the program goes on: `leash serve`, if it plays these runs, does so within half a minute
 ```
 
+- **A run whose process was killed is not paused.** It goes on when it is run again as it was begun, with the same
+  `--journal`; `leash serve` does so by itself.
 - **One run**: `leash pause . runs/d4.jsonl --as support`. **One workflow**:
   `leash pause . --workflow refund --as owner`. Who may is who may stop it.
 - **It goes on from where it was.** What was under way when it was paused (a

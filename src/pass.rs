@@ -87,7 +87,7 @@ pub fn call(run: &str, at: &str, said: Option<i64>, really: bool) -> Result<Stri
     let runs = RUNS.get().ok_or(
         "only a server lets somebody in: a pass is made in a run that `leash serve` plays",
     )?;
-    let secret = crate::serve::kept_secret(runs);
+    let secret = crate::serve::kept_secret(runs)?;
     make(&secret, at, run, said, crate::inbox::now_ms()).map(|(p, _)| p)
 }
 

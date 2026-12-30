@@ -425,7 +425,8 @@ impl Lock {
             .collect();
         let text = serde_json::to_string_pretty(&json!({ "models": models })).unwrap_or_default();
         let path = root.join(LOCK);
-        std::fs::write(&path, format!("{text}\n")).map_err(|e| format!("{}: {e}", path.display()))
+        crate::durable::rewrite(&path, format!("{text}\n").as_bytes())
+            .map_err(|e| format!("{}: {e}", path.display()))
     }
 
     pub fn get(&self, repo: &str, pattern: &str) -> Option<&Locked> {
@@ -840,7 +841,7 @@ fn fetch(repo: &str, pick: &Pick, path: &Path) -> Result<String, String> {
     }
     // Only a whole file takes the name: a download cut halfway is fetched
     // again, not mistaken for the model.
-    crate::durable::rename(&part, path).map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::durable::place(&part, path).map_err(|e| format!("{}: {e}", path.display()))?;
     if pick.sha256.is_some() {
         note(path, &sum);
     }

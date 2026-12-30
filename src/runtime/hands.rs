@@ -74,7 +74,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 wait: retry_first_ms(),
                 tries: self.tries(),
             };
-            let failed = crate::board::kept(&*board, &key_failed, &op, self.clock());
+            let failed = self.kept(&*board, &key_failed, &op, self.clock());
             said["failed"] = failed.map_err(fail)?;
         }
         let why = match how {
@@ -89,7 +89,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             why: why.to_string(),
             idle: matches!(how, Given::Up(_)),
         };
-        let back = crate::board::kept(&*board, &key_back, &op, self.clock());
+        let back = self.kept(&*board, &key_back, &op, self.clock());
         said["items"] = back.map_err(fail)?;
         said["why"] = match how {
             Given::Again => json!("it is tried again"),

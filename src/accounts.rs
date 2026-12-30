@@ -606,7 +606,7 @@ pub fn registered(
         let secret = v["client_secret"].as_str().map(str::to_string);
         Some(Client { id, secret })
     };
-    let had = std::fs::read_to_string(&path).ok();
+    let had = crate::journal::text_if_any(&path)?;
     let had = had.and_then(|t| serde_json::from_str::<Value>(&t).ok());
     let now = crate::inbox::now_ms() / 1000;
     let fresh = |v: &Value| {
@@ -637,7 +637,7 @@ pub fn registered(
             why.unwrap_or("it did not say why")
         )
     })?;
-    crate::private::write(&path, said.to_string())
+    crate::durable::replace(&path, said.to_string().as_bytes())
         .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(c)
 }
@@ -712,11 +712,13 @@ impl Ticket {
     }
 }
 
-/// Where a server answers, and what its links are signed with.
+/// Where a server answers, and where what its links are signed with is kept:
+/// read at the first of them.
 struct Served {
     member: String,
     tenant: String,
-    secret: Vec<u8>,
+    kept: String,
+    secret: Option<Vec<u8>>,
 }
 
 /// The folders of runs that this process serves, and at which address.
@@ -732,14 +734,16 @@ fn serving() -> std::sync::MutexGuard<'static, Serving> {
     all.unwrap_or_else(|e| e.into_inner())
 }
 
-/// The runs of this folder are served, by this program of the server.
-pub fn served(runs: &Path, member: &str, tenant: &str, base: &str, secret: &[u8]) {
+/// The runs of this folder are served, by this program of the server, whose
+/// secret is in the folder `kept`.
+pub fn served(runs: &Path, member: &str, tenant: &str, base: &str, kept: &str) {
     let mut all = serving();
     all.base = base.to_string();
     let its = Served {
         member: member.to_string(),
         tenant: tenant.to_string(),
-        secret: secret.to_vec(),
+        kept: kept.to_string(),
+        secret: None,
     };
     all.of.insert(runs.to_path_buf(), its);
 }
@@ -752,14 +756,24 @@ pub fn base() -> String {
 /// The link by which a person signs in, where the runs of this folder are
 /// served. What is not said of `t` is whose folder it is.
 pub fn link(runs: &Path, t: Ticket) -> Option<String> {
-    let all = serving();
-    let s = all.of.get(runs)?;
+    let mut all = serving();
+    let base = all.base.clone();
+    let s = all.of.get_mut(runs)?;
     let t = Ticket {
         member: s.member.clone(),
         tenant: s.tenant.clone(),
         ..t
     };
-    Some(format!("{}/connect/{}", all.base, t.written(&s.secret)))
+    if s.secret.is_none() {
+        s.secret = match crate::serve::kept_secret(&s.kept) {
+            Ok(secret) => Some(secret),
+            Err(m) => {
+                crate::held_up::told(&m);
+                None
+            }
+        };
+    }
+    Some(format!("{base}/connect/{}", t.written(s.secret.as_ref()?)))
 }
 
 /// The link for what a run waits for (`until::open_waits`): good for as long

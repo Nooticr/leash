@@ -239,6 +239,13 @@ fn place(all: &str, line: usize, message: &str) -> (usize, usize, usize) {
     if let Some(at) = crate::fault::place(all, line, message) {
         return at;
     }
+    if let Some((c, e)) = all
+        .lines()
+        .nth(line.saturating_sub(1))
+        .and_then(|l| open_wait(l, message))
+    {
+        return (line, c, e);
+    }
     // Inside the expression it is about, where that is known.
     if let Some(at) = crate::about::stretch(all, line, message) {
         return in_stretch(all, at, message);
@@ -288,6 +295,20 @@ fn place(all: &str, line: usize, message: &str) -> (usize, usize, usize) {
     }
     let (c, e) = span(first, message);
     (line, c, e)
+}
+
+/// A wait with no end, on a line that holds more: what is said of it quotes it
+/// as it is written with one (`wait for signal go timeout 3d -> g`), and what
+/// is wrong is as far as the time that is missing.
+fn open_wait(text: &str, message: &str) -> Option<(usize, usize)> {
+    let mut quoted = message.split('`').skip(1).step_by(2);
+    let as_written = quoted.find_map(|q| Some(q.split_once(" timeout 3d")?.0))?;
+    let words = words_of(text);
+    let (at, _) = text
+        .match_indices(as_written)
+        .find(|(i, _)| !words.iter().any(|w| w.contains(i)))?;
+    let column = text[..at].chars().count() + 1;
+    Some((column, column + as_written.chars().count()))
 }
 
 /// What is said of a name that nobody declared.

@@ -19,7 +19,9 @@
 //! a list of those that wait, each with its `id`: one that is `put` stands
 //! where it stood, or at the end.
 
+use crate::rows::Rows;
 use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
 
 /// The path of a part, from the top.
 pub type Part = Vec<String>;
@@ -142,7 +144,6 @@ const WAITING: [&str; 2] = ["locks", "waiting"];
 /// What was changed in a line; none where it is told whole: they stand in
 /// another order, or two of them have one id.
 fn in_line(a: &[Value], b: &[Value]) -> Option<Value> {
-    use std::collections::{HashMap, HashSet};
     let id = |t: &Value| t["id"].as_str().map(String::from);
     let was: Vec<String> = a.iter().map(id).collect::<Option<_>>()?;
     let is: Vec<String> = b.iter().map(id).collect::<Option<_>>()?;
@@ -162,17 +163,19 @@ fn in_line(a: &[Value], b: &[Value]) -> Option<Value> {
     Some(json!({"cut": cut, "put": put.map(|(_, t)| t).collect::<Vec<_>>()}))
 }
 
-/// The change that puts one in the line for the locks, or in its own place.
-pub fn put_in_line(one: &Value) -> Value {
-    json!({"line": [[WAITING, {"cut": [], "put": [one]}]]})
+/// The `line` of a change: these leave the line for the locks, and those are
+/// put in it, each in its own place or at the end.
+pub fn in_the_line(cut: &[&str], put: &[Value]) -> Value {
+    json!([[WAITING, {"cut": cut, "put": put}]])
 }
 
 /// How many answers the store remembers having given, and how many posts.
 const RESULTS: usize = 20_000;
 const APPLIED: usize = 20_000;
 
-/// Makes a change in a board, `{values, applied, kept}`.
-pub fn carry_out(board: &mut Value, change: &Value) {
+/// Makes a change in a board, `{values, applied, kept}`, and in the table of
+/// its locks that is kept beside it.
+pub fn carry_out(board: &mut Value, rows: &mut Rows, change: &Value) {
     for (metric, v) in change["values"].as_object().into_iter().flatten() {
         board["values"][metric] = v.clone();
     }
@@ -190,7 +193,21 @@ pub fn carry_out(board: &mut Value, change: &Value) {
         board["kept"] = json!({});
     }
     let kept = &mut board["kept"];
+    // Whether the table is to be made anew: something of the locks was
+    // written another way than runs write it.
+    let mut anew = false;
+    let mut follow = |kept: &Value, path: &Value, is: &Value| {
+        let path = path.as_array().map(Vec::as_slice).unwrap_or(&[]);
+        match path {
+            [top, held, slot] if *top == "locks" && *held == "held" => {
+                let slot = slot.as_str().unwrap_or("");
+                rows.held(slot, &kept["locks"]["held"][slot], is);
+            }
+            _ => anew |= path.first().is_some_and(|top| top == "locks"),
+        }
+    };
     for path in paths("cut") {
+        follow(kept, path, &Value::Null);
         let Some((last, up)) = path.as_array().and_then(|p| p.split_last()) else {
             continue;
         };
@@ -204,6 +221,11 @@ pub fn carry_out(board: &mut Value, change: &Value) {
     }
     for name in ["new", "set"] {
         for one in paths(name) {
+            match name {
+                "set" => follow(kept, &one[0], &one[1]),
+                // Put only where there is nothing: seen by its first word.
+                _ => follow(kept, &json!([one[0][0]]), &Value::Null),
+            }
             let mut at = &mut *kept;
             for name in one[0].as_array().into_iter().flatten() {
                 if !at.is_object() {
@@ -216,6 +238,9 @@ pub fn carry_out(board: &mut Value, change: &Value) {
             }
         }
     }
+    if anew {
+        *rows = Rows::of(kept);
+    }
     for one in paths("line") {
         let mut at = &mut *kept;
         for name in one[0].as_array().into_iter().flatten() {
@@ -225,17 +250,31 @@ pub fn carry_out(board: &mut Value, change: &Value) {
             *at = json!([]);
         }
         let line = at.as_array_mut().expect("a list");
-        let cut = one[1]["cut"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-        if !cut.is_empty() {
-            let cut: std::collections::HashSet<_> = cut.iter().map(Value::as_str).collect();
-            line.retain(|t| !cut.contains(&t["id"].as_str()));
+        let many = |name: &str| one[1][name].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let (cut, put) = (many("cut"), many("put"));
+        // One by one, or, where there are many, all in one walk.
+        if cut.len() + put.len() <= 8 {
+            cut.iter()
+                .filter_map(Value::as_str)
+                .for_each(|id| rows.leaves(line, id));
+            put.iter().for_each(|t| rows.stands(line, t));
+            continue;
         }
-        for t in one[1]["put"].as_array().into_iter().flatten() {
-            match line.iter_mut().find(|s| s["id"] == t["id"]) {
+        let cut: HashSet<_> = cut.iter().map(Value::as_str).collect();
+        line.retain(|t| !cut.contains(&t["id"].as_str()));
+        let id = |t: &Value| t["id"].as_str().unwrap_or("").to_string();
+        let mut at: HashMap<String, usize> = HashMap::new();
+        for (i, t) in line.iter().enumerate() {
+            at.entry(id(t)).or_insert(i);
+        }
+        for t in put {
+            let i = *at.entry(id(t)).or_insert(line.len());
+            match line.get_mut(i) {
                 Some(stands) => *stands = t.clone(),
                 None => line.push(t.clone()),
             }
         }
+        *rows = Rows::of(kept);
     }
     for one in paths("did") {
         add(&mut kept["results"], one, RESULTS);
@@ -277,6 +316,14 @@ pub fn same(a: &Value, b: &Value) -> bool {
 mod tests {
     use super::*;
 
+    /// The table of the locks says what the board does, after each change.
+    fn carry(b: &mut Value, change: &Value) {
+        let mut rows = Rows::of(&b["kept"]);
+        carry_out(b, &mut rows, change);
+        #[cfg(debug_assertions)]
+        assert!(rows.right(&b["kept"]), "{change}: {rows:?}");
+    }
+
     fn board() -> Value {
         json!({"values": {}, "applied": [], "kept": {
             "notes": {"a": {"n": {"value": 1}}, "b": {"n": {"value": 2}}},
@@ -295,7 +342,7 @@ mod tests {
         if let Some(c) = change(&small, &after) {
             // As it comes back from the disk.
             let c: Value = serde_json::from_str(&c.to_string()).unwrap();
-            carry_out(&mut b, &c);
+            carry(&mut b, &c);
         }
         assert_eq!(b["kept"], whole);
         b
@@ -320,7 +367,7 @@ mod tests {
             let c = change(&was, &is).unwrap();
             assert_eq!(c["line"].is_array(), told, "{c}");
             let mut b = json!({"values": {}, "applied": [], "kept": was});
-            carry_out(&mut b, &c);
+            carry(&mut b, &c);
             assert_eq!(b["kept"], is, "{c}");
         }
     }
@@ -379,7 +426,7 @@ mod tests {
     fn the_lists_that_guard_a_step_played_again_do_not_grow_for_ever() {
         let mut b = board();
         for i in 0..RESULTS + 5 {
-            carry_out(
+            carry(
                 &mut b,
                 &json!({"did": [[format!("n{i}"), i]], "applied": format!("p{i}")}),
             );

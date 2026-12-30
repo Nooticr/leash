@@ -37,6 +37,14 @@ jobs:
           cargo fmt --all --check
           (cd clients/rust && cargo fmt --check)
           cargo clippy --all-targets -- -D warnings
+      # The archives of a release are built with musl, whose `libc` lacks some
+      # of what the other has.
+      - name: It builds for musl
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update && sudo apt-get install -y musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          cargo check --locked --target x86_64-unknown-linux-musl
       - run: cargo test --no-fail-fast
       # `leashlang`, Leash from Python, played against the binary just built.
       - name: The Python package

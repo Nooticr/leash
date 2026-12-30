@@ -291,6 +291,9 @@ fn play(
             .journal(&path)
             .run(Some(&ev.workflow), &inputs, &json!({}), &ev.role);
         outcome = match r {
+            Ok(crate::Run {
+                held: Some(why), ..
+            }) => Outcome::Failed(why),
             Ok(r) => r.outcome,
             Err(m) => Outcome::Failed(m),
         };

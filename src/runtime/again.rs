@@ -86,8 +86,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let place = crate::others::place(self.file, wf, &next.inputs, &dir)
                 .map_err(|m| Stop::Failed(format!("`begin again`: {m}")))?;
             if let Some(place) = place {
-                place
-                    .hand_over(&self.own_id(), &next.id, now)
+                self.engines(place.hand_over(&self.own_id(), &next.id, now))
                     .map_err(|m| Stop::Failed(format!("`begin again`: {m}")))?;
             }
         }
@@ -95,7 +94,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some(begin) => begin(&next),
             None => Err("nothing here can begin a run".to_string()),
         };
-        begun.map_err(|m| Stop::Failed(format!("`begin again`: {m}")))?;
+        (self.engines(begun)).map_err(|m| Stop::Failed(format!("`begin again`: {m}")))?;
         self.emit(
             &a,
             path,
@@ -127,7 +126,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             waited(self.file, workflow, &mut HashSet::new(), &mut names);
             for name in names {
                 // The earliest comes first.
-                let left = inbox.list(&name, began, now, &had)?;
+                let left = self.engines(inbox.list(&name, began, now, &had))?;
                 if let Some(s) = left.iter().find(|s| !s.gone(now)) {
                     since = since.min(s.at);
                 }

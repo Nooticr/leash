@@ -87,7 +87,7 @@ test "gone on without, and it says which failure it was" {
   tool free returns "ok"
   tool pay fails "402 \{\"error\": \{\"code\": \"card_declined\"\}\}"
   run main(sku: "a") as owner
-  expect result == "1: quota card_declined 402 shop.pay p"
+  expect result == "1: validation card_declined 402 shop.pay p"
   expect notified clerk "the card, 402"
   expect event notify.sent 1 times
   expect event tries.spent 1 times

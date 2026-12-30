@@ -11,6 +11,7 @@ mod responses;
 mod rpc;
 
 use crate::ast::{AgentDecl, ApiTool, Endpoint, File, KeyVar, Login, OAuth, Place, Repeats, Type};
+use crate::failure::unsent;
 use crate::host::{
     open_spec, Call, EarlierCall, Host, Msg, ToolCall, ToolResult, ToolSpec, Turn, TurnRequest,
 };
@@ -866,7 +867,7 @@ impl LiveHost {
         let given = match tool.addressed_by() {
             Some(to) => match left.remove(to) {
                 Some(Value::String(u)) => match crate::hosts::refusal(ep, &u) {
-                    Some(why) => return Err(format!("egress: {why}")),
+                    Some(why) => return Err(unsent(format!("egress: {why}"))),
                     None => Some(u),
                 },
                 _ => return Err(format!("`{}` needs `{to}`", tool.name)),
@@ -875,7 +876,7 @@ impl LiveHost {
         };
         let path = match given {
             Some(_) => String::new(),
-            None => filled(tool, &mut left)?,
+            None => filled(tool, &mut left).map_err(unsent)?,
         };
         // `as header "If-Match"`, `as "page[size]"`: where the program says,
         // under the name it says.
@@ -907,16 +908,17 @@ impl LiveHost {
                     Some((Place::Cookie, name)) => {
                         let text = crate::expr::text(&v);
                         if !crate::endpoint::cookie_value(&text) {
-                            return Err(format!(
+                            return Err(unsent(format!(
                                 "`{}`: `{k}` goes in the cookie \"{name}\", which holds plain letters, digits and signs, and no space, quote, comma, semicolon or backslash: {}",
                                 tool.name,
                                 crate::expr::short(&v, 80)
-                            ));
+                            )));
                         }
                         cookies.push((name.to_string(), text));
                     }
                     Some((Place::Header, name)) => {
-                        lined.push((name.to_string(), in_a_header(tool, &k, name, &v)?));
+                        let line = in_a_header(tool, &k, name, &v).map_err(unsent)?;
+                        lined.push((name.to_string(), line));
                     }
                     Some((place, _)) => maps.push((place, k, v)),
                 }
@@ -926,7 +928,7 @@ impl LiveHost {
         // program or the engine says itself.
         for (place, k, v) in maps {
             if place == Place::Headers {
-                headers_of_a_map(ep, tool, &k, v, &mut lined)?;
+                headers_of_a_map(ep, tool, &k, v, &mut lined).map_err(unsent)?;
                 continue;
             }
             let Value::Object(all) = v else {
@@ -940,10 +942,10 @@ impl LiveHost {
                             && !matches!(tool.sent(n), Some((Place::Header | Place::Cookie, _)))
                     });
                 if said || name.trim().is_empty() {
-                    return Err(format!(
+                    return Err(unsent(format!(
                         "`{}`: `{k}` holds \"{name}\", which is not its to say in the query",
                         tool.name
-                    ));
+                    )));
                 }
                 let list = Type::List(Box::new(Type::Text));
                 let ty = v.is_array().then_some(&list);
@@ -974,12 +976,12 @@ impl LiveHost {
         let alone = match (&whole, ty) {
             (Some(Value::String(path)), Some(t)) if crate::sent::is_file(t) => {
                 if crate::sent::is_address(path) {
-                    return Err(format!(
+                    return Err(unsent(format!(
                         "`{}` sends a file, and this is the address of one: {path}",
                         tool.name
-                    ));
+                    )));
                 }
-                Some(crate::form::file(path, t, &self.file)?)
+                Some(crate::form::file(path, t, &self.file).map_err(unsent)?)
             }
             _ => None,
         };
@@ -1024,9 +1026,8 @@ impl LiveHost {
         // With a file among them, its inputs are the parts of a form, under
         // the names that `as form` writes where it stands there.
         let in_parts = match &whole {
-            None if !in_query => {
-                crate::form::of(&left, &inputs, tool.form, tool.parts, &self.file)?
-            }
+            None if !in_query => crate::form::of(&left, &inputs, tool.form, tool.parts, &self.file)
+                .map_err(unsent)?,
             _ => None,
         };
         let media = tool.media.clone();
@@ -1090,8 +1091,11 @@ impl LiveHost {
         };
         let mut hops = 0;
         // Who is sent XML answers in it.
-        let mut xml_too = tool.xml.is_some()
+        let mut other_too = tool.xml.is_some()
             || (tool.media.as_deref()).is_some_and(crate::xml::values::is_its_type);
+        let says_accept = (ep.headers.iter().map(|h| &h.name))
+            .chain(lined.iter().map(|(n, _)| n))
+            .any(|n| n.eq_ignore_ascii_case("accept"));
         // A busy service is asked again so often, one that broke off half as
         // often: it may have done what it was asked.
         let most = ep.tries.unwrap_or(6);
@@ -1111,11 +1115,7 @@ impl LiveHost {
             let mut req = agent.request(&method, to).timeout(call_limit(ep));
             // What the program says it takes; else JSON, or the file that
             // the tool answers.
-            if !ep
-                .headers
-                .iter()
-                .any(|h| h.name.eq_ignore_ascii_case("accept"))
-            {
+            if !says_accept {
                 // A page is read as the text it is.
                 let any = match tool.output.as_ref().map(|t| self.file.solid(t)) {
                     Some(t) if crate::sent::is_file(t) => true,
@@ -1124,9 +1124,12 @@ impl LiveHost {
                 };
                 req = req.set(
                     "accept",
-                    match (any, xml_too) {
-                        (true, _) => "*/*",
-                        (_, true) => "application/xml, text/xml;q=0.9, application/json;q=0.8",
+                    match (any, other_too, tool.accept.as_deref()) {
+                        (true, ..) => "*/*",
+                        (_, true, _) => {
+                            "application/xml, text/xml;q=0.9, application/json;q=0.8, */*;q=0.5"
+                        }
+                        (_, _, Some(its)) => its,
                         _ => "application/json",
                     },
                 );
@@ -1167,8 +1170,12 @@ impl LiveHost {
             // What is signed is this very request, whole.
             req = self.signs(ep, req, (&method, to), body.as_deref().unwrap_or_default())?;
             let body = body.clone();
+            let to_hold = matches!(method.as_str(), "POST" | "PUT" | "PATCH");
             let send = move || {
                 Box::new(match body {
+                    // Said to be empty, where a body is looked for: some
+                    // servers refuse a `POST` that does not say how long.
+                    None if to_hold => req.send_bytes(&[]),
                     None => req.call(),
                     Some(b) => req.send_bytes(&b),
                 })
@@ -1300,13 +1307,15 @@ impl LiveHost {
                     key_set = self.key_for(ep)?;
                 }
                 // It has no JSON to give. What only reads is asked again for
-                // XML: another may have done what it was asked first.
+                // XML, or for whatever it has: another may have done what it
+                // was asked first.
                 Err(ureq::Error::Status(406, _))
-                    if !xml_too
+                    if !other_too
+                        && !says_accept
                         && tool.only_asks()
                         && !crate::endpoint::gives_reply(tool.output.as_ref()) =>
                 {
-                    xml_too = true;
+                    other_too = true;
                 }
                 // The service gives a number to answer with, or another in
                 // place of one it has had enough of.

@@ -262,8 +262,9 @@ pub const REJECTED: &str = "rejected";
 pub const NOT_ALLOWED: &str = "not_allowed";
 pub const LIMIT_REACHED: &str = "limit_reached";
 pub const TRIPPED: &str = "tripped";
+pub const NOT_SENT: &str = "not_sent";
 
-pub const CODES: [&str; 13] = [
+pub const CODES: [&str; 14] = [
     WRONG_TYPE,
     ENSURE_FAILED,
     EXPRESSION,
@@ -277,6 +278,7 @@ pub const CODES: [&str; 13] = [
     NOT_ALLOWED,
     LIMIT_REACHED,
     TRIPPED,
+    NOT_SENT,
 ];
 
 /// The word of the engine's that this is, if it is one.
@@ -295,6 +297,12 @@ thread_local! {
 pub fn coded(code: &'static str, why: String) -> String {
     GIVEN.with(|g| *g.borrow_mut() = Some((code, why.clone())));
     why
+}
+
+/// What a call was given cannot be sent, and no request went out. The words
+/// are the engine's, of a value that the caller gave: an agent may read them.
+pub fn unsent(why: String) -> String {
+    coded(NOT_SENT, why)
 }
 
 /// The same, unless what stands inside it has a word of its own already.
@@ -630,11 +638,11 @@ pub fn status_of(msg: &str) -> Option<u16> {
 }
 
 /// Whether the service said no to the request itself: what it was asked for
-/// was not done. A time-out, a conflict or a service that is busy says no
-/// such thing.
+/// was not done; or it was never sent. A time-out, a conflict or a service
+/// that is busy says no such thing.
 pub fn refused(msg: &str) -> bool {
     let no = [400, 401, 403, 404, 405, 406, 410, 411, 413, 414, 415, 422];
-    status_of(msg).is_some_and(|s| no.contains(&s))
+    status_of(msg).is_some_and(|s| no.contains(&s)) || code_given(msg) == Some(NOT_SENT)
 }
 
 /// `(retry after 3600s)`, as the engine writes what a service asked.
@@ -665,6 +673,10 @@ pub fn classify(msg: &str, rules: &[FailRule]) -> (FailKind, Option<u16>) {
     }
     // A price is no limit that passes: the same call is refused the same way.
     if msg.contains("asks to be paid") {
+        return (FailKind::Validation, status);
+    }
+    // Nor is a card its bank will not take: there is no more room later.
+    if status == Some(402) && has(&msg.to_lowercase(), DECLINED_CARD) {
         return (FailKind::Validation, status);
     }
     // Not asked at all, whatever its service said when it last was.
@@ -721,6 +733,18 @@ pub fn classify(msg: &str, rules: &[FailRule]) -> (FailKind, Option<u16>) {
     }
     (by_words(msg), status)
 }
+
+/// What a payment service says with a `402` of the card, and not of what its
+/// caller has left.
+const DECLINED_CARD: &[&str] = &[
+    "card_declined",
+    "card_error",
+    "expired_card",
+    "incorrect_cvc",
+    "incorrect_number",
+    "do_not_honor",
+    "declined",
+];
 
 const UNCONNECTED: &[&str] = &[
     "not connected",

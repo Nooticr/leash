@@ -202,9 +202,10 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 201] = [
+pub const EVENT_KINDS: [&str; 202] = [
     "account.asked",
     "tool.resent",
+    crate::changing::KIND,
     "run.shown",
     "run.looked",
     "run.stopped",
@@ -548,7 +549,7 @@ pub fn check(f: &File) -> Vec<String> {
         c.err(line, m);
     }
     for t in &f.types {
-        if t.held.is.is_some() && !t.asks() && t.from.is_none() {
+        if t.held.is.is_some() && !t.asks() && t.from.is_none() && t.held.known.is_empty() {
             let is = t
                 .held
                 .is
@@ -577,7 +578,7 @@ pub fn check(f: &File) -> Vec<String> {
         }
         // A type that is one of a few texts: each said once, none of them empty.
         let mut said = HashSet::new();
-        for choice in &t.choices {
+        for choice in t.choices.iter().chain(&t.held.known) {
             if choice.trim().is_empty() {
                 c.err(
                     t.line,
@@ -2164,7 +2165,7 @@ impl<'a> Checker<'a> {
                     "or, where it may be left out, one of `{/x}`, `{?x}`, `{&x}`, `{.x}`, `{;x}`";
                 let fits = crate::endpoint::in_an_address(of, self.f);
                 return Some(format!(
-                    "`{{{name}}}` goes in the {what}, so it is a Text, an Int or one of a few words{}",
+                    "`{{{name}}}` goes in the {what}, so it is a Text, an Int, a Number, a Bool or one of a few words{}",
                     if fits { format!(", {maybe}") } else { String::new() }
                 ));
             }
@@ -2176,7 +2177,8 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         let one = |ty: &Type| {
-            let more = matches!(ty.solid(), Type::Bool | Type::Number | Type::Money);
+            // An amount is two words, the number and its currency.
+            let more = matches!(ty.solid(), Type::Money);
             crate::endpoint::in_an_address(ty, self.f) && (h.in_query() || !more)
         };
         match of {
@@ -2186,14 +2188,14 @@ impl<'a> Checker<'a> {
             )),
             Some((of, _)) if one(of) => None,
             Some((_, a)) => Some(format!(
-                "`{name}` goes in the {what}, so it is a {a} of texts, of whole numbers or of one of a few words"
+                "`{name}` goes in the {what}, so it is a {a} of texts, of numbers, of yes or no or of one of a few words"
             )),
             None if h.each => Some(format!(
                 "`{{{name}*}}` is each item of a list, or of a map, and `{name}` is neither: `{{{name}}}`"
             )),
             None if one(ty) => None,
             None => Some(format!(
-                "`{{{name}}}` goes in the {what}, so it is a Text, an Int or one of a few words"
+                "`{{{name}}}` goes in the {what}, so it is a Text, an Int, a Number, a Bool or one of a few words"
             )),
         }
     }
@@ -8700,7 +8702,7 @@ impl<'a> Checker<'a> {
             if !names.insert(name) {
                 self.err(
                     line,
-                    format!("workflow `{}` has two steps named `{name}`", w.name),
+                    format!("workflow `{}` has two steps named `{name}`: a task, a question and a workflow written in it are found by their names, by who answers and by a test, so each has one of its own, also in the branches of an `if` and the ways of a `race`", w.name),
                 );
             }
         }

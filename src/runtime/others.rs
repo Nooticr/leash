@@ -364,7 +364,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         let of = self.is_one_per(workflow);
         match self.folder() {
-            Some(dir) => others::stand_by(&dir, workflow, which, of, self.clock()),
+            Some(dir) => self.engines(others::stand_by(&dir, workflow, which, of, self.clock())),
             None => Ok(others::none()),
         }
     }
@@ -460,7 +460,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         at: a.to_string(),
                     };
                     // One that ended a moment ago was not stopped.
-                    if !before.contains(&run) && !reach(&ask).map_err(fail)? {
+                    if !before.contains(&run) && !self.engines(reach(&ask)).map_err(fail)? {
                         continue;
                     }
                     let which = self.of_what(workflow, &run);
@@ -515,7 +515,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         at: a.to_string(),
                     };
                     heard = match &self.reacher {
-                        Some(f) => f(&ask).map_err(fail)?,
+                        Some(f) => self.engines(f(&ask)).map_err(fail)?,
                         None => return Err(fail("nothing here can reach another run".into())),
                     };
                 } else if tell.is_none() {
@@ -584,8 +584,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         // The next one has the place; unless this one ended here before, gave
         // it the place, and died before it was begun.
-        if (place.run()).is_some_and(|r| r != self.own_id() && others::accepted(&dir, &r)) {
-            return Some(turn);
+        match self.engines(place.run()) {
+            Ok(Some(r)) if r != self.own_id() && others::accepted(&dir, &r) => return Some(turn),
+            _ => {}
         }
         if let Err(m) = self.begin_left(wf, &place, &first["data"]["inputs"]) {
             eprintln!(
@@ -611,7 +612,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         });
         let mut left = vec![];
         for l in wf.body.listens.iter().filter(|l| !l.gathers()) {
-            for s in inbox.list(&l.signal, began, now, &had)? {
+            for s in self.engines(inbox.list(&l.signal, began, now, &had))? {
                 if s.gone(now) {
                     continue;
                 }
@@ -646,12 +647,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 "since": since, "taken": taken,
                 "signals": [brief]}),
         };
-        place.hand_over(&self.own_id(), &next.id, now)?;
+        self.engines(place.hand_over(&self.own_id(), &next.id, now))?;
         match (&self.spawner, self.folder()) {
-            (Some(begin), _) => begin(&next)?,
+            (Some(begin), _) => self.engines(begin(&next))?,
             // Stopped from the command line, where no other run is played: it
             // waits to be begun, as one a server had accepted when it stopped.
-            (None, Some(dir)) => others::accept(&dir, &next, now)?,
+            (None, Some(dir)) => self.engines(others::accept(&dir, &next, now))?,
             (None, None) => return Err("nothing here can begin it".into()),
         }
         self.followed_by = Some(next.id);

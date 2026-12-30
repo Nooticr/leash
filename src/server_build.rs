@@ -727,7 +727,7 @@ fn archive(url: &str, commit: &str, tree: &str, into: &Path, log: &Path) -> Resu
             }
         }
         let _ = std::fs::remove_dir_all(into);
-        crate::durable::rename(top, into).map_err(|e| format!("{}: {e}", into.display()))?;
+        crate::durable::place(top, into).map_err(|e| format!("{}: {e}", into.display()))?;
         let _ = std::fs::remove_dir_all(&part);
         Ok(())
     });
@@ -1047,7 +1047,7 @@ fn build(r: &Recipe, home: &Path) -> Result<PathBuf, String> {
         .join("bin")
         .join(format!("{name}.part-{}", std::process::id()));
     std::fs::copy(&made, &part).map_err(|e| format!("{}: {e}", part.display()))?;
-    crate::durable::rename(&part, &place).map_err(|e| format!("{}: {e}", place.display()))?;
+    crate::durable::place(&part, &place).map_err(|e| format!("{}: {e}", place.display()))?;
     // What it was built from and for, for whoever asks later.
     let _ = std::fs::write(
         home.join("bin").join(format!("{}.txt", r.program)),

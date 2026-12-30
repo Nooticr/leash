@@ -1093,8 +1093,8 @@ fn a_resource_is_held_to_its_address_when_the_program_is_checked() {
             "takes `lang`, and its address does not",
         ),
         (
-            r#"tool a(all: Bool) -> Text resource "docs://{all}" "Read.""#,
-            "so it is a Text, an Int or one of a few words",
+            r#"tool a(all: Money) -> Text resource "docs://{all}" "Read.""#,
+            "so it is a Text, an Int, a Number, a Bool or one of a few words",
         ),
         (
             r#"tool a(name: Text) -> Text once resource "docs://{name}" "Read.""#,

@@ -822,6 +822,48 @@ sorted as question
    at main.leash:4, in main/kind
 ```
 
+### Words that may be joined by others
+
+The words of a service are not yours to fix. A payment service may answer with a
+status it did not have last month, and by then the payment is made: an answer
+refused for its new word would be a payment your program knows nothing of. End the
+words with `| Text`, and any other text is of the type too:
+
+*Listing 3-26b: a status that may be new (payment/main.leash)*
+
+```leash
+type Status = "succeeded" | "processing" | "failed" | Text
+type Payment { id: Text, status: Status }
+
+api bank {
+  url: "https://bank.example"
+  tool pay(cents: Int) -> Payment once post "/payments" "Makes a payment."
+}
+
+main(cents: Int = 1850) -> Text {
+  call pay(cents: cents) -> made: Payment
+  return match made.status {
+    "succeeded" => "paid"
+    "failed" => "try another card"
+    _ => "wait: the bank says {made.status}"
+  }
+}
+
+test "a word nobody has listed yet" {
+  tool pay returns Payment { id: "p-1", status: "awaiting_bank" }
+  run main()
+  expect result == "wait: the bank says awaiting_bank"
+}
+```
+
+A `match` on it needs an arm for the rest, `_`. The words you write are still held to
+the list, so `made.status == "suceeded"` is refused before anything runs; only a test
+may write any word, because it plays the service.
+
+Keep the plain form, without `| Text`, where the words are your own: for what a model
+decides, for example. Only that one is always one of its words, and only that one is
+[safe to act on](ch08-02-untrusted.md) when outsiders wrote the text it came from.
+
 Choice types appear again with tasks in [Chapter 6](ch06-01-tasks.md) and
 next to `enum` in [Choices and `enum`](ch07-02-enums.md).
 

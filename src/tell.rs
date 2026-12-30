@@ -9,7 +9,6 @@
 //! to.
 
 use serde_json::{json, Value};
-use std::io::Write;
 
 /// The longest word, in characters: what is said on the way, not a document.
 pub const MOST: usize = 8_000;
@@ -34,7 +33,7 @@ fn path(journal: &str) -> String {
 
 /// Every word said in a run, in order.
 pub fn said(journal: &str) -> Vec<Word> {
-    let text = std::fs::read_to_string(path(journal)).unwrap_or_default();
+    let text = crate::journal::text(path(journal)).unwrap_or_default();
     let read = |(n, l): (usize, &str)| {
         let v: Value = serde_json::from_str(l).ok()?;
         Some(Word {
@@ -68,12 +67,7 @@ pub fn say(
     // As in the journal: no key of this machine is written down.
     crate::redact::value(&mut line);
     let path = path(journal);
-    crate::private::append(&path)
-        .and_then(|mut f| {
-            f.write_all(format!("{line}\n").as_bytes())?;
-            f.sync_data()
-        })
-        .map_err(|e| format!("{path}: {e}"))
+    crate::durable::add_line(path.as_ref(), &line.to_string()).map_err(|e| format!("{path}: {e}"))
 }
 
 /// The tasks at work: begun, and neither done nor failed for good. Each with

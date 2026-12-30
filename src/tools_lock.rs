@@ -394,7 +394,8 @@ pub fn lock_as(program: &Program, host: &mut LiveHost) -> Result<Vec<Seen>, Stri
     let path = program.root.join(FILE);
     let text = serde_json::to_string_pretty(&json!({"version": 1, "tools": tools}))
         .map_err(|e| e.to_string())?;
-    std::fs::write(&path, text + "\n").map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::durable::rewrite(&path, (text + "\n").as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(seen)
 }
 

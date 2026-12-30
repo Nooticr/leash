@@ -32,7 +32,7 @@ pub(super) fn known(server: &Server, addr: &str) {
     }
     let base = base_at(addr);
     let runs = std::path::Path::new(&server.runs);
-    accounts::served(runs, &server.me, &server.tenant, &base, server.secret.get());
+    accounts::served(runs, &server.me, &server.tenant, &base, &server.secret.runs);
     if server.tenant == "default" {
         let tag = match server.me.as_str() {
             "" => String::new(),
@@ -205,12 +205,17 @@ struct Asked {
     why: String,
 }
 
+/// What the tickets of a server are signed with.
+fn secret_of(server: &Server) -> Result<&[u8], No> {
+    server.secret.get().map_err(|m| (broken(503, m), None))
+}
+
 fn asked(member: &Members, req: &Request, ticket: &str) -> Result<Asked, No> {
     let over = || (not(410, OVER), None);
     let now = crate::inbox::now_ms();
     let first = Ticket::claims(ticket).ok_or_else(over)?;
     let root = member(&first.member).ok_or_else(over)?;
-    let t = Ticket::read(ticket, root.secret.get(), now).ok_or_else(over)?;
+    let t = Ticket::read(ticket, secret_of(&root)?, now).ok_or_else(over)?;
     let server = match t.tenant.as_str() {
         "default" => root,
         its => tenant_server(&root, its, false).map_err(|_| over())?,
@@ -328,7 +333,7 @@ fn asks(member: &Members, req: &Request, ticket: &str) -> Result<Go, No> {
     let known = page_sign_in::sent(req.headers.get("cookie"), &own)
         .filter(|c| c.len() >= 32 && c.bytes().all(|b| b.is_ascii_alphanumeric()));
     let known = known.map_or_else(crate::login::own_number, String::from);
-    let mark = accounts::mark(a.server.secret.get(), &known, ticket);
+    let mark = accounts::mark(secret_of(&a.server)?, &known, ticket);
     let host = place(&a.o);
     let mut inside = String::new();
     if !a.why.trim().is_empty() {
@@ -382,7 +387,7 @@ fn host_of(server: &Server) -> crate::live::LiveHost {
 fn sends(member: &Members, req: &Request, ticket: &str) -> Result<Go, No> {
     let a = asked(member, req, ticket)?;
     let (own, begun) = cookie_names(req);
-    let secret = a.server.secret.get();
+    let secret = secret_of(&a.server)?;
     let known = page_sign_in::sent(req.headers.get("cookie"), &own).unwrap_or("");
     let mark = accounts::mark(secret, known, ticket);
     let said = query_value(&req.query, "go").map(decoded);
@@ -417,7 +422,7 @@ fn back(member: &Members, req: &Request) -> Result<Go, No> {
     let said = kept.and_then(accounts::ticket_in);
     let first = said.and_then(Ticket::claims).ok_or_else(late)?;
     let root = member(&first.member).ok_or_else(late)?;
-    let secret = root.secret.get();
+    let secret = secret_of(&root)?;
     let now = crate::inbox::now_ms();
     let begun = accounts::came_back(kept, Some(&state), secret, now).ok_or_else(late)?;
     // Who began the run was asked before they left: the cookie of its page
@@ -462,7 +467,7 @@ fn asked_back(member: &Members, req: &Request, ticket: &str) -> Result<Asked, No
         return asked(member, req, ticket);
     }
     let root = member(&a.member).ok_or_else(|| (not(410, OVER), None))?;
-    asked(member, req, &a.written(root.secret.get()))
+    asked(member, req, &a.written(secret_of(&root)?))
 }
 
 // ---- the operator's own routes ----------------------------------------------------

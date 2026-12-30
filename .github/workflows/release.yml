@@ -68,6 +68,12 @@ jobs:
         with:
           tool: cross
 
+      # ARM machines have memory pages of 4, 16 (a Raspberry Pi 5) or 64 KiB:
+      # the allocator is built for the largest, and does with those smaller.
+      - name: Pages of any size (ARM)
+        if: ${{ matrix.target == 'aarch64-unknown-linux-musl' }}
+        run: echo "JEMALLOC_SYS_WITH_LG_PAGE=16" >> "$GITHUB_ENV"
+
       - name: Build (cross)
         if: ${{ matrix.cross }}
         run: cross build --release --locked --target ${{ matrix.target }}

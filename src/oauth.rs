@@ -314,17 +314,15 @@ const SLOTS: usize = 256;
 /// who asked for what: in the program's `.leash`, and beside the runs.
 pub const KEPT_FILE: &str = ".signins.json";
 
-fn kept_in(folder: &Path) -> serde_json::Map<String, Value> {
-    std::fs::read_to_string(folder.join(KEPT_FILE))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
+fn kept_in(folder: &Path) -> Result<serde_json::Map<String, Value>, String> {
+    let text = crate::journal::text_if_any(folder.join(KEPT_FILE))?;
+    let v = text.and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    Ok(v.and_then(|v| v.as_object().cloned()).unwrap_or_default())
 }
 
 /// The last one kept, wherever it was.
 fn kept(name: &str, folders: &[PathBuf]) -> Option<String> {
-    let all = folders.iter().filter_map(|f| kept_in(f).remove(name));
+    let all = folders.iter().filter_map(|f| kept_in(f).ok()?.remove(name));
     all.max_by_key(|e| e["at"].as_u64())
         .and_then(|e| e["refresh"].as_str().map(str::to_string))
 }
@@ -333,7 +331,8 @@ fn kept(name: &str, folders: &[PathBuf]) -> Option<String> {
 /// Two runs side by side may still have another folder in common than the one
 /// that is locked: the last one written is read (`kept`).
 fn keep(name: &str, refresh: &str, folder: &Path) -> Result<(), String> {
-    let mut all = kept_in(folder);
+    // (Those of others are in it: not written over where it cannot be read.)
+    let mut all = kept_in(folder)?;
     let entry = serde_json::json!({"refresh": refresh, "at": crate::inbox::now_ms()});
     all.insert(name.to_string(), entry);
     let tmp = folder.join(format!("{KEPT_FILE}.tmp"));

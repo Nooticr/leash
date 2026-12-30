@@ -1,5 +1,80 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed: after a power cut a run could pay a second time.** Leash writes down what a run does before the run goes on, and did not wait until the disk had it. A system keeps what is written in memory for some seconds, up to half a minute, and a machine that loses its power loses that
+  (a process that dies does not, so a crash of Leash alone did no harm). The run then went on from an earlier point, and did again what it had done since: a payment under a new idempotency key, where the end that was lost held the run's own id or a number it had made up. 2.8.0 and 2.9.0 have this. Now
+  what a run did is on the disk before anything leaves it: a call that acts, a question to a model or a person, a signal, a lock, a run it begins. A call marked `reads` does not wait.
+  - A run that another begins on the command line (`spawn`, `begin again`, a signal) is begun though the machine stops before it has a line of its own: by the next `leash run` or `leash tick` in that folder, or by a server.
+  - A request with an `Idempotency-Key` whose server stopped as it took it begins its run when it is sent again. It was answered `409`, "ask again in a moment", for ever.
+  - A pause or a word to an agent that was written after half a line, as a crash leaves it, was lost with that line.
+  - A signal that came for a run after it was accepted, and before its first line was on the disk, is heard by it. The run waited for one that was there.
+  - What an agent wrote (`write_file` and the others), a file a caller sent, a picture a model made and a package that was fetched are on the disk before anything goes by them.
+- **Fixed: an edit could be made twice.** A run whose process was stopped between a change to a file and the record of it made the change again when it went on: `append_file` added its line a second time, `edit_file`, `move_file` and `delete_file`
+  failed, since what they look for was gone. 2.8.0 and 2.9.0 have this. Now how the file was goes on record first (`file.changing`), and a change that was made is not made again.
+- **Fixed: a run could begin again from its first step, and pay a second time.** It took a journal whose last line was cut in the middle of a letter that is more than one byte (`é`, `€`, `日`), as a disk that is full or a power cut can leave it. Such a journal
+  was read as an empty one, so the run was played anew under new idempotency keys. 2.8.0 and 2.9.0 have this. Until you upgrade: keep room on the disk of your runs, and after a power cut or a full disk run `leash audit . RUN.jsonl` on each run that was under way before you start the server
+  again. One of which it says `stream did not contain valid UTF-8` is such a journal: take its last, unfinished line off first (`LC_ALL=C sed -i '$d' RUN.jsonl`).
+- **When the machine fails, the runs wait.** A full disk, no more files to open, a folder that cannot be written ended runs as failed, or left them to try for ever; some of what could not be read was taken for not there. Now:
+  - A run whose journal, lock, signal or board cannot be written or read is *held* where it is: no `on fail`, no `undo`. `leash run` says `-- held:` and why, and exits 1; the same command goes on from there.
+  - `leash serve` answers `503` with `Retry-After: 30` to what it cannot write down (a run, a signal, an answer, a cancel) and has done nothing of it. The runs under way go on by themselves once there is room. `GET /runs/{id}` has `held_up`, and `leash_runs{state="held"}` counts them.
+  - The moment of a `schedule` that finds the disk full waits for room, for as long as it may be late. It was missed.
+  - What cannot be read is not taken for what is not there: a pause, a signal, a list of tenants' keys, a count of runs begun, a record of who is where.
+  - An `Idempotency-Key` holds after a restart also where the server first started on a full disk. It kept a secret of its own for each start, so the same request began a second run.
+  - An erasure that could not reach every journal is an error, and says which. It said it was done.
+  - Files are replaced whole, the source of a program by `leash tools add` and `leash learn` among them. A full disk could leave one cut or empty.
+  - Lines of a journal that cannot be read are left out by `leash trace`, `status` and the others with a word on it, on the error output.
+  - The server raises its own limit of open files as far as the system lets it: with the usual 1,024 a busy server could run out of them.
+- **A server with thousands of runs at once is many times faster.** The memory allocator of the Linux builds had every thread wait for the others, and `leash serve` plays each run on threads of its own. 1,000 runs begun together
+  (three model calls each, then a lock) ended after 24 seconds with the binary of 2.9.0, and end after 4. It takes some more memory while they run (0.5 GB instead of 0.35; with 5,000 runs less, 0.8 instead of 1.3), and gives it back. On Linux, building from source now needs `make`.
+- **Thousands of runs at locks.** Each run that waited asked for its lock again every three seconds, and each question read the whole line of those waiting: with 5,000 runs at 50 locks, three in five had not ended after four minutes. Now they all end in
+  some 16 seconds (four processors), and a lock is handed on in some thousandths of a second.
+- **Tens of thousands of runs that wait cost little.** Each signal was held against every journal of the folder, and each list read them all again. With 20,000 waiting runs on four processors, a signal took 52 ms of processor time and takes 2, so 6,000 of them
+  are heard and their runs ended in 10 seconds, where 500 took 7; `GET /runs` took 2 seconds and takes 0.15 (0.9 the first time after a start), and a worklist of 6,700 questions 1.2 seconds and takes 0.25. What is answered is the same, but for one thing: in a folder of many
+  hundred journals, a run that another process parked a moment ago may be missing from the `woke` of `POST /signals`. It hears the signal within some two seconds.
+- **`emit` in a `leash run` is quick.** Each event read the program from the disk again, to see whether a workflow begins with it: 4,000 of them took nine seconds, and take 0.3.
+- **A choice may have words you do not know yet:** `type Status = "open" | "closed" | Text`. Any text is of the type, so an answer with a status that a service added last week is an answer, and not a failed call after the
+  payment was made. The words the program writes are still held to those listed (`order.status == "opne"` is refused before anything runs), a `match` ends with `_ => ...`, an agent is told the words, and a test may answer with any. Such a value
+  is a `Text` for every rule on untrusted text.
+- **Behaviour change: a declined card is of the kind `validation`, not `quota`.** A `402` whose answer says so (`card_declined`, `card_error`, `expired_card`) fails the same way when it is asked again, and `on fail quota { wait 1h  retry 1 }` asked
+  for the same card once more. If you handle it under `on fail quota`, move it to `on fail validation`. Other `402`s stay `quota`.
+- **`leash tools add` from an OpenAPI document, tried on Stripe's own test server** (612 requests, all of which now compile). What the file you added earlier says does not change; add the document again to have these:
+  - The words of what a service *answers* end in `| Text`; those it is only sent do not, and where the same words go both ways there are two types, `Status` and `StatusInput`. (A record that goes both ways is one type, with the open words.)
+  - Lists that the document sends in brackets (`style: deepObject`) are sent so: `expand[]=customer`, in a query, a form and a form with a file. The server refused them before.
+  - A query that takes a value or a range of them is an input for each: `created`, `created_gte`, `created_lt`. It was one `Text` that could not say a range.
+  - A field that also takes an empty text, to clear it, has the type of its value. It was `Json`.
+  - A request that the document has at a server of its own (Stripe's uploads) is a tool of a second `api` at that address. It was sent to the main one.
+- **Requests held to their own documents.** The tools that `leash tools add` writes were called against a mock server that refuses what a service's document does not allow, 4,414 tools of 333 published documents, and what was Leash's fault is mended:
+  - `post "/orders/{id}/close" body none "…"` sends no body. An imported request that the document gives no body has it: `{}` was sent, and refused (415).
+  - Fields that a body requires are required, though the document never says that the body is. They could be left out.
+  - Forms and limits stand in the description of an input, where an agent reads them: `As 2026-03-04T05:06:07Z`, `A UUID`, `At most 80 characters`, `1 to 100`.
+  - What is answered in a JSON of its own name (`application/vnd.shop.v2+json`), in XML or as a text is asked for by that name (`Accept`), and a text or a file is sent under the type the document gives it. A text sent as JSON is in quotes.
+  - A header or a query that may be one word only is written in the request, and no input.
+  - What the document says nothing about is `Json?` in an answer: a `null` there failed the call, after it had done its work.
+  - `Json` that stands for one shape or another says which: ``Of the shape `{ contexts: string[], strict?: boolean } | string[]` ``. An agent had to guess.
+  - "This record, or nothing" as Microsoft's documents write it is `Person?`. It was `Json?`, some 8,900 times in the document of Microsoft Graph alone. A rule between fields ("a title or a body") no longer makes `Json` of the whole request.
+  - An answer that reaches hundreds of records, each inside another, has types for those near it, and `Json` for what stands deeper.
+  - Requests signed for AWS have `aws { … }`; a sign-in that the document names, and no request asks for, is written with a comment; of two addresses, the one on `https://` is taken.
+- **A `Number` or a `Bool` may stand in the path of a tool:** `get "/at/{lat}/{lon}"` with `lat: Number`. It had to be a `Text`, and an agent could write any word there.
+- **A document whose shapes contain themselves is imported.** `leash tools add` crashed on a list of itself (`Tree: { type: array, items: { $ref: Tree } }`) and never ended on a record that extends itself through one of its own fields; 2.9.0 does both. Such a value is `Json`, or the type it already has. Tried on 17,000 documents made at random: each ends, and `leash check` accepts what is written. It refused, too, a file where two inputs of a request had one name in one place, where one had no name, or where a file stood inside a record.
+- **`type Tags from "tags.json"` for a schema that is a list or a map of words or records.** It was refused: *type `Tags` is declared twice*. What is in the list has the name in the singular, `Tag`.
+- **A test of a task that may be tried a million times ends.** `on fail { retry 1000000 … }` with a model that fails each time played on for hours; now it stops after 1,000 tries and says what to write, as a `try` and a call did already.
+- **A test of an agent that may take a million turns ends** (`max_turns: 1000000`, and a script that never answers): after 1,000 turns it fails and says what to write. It went on until the machine had no memory left. A `max_turns` over four thousand million was read as another number, sometimes 1.
+- **Behaviour change: a `repeat until` that only computes ends after 100,000 rounds, not a million, when nothing says how many it may take.** One that never came to an end took some 4 GB of memory before the limit stopped it. If yours needs more, say so: `policy { limit rounds 500000 }`, or `repeat up to 500000 until …`.
+- **A test ends though its program goes on for ever.** Under `limit rounds unlimited`, a loop that calls a model or a tool (or a `listen`, or `stages`) and is not over after 10,000 rounds fails the test with what to write. It went on until the machine had no memory left.
+- **An id is the same each time a test is played**, in the second and later runs of the test too. `uuid()` began there with the real time, so a program that split work by an id could pass a test once and fail it the next time.
+- **Long runs are quicker, and take less memory.** A run keeps about a third less in memory. `repeat up to N until` told each round in words whether or not an agent was there to read them: 100,000 rounds take 9 seconds and took more than 170. In a test, 8,000 rounds of a `race` take 1 second (14 before), of `hold` 0.4 (2.3), of `remember` 0.8 (more than a minute), of a signal that is waited for 4 (12).
+- **A web page or an XML Schema in the place of a schema or an OpenAPI document is said to be one.** It was "a schema is an object, and this is none".
+- **`headers { "Accept": "…" }` of a tool is sent in the place of the engine's own.** Both were sent. A `post`, `put` or `patch` without a body says `Content-Length: 0`, without which some servers answer 411.
+- **An agent is told more of a call that failed:** its HTTP status, and, where nothing could be sent, why: *`send` was not sent: scan.pdf is not there*. It heard only that the call had failed. A program reads the second as the code `not_sent`.
+- **A text given where one of a few words is wanted** is answered with what makes it one: `` `let x: Kind = …` ``.
+- **gRPC: a word that the `.proto` has no name for**, because the service's own is newer, comes as its number in a text (`"7"`) and goes back as it came. It failed the call, unless the field was `Json`: there it was the number 7 and is now that text.
+- **The book shows how to read a list that a service gives page by page**, by a cursor, a token or the address in a `Link` header.
+- **`leash resume` on a run that is not paused** says how that run goes on: one whose process was killed is run again with the same `--journal`.
+- **`say` in an `on fail`** is answered with what tells a person there, `notify owner "..."`.
+- **Three messages of the compiler say where, and why.** A wait with no `timeout` on a line that holds more is pointed at itself, and not at the `parallel` before it. Two questions, tasks or workflows of one name are told why each has its own.
+  And `parallel { money { ... } other { ... } }`, or the same in a `race`, is answered with the form Leash has: `parallel money { ... } and other { ... }`.
+
 ## 2.9.0 (2026-12-28)
 
 Work that is ended early and put right, worklists for people, money with its currency, links to many other

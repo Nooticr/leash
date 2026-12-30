@@ -151,14 +151,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let taken = self.journal.with(|j| j.taken());
         let now = self.clock();
         let mut out = vec![];
-        inbox
-            .look(name, since, until, &taken, &mut |s| {
-                if s.fits(&waiting["match"]) && s.since(&waiting["from"]) && !s.gone(now) {
-                    out.push(s.clone());
-                }
-                true
-            })
-            .map_err(|m| Stop::Failed(format!("`wait for signal {name}`: {m}")))?;
+        let read = inbox.look(name, since, until, &taken, &mut |s| {
+            if s.fits(&waiting["match"]) && s.since(&waiting["from"]) && !s.gone(now) {
+                out.push(s.clone());
+            }
+            true
+        });
+        (self.engines(read)).map_err(|m| Stop::Failed(format!("`wait for signal {name}`: {m}")))?;
         Ok(out)
     }
 

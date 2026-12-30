@@ -1126,7 +1126,12 @@ const MEND: &str = ". Mend the source and send it again.";
 /// What the tasks of a round are told of their loop.
 #[derive(Clone, Debug)]
 struct Told {
-    note: String,
+    head: String,
+    /// What the rounds before this one gave, and how many of them are not
+    /// said. Put into words when a task asks: a loop of a hundred thousand
+    /// rounds does not write them all out each time round.
+    tried: Arc<Vec<String>>,
+    dropped: usize,
     /// How it begins for one that is asked to make the condition hold.
     must: String,
     /// Those that are only told what the loop waits for: see `aim`.
@@ -1137,11 +1142,31 @@ struct Told {
 const ANOTHER: &str = "\nHand in something different from all of these, that does make it hold.";
 
 impl Told {
-    fn to(&self, task: &str) -> String {
-        if !self.plainly.iter().any(|p| p == task) {
-            return self.note.clone();
+    fn note(&self) -> String {
+        let mut note = self.head.clone();
+        if self.tried.is_empty() {
+            return note;
         }
-        let note = self.note.strip_prefix(&self.must).unwrap_or(&self.note);
+        note.push_str(" No round so far met it. They produced:");
+        if self.dropped > 0 {
+            let dropped = self.dropped;
+            note.push_str(&format!(
+                "\n- (the {dropped} rounds before these are not shown)"
+            ));
+        }
+        for t in self.tried.iter() {
+            note.push_str(&format!("\n- {}", expr::one_line(t)));
+        }
+        note.push_str(ANOTHER);
+        note
+    }
+
+    fn to(&self, task: &str) -> String {
+        let note = self.note();
+        if !self.plainly.iter().any(|p| p == task) {
+            return note;
+        }
+        let note = note.strip_prefix(&self.must).unwrap_or(&note);
         note.strip_suffix(ANOTHER).unwrap_or(note).to_string()
     }
 }
@@ -1187,12 +1212,15 @@ pub struct Hole {
     pub good: Value,
 }
 
-/// The most waits a test sleeps through.
+/// The most waits a test sleeps through, and the most rounds of a loop that
+/// spends something it plays where the policy sets none (`unlimited`).
 const MOST_NAPS: usize = 10_000;
+const MOST_ROUNDS: usize = 10_000;
 
-/// How the words begin that end a test which would go on for ever: they are
-/// about the test, and no failure of the run it may expect.
-pub(crate) const HAS_ENOUGH: &str = "the test has ";
+/// What ended a test that would go on for ever: about the test, and no
+/// failure of the run it may expect. Kept outside the run, where no `try` of
+/// the program takes it for one of its own.
+pub(crate) type Enough = Arc<std::sync::OnceLock<String>>;
 
 /// The pause before a step is tried again that goes by itself in a test: so
 /// long at most, and so many times.
@@ -1202,6 +1230,11 @@ const SHORT_HOLDS: u32 = 20;
 /// The most times a test tries one step again: a step that fails each time
 /// has shown by then what it does.
 const MOST_TRIES: u32 = 1_000;
+
+/// The most turns a test plays of one agent in one try of a task: the script
+/// of a test says what the model does, and one that never answers has shown
+/// by then what comes of it.
+const MOST_TURNS: u32 = 1_000;
 
 /// `'a` is how long the program lives, `'h` how long this host is lent for:
 /// a loop played side by side lends each item's runtime a host of its own.
@@ -1413,6 +1446,8 @@ pub struct Runtime<'a, 'h> {
     pub skew_ms: u64,
     /// Which run of its test it is, from 0.
     pub nth: Option<usize>,
+    /// Set once the test this is played for has had enough.
+    pub(crate) enough: Enough,
     /// In a test: the moment the clock stands at when the run begins, in
     /// place of the machine's (`clock "2026-03-02T10:00:00Z"`).
     pub frozen: Option<u64>,
@@ -1630,6 +1665,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             begun_ahead: vec![],
             skew_ms: 0,
             nth: None,
+            enough: Default::default(),
             frozen: None,
             unsaid: false,
             whole: None,
@@ -2090,6 +2126,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             climbs: false,
             skew_ms: self.skew_ms,
             nth: self.nth,
+            enough: self.enough.clone(),
             frozen: self.frozen,
             unsaid: self.unsaid,
             whole: None,
@@ -2140,6 +2177,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.journal.into_inner()
     }
 
+    /// Carries out a kept operation (`board::kept`). A board that cannot be
+    /// had or written is no failure of the step: the run ends here for now, as
+    /// where its journal cannot be written.
+    pub(crate) fn kept(
+        &self,
+        board: &dyn crate::board::Board,
+        key: &str,
+        op: &crate::keep::Op,
+        now: u64,
+    ) -> Result<Value, String> {
+        let out = crate::board::kept(board, key, op, now);
+        if let Some(why) = (out.as_ref().err()).filter(|m| board.is_out_of_reach(m)) {
+            self.journal.cut_off(why);
+        }
+        out
+    }
+
     pub fn launch(
         &mut self,
         wf: &'a Workflow,
@@ -2186,7 +2240,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     wait: retry_first_ms(),
                     tries: self.tries(),
                 };
-                let _ = crate::board::kept(&**board, "", &op, self.clock());
+                let _ = self.kept(&**board, "", &op, self.clock());
             }
             if !self.file.queues.is_empty() || !self.file.locks.is_empty() {
                 let op = crate::keep::Op::Release {
@@ -2195,7 +2249,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     idle: matches!(out, Outcome::Done(_)),
                     to: self.halted().and_then(|s| s.next).map(Box::new),
                 };
-                let _ = crate::board::kept(&**board, "", &op, self.clock());
+                let _ = self.kept(&**board, "", &op, self.clock());
             }
             self.meet_over();
         }
@@ -2270,7 +2324,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     ) {
         let now = self.clock();
         for (queue, most) in self.tries() {
-            let Ok(items) = crate::board::kept(
+            let Ok(items) = self.kept(
                 board,
                 "",
                 &crate::keep::Op::Items {
@@ -2556,7 +2610,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if self.run_id.is_empty() {
                 self.run_id = self.a_name(wf, inputs);
             }
-            match self.one_of_next(wf, inputs, &self.own_id()) {
+            let of = self.one_of_next(wf, inputs, &self.own_id());
+            match self.engines(of) {
                 Ok(others::Of::Lives(run)) => {
                     return Outcome::Failed(crate::others::taken(wf, &run));
                 }
@@ -2692,6 +2747,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             },
         );
         if let Some(told) = self.begun.take() {
+            self.journal.settle();
             told();
         }
         self.kept_wf = wf.name.clone();
@@ -3097,7 +3153,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if self.whole.is_some() {
             return Ok(());
         }
-        if let Some(why) = &self.aside_for {
+        if let Some(why) = self.aside_for.as_ref().or(self.enough.get()) {
             return Err(Stop::Failed(why.clone()));
         }
         match self.halted() {
@@ -3308,6 +3364,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// What the engine's own files answered a step: another run begun, a
+    /// place taken, the signals that came. What this machine could not read
+    /// or write is no fault of the step's: the run stops here as it would
+    /// for a line it cannot write, and goes on from here once it can.
+    fn engines<T>(&self, answer: Result<T, String>) -> Result<T, String> {
+        if let Err(m) = &answer {
+            if crate::held_up::of_a_file(m) {
+                self.journal.cut_off(m);
+            }
+        }
+        answer
+    }
+
     /// Whether the run is paused. Not asked while it is wound up, as `halted`.
     fn held_back(&self) -> bool {
         if self.winding {
@@ -3319,7 +3388,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         let mut met = self.paused.lock().unwrap_or_else(|e| e.into_inner());
         if met.is_none() {
-            *met = self.brake.as_ref().and_then(|b| b.on());
+            match self.brake.as_ref().map_or(Ok(None), |b| b.on()) {
+                Ok(on) => *met = on,
+                // Whether it is paused cannot be read: no step on a guess.
+                Err(m) => {
+                    drop(met);
+                    self.journal.cut_off(&m);
+                    return true;
+                }
+            }
         }
         met.is_some()
     }
@@ -3421,7 +3498,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.emit("1", &wf.name, "run.paused", n, data);
                 }
             }
-            (true, Some(was)) if self.brake.as_ref().is_none_or(|b| b.on().is_none()) => {
+            (true, Some(was))
+                if self
+                    .brake
+                    .as_ref()
+                    .is_none_or(|b| matches!(b.on(), Ok(None))) =>
+            {
                 let by = self.brake.as_ref().map_or(Value::Null, |b| b.let_go(&was));
                 self.emit("1", &wf.name, "run.resumed", n, json!({"by": by}));
             }
@@ -4095,15 +4177,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // A handoff whose time has passed says so before work is
                 // taken: an escalated item is urgent, and taken first.
                 let escalated = crate::keep::escalate_now(&*board, now).map_err(&fail)?;
-                let all = crate::board::kept(
-                    &*board,
-                    "",
-                    &Op::Items {
-                        queue: queue.clone(),
-                    },
-                    now,
-                )
-                .map_err(&fail)?;
+                let all = self
+                    .kept(
+                        &*board,
+                        "",
+                        &Op::Items {
+                            queue: queue.clone(),
+                        },
+                        now,
+                    )
+                    .map_err(&fail)?;
                 let mut ready = vec![];
                 let mut later = 0;
                 let mut aside = 0;
@@ -4194,7 +4277,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     owner: q.owner.clone().unwrap_or_default(),
                     own,
                 };
-                let mut taken = crate::board::kept(&*board, &key, &op, now).map_err(fail)?;
+                let mut taken = self.kept(&*board, &key, &op, now).map_err(fail)?;
                 // Each with what its type says of a field it was put there
                 // without.
                 for t in taken.as_array_mut().into_iter().flatten() {
@@ -4899,6 +4982,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ev
         });
         let new = event.is_some();
+        if !new {
+            self.journal.or_leave();
+        }
         if let (Some(d), Some(ev)) = (self.debug.clone(), &event) {
             d.event(&self.here(addr, path, ""), ev);
         }
@@ -5098,6 +5184,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             event: end.get("event").cloned(),
                             scope: self.snapshot(),
                         };
+                        self.journal.settle();
                         if let Err(m) = self.host.handler(&call) {
                             self.emit(
                                 addr,
@@ -6004,8 +6091,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             // end where a wait takes no time.
                             self.naps += 1;
                             if self.naps > MOST_NAPS {
-                                return Err(Stop::Failed(format!(
-                                    "{HAS_ENOUGH}slept through {MOST_NAPS} waits and the run is not over: what it waits for does not come. A run it begins goes on until the test says how it ends (`given job(\"id\") done after 3s returns ...`), and `repeat up to 100 until ...` ends by itself"
+                                return Err(self.test_over(format!(
+                                    "slept through {MOST_NAPS} waits and the run is not over: what it waits for does not come. A run it begins goes on until the test says how it ends (`given job(\"id\") done after 3s returns ...`), and `repeat up to 100 until ...` ends by itself"
                                 )));
                             }
                         }
@@ -6176,8 +6263,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         role: self.role.clone(),
                         origin,
                     };
+                    let of = self.one_of_next(target, &req.inputs, &req.id);
                     let of = self
-                        .one_of_next(target, &req.inputs, &req.id)
+                        .engines(of)
                         .map_err(|m| Stop::Failed(format!("`spawn {}`: {m}", r.target)))?;
                     if let others::Of::Lives(run) = of {
                         self.emit(
@@ -6197,7 +6285,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Some(begin) => begin(&req),
                         None => Err("nothing here can begin a background run".to_string()),
                     };
-                    if let Err(m) = begun {
+                    if let Err(m) = self.engines(begun) {
                         if let others::Of::Free(Some(place)) = of {
                             place.leave(&req.id);
                         }
@@ -6372,7 +6460,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 let (slots, over, looks, lane, stop, ends) =
                                     (&slots, &over, &looks, &lane, &stop, &ends);
                                 let sides = &sides;
-                                let at_work = sc.spawn(move || {
+                                let played = move || {
                                     let _word = turns.map(|(o, g)| o.enter(g, i));
                                     let _unwinding = LetGoOnPanic(stop);
                                     let mut next = Some(looks::Waits::new(i));
@@ -6398,7 +6486,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         looks.done(waits.then_some(it));
                                         next = seed.look(looks, lane);
                                     }
-                                });
+                                };
+                                let at_work = sc.spawn(|| crate::journal::lane(played));
                                 // And one after the other: who takes a lock
                                 // first, or the next answer of the script.
                                 if !stops && turns.is_none() {
@@ -6408,6 +6497,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 }
                             }
                         });
+                        self.journal.or_leave();
                         if let Some((o, _)) = turns {
                             o.close();
                         }
@@ -6572,7 +6662,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let mut last = Value::Null;
                     // Every round so far, not the last alone: shown only the
                     // last, a model hands the one before it in again.
-                    let mut tried: Vec<String> = vec![];
+                    let mut tried: Arc<Vec<String>> = Arc::default();
                     let mut aims = vec![];
                     expr::reads(&r.until, &mut vec![], &mut aims);
                     // A round yields its work. What the condition reads and
@@ -6627,7 +6717,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let around = self.item_at.replace(self.scopes.len() - 1);
                         self.yields.push(vec![]);
                         // An agent cannot aim at a condition it was never shown.
-                        let mut note = if measures.is_empty() {
+                        let head = if measures.is_empty() {
                             format!(
                                 "Your result must make this hold: {}. This step is repeated until this holds: {}. This is round {}{of}.",
                                 r.src,
@@ -6642,20 +6732,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 round + 1,
                             )
                         };
-                        if !tried.is_empty() {
-                            note.push_str(" No round so far met it. They produced:");
-                            if dropped > 0 {
-                                note.push_str(&format!(
-                                    "\n- (the {dropped} rounds before these are not shown)"
-                                ));
-                            }
-                            for t in &tried {
-                                note.push_str(&format!("\n- {}", expr::one_line(t)));
-                            }
-                            note.push_str(ANOTHER);
-                        }
                         self.rounds.push(Told {
-                            note,
+                            head,
+                            tried: tried.clone(),
+                            dropped,
                             must: format!("Your result must make this hold: {}. ", r.src),
                             plainly: aim.plainly.clone(),
                         });
@@ -6746,6 +6826,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             last = v;
                             yielded_any = true;
                         }
+                        let tried = Arc::make_mut(&mut tried);
                         tried.push(format!(
                             "round {}: {}{was}",
                             round + 1,
@@ -6766,6 +6847,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         )));
                     }
                     if !met && !broke {
+                        let step = format!("repeat until {}", r.src);
+                        let test = match r.unbounded {
+                            true => self.went_enough(&step, ceiling, "rounds"),
+                            false => None,
+                        };
+                        if let Some(stop) = test {
+                            return Err(stop);
+                        }
                         let why = match r.unbounded {
                             true => self.rounds_spent(r, ceiling),
                             false => format!("after {ceiling} round(s), still not: {}", r.src),
@@ -6944,7 +7033,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 let (front, begun, begun_then) = (&front, &begun, &begun_then);
                                 let (over, looks, lane) = (&over, &looks, &lane);
                                 let began_of = &began_of;
-                                sc.spawn(move || {
+                                let played = move || {
                                     let _word = turns.map(|(o, g)| o.enter(g, nth));
                                     // A worker that panics leaves its item's
                                     // slot empty and the front where it is:
@@ -7125,9 +7214,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                             }
                                         }
                                     }
-                                });
+                                };
+                                sc.spawn(|| crate::journal::lane(played));
                             }
                         });
+                        self.journal.or_leave();
                         if let Some((o, _)) = turns {
                             o.close();
                         }
@@ -8562,6 +8653,39 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     // ---- tasks ----
 
+    /// The answer of one of the engine's own tools, or nothing where another
+    /// answers for it. What the run did is on the disk before one that acts,
+    /// and a file is changed once however often its call is made again.
+    fn own_tool(
+        &mut self,
+        (a, p): (&str, &str),
+        agent: Option<&str>,
+        full: &str,
+        args: &Value,
+        reads: &Value,
+        call: (&str, u32, bool),
+    ) -> Option<Result<Value, String>> {
+        if self.host.answers_for(full) {
+            return None;
+        }
+        let name = full.strip_prefix("leash.")?;
+        let writes = self.host.writes_files();
+        let _changing = crate::files::WRITERS
+            .contains(&name)
+            .then(|| crate::changing::Changing::by(&self.journal, (a, p), call, self.unrecorded));
+        if writes && name.starts_with("run_") {
+            self.journal.settle();
+        }
+        crate::builtin::call_reading_in(
+            full,
+            args,
+            reads,
+            self.file.root.as_deref(),
+            writes,
+            crate::egress::sandbox_for(self.file, agent).as_ref(),
+        )
+    }
+
     /// A tool called by the host, told first which run, step and agent the
     /// call is for.
     pub(super) fn tool_from(
@@ -8606,6 +8730,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.host.resent();
         self.service_tried(a, full, key)?;
         self.host.on_account(acting.as_ref());
+        if !reads {
+            self.journal.settle();
+        }
         let answer = self.host.tool_keyed(full, args, key);
         self.host.on_account(None);
         let answer = answer.and_then(|v| self.secrets_apart(full, v));
@@ -9189,7 +9316,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 None if plain_spent => {
                     spent = Some((policy, told_with.clone(), None));
                 }
-                None => {}
+                None => self.tried_enough(&format!("task {}", t.name), failed)?,
             }
             if let Some((k, n, ms)) = hold {
                 if ms > 0 {
@@ -9492,7 +9619,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             (run, step) => format!("{run}:{step}"),
         };
         let op = crate::keep::Op::Rest(op);
-        crate::board::kept(&**board, &key, &op, self.clock()).map_err(Stop::Failed)
+        self.kept(&**board, &key, &op, self.clock())
+            .map_err(Stop::Failed)
     }
 
     /// `rest: 10m after 5 failures`: whether this agent is left alone now, and
@@ -9781,15 +9909,34 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// The test ends here, and fails, whatever its program makes of it.
+    fn test_over(&self, of: String) -> Stop {
+        let why = format!("the test has {of}");
+        let _ = self.enough.set(why.clone());
+        Stop::Failed(why)
+    }
+
     /// A step that fails each time a test plays it, and may be tried again a
     /// million times, would hold the test up for ever.
     fn tried_enough(&self, step: &str, times: u32) -> R<()> {
         if !self.no_sleep || times < MOST_TRIES {
             return Ok(());
         }
-        Err(Stop::Failed(format!(
-            "{HAS_ENOUGH}tried `{step}` {MOST_TRIES} times, it failed each time, and the program may try it again: say how long the test looks on (`later 10m`, then `expect waiting`), or have it answer in the end (`fails \"503 busy\" then returns ...`)"
+        Err(self.test_over(format!(
+            "tried `{step}` {MOST_TRIES} times, it failed each time, and the program may try it again: say how long the test looks on (`later 10m`, then `expect waiting`), or have it answer in the end (`fails \"503 busy\" then returns ...`)"
         )))
+    }
+
+    /// An agent that may take a million turns, and whose script in a test
+    /// never answers.
+    fn turned_enough(&self, task: &str, agent: &str, most: i64) -> Fault {
+        let of = format!(
+            "played {MOST_TURNS} turns of `{agent}` in the task `{task}`, which has not answered: have it answer in the end (`calls ... then returns ...`), or let it take fewer turns (its `max_turns` is {most})"
+        );
+        match self.test_over(of) {
+            Stop::Failed(why) => Fault::Policy(why),
+            _ => Fault::Cancelled,
+        }
     }
 
     /// In a test, `task draft takes 20m returns ...`: the answer is there once
@@ -9940,7 +10087,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     pub(super) fn undo_waits(&self, of: impl Fn(&str) -> bool) -> bool {
         self.journal
-            .with(|j| crate::lock::undoing(&j.events, of).next().is_some())
+            .with(|j| crate::lock::undoing(j, of).next().is_some())
     }
 
     /// An attempt of a task with `best of N by expert "..."`: the agent makes
@@ -11524,7 +11671,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         } else {
             12
         };
-        let its_turns = agent.max_turns.unwrap_or(by_default).max(1) as u32;
+        let its_turns = agent.max_turns.unwrap_or(by_default);
+        let its_turns = its_turns.clamp(1, u32::MAX as i64 / 4) as u32;
         // What a remote agent asks is a turn too, and the next goes on with
         // the task that asked.
         let asks_us = (crate::questions::asked(self.file, t))
@@ -11607,6 +11755,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         while next < max_turns {
             let turn = next;
             next += 1;
+            if self.no_sleep && turn >= MOST_TURNS {
+                return Err(self.turned_enough(
+                    &t.name,
+                    &agent.name,
+                    agent.max_turns.unwrap_or(by_default),
+                ));
+            }
             // Told to stop: no model is asked for a run that is ending.
             if self.halted().is_some() {
                 return Err(Fault::Cancelled);
@@ -11928,6 +12083,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let mut asked = asked_of(agent, &key);
                 asked["turn"] = json!(turn);
                 self.emit(a, p, "turn.asked", attempt, asked);
+                self.journal.settle();
                 self.host
                     .turn(&TurnRequest {
                         agent,
@@ -13335,16 +13491,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 let own = if early.is_some() {
                     early
-                } else if self.host.answers_for(&full) {
-                    None
                 } else {
-                    crate::builtin::call_reading_in(
+                    let args = sum_for(&full, &call.args, &t.out_name);
+                    self.own_tool(
+                        (a, p),
+                        Some(&agent.name),
                         &full,
-                        &sum_for(&full, &call.args, &t.out_name),
+                        &args,
                         &inputs,
-                        self.file.root.as_deref(),
-                        self.host.writes_files(),
-                        crate::egress::sandbox_for(self.file, Some(&agent.name)).as_ref(),
+                        (&key, attempt, replayed.is_some()),
                     )
                 };
                 let answered = match (own, self.file.offered_workflow(&full)) {
@@ -13485,11 +13640,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         left = true;
                         (format!("`{}` was stopped before it answered.", call.name), true)
                     }
+                    // It never left: what was wrong with what the agent gave
+                    // is the engine's to say.
+                    (Err(m), Some(_))
+                        if failure::code_given(&m) == Some(failure::NOT_SENT) =>
+                    {
+                        let own = full.rsplit('.').next().unwrap_or("");
+                        let why = m.strip_prefix(&format!("`{own}`: ")).unwrap_or(&m);
+                        (format!("`{}` was not sent: {why}", call.name), true)
+                    }
                     (Err(m), Some(_)) => {
+                        let status = failure::status_of(&m).filter(|_| m.starts_with("HTTP "));
+                        let status = status.map(|s| format!(" (HTTP {s})")).unwrap_or_default();
                         unfit = Some(m);
                         (
                             format!(
-                                "`{}` failed. What it said is not shown; it is on record for the people who follow the run.",
+                                "`{}` failed{status}. What it said is not shown; it is on record for the people who follow the run.",
                                 call.name
                             ),
                             true,
@@ -14895,7 +15061,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// " of N": what its `up to` says; with none, the policy's `limit
     /// rounds`; with none of that, a ceiling for what the loop does. A loop
     /// that reaches a model, a tool or a person spends something each round:
-    /// it gets a thousand. One that only computes gets a million.
+    /// it gets a thousand. One that only computes gets a hundred thousand:
+    /// each round is on record, and a loop that never ends must not fill the
+    /// memory of a server before it is stopped.
     fn round_ceiling(&mut self, r: &'a Repeat) -> R<(usize, String)> {
         let asked = match &r.max {
             _ if r.unbounded => None,
@@ -14910,11 +15078,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             },
         };
-        let n = match self.file.run_limit(RunLimit::Rounds) {
-            Some(Some(n)) => n.max(1) as usize,
-            Some(None) => usize::MAX,
-            None if spends(&r.steps) => ROUNDS_SPENDING,
-            None => ROUNDS_COMPUTING,
+        let n = match (&asked, self.unlimited()) {
+            (Some(_), true) => usize::MAX,
+            _ => self.most_rounds(spends(&r.steps)),
         };
         // A number a caller may have given is no way around the ceiling of
         // a loop that says none.
@@ -14925,6 +15091,33 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some((most, _)) => Ok((most, format!(" of {most}"))),
             None => Ok((n, String::new())),
         }
+    }
+
+    /// `limit rounds unlimited`.
+    fn unlimited(&self) -> bool {
+        self.file.run_limit(RunLimit::Rounds) == Some(None)
+    }
+
+    /// The rounds of a loop that says no number itself. A test does not play
+    /// one for ever, whatever the policy says of a run.
+    fn most_rounds(&self, spends: bool) -> usize {
+        match self.file.run_limit(RunLimit::Rounds) {
+            Some(Some(n)) => n.max(1) as usize,
+            Some(None) if !self.no_sleep => usize::MAX,
+            Some(None) if spends => MOST_ROUNDS,
+            None if spends => ROUNDS_SPENDING,
+            _ => ROUNDS_COMPUTING,
+        }
+    }
+
+    /// Why a loop the policy sets no limit to ends in a test all the same.
+    fn went_enough(&self, step: &str, of: usize, what: &str) -> Option<Stop> {
+        (self.no_sleep && self.unlimited()).then(|| {
+            self.test_over(format!(
+                "played {of} {what} of `{step}` and it is not over: under `limit rounds unlimited` a run would go on with it. If a test is to play more, the policy says how many (`limit rounds {}`)",
+                of * 10
+            ))
+        })
     }
 
     /// Why a loop with no ceiling of its own stopped: which limit it hit,
@@ -17081,7 +17274,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .collect();
         // Which run each finds alive is settled with its arrival.
         let turns = match self.folder() {
-            Some(dir) => crate::others::turns_of(self.file, name, &v, &dir)
+            Some(dir) => self
+                .engines(crate::others::turns_of(self.file, name, &v, &dir))
                 .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?,
             None => vec![],
         };
@@ -17104,9 +17298,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // or once the step has failed.
         let mut _told = None;
         if let Some(inbox) = self.inbox.clone() {
-            let fresh = inbox
-                .put(&sig)
-                .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
+            self.journal.settle();
+            let put = inbox.put(&sig).inspect_err(|m| self.journal.cut_off(m));
+            let fresh = put.map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
             // Another run said it already, by the id it has here: it is one
             // event, and what it began or woke is as it was.
             let said = |s: crate::inbox::Signal| s.by != self.run_id;
@@ -17192,7 +17386,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 origin,
             };
             // One that lives for it hears the signal itself.
-            match self.one_of(w, &req.inputs, &req.id) {
+            match self.engines(self.one_of(w, &req.inputs, &req.id)) {
                 Ok(others::Of::Lives(run)) => {
                     lives.push(json!({"workflow": req.workflow, "run": run}));
                 }
@@ -17207,7 +17401,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Some(begin) => begin(&req),
                 None => Err("nothing here can begin the runs that listen".to_string()),
             };
-            if let Err(m) = res {
+            if let Err(m) = self.engines(res) {
                 return Err(Stop::Failed(format!("`emit {name}`: {m}")));
             }
             begun.push(json!({"workflow": req.workflow, "run": req.id}));
@@ -17394,21 +17588,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let taken = self.journal.with(|j| j.taken());
         let mut found: R<Option<(crate::inbox::Signal, Value)>> = Ok(None);
         let now = self.clock();
-        inbox
-            .look(name, since, until, &taken, &mut |s| {
-                let fits = s.fits(&waiting["match"]) && s.since(&waiting["from"]);
-                if !fits || s.gone(now) {
-                    return true;
-                }
-                let with = crate::attributes::record(self.file, name, &s.brief(), false);
-                match self.is_awaited(w, name, s, &with) {
-                    Ok(false) => return true,
-                    Ok(true) => found = Ok(Some((s.clone(), with))),
-                    Err(e) => found = Err(e),
-                }
-                false
-            })
-            .map_err(|m| Stop::Failed(format!("`wait for signal {name}`: {m}")))?;
+        let read = inbox.look(name, since, until, &taken, &mut |s| {
+            let fits = s.fits(&waiting["match"]) && s.since(&waiting["from"]);
+            if !fits || s.gone(now) {
+                return true;
+            }
+            let with = crate::attributes::record(self.file, name, &s.brief(), false);
+            match self.is_awaited(w, name, s, &with) {
+                Ok(false) => return true,
+                Ok(true) => found = Ok(Some((s.clone(), with))),
+                Err(e) => found = Err(e),
+            }
+            false
+        });
+        (self.engines(read)).map_err(|m| Stop::Failed(format!("`wait for signal {name}`: {m}")))?;
         found
     }
 
@@ -18061,7 +18254,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             run => format!("{run}:{step}"),
         };
         let op = crate::keep::Op::Staff(op);
-        crate::board::kept(&**board, &key, &op, self.clock())
+        self.kept(&**board, &key, &op, self.clock())
     }
 
     /// A task is over: one more its agent did, or failed, for a program that
@@ -18820,7 +19013,7 @@ fn endless_spending(file: &File) -> bool {
 /// not say: a loop that reaches a model, a tool or a person, and a loop that
 /// only computes.
 const ROUNDS_SPENDING: usize = 1_000;
-const ROUNDS_COMPUTING: usize = 1_000_000;
+const ROUNDS_COMPUTING: usize = 100_000;
 
 /// Whether a loop's steps spend something outside the run each time round:
 /// a task (a model), a workflow run, a tool call, a question to a person,

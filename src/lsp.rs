@@ -284,6 +284,9 @@ fn declared(f: &ast::File, word: &str) -> Option<(String, usize)> {
                             .collect::<Vec<_>>()
                             .join(" | ")
                     )
+                } else if !t.held.known.is_empty() {
+                    let all = t.held.known.iter().map(|c| format!("\"{c}\" | "));
+                    format!("type {} = {}Text", t.name, all.collect::<String>())
                 } else if let Some(is) = &t.held.is {
                     let held = t.guards.iter().map(|g| format!("require {}", g.src));
                     let held = held.collect::<Vec<_>>().join("  ");

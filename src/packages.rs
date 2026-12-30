@@ -268,7 +268,8 @@ fn write_lock(
         whole["documents"] = crate::documents::lock_json(documents);
     }
     let text = serde_json::to_string_pretty(&whole).unwrap_or_default();
-    std::fs::write(&path, text + "\n").map_err(|e| format!("{}: {e}", path.display()))
+    crate::durable::rewrite(&path, (text + "\n").as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Where a package from git was found, and what it is.
@@ -844,7 +845,7 @@ pub fn fetch(
                                     crate::durable::remove_dir_all(&dir)
                                         .map_err(|e| format!("{}: {e}", dir.display()))?;
                                 }
-                                crate::durable::rename(&stage, &dir)
+                                crate::durable::place(&stage, &dir)
                                     .map_err(|e| format!("{}: {e}", dir.display()))?;
                                 return Ok(Found {
                                     dir,
@@ -950,7 +951,7 @@ pub fn fetch(
             if !shared.exists() {
                 let part = shared_dir().join(format!(".part-{}", stamp()));
                 if copy_files(&stage, &part).is_ok()
-                    && crate::durable::rename(&part, &shared).is_ok()
+                    && crate::durable::place(&part, &shared).is_ok()
                 {
                 } else {
                     let _ = crate::durable::remove_dir_all(&part);
@@ -961,7 +962,7 @@ pub fn fetch(
                 crate::durable::remove_dir_all(&dir)
                     .map_err(|e| format!("{}: {e}", dir.display()))?;
             }
-            crate::durable::rename(&stage, &dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            crate::durable::place(&stage, &dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             Ok(Found {
                 dir,
                 commit,

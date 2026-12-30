@@ -572,6 +572,63 @@ test "however deep" {
     passes(&d, "main.leash", 3);
 }
 
+/// What is no schema at all is said for what it is.
+#[test]
+fn a_page_or_a_schema_of_another_kind_is_said() {
+    for (file, text, why) in [
+        (
+            "s.html",
+            "<!DOCTYPE html>\n<html><body>Sign in</body></html>",
+            "this is a web page, and no schema",
+        ),
+        (
+            "s.xsd",
+            "<?xml version=\"1.0\"?>\n<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"/>",
+            "an XML Schema is not read here",
+        ),
+        (
+            "s.yaml",
+            "- a\n- b\n",
+            "a schema is an object, and this is none",
+        ),
+    ] {
+        let main = format!("type T from \"{file}\"\nmain() -> Text {{ return \"x\" }}\n");
+        let d = tree("page", &[("main.leash", &main), (file, text)]);
+        refused(&d, "main.leash", &[why]);
+    }
+}
+
+/// A schema that is a list or a map is a type too: what is in it has a name of
+/// its own, which is not the type's.
+#[test]
+fn a_type_may_be_a_list_or_a_map_of_a_schema() {
+    let src = r##"
+type Words from "s.json#/$defs/words"
+type Shops from "s.json#/$defs/shops"
+type Rates from "s.json#/$defs/rates"
+type Rows from "s.json#/$defs/rows"
+main(p: Words, s: Shops, r: Rates, t: Rows) -> Text {
+  let first: Word = p.first ?? "a"
+  let one: Shop? = s.first
+  return "{first} {one?.a ?? "-"} {r.len} {t.flatten.join("")}"
+}
+test "read" {
+  run main(p: ["b"], s: [{ a: "z" }], r: { "EUR": "high" }, t: [["x", "y"], ["x"]])
+  expect result == "b z 1 xyx"
+}
+test "a word it is not" { run main(p: ["c"], s: [], r: {}, t: [])  expect refused "\"a\"" }
+test "too few" { run main(p: [], s: [], r: {}, t: [])  expect refused "1" }
+"##;
+    let schema = r##"{"$defs": {
+      "words": {"type": "array", "minItems": 1, "items": {"enum": ["a", "b"]}},
+      "shops": {"type": "array", "items": {"type": "object", "required": ["a"], "properties": {"a": {"type": "string"}}}},
+      "rates": {"type": "object", "additionalProperties": {"enum": ["high", "low"]}},
+      "rows": {"type": "array", "items": {"type": "array", "items": {"enum": ["x", "y"]}}}
+    }}"##;
+    let d = tree("lists", &[("main.leash", src), ("s.json", schema)]);
+    passes(&d, "main.leash", 3);
+}
+
 /// One program with a schema, a workflow that takes a value of it, and each
 /// value that is one or is none.
 fn holds(name: &str, schema: &str, right: &[&str], wrong: &[(&str, &str)]) {
@@ -1065,4 +1122,112 @@ test "made" {{
         let errs = errs.err().unwrap_or_default().join("\n");
         assert!(errs.contains(why), "{k}: {errs}");
     }
+}
+
+const TICKETS: &str = r#"use roles { owner }
+type Status = "open" | "on hold" | Text
+type Short = "a" | "b" | Text { require it.len < 9 else "too long" }
+type Ticket { id: Text, status: Status, was: Status? }
+enum Got { Found(status: Status)  Lost }
+api desk {
+  url: "https://desk.example"
+  tool read_it(id: Text) -> Ticket get "/t/{id}" "Reads one."
+  tool set_it(id: Text, status: Status) -> Text post "/t/{id}" "Sets it."
+}
+fn word(s: Status) -> Text { match s { "open" => "O"  "on hold" => "H"  _ => "? {s}" } }
+fn of(g: Got) -> Text { match g { Found(status: "open") => "yes"  Found(s) => "is {s}"  Lost => "no" } }
+main(id: Text, short: Short = "b") -> Text {
+  call read_it(id: id) -> t: Ticket
+  let s = t.status
+  if s == "open" { return "open" }
+  if t.was != none and t.was == "on hold" { say "was held" }
+  call set_it(id: id, status: t.status) -> x: Text
+  call set_it(id: id, status: "open") -> y: Text
+  return "{word(t.status)}, {of(Found(status: s))} {t.status.upper} {short}"
+}
+test "a word that nobody listed" {
+  tool read_it returns Ticket { id: "1", status: "gone", was: "sold" }
+  tool set_it returns "ok"
+  run main(id: "1") as owner
+  expect result == "? gone, is gone GONE b"
+  expect result != "opne"
+}
+test "one that is" {
+  tool read_it returns { id: "1", status: "open", was: none }
+  run main(id: "1") as owner
+  expect result == "open"
+}
+test "what else it is held to" {
+  tool read_it returns { id: "1", status: "open", was: none }
+  run main(id: "1", short: "far too long") as owner
+  expect refused "too long"
+}
+"#;
+
+/// `| Text` after the words: another may come, and a slip is still a slip.
+#[test]
+fn a_text_may_be_another_word_than_those_it_lists() {
+    let src = TICKETS.replace(" and ", " && ");
+    let at = tree("open", &[("main.leash", src.as_str())]);
+    passes(&at, "main.leash", 3);
+    let (ok, said) = leash(&at, &["fmt", "--check", "main.leash"]);
+    assert!(ok || said.contains("to format"), "{said}");
+    for (is, slip, says) in [
+        ("s == \"open\"", "s == \"opne\"", "\"opne\" is no word that `Status` lists (did you mean `open`?): it has \"open\", \"on hold\". Where it may be that too, add it to the type"),
+        ("s == \"open\"", "\"Open\" == t.status", "\"Open\" is no word that `Status` lists"),
+        ("t.was == \"on hold\"", "t.was != \"onhold\"", "\"onhold\" is no word"),
+        ("_ => \"? {s}\"", "o => if o == \"opne\" { \"\" } else { o }", "\"opne\" is no word"),
+        ("match s { \"open\"", "match s { \"opened\"", "\"opened\" is no word"),
+        ("Found(status: \"open\")", "Found(status: \"opened\")", "\"opened\" is no word"),
+        ("status: \"open\") -> y", "status: \"closed\") -> y", "\"closed\" is no word"),
+        ("  let s = t.status\n", "  let s = t.status\n  let k: Status = \"nope\"\n", "\"nope\" is no word"),
+        ("of(Found(status: s))", "of(Found(status: \"held\"))", "\"held\" is no word"),
+        ("  _ => \"? {s}\"", "", "leaves out any text that `Status` does not list"),
+        ("\"on hold\" | Text\n", "\"on hold\" | Text | \"x\"\n", "`Text` is any other word: it comes last"),
+        ("\"open\" | \"on hold\" | Text\n", "Text | \"open\"\n", "the words come first, and `Text` after them"),
+        ("\"on hold\" | Text\n", "\"on hold\" | Int\n", "after `|` stands another of the words, in quotes, or `Text`"),
+        ("\"on hold\" | Text\n", "\"open\" | Text\n", "type `Status` says \"open\" twice"),
+    ] {
+        assert!(src.contains(is), "{is}");
+        refused(&tree("open", &[("main.leash", &src.replacen(is, slip, 1))]), "main.leash", &[says]);
+    }
+}
+
+/// An agent is told the words, and what outsiders wrote is no safer for them.
+#[test]
+fn the_words_are_told_and_the_text_is_what_it_was() {
+    let src = r#"use roles { owner }
+type Status = "open" | "shut" | Text
+type Kind = "open" | "shut"
+type T { status: Status, kind: Kind }
+agent a { provider: anthropic  model: "claude-haiku-5-5" }
+api desk {
+  url: "https://desk.example"
+  tool read_it(id: Text) -> T untrusted get "/t/{id}" "Reads one."
+  tool act(what: Text) -> Text post "/act" "Acts."
+}
+main(id: Text) -> Text {
+  call read_it(id: id) -> t: T
+  call act(what: t.kind) -> x: Text
+  return x
+}
+workflow of_agent(id: Text) -> Status {
+  task look -> s: Status { by: a  goal: "What is it?"  ensure s.len > 0 }
+  return s
+}
+"#;
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let schema = leash::expr::schema(&leash::ast::Type::Named("Status".into()), &p.file);
+    assert_eq!(schema["type"], "string");
+    assert!(schema.get("enum").is_none(), "{schema}");
+    let told = schema["description"].as_str().unwrap();
+    assert!(
+        told.contains("One of \"open\", \"shut\", or another text"),
+        "{told}"
+    );
+    let said = Program::parse(&src.replace("t.kind", "t.status"))
+        .err()
+        .unwrap()
+        .join("\n");
+    assert!(said.contains("untrusted"), "{said}");
 }
